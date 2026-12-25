@@ -6,6 +6,18 @@ const MIN_W = 68;
 const MAX_W = 780;
 const GHOST_OPACITY = [1, 0.72, 0.46, 0.24, 0.10];
 const GHOST_SCALE = [1, 0.96, 0.92, 0.88, 0.84];
+// What follows the pointer while columns or cards are dragged: stacked labels that fade out.
+export function dragGhost(labels) {
+  const ghost = el("div", "dnd-col-ghost" + (labels.length >= 4 ? " has-fade-tail" : ""));
+  labels.slice(0, GHOST_OPACITY.length).forEach((label, i) => {
+    const card = el("span", "dnd-col-card", label);
+    card.style.setProperty("z-index", String(GHOST_OPACITY.length - i));
+    card.style.setProperty("opacity", String(GHOST_OPACITY[i]));
+    card.style.setProperty("transform", "scale(" + GHOST_SCALE[i] + ")");
+    ghost.appendChild(card);
+  });
+  return ghost;
+}
 
 // tb (from table-controller): {info(), sorts(), groupBy(), cursorCol(), rows(), changed(save), widths(), clearCursor()}
 export function createHeader(o, tb) {
@@ -227,15 +239,7 @@ export function createHeader(o, tb) {
         line = el("div", "col-drop-indicator");
         line.style.setProperty("height", Math.max(o.wrap.clientHeight, o.table.offsetHeight) + "px");
         o.wrap.appendChild(line);
-        const cards = info.slice(l, r + 1);
-        ghost = el("div", "dnd-col-ghost" + (cards.length >= 4 ? " has-fade-tail" : ""));
-        cards.slice(0, GHOST_OPACITY.length).forEach((c, i) => {
-          const card = el("span", "dnd-col-card", o.label(c));
-          card.style.setProperty("z-index", String(GHOST_OPACITY.length - i));
-          card.style.setProperty("opacity", String(GHOST_OPACITY[i]));
-          card.style.setProperty("transform", "scale(" + GHOST_SCALE[i] + ")");
-          ghost.appendChild(card);
-        });
+        ghost = dragGhost(info.slice(l, r + 1).map(o.label));
         document.body.appendChild(ghost);
       }
       ghost.style.setProperty("left", ev.clientX + 12 + "px");

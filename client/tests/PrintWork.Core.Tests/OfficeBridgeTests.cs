@@ -169,8 +169,8 @@ namespace PrintWork.Core.Tests
         {
             await SendAsync("GET", "orders/0", null, 404);
             await SendAsync("GET", "orders/1/../../admin/settings", null, 404);
-            await SendAsync("GET", "admin/settings", null, 404);
-            await SendAsync("GET", "reports/monthly", null, 404);
+            await SendAsync("GET", "admin/unknown", null, 404);
+            await SendAsync("GET", "catalogs/users", null, 404);
             await SendAsync("PUT", "orders/1", new { }, 405);
             await SendAsync("GET", "exports/xlsx", null, 405);
             Assert.Empty(_http.All());
@@ -1118,7 +1118,7 @@ namespace PrintWork.Core.Tests
             return await new NativeBridgeController(backend, (_, _) => _documentAlive).HandleAsync(Request(method, path, body), CancellationToken.None);
         }
 
-        private static LocalRequest Request(string method, string path, string? body)
+        internal static LocalRequest Request(string method, string path, string? body)
         {
             string[] parts = path.Split('?');
             Dictionary<string, string> query = parts.Length == 1 ? new() : parts[1].Split('&').Select(p => p.Split('=')).ToDictionary(p => p[0], p => p[1]);
@@ -1126,12 +1126,12 @@ namespace PrintWork.Core.Tests
         }
 
         /// <summary>QaOfficeServer plus a request log, an optional canned reply and an optional gate.</summary>
-        private sealed class RecordingHandler : DelegatingHandler
+        internal sealed class RecordingHandler : DelegatingHandler
         {
             private readonly List<(string Line, string Body)> _requests = new();
 
-            public RecordingHandler()
-                : base(new QaOfficeServer())
+            public RecordingHandler(QaOfficeServer? server = null)
+                : base(server ?? new QaOfficeServer())
             {
             }
 

@@ -324,7 +324,9 @@ export function initOrders(app) {
             if (i) vals.appendChild(el("span", "gh-fchip-sep", ","));
             const text = serialize([{ kind: "field", mod: "", fieldToken: "", valueType: tk.valueType, values: [v] }]).slice(1);
             const shown = op && text.indexOf(op) === 0 ? text.slice(op.length) : text;
-            vals.appendChild(el("span", /^@/.test(shown) ? "gh-fchip-const" : null, v.mode === "exact" ? valueLabel(tk.colKey, v.value) : shown));
+            // A typed key ("draft") reads as its label; the query keeps the key.
+            const label = v.mode === "exact" ? valueLabel(tk.colKey, v.value) : v.mode === "contains" && labels[tk.colKey] && labels[tk.colKey][norm(v.value)];
+            vals.appendChild(el("span", /^@/.test(shown) ? "gh-fchip-const" : null, label || shown));
           });
           chip.appendChild(vals);
         }

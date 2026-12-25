@@ -906,6 +906,9 @@ function bind() {
   });
 }
 
+// In Chrome --app= a file dropped on the page would open in place of the app.
+["dragover", "drop"].forEach((n) => window.addEventListener(n, (e) => e.preventDefault()));
+
 async function init() {
   applyStaticText();
   setTheme("auto");

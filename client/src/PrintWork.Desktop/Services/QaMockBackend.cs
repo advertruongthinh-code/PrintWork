@@ -17,14 +17,15 @@ namespace PrintWork.Desktop.Services
     /// workshop route hidden). Office routes run the real bridge on QaOfficeServer with the orders of QaOrdersFixture;
     /// --qa-actor=&lt;actors[].id&gt; starts signed in as that actor, without it the run starts at the login page.
     /// --qa-scenario: update-required (426 gate), update-optional (soft notice), cert-mismatch (changed LAN pin),
-    /// office-2000 (2,000 orders of OfficeQaDataset, starts signed in, coord-1 unless --qa-actor names another Office actor).
+    /// office-2000 (2,000 orders of OfficeQaDataset, starts signed in, coord-1 unless --qa-actor names another Office actor),
+    /// workshop-queue (starts signed in as op-1 with one queued completion, one conflict and one urgent alert).
     /// </summary>
     internal sealed class QaMockBackend : IBridgeBackend
     {
         private static readonly Guid MockDeployment = new("3f2b8c1e-6a4d-4e7b-9c1a-2d5e8f0a7b64");
         private const string MockFingerprint = "5d41402abc4b2a76b9719d911017c592ae2c4f3d1b7e9a8c6f0e2d4b6a8c0e1f";
         private const string MockPinnedFingerprint = "9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6";
-        public static readonly string[] Scenarios = { "update-required", "update-optional", "cert-mismatch", "office-2000" };
+        public static readonly string[] Scenarios = { "update-required", "update-optional", "cert-mismatch", "office-2000", "workshop-queue" };
 
         private readonly object _lock = new();
         private readonly string _version;
@@ -38,6 +39,7 @@ namespace PrintWork.Desktop.Services
         private readonly QaOfficeServer _server;
         private readonly ApiClient? _api;
         private readonly ThumbnailFetchScheduler? _thumbs;
+        private readonly WorkshopDeliveryService? _workshop;
         private long _sessionId;
         private SettingsView _settings = new()
         {
@@ -75,10 +77,12 @@ namespace PrintWork.Desktop.Services
             QaOrdersFixture fixture = QaOrdersFixture.LoadEmbedded();
             FixtureSha256 = fixture.Sha256;
             bool large = scenario == "office-2000";
-            _server = new QaOfficeServer(large ? null : fixture.CreateDataset);
+            _server = new QaOfficeServer(large ? null : fixture.CreateDataset, fixture);
             _api = new ApiClient(store, version, _server);
+            var alerts = new AlertCatchUpService(_api);
+            _workshop = new WorkshopDeliveryService(_api, store, new QaSmbProbe(_server), alerts);
             _thumbs = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(_api), new ThumbnailByteCacheService(store));
-            Office = new OfficeBridge(_api, store, CurrentActor, new AlertCatchUpService(_api), new OfficeDuplicateBatchService(_api, store),
+            Office = new OfficeBridge(_api, store, CurrentActor, alerts, new OfficeDuplicateBatchService(_api, store),
                 _thumbs, DesktopLocalizationProvider.Instance, new OfficeNative
                 {
                     // No dialog and no Explorer: QA runs headless.
@@ -90,8 +94,20 @@ namespace PrintWork.Desktop.Services
                     PickFiles = root => Task.FromResult<IReadOnlyList<string>?>(
                         new[] { "picked-01.tif", "picked-02.pdf", "notes.txt" }.Select(name => root + "\\QA\\" + name).ToArray()),
                     Open = (_, _, _) => Task.FromResult(SmbOpenResult.Opened),
-                });
-            if ((actorId ?? (large ? "coord-1" : null)) is string id)
+                    WatchedRoot = _ => Directory.CreateDirectory(Path.Combine(store.BaseDirectory, "SanXuat")).FullName,
+                }, workshop: _workshop)
+            {
+                QaArchives = actor => fixture.CreateArchives(actor.RoleCode),
+            };
+            _api.SessionInvalidated += (_, _) =>
+            {
+                lock (_lock)
+                {
+                    _session = null;
+                }
+                Office.EndSession();
+            };
+            if ((actorId ?? (large ? "coord-1" : scenario == "workshop-queue" ? "op-1" : null)) is string id)
             {
                 QaOrdersFixture.Actor actor = fixture.Actors[id];
                 SignIn(actor.Username, actor.DisplayName, actor.Role);
@@ -119,7 +135,33 @@ namespace PrintWork.Desktop.Services
             _server.SignIn(username, displayName, role, sessionId);
             _api?.SetBearerToken("qa", MockDeployment, sessionId);
             _thumbs?.ResetScope(MockDeployment, username);
+            Office?.OpenWorkshop();
+            if (_scenario == "workshop-queue" && role == "operator")
+            {
+                FillQueue(username);
+            }
             return auth;
+        }
+
+        private void FillQueue(string username)
+        {
+            List<OrderListItemResponse> pending = _server.PendingOfUser();
+            long at = new DateTimeOffset(OfficeQaDataset.DefaultAnchorDay, TimeSpan.FromHours(7)).AddHours(9).ToUnixTimeMilliseconds();
+            _workshop?.Outbox?.TryEnqueue(pending.Take(2).Select((o, i) => new OfflineOutboxItem
+            {
+                ClientOpId = "00000000-0000-4000-8000-00000000000" + i,
+                Username = username,
+                OrderId = o.Id,
+                OrderCode = o.Code,
+                ExpectedRevision = o.Revision,
+                ExpectedFileVersion = o.FileVersion,
+                ExpectedFileGeneration = o.FileGeneration,
+                ClientCompletedAtMs = at,
+                QueuedAtMs = at + i,
+                SyncState = i == 0 ? OfflineOutboxItem.SyncStatePending : OfflineOutboxItem.SyncStateConflict,
+                LastError = i == 0 ? null : "file_version_conflict",
+            }));
+            _workshop?.TryAcceptLiveAlert(username, null, null, pending.Skip(2).FirstOrDefault()?.Id);
         }
 
         private ActorInfo? CurrentActor()
@@ -384,6 +426,20 @@ namespace PrintWork.Desktop.Services
 
         public void RequestExit()
         {
+        }
+
+        private sealed class QaSmbProbe : ILocalSmbProbe
+        {
+            private readonly QaOfficeServer _server;
+
+            public QaSmbProbe(QaOfficeServer server) => _server = server;
+
+            public Task<LocalSmbCheckResult> CheckFileExistsAsync(string? relPath, TimeSpan? timeout = null, CancellationToken ct = default) =>
+                Task.FromResult(_server.HasWorkshopFile(relPath) ? LocalSmbCheckResult.Exists : LocalSmbCheckResult.Missing);
+
+            public bool OpenInExplorer(string? relPath) => false;
+            public Task<bool> OpenInExplorerAsync(string? relPath, CancellationToken ct = default) => Task.FromResult(false);
+            public string? BuildUncPath(string? relPath) => null;
         }
 
         private string StatusOf(string endpointId) => endpointId switch

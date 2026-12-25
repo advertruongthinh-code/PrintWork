@@ -1,6 +1,7 @@
 // States the user must not miss on the Office page: failed and partial loads, lost links, alerts, a new day, the end of the session.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import { openOffice } from "./office-page.mjs";
 
 let app;
@@ -217,4 +218,70 @@ test("the host can make the Office and the sign-in page load again", async () =>
   await reloaded("office page");
   await app.page.navigate(app.base + "/ui/lan-ok/");
   await reloaded("sign-in page");
+});
+
+test("an urgent alert stays in sight above every other line on a small window", async () => {
+  await app.page.send("Emulation.setDeviceMetricsOverride", { width: 1008, height: 601, deviceScaleFactor: 1, mobile: false });
+  try {
+    await app.open({ rows: 60 });
+    const waiting = Array.from({ length: 12 }, (_, i) => ({ batch_op_id: "op-" + i, status: "pending", created_at_ms: Date.parse("2026-12-16T09:00:00+07:00"), source_order_ids: [i + 1], last_error: "server_unreachable", retry_count: 1 }));
+    await app.control({ duplicates: waiting.concat(["a", "b", "c", "d"].map((x, i) => Object.assign({}, waiting[0], { batch_op_id: "op-" + x, status: "uncertain", source_order_ids: [20 + i] }))), event: "duplicates", data: { succeeded: [], failed: [], last_error: "server_unreachable" } });
+    await app.until(() => app.eval("document.querySelectorAll('[data-notice^=dup-]').length === 5"), "one line for all waiting batches, one per uncertain batch");
+    assert.match(await notice("dup-pending"), /12/);
+    await push("local.nas_status", { ds923: "offline", ds918: "unknown" });
+    await push("order_urgent_alert", { order_id: 5, alert_kind: "offline_conflict", event_id: 5 });
+    await shows("alerts");
+    assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#pwNotices [data-notice]')).slice(0, 2).map((n) => n.dataset.notice)"), ["alerts", "nas"]);
+    assert.equal(await app.eval("(() => { const n = document.querySelector('[data-notice=alerts]'); const r = n.getBoundingClientRect(); return [r.top + 2, r.bottom - 2].every((y) => n.contains(document.elementFromPoint(r.left + 20, y))); })()"), true);
+  } finally {
+    await app.page.send("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
+test("a colleague's alert is shown for an order this page was refused to change", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  const ready = (await app.orders()).rows.filter((r) => r.status === "ready");
+  await app.click("#ordersSearch");
+  await app.type("trang_thai:ready");
+  await app.key("Enter");
+  await app.eval("(document.getElementById('ordersTableWrap').focus(), true)");
+  await app.key("ArrowDown");
+  await app.key("a", { ctrl: true });
+  await app.control({ order: { id: ready[1].id, note: "changed elsewhere" } });
+  await app.click("#ordBatchStateBtn");
+  await app.click('#sharedPopover [data-batch="cancel"]');
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result=failed]').length === 1"), "one refused");
+  assert.equal(await notice("alerts"), null); // the cancels of this page raise none
+  await push("order_urgent_alert", { order_id: ready[1].id, alert_kind: "order_cancelled", event_id: 9 });
+  assert.ok((await shows("alerts")).includes(ready[1].code));
+
+  // The event overtakes the refusal of a single cancel.
+  await app.open({ rows: 60, actor: "mgr-1" });
+  await app.click("#ordersSearch");
+  await app.type("ma_lenh:" + ready[2].code);
+  await app.key("Enter");
+  await app.click('#ordersTbody tr[data-id="' + ready[2].id + '"] td[data-col-key="customer"]');
+  await app.click("#rpFooter .btn-danger-ghost");
+  await app.control({ faults: { save: { status: 409, error_code: "revision_conflict", times: 1, delay_ms: 600 } } });
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => (await app.control({})).writes.some((w) => w.path.endsWith("/cancel")), "cancel sent");
+  await push("order_urgent_alert", { order_id: ready[2].id, alert_kind: "order_cancelled", event_id: 10 });
+  assert.ok((await shows("alerts")).includes(ready[2].code));
+});
+
+test("a file dropped on the page is ignored: neither the Office nor the sign-in page gives way to it", async () => {
+  const file = fileURLToPath(import.meta.url);
+  const drop = async () => {
+    await app.eval("(window.qaHere = true, window.addEventListener('drop', (e) => { window.qaDrop = e.defaultPrevented; }), true)");
+    const data = { items: [], files: [file], dragOperationsMask: 1 };
+    for (const type of ["dragEnter", "dragOver", "drop"]) await app.page.send("Input.dispatchDragEvent", { type, x: 600, y: 300, data });
+    await new Promise((r) => setTimeout(r, 400));
+    assert.deepEqual(await app.eval("[window.qaHere === true, window.qaDrop, location.protocol]"), [true, true, "http:"]);
+  };
+  await app.open({ rows: 60 });
+  await drop();
+  await app.page.navigate(app.base + "/ui/lan-ok/");
+  await app.until(() => app.eval("document.readyState === 'complete'"), "sign-in page");
+  await drop();
 });

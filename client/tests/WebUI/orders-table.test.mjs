@@ -206,6 +206,26 @@ test("the funnel lists values, filters exactly, edits its own condition and repo
   assert.equal(await count(), 150);
 });
 
+test("a chip names the stored value of a field by its label and keeps the key in the query", async () => {
+  await app.open({ rows: 200, actor: "mgr-1" });
+  await app.click("#ordersColsBtn"); // the two NAS columns are hidden at first
+  for (const key of ["ds923", "ds918"]) await app.click('#sharedPopover [data-pcol="' + key + '"]');
+  await app.key("Escape");
+  const chip = () => app.eval("document.querySelector('#ordersFilterChips .gh-fchip-vals').textContent");
+  for (const [query, label] of [["trang_thai:draft", "Nh\u00e1p"], ["trang_thai:draft,done", "Nh\u00e1p,Ho\u00e0n th\u00e0nh"], ["nguon:office_lan", null], ["dong_bo_ds918:syncing", null], ["tep_ds923:ready", null]]) {
+    await app.click("#ordersSearch");
+    await app.type(query);
+    await app.key("Enter");
+    const key = query.split(":")[1];
+    const shown = await app.until(chip, "chip of " + query);
+    if (label) assert.equal(shown, label);
+    assert.ok(!shown.includes(key), query + " shows " + shown);
+    await app.dblclick("#ordersFilterChips .gh-fchip");
+    assert.equal(await app.eval("document.getElementById('ordersSearch').value"), query);
+    await app.click("#ordersSearchClear");
+  }
+});
+
 test("units change the text of the area and dimension cells, not the order or the export", async () => {
   await app.open({ rows: 200 });
   await app.menu("area", 1);

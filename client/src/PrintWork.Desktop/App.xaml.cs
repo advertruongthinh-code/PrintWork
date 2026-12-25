@@ -62,6 +62,7 @@ namespace PrintWork.Desktop
         private AlertCatchUpService? _alertCatchUp;
         private OfficeDuplicateBatchService? _duplicateBatches;
         private OfficeBridge? _officeBridge;
+        private WorkshopDeliveryService? _workshopDelivery;
         private bool _interactiveAudit;
 
         public static App CreateForInteractiveAudit()
@@ -221,27 +222,31 @@ namespace PrintWork.Desktop
             {
                 return;
             }
+            _workshopDelivery = new WorkshopDeliveryService(_apiClient, _configStore, smb, _alertCatchUp);
             _officeBridge = new OfficeBridge(_apiClient, _configStore, () => _currentSession?.Session.Actor, _alertCatchUp, _duplicateBatches,
                 _thumbScheduler, DesktopLocalizationProvider.Instance, new OfficeNative
                 {
                     PickSavePath = name => Dispatcher.InvokeAsync(() => PickSavePath(name)).Task,
                     PickFiles = root => Dispatcher.InvokeAsync(() => PickPrintFilesAsync(root)).Task.Unwrap(),
                     Open = smb.OpenVerifiedAsync,
-                });
+                }, workshop: _workshopDelivery);
             var backend = new CoreBridgeBackend(_apiClient, _configStore, _updateService, () => _currentSession,
                 () => Dispatcher.Invoke(ExitForUpdateInstaller), office: _officeBridge);
             ConnectOfficeEvents(_officeBridge);
             backend.Authenticated += (session, remember) =>
                 Dispatcher.BeginInvoke(new Action(() => UseSession(session, remember, startMinimized: false)));
-            // Same tray notice as the WPF Office shell: the Web window may be closed to the tray.
+            // Same tray notice as the WPF shells: the Web window may be closed to the tray. An operator hears every kind, the Office only this one.
             _officeBridge.Push += (name, data) =>
             {
                 if (name == "order_urgent_alert" && data is System.Text.Json.JsonElement alert &&
-                    alert.TryGetProperty("alert_kind", out System.Text.Json.JsonElement kind) && kind.GetString() == "offline_conflict")
+                    (alert.TryGetProperty("alert_kind", out System.Text.Json.JsonElement kind) ? kind.GetString() : null) is var alertKind &&
+                    (alertKind == "offline_conflict" || _currentSession?.Session.Actor.RoleCode == "operator"))
                 {
                     ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
                     Dispatcher.BeginInvoke(new Action(() => ShowTrayBalloon(
-                        loc.Get(LocalizationKeys.TrayUrgentTitle), loc.Get(LocalizationKeys.AlertKindKey("offline_conflict")), BalloonIcon.Warning)));
+                        loc.Get(LocalizationKeys.TrayUrgentTitle),
+                        loc.Get(string.IsNullOrWhiteSpace(alertKind) ? LocalizationKeys.TrayUrgentTitle : LocalizationKeys.AlertKindKey(alertKind!)),
+                        BalloonIcon.Warning)));
                 }
             };
             backend.LogoutRequested += () => Dispatcher.BeginInvoke(new Action(() => _ = LogoutToLogin()));
@@ -250,8 +255,7 @@ namespace PrintWork.Desktop
         }
 
         /// <summary>
-        /// Server events reach the bridge only while no WPF shell is open: the shell of an operator, or of an Office user after the
-        /// Web window failed, stays the one consumer.
+        /// Server events reach the bridge only while no WPF shell is open: the shell that replaces a failed Web window is the one consumer.
         /// </summary>
         private void ConnectOfficeEvents(OfficeBridge office)
         {
@@ -268,6 +272,7 @@ namespace PrintWork.Desktop
             }));
             _eventListener.EventReceived += (_, ev) => WhenWebOwnsSession(() => _ = office.HandleServerEventAsync(ev));
             _eventListener.FallbackPollRequested += (_, _) => WhenWebOwnsSession(office.OnFallbackPoll);
+            _eventListener.NetworkZoneRejected += (_, _) => WhenWebOwnsSession(office.OnNetworkZoneRejected);
             _eventListener.ConnectionStateChanged += (_, state) =>
                 office.SetLive(state is LiveConnectionState.ConnectedSse or LiveConnectionState.ConnectedWs);
             _eventListener.ServerHelloReceived += (_, hello) => _webHost?.Broadcast(SseEventListener.ServerHelloType,
@@ -277,11 +282,12 @@ namespace PrintWork.Desktop
 
         private string? PickSavePath(string suggestedName)
         {
+            bool csv = suggestedName.EndsWith(".csv", StringComparison.Ordinal);
             using var dialog = new System.Windows.Forms.SaveFileDialog
             {
-                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                Filter = csv ? "CSV (*.csv)|*.csv" : "Excel Workbook (*.xlsx)|*.xlsx",
                 FileName = suggestedName,
-                DefaultExt = "xlsx",
+                DefaultExt = csv ? "csv" : "xlsx",
             };
             return dialog.ShowDialog(_webWindows?.DialogOwner) == System.Windows.Forms.DialogResult.OK ? dialog.FileName : null;
         }
@@ -317,7 +323,8 @@ namespace PrintWork.Desktop
             }
             if ((_options.QaScenario is string scenario && Array.IndexOf(QaMockBackend.Scenarios, scenario) < 0) ||
                 (_options.QaActor is string id && (!fixture.Actors.TryGetValue(id, out QaOrdersFixture.Actor? actor) ||
-                    (_options.QaScenario == "office-2000" && !OfficeBridge.IsOffice(actor.Role)))))
+                    (_options.QaScenario == "office-2000" && !OfficeBridge.IsOffice(actor.Role)) ||
+                    (_options.QaScenario == "workshop-queue" && actor.Role != "operator"))))
             {
                 _configStore?.LogError("Unknown --qa-scenario or --qa-actor: " + _options.QaScenario + " " + _options.QaActor);
                 Shutdown(2);
@@ -347,7 +354,7 @@ namespace PrintWork.Desktop
             }
         }
 
-        /// <summary>The loopback host with its bridge. app.html needs an Office session no WPF shell holds; everyone else gets login.html.</summary>
+        /// <summary>The loopback host with its bridge. app.html needs a session no WPF shell holds; everyone else gets login.html.</summary>
         internal static LocalWebHost CreateWebHost(IBridgeBackend backend, Func<bool> wpfShellOpen, StartupOptions options)
         {
             NativeBridgeController? controller = null;
@@ -368,8 +375,9 @@ namespace PrintWork.Desktop
             return host;
         }
 
-        /// <summary>Under --webui an Office user stays in the Web window; operators keep the WPF Workshop shell until Lat 3a.</summary>
-        internal static bool UsesWebShell(ActorInfo actor, bool webWindow) => webWindow && OfficeBridge.IsOffice(actor.RoleCode);
+        /// <summary>Under --webui all three roles stay in the Web window; without it, or after it failed, they get the WPF shells.</summary>
+        internal static bool UsesWebShell(ActorInfo actor, bool webWindow) =>
+            webWindow && (OfficeBridge.IsOffice(actor.RoleCode) || actor.RoleCode == "operator");
 
         private void StartWebHost(IBridgeBackend backend)
         {
@@ -437,6 +445,7 @@ namespace PrintWork.Desktop
                 _webHost?.Dispose();
                 _apiClient?.SetBearerToken(null);
                 _eventListener?.Dispose();
+                _workshopDelivery?.Dispose();
                 _thumbScheduler?.Dispose();
                 _thumbImageCache?.Clear();
                 _apiClient?.Dispose();
@@ -531,6 +540,7 @@ namespace PrintWork.Desktop
                 return false;
             }
             _apiClient?.ReloadConfiguredEndpoints();
+            _officeBridge?.WorkshopRootChanged();
             if (_currentSession is not null && _rememberLogin != dlg.RememberLogin)
             {
                 SetRememberLogin(dlg.RememberLogin);
@@ -967,6 +977,8 @@ namespace PrintWork.Desktop
             UpdateTrayTooltip(actor);
             if (UsesWebShell(actor, _webWindows is not null))
             {
+                // One owner of an operator's queue file: the bridge from here on, until a WPF shell takes over below.
+                _officeBridge?.OpenWorkshop();
                 HandOverToWeb(main: true, startMinimized);
                 if (_webShown)
                 {
@@ -975,6 +987,7 @@ namespace PrintWork.Desktop
                 }
                 return;
             }
+            _officeBridge?.CloseWorkshop();
             _webShown = false;
             _webWindows?.Close();
             _webHost?.InvalidateAllDocuments();
@@ -1027,6 +1040,7 @@ namespace PrintWork.Desktop
             }
             _ = _eventListener?.StopAsync();
             _webWindows?.Close();
+            _officeBridge?.CloseWorkshop();
             _webShown = false;
             var win = new UpdateGateWindow(_apiClient, _updateService, _configStore, preloadedManifest, ExitForUpdateInstaller, failureKey: failureKey);
             SwapActiveWindow(win, showWindow: true);
@@ -1126,7 +1140,9 @@ namespace PrintWork.Desktop
                 }
                 _apiClient?.SetBearerToken(null);
                 ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-                ShowTrayBalloon(loc.Get(LocalizationKeys.TrayUrgentTitle), loc.Get(LocalizationKeys.TraySessionRevoked), BalloonIcon.Warning);
+                ShowTrayBalloon(loc.Get(LocalizationKeys.TrayUrgentTitle), loc.Get(_officeBridge?.RoleMappingReauth == true
+                    ? LocalizationKeys.TrayRoleMappingReauth
+                    : LocalizationKeys.TraySessionRevoked), BalloonIcon.Warning);
                 ShowLoginWindow(startMinimized: false);
             }
             catch (Exception ex)

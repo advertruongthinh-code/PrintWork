@@ -18,6 +18,27 @@ function readOutcome(items, data) {
   return out;
 }
 
+// One line per order that a batch touched. lines: [{code, state, cls, text}]; o: {anchor, returnTo}
+export function showOutcome(label, summary, lines, o) {
+  const box = el("div", "orders-batch-result");
+  box.appendChild(el("div", "pw-strong", summary));
+  const body = el("div", "pw-pick-list");
+  body.tabIndex = 0; // scrolls by keyboard
+  body.setAttribute("role", "group");
+  body.setAttribute("aria-label", summary);
+  lines.forEach((x) => {
+    const n = el("div", "orders-batch-line");
+    n.dataset.batchResult = x.state;
+    n.appendChild(el("span", "num pw-strong", x.code));
+    n.appendChild(el("span", x.cls, x.text));
+    body.appendChild(n);
+  });
+  box.appendChild(body);
+  const title = t("Office_BatchResultTitle", label);
+  openMenu(o.anchor, [popTitle(title), box, popSep(), popItem(t("Btn_Close"), { onClick: closePopover })],
+    { role: "dialog", label: title, alignRight: true, minWidth: 340, markAnchor: false, returnTo: o.returnTo });
+}
+
 // ctx: {bar, table, wrap, reload(), isManager()}
 export function createBatchBar(ctx) {
   const { bar, table } = ctx;
@@ -74,28 +95,15 @@ export function createBatchBar(ctx) {
     const [ok, failed, pending] = [of("ok"), of("failed"), of("pending")];
     const summary = t("Msg_BatchSummaryFormat", ok.length, failed.length);
     if (!failed.length && !pending.length) { showToast(label + ". " + summary); return; }
-    const box = el("div", "orders-batch-result");
-    box.appendChild(el("div", "pw-strong", summary));
-    const body = el("div", "pw-pick-list");
-    body.tabIndex = 0; // scrolls by keyboard
-    body.setAttribute("role", "group");
-    body.setAttribute("aria-label", summary);
-    const line = (r, cls, text) => {
-      const n = el("div", "orders-batch-line");
-      n.dataset.batchResult = outcome.get(r.id).state;
-      n.appendChild(el("span", "num pw-strong", r.code));
-      n.appendChild(el("span", cls, text));
-      body.appendChild(n);
-    };
+    const lines = [];
+    const line = (r, cls, text) => lines.push({ code: r.code, state: outcome.get(r.id).state, cls, text });
     failed.forEach((r) => { const x = outcome.get(r.id); line(r, "pw-danger", x.text || codeText(x.code)); });
     pending.forEach((r) => {
       const why = outcome.get(r.id).code ? codeText(outcome.get(r.id).code) : stopText;
       line(r, "pw-muted", t("Office_BatchResultPending") + (why ? " (" + why + ")" : ""));
     });
     ok.forEach((r) => line(r, "pw-muted", t("Office_BatchResultOk")));
-    box.appendChild(body);
-    openMenu($("ordersBottomBar"), [popTitle(t("Office_BatchResultTitle", label)), box, popSep(), popItem(t("Btn_Close"), { onClick: closePopover })],
-      { role: "dialog", label: t("Office_BatchResultTitle", label), alignRight: true, minWidth: 340, markAnchor: false, returnTo: ctx.wrap });
+    showOutcome(label, summary, lines, { anchor: $("ordersBottomBar"), returnTo: ctx.wrap });
   }
 
   function statusMenu(btn) {
@@ -192,7 +200,7 @@ export function createBatchBar(ctx) {
   // Core sent waiting batches again: {succeeded, failed, last_error}. A batch that failed for now stays in the list with its reason.
   async function replayed(d) {
     const [ok, failed] = [d.succeeded || [], d.failed || []];
-    const before = dupKeys.length;
+    const before = waiting;
     const left = await syncDuplicates();
     const refused = !failed.length && d.last_error && left && (!left.length || left.length < before); // the whole batch was dropped
     if (failed.length || refused) {
@@ -207,15 +215,20 @@ export function createBatchBar(ctx) {
     const codes = new Map(store.rows.map((r) => [r.id, r.code]));
     return ids.slice(0, 5).map((id) => codes.get(id) || "#" + id).join(", ") + (ids.length > 5 ? " +" + (ids.length - 5) : "");
   }
+  let waiting = 0; // batches in the list, pending and uncertain
   let dupKeys = [];
+  const detailOf = (list) => [fmtDateTime(Math.min(...list.map((b) => b.created_at_ms))), codesOf(list.flatMap((b) => b.source_order_ids || []))]
+    .concat(Array.from(new Set(list.map((b) => b.last_error).filter(Boolean)), codeText)).join(" \u00b7 ");
+  // The pending ones need nothing from the user, so they share a line; each uncertain one is checked on its own.
   function showDuplicates(batches) {
+    waiting = batches.length;
     dupKeys.forEach((key) => setNotice(key, null));
-    dupKeys = batches.map((b) => {
-      const uncertain = b.status === "uncertain";
+    const pending = batches.filter((b) => b.status !== "uncertain");
+    setNotice("dup-pending", pending.length ? { tab: "orders", text: t("Office_DupPending", pending.length), detail: detailOf(pending) } : null);
+    dupKeys = batches.filter((b) => b.status === "uncertain").map((b) => {
       setNotice("dup-" + b.batch_op_id, {
-        tab: "orders", danger: uncertain, text: t(uncertain ? "Msg_DuplicatePendingUncertain" : "Office_DupPending"),
-        detail: [fmtDateTime(b.created_at_ms), codesOf(b.source_order_ids || []), b.last_error ? codeText(b.last_error) : ""].filter(Boolean).join(" \u00b7 "),
-        actions: uncertain && [[t("Batch_AcknowledgeUncertainDup"), async () => {
+        tab: "orders", danger: true, text: t("Msg_DuplicatePendingUncertain"), detail: detailOf([b]),
+        actions: [[t("Batch_AcknowledgeUncertainDup"), async () => {
           if (!(await requestConfirm({ message: t("Batch_AcknowledgeUncertainDup") + "?" }))) return;
           const res = await call("POST", API.duplicatesAcknowledge, { batch_op_id: b.batch_op_id });
           if (res.ok) showDuplicates(res.data.batches);

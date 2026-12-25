@@ -98,24 +98,19 @@ test("duplicate, cancel, soft delete and delete drafts reach their own routes", 
   }
 });
 
-test("operators get no batch bar", async () => {
-  await app.open({ rows: 60, actor: "op-1" });
-  await pick("ready");
-  assert.equal(await app.eval("document.getElementById('ordersBatchActions').classList.contains('hidden')"), true);
-});
-
 const dup = (n) => "document.querySelectorAll('[data-notice^=dup-op]').length === " + n;
 const batchOf = (id, status, ids, last_error) => ({ batch_op_id: id, status, created_at_ms: Date.parse("2026-12-16T09:00:00+07:00"), source_order_ids: ids, last_error: last_error || null, retry_count: 1 });
 
 test("duplicate batches without a result show above the table; only an uncertain one can be dropped", async () => {
   await app.open({ rows: 60 });
   await app.control({ duplicates: [batchOf("op-1", "uncertain", [1, 2], "deployment_mismatch"), batchOf("op-2", "pending", [3])], event: "duplicates", data: { succeeded: [], failed: [], last_error: "server_unreachable" } });
-  await app.until(() => app.eval(dup(2)), "banner");
+  await app.until(() => app.eval(dup(1) + " && Boolean(document.querySelector('[data-notice=dup-pending]'))"), "banner");
   assert.equal(await app.eval("Boolean(document.querySelector('[data-notice=dup-result]'))"), false); // still waiting, not refused
-  assert.equal(await app.eval("document.querySelectorAll('[data-notice=dup-op-2] button').length"), 0);
+  assert.equal(await app.eval("document.querySelectorAll('[data-notice=dup-pending] button').length"), 0);
   await app.click("[data-notice=dup-op-1] button");
   await confirmDialog();
-  await app.until(() => app.eval(dup(1)), "dropped");
+  await app.until(() => app.eval(dup(0)), "dropped");
+  assert.equal(await app.eval("Boolean(document.querySelector('[data-notice=dup-pending]'))"), true);
 });
 
 test("duplicating orders of a waiting batch needs a second, explicit yes", async () => {

@@ -13,6 +13,28 @@ namespace PrintWork.Core.Tests
         private static readonly Guid Deployment = Guid.Parse("77dd6a1d-342f-4ae7-a534-b27334063f13");
         private static readonly Guid OtherDeployment = Guid.Parse("fb96629e-184d-49ab-ac56-52d26d921e54");
 
+        [Fact]
+        public void The_newest_instance_owns_the_file_and_an_older_copy_can_neither_send_nor_save()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var first = new OfflineOutboxService(store, Deployment, "in01");
+            Assert.True(first.TryEnqueue(new[] { Item("op-a", 1, 10) }));
+
+            var second = new OfflineOutboxService(new LocalConfigStore(tmp.Path), Deployment, "IN01");
+            Assert.True(second.TryEnqueue(new[] { Item("op-b", 2, 20) }));
+
+            Assert.False(first.CanSend);
+            Assert.False(first.TryEnqueue(new[] { Item("op-c", 3, 30) }));
+            Assert.Throws<InvalidOperationException>(() => first.Commit(new List<OfflineOutboxItem>()));
+            // A reply that arrives late at the old copy changes nothing on disk: the owner replays the same client_op_id.
+            first.ApplyResponse(first.Snapshot(), new BatchOrderResponse { Succeeded = { new BatchOrderSucceeded { Id = 1, ClientOpId = "op-a" } } }, _ => string.Empty);
+
+            Assert.True(second.CanSend);
+            Assert.Equal(new[] { "op-a", "op-b" }, new OfflineOutboxService(store, Deployment, "in01").Snapshot().Select(i => i.ClientOpId));
+            Assert.True(new OfflineOutboxService(store, Deployment, "in02").CanSend);
+        }
+
         private static OfflineOutboxItem Item(string op, long orderId, long queuedAt) => new()
         {
             ClientOpId = op,

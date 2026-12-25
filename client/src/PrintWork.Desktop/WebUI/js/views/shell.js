@@ -456,6 +456,7 @@ function openAccountMenu(btn, app) {
   const logout = async () => {
     closePopover();
     if (app.views.inspector.dirty() && !(await requestConfirm({ message: t("Office_LogoutDirty"), danger: true }))) return;
+    if (app.views.kanban && app.views.kanban.pending() && !(await requestConfirm({ message: t("Msg_LogoutPendingOutboxConfirm"), danger: true }))) return;
     await flushLayout();
     const res = await call("POST", API.logout);
     if (res.ok) endSession(); else showToast(errorText(res));
@@ -465,6 +466,9 @@ function openAccountMenu(btn, app) {
     menuItem("circle-help", t("Help_ButtonTooltip"), { onClick: () => { closePopover(); app.openHelp(); } }), menuItem("log-out", t("Btn_Logout"), { onClick: logout })],
   { minWidth: 256, label: t("Office_AccountMenu") });
 }
+
+// In Chrome --app= a file dropped on the page would open in place of the app.
+["dragover", "drop"].forEach((n) => window.addEventListener(n, (e) => e.preventDefault()));
 
 async function boot() {
   applyStaticText();
@@ -493,7 +497,7 @@ async function boot() {
     const from = document.activeElement; // the module may still be loading when the focus moves
     try { (await openView("help", app)).render(from); } catch (e) { showToast(t("Shell_ViewLoadFailed")); }
   };
-  const status = createStatusNotices(app);
+  const status = app.status = createStatusNotices(app);
   await status.readUpdate();
   if (status.locked()) { // Core refuses every business call; only the update may go on
     connectEvents({ events: { "local.update_status": status.update }, link: status.link, reconnected: status.readUpdate });
@@ -538,14 +542,15 @@ async function boot() {
   const reloadTray = () => office && loadDropzone();
   await Promise.all([loadCatalogs(), reloadTray(), reloadRows()]);
   // Core announces new rows as local.refresh {scope, generation}, one scope per loaded set: the table reads "orders" when it
-  // shows all periods and "order-statistics" otherwise, the board and the calendar always read "orders".
+  // shows all periods and "order-statistics" otherwise, the calendar always reads "orders" and the board of an operator "workshop".
   const refresh = {
-    orders: (d) => { reloadTable("orders", d.generation); views.calendar.refresh(d.generation); },
+    orders: (d) => { if (office) reloadTable("orders", d.generation); views.calendar.refresh(d.generation); },
+    workshop: (d) => { if (d.generation !== store.snapshotGeneration) reloadRows(); },
     "order-statistics": (d) => reloadTable("order-statistics", d.generation),
     dropzone: reloadTray
   };
   const reloadTable = (scope, generation) => {
-    const loaded = office ? $("ordersTableWrap").dataset.loadedScope : "all_server"; // absent while a load runs: read again to be safe
+    const loaded = $("ordersTableWrap").dataset.loadedScope; // absent while a load runs: read again to be safe
     if (loaded && scope !== (loaded === "all_server" ? "orders" : "order-statistics")) return;
     if (generation !== store.snapshotGeneration) reloadRows();
   };

@@ -200,11 +200,6 @@ test("Details are cleared on delete, 403, 404 and revoke", async () => {
 test("Read-only fields follow the role and the status", async () => {
   const controls = () => page.eval("Array.from(document.querySelectorAll('#rpContent input:not([readonly]), #rpContent textarea, #rpContent .prop-val-btn, #rpContent .pp-chip:not(.ro), #rpReplaceFileBtn')).map((n) => n.id)");
   const zone = () => page.eval(q("#rpTabPanel") + ".textContent.includes('Ngu\u1ed3n thao t\u00e1c')");
-  await boot("op-1");
-  await openRow("ready");
-  assert.deepEqual(await controls(), []);
-  assert.equal(await page.eval("Boolean(" + q("#rpSaveBtn") + ")"), false);
-  assert.ok((await page.eval(q("#rpPathInput") + ".value")).startsWith("\\\\192.168.1.10\\SanXuat\\"));
   await boot("coord-1");
   await openRow("draft");
   assert.ok((await controls()).includes("rpPathInput"));

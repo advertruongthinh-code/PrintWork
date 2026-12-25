@@ -11,40 +11,55 @@ const ALERT_TEXT = {
   order_reopened: () => t("Alert_order_reopened"),
   offline_conflict: () => t("Alert_offline_conflict")
 };
-// The server also alerts the office that made the change, without naming it; those are skipped for a minute.
+// The server also alerts the office that made the change, without naming it. An alert that fits a write of this page is held until
+// the answer: it is dropped when the write went through, for up to 10 s after it, and shown when that order was refused.
 const ALERT_OF_ACTION = { "replace-file": "file_replaced", "change-printer": "printer_changed", reopen: "order_reopened", cancel: "order_cancelled" };
-const OWN_MS = 60000;
+const OWN_MS = 10000;
 
 // app: {pinInspector(), views}
 export function createStatusNotices(app) {
   // ---------- Link to the NAS ----------
+  let nasNow = {};
+  let cached = false; // the board on screen is the copy saved on this machine
   function nas(d) {
-    const off = [["DS923+", d.ds923], ["DS918+", d.ds918]].filter((x) => x[1] === "offline").map((x) => x[0]).join(", ");
-    setNotice("nas", off ? { danger: true, text: t("Office_NasOffline", off) } : null);
+    nasNow = d;
+    const off = [["DS923+", d.ds923], ["DS918+", d.ds918]].filter((x) => x[1] === "offline").map((x) => x[0]);
+    const lost = off.length ? t("Office_NasOffline", off.join(", ")) : "";
+    const working = store.user && store.user.role === "operator" && (cached || d.ds923 === "offline"); // the workshop goes on without DS923+
+    setNotice("nas", working ? { danger: true, text: t("Offline_BannerTitle"), detail: d.ds918 === "offline" ? lost : "" } : lost ? { danger: true, text: lost } : null);
   }
+  const offline = (on) => { cached = on; nas(nasNow); };
 
   // ---------- Stream from the host on this machine ----------
   const link = (up) => setNotice("stream", up ? null : { danger: true, text: t("Office_StreamLost") });
 
   // ---------- Urgent alerts: one line, the newest first ----------
   let alerts = []; // {id, kind}
-  const own = new Map(); // "kind:order id" -> time this page sent the change
+  const own = new Map(); // "kind:order id" -> {until, held}, from sending the change to its alert
   store.on("write", (w) => {
     const m = /^\/local\/api\/orders\/(\d+|batch)\/([a-z-]+)$/.exec(w.path);
     const kind = m && ALERT_OF_ACTION[m[2]];
     if (!kind) return;
-    (m[1] === "batch" ? w.body.items.map((i) => i.id) : [m[1]]).forEach((id) => {
-      if (w.failed) own.delete(kind + ":" + id); else own.set(kind + ":" + id, Date.now());
+    const refused = w.done ? (w.data.failed || []).map((f) => f.id) : [];
+    (m[1] === "batch" ? w.body.items.map((i) => i.id) : [Number(m[1])]).forEach((id) => {
+      const key = kind + ":" + id;
+      if (!w.done && !w.failed) { own.set(key, { until: Infinity, held: false }); return; }
+      const held = Boolean(own.get(key)) && own.get(key).held;
+      own.delete(key);
+      if (w.failed || refused.indexOf(id) >= 0) {
+        if (held) alert(id, kind);
+      } else if (!held) own.set(key, { until: Date.now() + OWN_MS, held: false });
     });
   });
   function alert(id, kind) {
-    const key = kind + ":" + id;
-    const mine = Date.now() - (own.get(key) || 0) < OWN_MS;
-    own.delete(key);
-    if (mine || !ALERT_TEXT[kind]) return;
+    const mark = own.get(kind + ":" + id);
+    if (mark && mark.until === Infinity) { mark.held = true; return; }
+    own.delete(kind + ":" + id);
+    if ((mark && Date.now() < mark.until) || !ALERT_TEXT[kind]) return;
     alerts = [{ id, kind }].concat(alerts.filter((a) => a.id !== id || a.kind !== kind));
     renderAlerts();
   }
+  store.on("opened", (o) => { alerts = alerts.filter((a) => a.id !== o.id); renderAlerts(); });
   function renderAlerts() {
     if (!alerts.length) { setNotice("alerts", null); return; }
     const { id, kind } = alerts[0];
@@ -99,5 +114,5 @@ export function createStatusNotices(app) {
   }
   store.on("upgrade-required", readUpdate);
 
-  return { nas, link, alert, update, readUpdate, locked: () => required, hello: (d) => { const latest = softUpdateFromHello(version, d); if (latest) offer(latest); } };
+  return { nas, offline, link, alert, update, readUpdate, locked: () => required, hello: (d) => { const latest = softUpdateFromHello(version, d); if (latest) offer(latest); } };
 }

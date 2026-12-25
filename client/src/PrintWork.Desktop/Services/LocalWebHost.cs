@@ -92,6 +92,10 @@ namespace PrintWork.Desktop.Services
         public const int MaxPathListBodyBytes = 128 * 1024;
         /// <summary>Excel export: 2,000 {id, revision} pairs of about 40 bytes, 2,000 selected IDs and the 20 column keys.</summary>
         public const int MaxExportBodyBytes = 256 * 1024;
+        /// <summary>The server's own cap of role-mapping.json (up to 4,096 entries).</summary>
+        public const int MaxRoleMappingBodyBytes = 1024 * 1024;
+        /// <summary>Actions that name their target in the path: an empty body or "{}".</summary>
+        public const int MaxActionBodyBytes = 1024;
         public static readonly TimeSpan RequestReadTimeout = TimeSpan.FromSeconds(10);
         public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
         public static readonly TimeSpan BootCodeLifetime = TimeSpan.FromSeconds(30);
@@ -832,9 +836,14 @@ namespace PrintWork.Desktop.Services
         internal static int BodyLimitFor(string method, string path) =>
             method == "GET" || !path.StartsWith("/local/api/", StringComparison.Ordinal) ? 0 : path switch
             {
-                "/local/api/exports/xlsx" => MaxExportBodyBytes,
+                "/local/api/exports/xlsx" or "/local/api/reports/monthly/live/export" => MaxExportBodyBytes,
+                "/local/api/admin/role-mapping" => MaxRoleMappingBodyBytes,
+                "/local/api/admin/sessions/revoke-all" => MaxActionBodyBytes,
                 "/local/api/dropzone/files" or "/local/api/dropzone/files/remove" or "/local/api/orders/batch-draft" or
                     "/local/api/orders/batch/duplicate" => MaxPathListBodyBytes,
+                _ when method == "DELETE" || path.StartsWith("/local/api/archives/", StringComparison.Ordinal) ||
+                    path.EndsWith("/finalize", StringComparison.Ordinal) || path.EndsWith("/xlsx", StringComparison.Ordinal) ||
+                    path.EndsWith("/revoke", StringComparison.Ordinal) || path.EndsWith("/dismiss", StringComparison.Ordinal) => MaxActionBodyBytes,
                 _ => MaxJsonBodyBytes,
             };
 

@@ -25,19 +25,22 @@ namespace PrintWork.Desktop.Services
         public Func<string, Task<IReadOnlyList<string>?>> PickFiles { get; set; } = _ => Task.FromResult<IReadOnlyList<string>?>(null);
         public Func<VerifiedSmbTarget, SmbOpenMode, CancellationToken, Task<SmbOpenResult>> Open { get; set; } =
             (_, _, _) => Task.FromResult(SmbOpenResult.SmbUnreachable);
+        /// <summary>Configured workshop folder in, folder to watch out: QA and tests name a local one, so no run of theirs touches a NAS.</summary>
+        public Func<string, string> WatchedRoot { get; set; } = root => root;
     }
 
     /// <summary>
-    /// Lat 2 Office routes of /local/api (spec item 12) and the server event relay. LocalWebHost already ran the section 1 checks;
-    /// rights, reason codes and batch limits stay with the server. Operators are refused here until the Workshop routes of Lat 3a.
+    /// Business routes of /local/api (spec items 12 and 14) and the server event relay. LocalWebHost already ran the section 1 checks;
+    /// rights, reason codes and batch limits stay with the server. Office roles and operators have separate route tables:
+    /// orders and the shared parts are here, the Workshop, report and administration routes in the other files of this class.
     /// </summary>
-    internal sealed class OfficeBridge
+    internal sealed partial class OfficeBridge
     {
         /// <summary>Approved cap of concurrent image requests, so slow thumbnails cannot take the 32 connections from REST.</summary>
         public const int MaxConcurrentImages = 6;
         /// <summary>Orders read at once after an event; all Office PCs hear the same event together.</summary>
         public const int MaxConcurrentReads = 6;
-        private static readonly HashSet<string> LayoutTableIds = new(StringComparer.Ordinal) { "orders" };
+        private static readonly HashSet<string> LayoutTableIds = new(StringComparer.Ordinal) { "orders", "report-items", "archive-orders" };
         /// <summary>An image waits this long for the server queue, then answers 503 so the browser socket is free again.</summary>
         public static readonly TimeSpan ImageWait = TimeSpan.FromSeconds(5);
         private readonly ApiClient _api;
@@ -62,7 +65,7 @@ namespace PrintWork.Desktop.Services
         private readonly HashSet<long> _touched = new();
         private Task _touchWork = Task.CompletedTask;
         private bool _touchRunning;
-        private bool _dropzonePending;
+        private readonly HashSet<string> _refreshPending = new(StringComparer.Ordinal);
         // Moves with every new session and catalog.updated; the catalogs are fresh only when they were read for the current value.
         private long _catalogEpoch;
         private long _catalogsReadFor = -1;
@@ -76,7 +79,7 @@ namespace PrintWork.Desktop.Services
 
         public OfficeBridge(ApiClient api, LocalConfigStore store, Func<ActorInfo?> actor, AlertCatchUpService alerts,
             OfficeDuplicateBatchService duplicates, ThumbnailFetchScheduler thumbs, ILocalizationProvider loc, OfficeNative native,
-            Func<DateTimeOffset>? clock = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
+            Func<DateTimeOffset>? clock = null, Func<TimeSpan, CancellationToken, Task>? delay = null, WorkshopDeliveryService? workshop = null)
         {
             _api = api;
             _store = store;
@@ -90,6 +93,9 @@ namespace PrintWork.Desktop.Services
             _delay = delay ?? Task.Delay;
             _period = new OrderTable("order-statistics", new OrderSnapshotStore(api, _clock, _delay));
             _all = new OrderTable("orders", new OrderSnapshotStore(api, _clock, _delay));
+            _board = new OrderTable("workshop", new OrderSnapshotStore(api, _clock, _delay));
+            _reports = new LiveReportExportService(api, _clock);
+            _workshop = workshop;
             _routes = new Dictionary<string, Func<Call, Task<LocalResponse>>>(StringComparer.Ordinal)
             {
                 ["GET orders"] = c => TableAsync(_all, OrderSnapshotScope.All, c.Ct),
@@ -149,31 +155,56 @@ namespace PrintWork.Desktop.Services
                     return Task.FromResult(LayoutReply(c, _layout!.ResetLayoutToDefaults() ?? throw new BridgeException(409, "stale_window")));
                 },
             };
+            AddReportRoutes();
+            AddAdminRoutes();
+            _workshopRoutes = WorkshopRoutes();
+            if (workshop is not null)
+            {
+                workshop.FileReadinessChanged += OnFileReadiness;
+                workshop.WatcherStateChanged += OnWatcherState;
+            }
         }
 
         /// <summary>Event name and payload for /local/api/lifecycle/stream.</summary>
         public event Action<string, object>? Push;
 
-        public bool HasSession => CurrentActor() is ActorInfo actor && IsOffice(actor.RoleCode);
+        /// <summary>The Web shell can serve the signed-in user: an Office role, or an operator whose Workshop this side has open.</summary>
+        public bool HasSession => CurrentActor() is ActorInfo actor && (IsOffice(actor.RoleCode) || OwnsWorkshop);
+        private bool HasOfficeSession => CurrentActor() is ActorInfo actor && IsOffice(actor.RoleCode);
 
         /// <summary>Image GETs come from img elements: no custom headers, window and document in the query (section 1).</summary>
         public static bool IsImagePath(string path) =>
             path == "/local/api/dropzone/files/thumbnail" || Template(path, out _) == "orders/{id}/thumbnail";
 
-        /// <summary>Null when the path is not an Office route. <paramref name="isCurrent"/> tells whether the calling document still holds the window.</summary>
+        /// <summary>Null when the path is no route of this bridge. <paramref name="isCurrent"/> tells whether the calling document still holds the window.</summary>
         public async Task<LocalResponse?> HandleAsync(LocalRequest r, Func<bool> isCurrent, CancellationToken ct)
         {
-            string template = Template(r.Path, out long id);
-            if (!_routes.TryGetValue(r.Method + " " + template, out Func<Call, Task<LocalResponse>>? route))
+            if (r.Path == HelpPath)
             {
-                return _routes.Keys.Any(k => k.Substring(k.IndexOf(' ') + 1) == template)
+                return r.Method == "GET" ? Help(r) : LocalResponse.Error(405, "method_not_allowed");
+            }
+            string template = Template(r.Path, out long id);
+            string key = r.Method + " " + template;
+            // The whole archive group checks session and role before it looks for a route (item 14).
+            bool archives = r.Path.StartsWith(ArchivePrefix, StringComparison.Ordinal);
+            if (!archives && !_routes.ContainsKey(key) && !_workshopRoutes.ContainsKey(key))
+            {
+                return _routes.Keys.Concat(_workshopRoutes.Keys).Any(k => k.Substring(k.IndexOf(' ') + 1) == template)
                     ? LocalResponse.Error(405, "method_not_allowed")
                     : null;
             }
             ActorInfo actor = CurrentActor() ?? throw new BridgeException(401, "session_expired");
-            if (!IsOffice(actor.RoleCode))
+            bool office = IsOffice(actor.RoleCode);
+            Func<Call, Task<LocalResponse>>? route = null;
+            if (!(office || (OwnsWorkshop && !archives)) ||
+                (template.StartsWith("admin/", StringComparison.Ordinal) && actor.RoleCode != "manager") ||
+                (!archives && !(office ? _routes : _workshopRoutes).TryGetValue(key, out route)))
             {
                 throw new BridgeException(403, "forbidden_role");
+            }
+            if (route is null)
+            {
+                return Archives(key, actor);
             }
             try
             {
@@ -199,10 +230,11 @@ namespace PrintWork.Desktop.Services
         /// <summary>Call only while the Web shell owns the session, so a WPF shell and the page never both handle one alert.</summary>
         public async Task HandleServerEventAsync(ServerEventMessage ev, CancellationToken ct = default)
         {
-            if (CurrentActor() is not ActorInfo actor || !IsOffice(actor.RoleCode))
+            if (CurrentActor() is not ActorInfo actor || !HasSession)
             {
                 return;
             }
+            bool office = IsOffice(actor.RoleCode);
             try
             {
                 List<long> ids = (ev.OrderIds ?? new List<long>()).Concat(ev.OrderId is long one ? new[] { one } : Array.Empty<long>())
@@ -210,7 +242,11 @@ namespace PrintWork.Desktop.Services
                 switch (ev.Type)
                 {
                     case "stream_ready":
-                        await OnStreamReadyAsync(actor, ev, ct).ConfigureAwait(false);
+                        await (office ? OnStreamReadyAsync(actor, ev, ct) : OnWorkshopStreamReadyAsync(actor, ev, ct)).ConfigureAwait(false);
+                        break;
+                    case "orders_changed" when ids.Count == 0 && !office:
+                        PushEvent(ev);
+                        ReloadTables();
                         break;
                     case "orders_changed" when ids.Count == 0:
                         // Without IDs: a dropzone change, or the operator copy of an event that already carried the IDs.
@@ -221,7 +257,9 @@ namespace PrintWork.Desktop.Services
                         }
                         break;
                     case "order_urgent_alert":
-                        if (ev.EventId is not long eventId || _alerts.TryAcceptLive(actor.Username, eventId, ev.AlertKind))
+                        if (office
+                            ? ev.EventId is not long eventId || _alerts.TryAcceptLive(actor.Username, eventId, ev.AlertKind)
+                            : _workshop!.TryAcceptLiveAlert(actor.Username, ev.EventId, ev.AlertKind, ev.OrderId))
                         {
                             PushEvent(ev);
                         }
@@ -231,6 +269,7 @@ namespace PrintWork.Desktop.Services
                         // Rows first: a page that re-reads on this event then gets them from memory.
                         await TouchAsync(ids).ConfigureAwait(false);
                         PushEvent(ev);
+                        await CheckReportAsync(ids).ConfigureAwait(false);
                         break;
                     case "order_deleted":
                         foreach (OrderTable table in Tables)
@@ -240,8 +279,13 @@ namespace PrintWork.Desktop.Services
                                 Announce(table, snap);
                             }
                         }
+                        ids.ForEach(id => _workshop?.ClearUrgentAlert(id));
                         PushEvent(ev);
-                        RefreshDropzone();
+                        if (office)
+                        {
+                            RefreshDropzone();
+                            await CheckReportAsync(ids).ConfigureAwait(false);
+                        }
                         break;
                     case "catalog.updated":
                         Interlocked.Increment(ref _catalogEpoch);
@@ -270,9 +314,12 @@ namespace PrintWork.Desktop.Services
             AnnounceNasStatus();
         }
 
-        /// <summary>DS923+ follows the event connection; DS918+ stays unknown until the Lat 3a workshop folder observer.</summary>
-        public void AnnounceNasStatus() =>
-            Push?.Invoke("local.nas_status", new { ds923 = _live ? "online" : "offline", ds918 = "unknown" });
+        /// <summary>DS923+ follows the event connection; DS918+ follows the workshop folder watcher, which only an operator session runs.</summary>
+        public void AnnounceNasStatus() => Push?.Invoke("local.nas_status", new
+        {
+            ds923 = _live ? "online" : "offline",
+            ds918 = _watcher switch { WorkshopWatcherState.Watching => "online", WorkshopWatcherState.Faulted => "offline", _ => "unknown" },
+        });
 
         /// <summary>A page (re)connected its stream: state it may have missed goes out again, first of all that its session is over.</summary>
         public void OnStreamOpened()
@@ -287,10 +334,14 @@ namespace PrintWork.Desktop.Services
         /// <summary>15 s fallback poll without a live connection.</summary>
         public void OnFallbackPoll()
         {
-            if (CurrentActor() is ActorInfo actor && IsOffice(actor.RoleCode))
+            if (HasOfficeSession)
             {
                 ReloadTables();
                 RefreshDropzone();
+            }
+            else if (OwnsWorkshop)
+            {
+                _ = PollWorkshopAsync();
             }
         }
 
@@ -304,7 +355,14 @@ namespace PrintWork.Desktop.Services
                     return;
                 }
             }
-            PushEvent(new ServerEventMessage { Type = "session_revoked" });
+            if (RoleMappingReauth)
+            {
+                Push?.Invoke("session_revoked", new { type = "session_revoked", reason = "role_mapping_changed" });
+            }
+            else
+            {
+                PushEvent(new ServerEventMessage { Type = "session_revoked" });
+            }
             Reset(string.Empty);
         }
 
@@ -317,6 +375,8 @@ namespace PrintWork.Desktop.Services
             await _api.GetMeAsync(ct).ConfigureAwait(false);
             ReloadTables();
             RefreshDropzone();
+            // Changes may have been missed while the stream was away.
+            DropReport();
             var replay = new OfficeDuplicateBatchResult();
             try
             {
@@ -353,9 +413,19 @@ namespace PrintWork.Desktop.Services
 
         // ---- order tables --------------------------------------------------------------------------------------------
 
-        private OrderTable[] Tables => new[] { _period, _all };
+        private OrderTable[] Tables => OwnsWorkshop ? new[] { _board, _all } : new[] { _period, _all };
 
-        private async Task<LocalResponse> TableAsync(OrderTable table, OrderSnapshotScope scope, CancellationToken ct)
+        private async Task<LocalResponse> TableAsync(OrderTable table, OrderSnapshotScope scope, CancellationToken ct) =>
+            LocalResponse.Json(200, WebList(table, await LoadTableAsync(table, scope, ct).ConfigureAwait(false)));
+
+        private WebOrderListResponse WebList(OrderTable table, OrderSnapshot snap)
+        {
+            WebOrderListResponse web = snap.ToWeb(Projector());
+            web.LoadId = web.LoadId is null ? null : table.Id + "-" + web.LoadId;
+            return web;
+        }
+
+        private async Task<OrderSnapshot> LoadTableAsync(OrderTable table, OrderSnapshotScope scope, CancellationToken ct)
         {
             await EnsureCatalogsAsync(ct).ConfigureAwait(false);
             lock (_lock)
@@ -378,13 +448,7 @@ namespace PrintWork.Desktop.Services
                     MarkLoaded(table, snap);
                 }
             }
-            if (snap is null)
-            {
-                throw CurrentActor() is null ? new BridgeException(401, "session_expired") : new BridgeException(409, "stale_view");
-            }
-            WebOrderListResponse web = snap.ToWeb(Projector());
-            web.LoadId = web.LoadId is null ? null : table.Id + "-" + web.LoadId;
-            return LocalResponse.Json(200, web);
+            return snap ?? throw (CurrentActor() is null ? new BridgeException(401, "session_expired") : new BridgeException(409, "stale_view"));
         }
 
         /// <summary>
@@ -416,7 +480,7 @@ namespace PrintWork.Desktop.Services
         }
 
         private static bool SameScope(OrderSnapshotScope? a, OrderSnapshotScope? b) =>
-            a is not null && b is not null && a.From == b.From && a.Through == b.Through;
+            a is not null && b is not null && a.From == b.From && a.Through == b.Through && a.IsWorkshop == b.IsWorkshop;
 
         private void MarkLoaded(OrderTable table, OrderSnapshot snap)
         {
@@ -426,6 +490,7 @@ namespace PrintWork.Desktop.Services
                 table.CheckedAt = table.LoadedAt;
                 table.Published = Math.Max(table.Published, snap.Generation);
             }
+            KeepBoard(table, snap);
         }
 
         private void Announce(OrderTable table, OrderSnapshot snap)
@@ -439,6 +504,7 @@ namespace PrintWork.Desktop.Services
                 table.Published = snap.Generation;
                 table.CheckedAt = _clock();
             }
+            KeepBoard(table, snap);
             PushRefresh(table.Id, snap.Generation);
         }
 
@@ -588,30 +654,36 @@ namespace PrintWork.Desktop.Services
             catch (Exception ex)
             {
                 _store.LogWarning($"Order reload failed: {ex.GetType().Name}");
+                if (table == _board)
+                {
+                    NoteBoardFailure(ex);
+                }
             }
         }
 
-        private void RefreshDropzone()
+        private void RefreshDropzone() => RefreshSoon("dropzone");
+
+        /// <summary>One local.refresh per scope and 500 ms window, however many changes ask for it.</summary>
+        private void RefreshSoon(string scope)
         {
             lock (_lock)
             {
-                if (_dropzonePending)
+                if (!_refreshPending.Add(scope))
                 {
                     return;
                 }
-                _dropzonePending = true;
             }
-            _ = PushDropzoneAsync();
+            _ = PushSoonAsync(scope);
         }
 
-        private async Task PushDropzoneAsync()
+        private async Task PushSoonAsync(string scope)
         {
             await _delay(OrderSnapshotStore.CoalesceWindow, CancellationToken.None).ConfigureAwait(false);
             lock (_lock)
             {
-                _dropzonePending = false;
+                _refreshPending.Remove(scope);
             }
-            PushRefresh("dropzone", Interlocked.Increment(ref _generation));
+            PushRefresh(scope, Interlocked.Increment(ref _generation));
         }
 
         // ---- order reads and writes ----------------------------------------------------------------------------------
@@ -648,7 +720,7 @@ namespace PrintWork.Desktop.Services
         {
             await EnsureCatalogsAsync(ct).ConfigureAwait(false);
             JsonObject json = JsonSerializer.SerializeToNode(detail, LocalResponse.JsonOptions)!.AsObject();
-            json["row"] = JsonSerializer.SerializeToNode(Projector().Project(OrderSnapshotStore.ToListItem(detail)), LocalResponse.JsonOptions);
+            json["row"] = JsonSerializer.SerializeToNode(ProjectRow(Projector(), OrderSnapshotStore.ToListItem(detail)), LocalResponse.JsonOptions);
             return LocalResponse.Json(status, json);
         }
 
@@ -677,6 +749,10 @@ namespace PrintWork.Desktop.Services
             if (order.Status != "pending" || order.PublishedAt is null)
             {
                 throw new BridgeException(409, "order_immutable_in_status");
+            }
+            if (order.FileVersion == version)
+            {
+                _workshop?.ClearUrgentAlert(order.Id);
             }
             if (order.SeenAt is not null || order.FileVersion != version)
             {
@@ -861,19 +937,21 @@ namespace PrintWork.Desktop.Services
         private async Task<LocalResponse> CatalogsAsync(Call c)
         {
             await ReadCatalogsAsync(force: true, c.Ct).ConfigureAwait(false);
-            return LocalResponse.Json(200, new
-            {
-                printers = _catalogs.Printers,
-                materials = _catalogs.Materials,
-                post_processes = _catalogs.PostProcesses,
-                printer_materials = _catalogs.PrinterMaterials.Select(p => new
-                {
-                    printer_id = p.Key,
-                    material_ids = p.Value,
-                    read_token = _catalogs.GetPrinterMaterialsReadToken(p.Key),
-                }).ToList(),
-            });
+            return CatalogReply();
         }
+
+        private LocalResponse CatalogReply() => LocalResponse.Json(200, new
+        {
+            printers = _catalogs.Printers,
+            materials = _catalogs.Materials,
+            post_processes = _catalogs.PostProcesses,
+            printer_materials = _catalogs.PrinterMaterials.Select(p => new
+            {
+                printer_id = p.Key,
+                material_ids = p.Value,
+                read_token = _catalogs.GetPrinterMaterialsReadToken(p.Key),
+            }).ToList(),
+        });
 
         private bool CatalogsFresh => Interlocked.Read(ref _catalogsReadFor) == Interlocked.Read(ref _catalogEpoch);
 
@@ -889,6 +967,16 @@ namespace PrintWork.Desktop.Services
                     long epoch = Interlocked.Read(ref _catalogEpoch);
                     await _catalogs.RefreshAsync(_api, ct).ConfigureAwait(false);
                     Interlocked.Exchange(ref _catalogsReadFor, epoch);
+                    if (OwnsWorkshop)
+                    {
+                        _store.SaveCatalogsCache(new CatalogCacheSnapshot
+                        {
+                            CachedAtMs = _clock().ToUnixTimeMilliseconds(),
+                            Printers = _catalogs.Printers.ToList(),
+                            Materials = _catalogs.Materials.ToList(),
+                            PostProcesses = _catalogs.PostProcesses.ToList(),
+                        });
+                    }
                 }
             }
             finally
@@ -925,12 +1013,12 @@ namespace PrintWork.Desktop.Services
         /// </summary>
         public async Task<StageDropzoneFilesResponse?> DropAsync(IReadOnlyList<string> files, CancellationToken ct = default)
         {
-            if (!HasSession)
+            if (!HasOfficeSession)
             {
                 return null;
             }
             string session = _session;
-            return await StageLocalFilesAsync(files, _store.LoadConfig().OfficeDropzoneUncRoot, () => HasSession && _session == session, ct).ConfigureAwait(false);
+            return await StageLocalFilesAsync(files, _store.LoadConfig().OfficeDropzoneUncRoot, () => HasOfficeSession && _session == session, ct).ConfigureAwait(false);
         }
 
         private async Task<StageDropzoneFilesResponse> StageLocalFilesAsync(
@@ -1035,7 +1123,10 @@ namespace PrintWork.Desktop.Services
             VerifiedSmbTarget? target;
             if (body.OrderId is long orderId && body.FileVersion is int version && body.RelPath is null)
             {
-                OrderRecord order = (await _api.GetOrderDetailAsync(orderId, c.Ct).ConfigureAwait(false)).Order;
+                bool workshop = !IsOffice(c.Actor.RoleCode);
+                OrderRecord order = (workshop
+                    ? (await ReadWorkshopDetailAsync(orderId, c.Ct).ConfigureAwait(false)).Detail
+                    : await _api.GetOrderDetailAsync(orderId, c.Ct).ConfigureAwait(false)).Order;
                 if (order.DeletedAt is not null)
                 {
                     throw new BridgeException(404, "order_not_found");
@@ -1044,9 +1135,9 @@ namespace PrintWork.Desktop.Services
                 {
                     throw new BridgeException(409, "file_version_conflict");
                 }
-                target = ResolveTarget(config, order);
+                target = ResolveTarget(config, order, workshop);
             }
-            else if (body.OrderId is null && body.FileVersion is null && body.RelPath is string rel)
+            else if (IsOffice(c.Actor.RoleCode) && body.OrderId is null && body.FileVersion is null && body.RelPath is string rel)
             {
                 DropzoneFilesResponse files = await _api.GetDropzoneFilesAsync(c.Ct).ConfigureAwait(false);
                 if (files.Items.All(f => !string.Equals(f.RelPath, rel, StringComparison.Ordinal)))
@@ -1074,8 +1165,9 @@ namespace PrintWork.Desktop.Services
         }
 
         /// <summary>Section 4 source rules on top of the shared path rules of VerifiedSmbTarget; null when the record's path does not fit them.</summary>
-        internal static VerifiedSmbTarget? ResolveTarget(ClientConfig config, OrderRecord order)
+        internal static VerifiedSmbTarget? ResolveTarget(ClientConfig config, OrderRecord order, bool workshop = false)
         {
+            SmbRootKind production = workshop ? SmbRootKind.WorkshopSanXuat : SmbRootKind.OfficeSanXuat;
             const int maxPath = 260;
             const int maxManagedPath = 160;
             string rel = (order.FileRelPath ?? string.Empty).Trim().Replace('\\', '/');
@@ -1083,12 +1175,13 @@ namespace PrintWork.Desktop.Services
             VerifiedSmbTarget? target = order.PathSourceType switch
             {
                 "manual" when parts.Length is >= 2 and <= 6 && config.WorkshopUncRoot.Trim().TrimEnd('\\').Length + 1 + rel.Length < maxPath =>
-                    VerifiedSmbTarget.TryCreate(config, SmbRootKind.OfficeSanXuat, rel),
+                    VerifiedSmbTarget.TryCreate(config, production, rel),
+                "dropzone" when order.PublishedAt is null && workshop => null,
                 "dropzone" when order.PublishedAt is null =>
                     VerifiedSmbTarget.TryCreate(config, SmbRootKind.OfficeDropzone, order.DropzoneRelPath),
                 "dropzone" when parts.Length == 2 && ("SanXuat/" + rel).Length <= maxManagedPath &&
                     parts[1].StartsWith(FormattableString.Invariant($"{order.Code}_v{order.FileVersion}_"), StringComparison.Ordinal) =>
-                    VerifiedSmbTarget.TryCreate(config, SmbRootKind.OfficeSanXuat, rel),
+                    VerifiedSmbTarget.TryCreate(config, production, rel),
                 _ => null,
             };
             return target is not null && target.FullPath.Length < maxPath ? target : null;
@@ -1111,25 +1204,46 @@ namespace PrintWork.Desktop.Services
                 ClientXlsxExporter.BuildOrderSnapshotDocument(snap, ids, body.Columns, projector, _loc, me.DisplayName, _clock(),
                     units.DisplayDimUnit, units.DisplayAreaUnit));
 
-            string? path = await WithDialogAsync(() => _native.PickSavePath("printwork-orders-filtered.xlsx")).ConfigureAwait(false);
+            return await SaveFileAsync("printwork-orders-filtered.xlsx", () => Exportable(body.LoadId), temp =>
+            {
+                File.WriteAllBytes(temp, bytes);
+                return Task.CompletedTask;
+            }, async () =>
+            {
+                // Last look right before the file appears: same role on the server, same document, same loaded rows.
+                await RequireSameRoleAsync(c, me.RoleCode).ConfigureAwait(false);
+                Exportable(body.LoadId);
+            }).ConfigureAwait(false);
+        }
+
+        private async Task RequireSameRoleAsync(Call c, string role)
+        {
+            if ((await RequireServerOfficeAsync(c.Ct).ConfigureAwait(false)).RoleCode != role)
+            {
+                throw new BridgeException(403, "forbidden_role");
+            }
+            RequireCurrent(c);
+        }
+
+        /// <summary>
+        /// Save dialog, temp file beside the target, <paramref name="lastCheck"/>, then one atomic swap. Whatever fails removes only the
+        /// temp file and leaves the target as it was.
+        /// </summary>
+        private async Task<LocalResponse> SaveFileAsync(string suggestedName, Action afterDialog, Func<string, Task> write, Func<Task> lastCheck)
+        {
+            string? path = await WithDialogAsync(() => _native.PickSavePath(suggestedName)).ConfigureAwait(false);
             if (path is null)
             {
                 return LocalResponse.Json(200, new { saved = false });
             }
             // The dialog asked about overwriting only a file that was there; one that appears later is not ours to replace.
             bool existed = File.Exists(path);
-            Exportable(body.LoadId);
+            afterDialog();
             string temp = path + ".tmp." + Guid.NewGuid().ToString("N");
             try
             {
-                File.WriteAllBytes(temp, bytes);
-                // Last look right before the file appears: same role on the server, same document, same loaded rows.
-                if ((await RequireServerOfficeAsync(c.Ct).ConfigureAwait(false)).RoleCode != me.RoleCode)
-                {
-                    throw new BridgeException(403, "forbidden_role");
-                }
-                RequireCurrent(c);
-                Exportable(body.LoadId);
+                await write(temp).ConfigureAwait(false);
+                await lastCheck().ConfigureAwait(false);
                 if (existed && File.Exists(path))
                 {
                     File.Replace(temp, path, null);
@@ -1141,7 +1255,7 @@ namespace PrintWork.Desktop.Services
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                _store.LogWarning($"Order export could not be written: {ex.GetType().Name}");
+                _store.LogWarning($"Export could not be written: {ex.GetType().Name}");
                 throw new BridgeException(500, "export_write_failed");
             }
             finally
@@ -1159,7 +1273,7 @@ namespace PrintWork.Desktop.Services
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                _store.LogWarning($"Order export temp file stays behind: {ex.GetType().Name}");
+                _store.LogWarning($"Export temp file stays behind: {ex.GetType().Name}");
             }
         }
 
@@ -1236,7 +1350,14 @@ namespace PrintWork.Desktop.Services
             LayoutRequest body = Read<LayoutRequest>(c.Request, "patch");
             LayoutPatch patch = body.Patch;
             bool table = body.TableId is not null;
-            if (table
+            if (patch.Kanban is KanbanLayout kanban)
+            {
+                if (table || patch.Columns is not null || !OwnsWorkshop || !kanban.IsValid)
+                {
+                    throw new BridgeException(400, "validation_failed");
+                }
+            }
+            else if (table
                 ? !LayoutTableIds.Contains(body.TableId!) || patch.Columns is null || patch.Columns.Count > TableLayout.MaxColumns
                 : patch.Columns is not null || (patch.DisplayDimUnit is null && patch.DisplayAreaUnit is null) ||
                     patch.DisplayDimUnit is not (null or "mm" or "cm" or "m") || patch.DisplayAreaUnit is not (null or "m2" or "cm2"))
@@ -1252,6 +1373,7 @@ namespace PrintWork.Desktop.Services
                 {
                     prefs.Tables[body.TableId!] = new TableLayout { Columns = patch.Columns! };
                 }
+                patch.Kanban?.CopyTo(prefs);
                 prefs.DisplayDimUnit = patch.DisplayDimUnit ?? prefs.DisplayDimUnit;
                 prefs.DisplayAreaUnit = patch.DisplayAreaUnit ?? prefs.DisplayAreaUnit;
                 if (!scope.TrySave(prefs))
@@ -1263,15 +1385,23 @@ namespace PrintWork.Desktop.Services
         }
 
         /// <summary>A layout a manager saved never offers the zone column to the same account in another role.</summary>
-        private static LocalResponse LayoutReply(Call c, UiPreferences prefs) => LocalResponse.Json(200, new
+        private static LocalResponse LayoutReply(Call c, UiPreferences prefs)
         {
-            display_dim_unit = prefs.DisplayDimUnit,
-            display_area_unit = prefs.DisplayAreaUnit,
-            tables = prefs.Tables.ToDictionary(t => t.Key, t => new
+            var layout = new Dictionary<string, object>
             {
-                columns = t.Value.Columns.Where(x => x.Key != "zone" || c.Actor.RoleCode == "manager").ToList(),
-            }),
-        });
+                ["display_dim_unit"] = prefs.DisplayDimUnit,
+                ["display_area_unit"] = prefs.DisplayAreaUnit,
+                ["tables"] = prefs.Tables.ToDictionary(t => t.Key, t => new
+                {
+                    columns = t.Value.Columns.Where(x => x.Key != "zone" || c.Actor.RoleCode == "manager").ToList(),
+                }),
+            };
+            if (!IsOffice(c.Actor.RoleCode))
+            {
+                layout["kanban"] = KanbanLayout.From(prefs);
+            }
+            return LocalResponse.Json(200, layout);
+        }
 
         // ---- session and request helpers -----------------------------------------------------------------------------
 
@@ -1311,7 +1441,13 @@ namespace PrintWork.Desktop.Services
                 _touched.Clear();
                 _period.Store.Reset();
                 _all.Store.Reset();
+                _reports.Invalidate();
+                _reportMonth = null;
+                _closedReports = new Dictionary<long, MonthlyReportRecord>();
+                // Read by App after the session ended, so only the next sign-in clears it.
+                RoleMappingReauth &= session.Length == 0;
             }
+            CloseWorkshopUnless(session);
         }
 
         private static OrderSnapshotScope PeriodOf(LocalRequest r)
@@ -1350,7 +1486,7 @@ namespace PrintWork.Desktop.Services
             return doc.RootElement.Deserialize<T>() ?? throw new BridgeException(400, "validation_failed");
         }
 
-        /// <summary>"/local/api/orders/12/publish" to "orders/{id}/publish" and 12.</summary>
+        /// <summary>"/local/api/orders/12/publish" to "orders/{id}/publish" and 12; a report month becomes "{month}".</summary>
         private static string Template(string path, out long id)
         {
             const string prefix = "/local/api/";
@@ -1360,11 +1496,19 @@ namespace PrintWork.Desktop.Services
                 return string.Empty;
             }
             string[] parts = path.Substring(prefix.Length).Split('/');
-            if (parts.Length > 1 && parts[0] == "orders" &&
-                long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out long parsed) && parsed > 0)
+            for (int i = 1; i < parts.Length; i++)
             {
-                id = parsed;
-                parts[1] = "{id}";
+                if (long.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out long parsed) && parsed > 0)
+                {
+                    id = parsed;
+                    parts[i] = "{id}";
+                    break;
+                }
+                if (parts[0] == "reports" && IsMonth(parts[i]))
+                {
+                    parts[i] = "{month}";
+                    break;
+                }
             }
             return string.Join("/", parts);
         }
@@ -1425,6 +1569,9 @@ namespace PrintWork.Desktop.Services
 
             [JsonPropertyName("display_area_unit")]
             public string? DisplayAreaUnit { get; set; }
+
+            [JsonPropertyName("kanban")]
+            public KanbanLayout? Kanban { get; set; }
         }
 
         private sealed class DoneAtRequest
@@ -1455,7 +1602,7 @@ namespace PrintWork.Desktop.Services
         {
             public long Id { get; set; }
             public string? ClientOpId { get; set; }
-            /// <summary>completed, conflict or rejected; queued arrives with the Workshop outbox in Lat 3a.</summary>
+            /// <summary>completed, conflict or rejected; only the Workshop queue answers queued.</summary>
             public string Status { get; set; } = string.Empty;
             public string? ErrorCode { get; set; }
             public long? CurrentRevision { get; set; }
