@@ -1545,6 +1545,16 @@ namespace PrintWork.Core.Services
                 {
                     DurableLoadStatus status = ReadBytesDurable(path, raw => (loaded = JsonSerializer.Deserialize<List<DuplicatePendingBatch>>(
                         ProtectedData.Unprotect(raw, DuplicatePendingEntropy, DataProtectionScope.CurrentUser), JsonOptions)) is not null);
+                    if (status == DurableLoadStatus.RecoveredFromBackup && loaded is not null)
+                    {
+                        // The backup is one save older: a batch it calls pending may since have been stopped or settled, so the user decides.
+                        foreach (DuplicatePendingBatch batch in loaded)
+                        {
+                            batch.Status = DuplicatePendingBatch.StatusUncertain;
+                            batch.LastError = "duplicate_pending_unreadable";
+                        }
+                        SavePendingDuplicateBatches(deploymentId, username, loaded);
+                    }
                     if (status != DurableLoadStatus.Unreadable)
                     {
                         return loaded ?? new List<DuplicatePendingBatch>();
