@@ -26,7 +26,7 @@ const openOrder = async (row) => {
   await app.until(() => app.eval("Boolean(document.getElementById('rpTabPanel')) && document.getElementById('rpHeaderTitle').textContent.includes('" + row.code + "')"), "detail " + row.code);
 };
 const footer = () => app.eval("Array.from(document.querySelectorAll('#rpFooter [data-act]')).map((b) => b.dataset.act)");
-const dialog = () => app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden') && document.getElementById('pwConfirmMsg').textContent"), "dialog");
+const dialog = () => app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement) && document.getElementById('pwConfirmMsg').textContent"), "dialog");
 
 test("soft delete is offered for cancelled orders only, cancelled drafts included", async () => {
   await app.open({ rows: 60 });
@@ -165,4 +165,30 @@ test("the Office never marks an order as seen, not even one assigned to the read
   await openOrder(row);
   await new Promise((r) => setTimeout(r, 200)); // a request would leave right after the detail
   assert.deepEqual(await writes(), []);
+});
+
+test("batch operator and printer changes are confirmed for every role, with the count and the new value", async () => {
+  for (const actor of ["mgr-1", "coord-1"]) {
+    await app.open({ rows: 60, actor });
+    await filter("trang_thai:draft"); // a coordinator gives no reason for drafts, and was not asked at all
+    await selectAll();
+    for (const [button, choose, value, route] of [["ordBatchPerformerBtn", async () => { await app.type("tho.moi"); await app.key("Enter"); }, "tho.moi", "patch-fields"],
+      ["ordBatchPrinterBtn", () => app.click('#sharedPopover [data-pick="4"]'), "HP Latex 365", "change-printer"]]) {
+      await app.click("#" + button);
+      await choose();
+      const asked = await dialog();
+      assert.ok(asked.includes("12") && asked.includes(value), actor + ": " + asked);
+      await app.key("Escape");
+      assert.equal((await writes()).some((w) => w.path.endsWith(route)), false);
+      await app.click("#" + button);
+      await choose();
+      await dialog();
+      await app.click("#pwConfirmCard .btn-primary");
+      await app.until(async () => (await writes()).some((w) => w.path.endsWith(route)), route);
+      // Taimes T5 cannot take two of the materials, so the server refuses those rows and they are listed.
+      await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result]').length > 0 || document.getElementById('exportOrdersBadge').textContent === '0'"), "result");
+      await app.key("Escape");
+      await selectAll();
+    }
+  }
 });

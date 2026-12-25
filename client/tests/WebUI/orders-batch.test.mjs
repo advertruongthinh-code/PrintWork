@@ -80,6 +80,7 @@ test("assign an operator by typing an account; change printer lists the active p
   await app.click("#ordBatchPerformerBtn");
   await app.type("tho.moi");
   await app.key("Enter");
+  await confirmDialog();
   const [sent] = await sentBatches(1);
   assert.equal(sent.path.split("/").pop(), "patch-fields");
   assert.deepEqual([sent.body.performer_username, sent.body.performer_display_name, sent.body.reason_code], ["tho.moi", "tho.moi", null]);
@@ -88,6 +89,7 @@ test("assign an operator by typing an account; change printer lists the active p
   await app.click("#ordBatchPrinterBtn");
   assert.equal(await app.eval("document.querySelectorAll('#sharedPopover [data-pick]').length"), 4);
   await app.click('#sharedPopover [data-pick="4"]');
+  await confirmDialog();
   assert.equal((await sentBatches(2))[1].body.printer_id, 4);
 });
 
@@ -192,4 +194,13 @@ test("an unreadable list of waiting batches is shown and keeps duplicating close
   await app.click("[data-notice=dup-unreadable] button");
   await app.until(() => app.eval("!document.querySelector('[data-notice=dup-unreadable]')"), "readable");
   assert.equal(await closed(), false);
+});
+
+test("a reload leaves the buttons of the batch bar in place", async () => {
+  await app.open({ rows: 60 });
+  await pick("ready");
+  await app.eval("(window.qaButton = document.getElementById('ordBatchStateBtn'), true)");
+  await app.control({ order: { id: (await rows()).find((r) => r.status === "ready").id, customer_name: "Khach moi doi" }, event: "local.refresh", data: { scope: "orders", generation: 91 } });
+  await app.until(() => app.eval("document.getElementById('ordersTbody').textContent.includes('Khach moi doi')"), "reloaded");
+  assert.equal(await app.eval("window.qaButton === document.getElementById('ordBatchStateBtn')"), true);
 });

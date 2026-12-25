@@ -138,10 +138,15 @@ export function createBatchBar(ctx) {
     ].filter(Boolean), { minWidth: 200, alignRight: true, label: t("Office_BatchStatusTip") });
   }
 
+  let drawn = "";
   function render(ids) {
     const picked = new Set(ids);
     rows = picked.size >= 2 && !ctx.isOperator() ? store.rows.filter((r) => picked.has(r.id)) : [];
     const show = rows.length >= 2;
+    // A reload that changes nothing here must not replace a button under the pointer; run() looks the revisions up again.
+    const now = JSON.stringify([rows.map((r) => [r.id, r.status]), busy, ctx.locked()]);
+    if (show && now === drawn) return;
+    drawn = show ? now : "";
     bar.classList.toggle("hidden", !show);
     $("ordersLeftActions").classList.toggle("is-compact-for-batch", show);
     const focused = bar.contains(document.activeElement) ? document.activeElement.id : "";
@@ -175,13 +180,13 @@ export function createBatchBar(ctx) {
     mk("ordBatchPerformerBtn", "", "user-16", t("Office_BatchPerformer"), t("Office_BatchPerformerTip"), live, (b) => openPicker(b, performerOptions(), {
       alignRight: true, label: t("Office_BatchPerformerTip"), free: t("Office_OtherPerformer"),
       onPick: (x) => run("patch-fields", t("Office_BatchPerformer"), live, {
-        group: "edit", message: t("Office_BatchPerformerConfirm", x.label, live.length), fields: { performer_username: x.value, performer_display_name: x.label }
+        ask: true, group: "edit", message: t("Office_BatchPerformerConfirm", x.label, live.length), fields: { performer_username: x.value, performer_display_name: x.label }
       })
     }), true);
     mk("ordBatchPrinterBtn", "", "pen-16", t("Batch_ChangePrinter"), t("Office_BatchPrinterTip"), live, (b) => openPicker(b, activePrinters().map((p) => ({ value: p.id, label: printerLabel(p), name: p.name })), {
       alignRight: true, label: t("Office_BatchPrinterTip"),
       onPick: (x) => run("change-printer", t("Batch_ChangePrinter"), live, {
-        group: "change_printer", message: t("Office_BatchChangePrinterConfirm", x.name, live.length), fields: { printer_id: x.value }
+        ask: true, group: "change_printer", message: t("Office_BatchChangePrinterConfirm", x.name, live.length), fields: { printer_id: x.value }
       })
     }), true);
     mk("ordBatchStateBtn", "", "list-16", t("Col_Status"), t("Office_BatchStatusTip"), rows, statusMenu, true);
