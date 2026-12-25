@@ -61,6 +61,8 @@ namespace PrintWork.Deployer.Core.Tests
 
         public UpdateProbeResult Update { get; set; } = new UpdateProbeResult(true, true, true, null);
 
+        public List<RoleMappingDifference> RightsDifferences { get; } = new List<RoleMappingDifference>();
+
         public Action? BeforeKeepAlive { get; set; }
 
         public string? PublishedMin { get; private set; }
@@ -167,11 +169,14 @@ namespace PrintWork.Deployer.Core.Tests
         public Task RestoreConfigAsync(DeployRequest request, DeploySnapshot snapshot, CancellationToken ct) =>
             Step(nameof(RestoreConfigAsync), ct);
 
-        public Task RollBackToPreviousAsync(DeployRequest request, DeploySnapshot snapshot, CancellationToken ct) =>
-            Step(nameof(RollBackToPreviousAsync), ct);
+        public Task ResumePreviousAsync(DeployRequest request, CancellationToken ct) =>
+            Step(nameof(ResumePreviousAsync), ct);
 
-        public Task RemoveNewContainerAsync(DeployRequest request, CancellationToken ct) =>
-            Step(nameof(RemoveNewContainerAsync), ct);
+        public async Task<IReadOnlyList<RoleMappingDifference>> CompareRightsAsync(DeploySnapshot? snapshot, CancellationToken ct)
+        {
+            await Step(nameof(CompareRightsAsync), ct);
+            return RightsDifferences;
+        }
 
         public async Task RestoreReleaseManifestAsync(DeploySnapshot? snapshot, CancellationToken ct)
         {

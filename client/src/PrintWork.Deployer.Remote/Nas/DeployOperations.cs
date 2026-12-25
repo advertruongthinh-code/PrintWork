@@ -30,14 +30,12 @@ namespace PrintWork.Deployer.Remote.Nas
         private readonly ISshSession _ssh;
         private readonly IRemoteFileSystem _files;
         private readonly IPackageSource _source;
-        private readonly IServerProbe _probe;
         private readonly IDeployChecks _checks;
         private readonly NasLayout _layout;
         private readonly DeployOperationsOptions _opts;
         private readonly int _uid;
         private readonly int _gid;
         private readonly Func<DateTime> _utcNow;
-        private readonly Func<TimeSpan, CancellationToken, Task> _delay;
         private readonly DockerCommands _docker;
         private readonly RemoteCapabilities _caps;
         private readonly NasShell _shell;
@@ -46,14 +44,16 @@ namespace PrintWork.Deployer.Remote.Nas
         private readonly ConfigWriter _config;
         private readonly DeployStateService _state;
         private readonly DeploymentJournal _journal;
+        private readonly RunRecovery _recovery;
         private readonly List<string> _loadedImages = new List<string>();
         private string? _stamp;
         private string? _deploymentId;
         private byte[]? _releaseManifest;
-        private bool _bootstrapStartAttempted;
         private bool _roleMappingWrittenThisRun;
         private bool _startRequested;
         private bool _stoppedServerInP3;
+        private string? _previousVersion;
+        private string? _revisionAtStop;
         private DeploymentJournalRecord? _journalRecord;
 
         public DeploySnapshot? LastSnapshot { get; private set; }
@@ -71,7 +71,6 @@ namespace PrintWork.Deployer.Remote.Nas
             _ssh = ssh ?? throw new ArgumentNullException(nameof(ssh));
             _files = files ?? throw new ArgumentNullException(nameof(files));
             _source = source ?? throw new ArgumentNullException(nameof(source));
-            _probe = probe ?? throw new ArgumentNullException(nameof(probe));
             _checks = checks ?? throw new ArgumentNullException(nameof(checks));
             _layout = layout ?? throw new ArgumentNullException(nameof(layout));
             _opts = options ?? throw new ArgumentNullException(nameof(options));
@@ -84,14 +83,14 @@ namespace PrintWork.Deployer.Remote.Nas
             _uid = _opts.Env.PrintworkUid;
             _gid = _opts.Env.PrintworkGid;
             _utcNow = _opts.UtcNow ?? throw new ArgumentNullException(nameof(options));
-            _delay = _opts.Delay ?? throw new ArgumentNullException(nameof(options));
             _docker = new DockerCommands(caps);
             _shell = new NasShell(ssh, layout, caps);
             _snapshots = new SnapshotService(_shell, layout, _uid, _gid, _utcNow);
             _backup = new DbBackupService(ssh, _shell, files, layout, _docker, _uid, _gid, _utcNow, _opts.CreatedBy, new HostSqliteCommands(caps));
             _config = new ConfigWriter(files, _shell, layout, _uid, _gid);
             _state = new DeployStateService(_shell, files, layout, _uid, _gid, _utcNow);
-            _journal = new DeploymentJournal(ssh, _shell, layout, caps, _uid, _gid);
+            _journal = new DeploymentJournal(_shell, layout);
+            _recovery = new RunRecovery(ssh, files, probe, caps, layout, options);
         }
 
         public Task<CheckReport> PreflightAsync(DeployRequest request, CancellationToken ct) => _checks.PreflightAsync(Need(request), ct);
@@ -103,10 +102,12 @@ namespace PrintWork.Deployer.Remote.Nas
             if (incomplete.Count > 0)
             {
                 throw new DeployerException(
-                    DeployerErrorCode.StepFailed,
+                    DeployerErrorCode.UnfinishedRun,
                     "an unfinished deployment journal exists (" + incomplete[0].RunId + "); resolve it before deploying",
                     DeployPhase.P2);
             }
+
+            await _shell.MakeStateDirectoryAsync(ct).ConfigureAwait(false);
 
             string runId = _opts.RunId ?? Guid.NewGuid().ToString("N");
             int? targetSchema = request.Verified.Manifest.FindPackage(request.ServerPackageName)?.MaxSchemaVersion;
@@ -196,15 +197,32 @@ namespace PrintWork.Deployer.Remote.Nas
             // 0.0.0 labels a backup of a database whose version is unknown (no installed version and no image left to read it from).
             string appVersion = request.InstalledVersion ?? (image is null ? "0.0.0" : TagOf(image));
             bool initiallyRunning = image is not null && await _backup.IsServerRunningAsync(ct).ConfigureAwait(false);
+            _previousVersion = image is null ? null : appVersion;
+            if (_journalRecord is not null)
+            {
+                // Before the stop, so that a crash right after it still tells the next Deployer what has to run again, and on which rights.
+                _journalRecord = _journalRecord.WithUpdate(
+                    "P3",
+                    _journalRecord.CompletedPhase,
+                    initiallyRunning: initiallyRunning,
+                    roleMappingRevision: await _recovery.ReadRoleMappingRevisionAsync(ct).ConfigureAwait(false),
+                    utcNow: _utcNow(),
+                    previousVersion: _previousVersion);
+                await _journal.WriteIntentAsync(_journalRecord, ct).ConfigureAwait(false);
+            }
+
             if (initiallyRunning)
             {
+                // Set before the command goes out: a stop whose answer is lost may still have worked.
+                _stoppedServerInP3 = true;
                 CommandResult stop = await _ssh.RunAsync(_docker.StopContainer(), ct).ConfigureAwait(false);
                 if (!stop.Succeeded || await _backup.IsServerRunningAsync(ct).ConfigureAwait(false))
                 {
                     throw new DeployerException(DeployerErrorCode.StepFailed, "could not stop the server container before P3 backup", DeployPhase.P3);
                 }
 
-                _stoppedServerInP3 = true;
+                // Read again: until the stop a manager could still save another mapping.
+                _revisionAtStop = await _recovery.ReadRoleMappingRevisionAsync(ct).ConfigureAwait(false);
             }
 
             DbBackupVerified? verified = await _backup.BackUpStoppedVerifiedAsync(appVersion, request.DeploymentId, image, BackupReason.PreUpgrade, ct).ConfigureAwait(false);
@@ -320,10 +338,9 @@ namespace PrintWork.Deployer.Remote.Nas
                 foreach ((string package, string image) in new[] { (request.ServerPackageName, ServerImage(request.TargetVersion)), (ThumbsPackage(request), ThumbsImage(request.TargetVersion)) })
                 {
                     await keepAlive(ct).ConfigureAwait(false);
-                    if (await ImageExistsAsync(image, ct).ConfigureAwait(false))
-                    {
-                        continue;
-                    }
+
+                    // A tag that is already there proves nothing about its content, so the signed package is always loaded over it.
+                    bool existed = await ImageExistsAsync(image, ct).ConfigureAwait(false);
 
                     // The folder is reachable by the server's account, so the file is hashed once more right before it is loaded.
                     DeployManifestPackage entry = request.Verified.Manifest.FindPackage(package)
@@ -339,8 +356,13 @@ namespace PrintWork.Deployer.Remote.Nas
                         throw new DeployerException(DeployerErrorCode.StepFailed, "docker load failed for " + package + " (exit " + r.ExitCode.ToString(CultureInfo.InvariantCulture) + ")", DeployPhase.P4);
                     }
 
-                    loadedNow.Add(image);
-                    if (!await ImageExistsAsync(image, ct).ConfigureAwait(false))
+                    if (!existed)
+                    {
+                        loadedNow.Add(image);
+                    }
+
+                    // docker names every tag it loaded; an old tag that merely still exists must not pass for the one in the package.
+                    if (!Array.Exists(r.Stdout.Split('\n'), line => string.Equals(line.Trim(), "Loaded image: " + image, StringComparison.Ordinal)))
                     {
                         throw new DeployerException(DeployerErrorCode.StepFailed, "the package " + package + " did not provide the image " + image, DeployPhase.P4);
                     }
@@ -373,19 +395,64 @@ namespace PrintWork.Deployer.Remote.Nas
                 await ReverifyBeforeWriteAsync(request, snapshot, ct).ConfigureAwait(false);
             }
 
+            bool hadMapping = await CheckRunningMappingAsync(request, snapshot, ct).ConfigureAwait(false);
+
             string id = snapshot?.DeploymentId ?? request.DeploymentId ?? _deploymentId
                 ?? throw new DeployerException(DeployerErrorCode.StepFailed, "no DEPLOYMENT_ID is known for the .env", DeployPhase.P5);
             EnvSettings env = _opts.Env.Clone();
             env.AppVersion = request.TargetVersion;
             env.MinSupportedVersion = VersionPolicy.PublishedThreshold(request);
             env.DeploymentId = id;
-            _roleMappingWrittenThisRun = await _config.WriteAsync(env, _opts.RoleMappingJson, request.Mode, ct).ConfigureAwait(false);
-
-            IReadOnlyList<string> files = await ComposeFilesAsync(ct).ConfigureAwait(false);
-            CommandResult check = await _ssh.RunAsync(_docker.ComposeConfigQuiet(files, _layout.EnvFile, await ProfileAsync(ct).ConfigureAwait(false)), ct).ConfigureAwait(false);
-            if (!check.Succeeded)
+            try
             {
-                throw new DeployerException(DeployerErrorCode.ConfigInvalid, "docker compose rejected the new configuration (exit " + check.ExitCode.ToString(CultureInfo.InvariantCulture) + ")", DeployPhase.P5);
+                _roleMappingWrittenThisRun = await _config.WriteAsync(env, _opts.RoleMappingJson, request.Mode, ct).ConfigureAwait(false);
+
+                IReadOnlyList<string> files = await ComposeFilesAsync(ct).ConfigureAwait(false);
+                CommandResult check = await _ssh.RunAsync(_docker.ComposeConfigQuiet(files, _layout.EnvFile, await ProfileAsync(ct).ConfigureAwait(false)), ct).ConfigureAwait(false);
+                if (!check.Succeeded)
+                {
+                    throw new DeployerException(DeployerErrorCode.ConfigInvalid, "docker compose rejected the new configuration (exit " + check.ExitCode.ToString(CultureInfo.InvariantCulture) + ")", DeployPhase.P5);
+                }
+            }
+            catch (Exception) when (!hadMapping)
+            {
+                // The next attempt would take a first mapping that stays behind for the live one and keep it.
+                await RemoveQuietlyAsync(_layout.RoleMappingFile).ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        // The mapping the server will really load: the one on the NAS, or the Bootstrap candidate when there is none (then false). It must be
+        // valid, be the one this run was checked against, and still make the canary a manager; P7 would only notice after the start.
+        private async Task<bool> CheckRunningMappingAsync(DeployRequest request, DeploySnapshot? snapshot, CancellationToken ct)
+        {
+            string? onDisk = await _shell.ReadTextAsync(_layout.RoleMappingFile, 1024 * 1024, ct).ConfigureAwait(false);
+            if (onDisk is not null && request.Mode == DeployMode.Bootstrap && snapshot?.RoleMappingRevision is null
+                && !string.Equals(SnapshotService.ComputeRevision(onDisk), request.ExpectedRoleMappingRevision, StringComparison.Ordinal))
+            {
+                throw new DeployerException(DeployerErrorCode.RoleMappingInvalid, "the NAS already has another role-mapping.json; reload and retry", DeployPhase.P5);
+            }
+
+            string json = onDisk ?? _opts.RoleMappingJson
+                ?? throw new DeployerException(DeployerErrorCode.RoleMappingInvalid, "there is no role-mapping.json to start with", DeployPhase.P5);
+            if (RoleMappingFile.Parse(json).Resolve(request.CanarySids).Role != PrintWorkRole.Manager)
+            {
+                throw new DeployerException(DeployerErrorCode.RoleMappingInvalid, "the canary account is not a manager in the role mapping that will run", DeployPhase.P5);
+            }
+
+            return onDisk is not null;
+        }
+
+        private async Task RemoveQuietlyAsync(string path)
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                await _shell.RemoveFileAsync(path, cts.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is DeployerException || ex is OperationCanceledException)
+            {
+                // Nothing more can be done from here.
             }
         }
 
@@ -404,12 +471,10 @@ namespace PrintWork.Deployer.Remote.Nas
                 {
                     throw new DeployerException(DeployerErrorCode.ConfigInvalid, "the bootstrap project already owns containers", DeployPhase.P6);
                 }
-
-                _bootstrapStartAttempted = true;
             }
 
             await ComposeUpAsync(DeployPhase.P6, ct).ConfigureAwait(false);
-            await WaitForHealthAsync(request.TargetVersion, DeployPhase.P6, ct).ConfigureAwait(false);
+            await _recovery.WaitForHealthAsync(request.TargetVersion, DeployPhase.P6, ct).ConfigureAwait(false);
         }
 
         public async Task VerifyPostStartAsync(DeployRequest request, DeploySnapshot? snapshot, CancellationToken ct)
@@ -426,17 +491,15 @@ namespace PrintWork.Deployer.Remote.Nas
             }
 
             int actualSchema = await _backup.ReadSchemaVersionAsync(serverImage, ct).ConfigureAwait(false);
-            int? packageMaxSchema = request.Verified.Manifest.FindPackage(request.ServerPackageName)?.MaxSchemaVersion;
-            if (packageMaxSchema is int expectedTargetSchema)
+            int expectedTargetSchema = request.Verified.Manifest.FindPackage(request.ServerPackageName)?.MaxSchemaVersion
+                ?? throw new DeployerException(DeployerErrorCode.ManifestInvalid, "server package in manifest has no max_schema_version", DeployPhase.P7);
+            if (actualSchema != expectedTargetSchema)
             {
-                if (actualSchema != expectedTargetSchema)
-                {
-                    throw new DeployerException(
-                        DeployerErrorCode.HealthCheckFailed,
-                        "running database schema v" + actualSchema.ToString(CultureInfo.InvariantCulture)
-                        + " does not match expected target schema v" + expectedTargetSchema.ToString(CultureInfo.InvariantCulture),
-                        DeployPhase.P7);
-                }
+                throw new DeployerException(
+                    DeployerErrorCode.HealthCheckFailed,
+                    "running database schema v" + actualSchema.ToString(CultureInfo.InvariantCulture)
+                    + " does not match expected target schema v" + expectedTargetSchema.ToString(CultureInfo.InvariantCulture),
+                    DeployPhase.P7);
             }
 
             string? expectedRevision = snapshot?.RoleMappingRevision ?? request.ExpectedRoleMappingRevision;
@@ -524,78 +587,30 @@ namespace PrintWork.Deployer.Remote.Nas
                 throw new DeployerException(DeployerErrorCode.StepFailed, "automatic config restore is forbidden after start_requested");
             }
 
-            if (snapshot.RoleMappingRevision is not null && !_roleMappingWrittenThisRun)
-            {
-                string? onDisk = await _shell.ReadTextAsync(_layout.RoleMappingFile, 1024 * 1024, ct).ConfigureAwait(false);
-                if (onDisk is null || !string.Equals(SnapshotService.ComputeRevision(onDisk), snapshot.RoleMappingRevision, StringComparison.Ordinal))
-                {
-                    throw new DeployerException(DeployerErrorCode.RoleMappingInvalid, "role-mapping.json changed before pre-P6 config restore");
-                }
-            }
-
+            string? image = await ResolveServerImageAsync(request, ct).ConfigureAwait(false);
+            await _recovery.CheckUnchangedAsync(image, snapshot.DeploymentId, snapshot.SourceSchemaVersion,
+                _roleMappingWrittenThisRun ? null : snapshot.RoleMappingRevision, mustBeStopped: true, DeployPhase.P5, ct).ConfigureAwait(false);
             await _snapshots.RestoreConfigAsync(snapshot, _roleMappingWrittenThisRun, ct).ConfigureAwait(false);
-
-            if (snapshot.InitiallyRunning && _stoppedServerInP3 && snapshot.PreviousVersion is string previous)
-            {
-                await ComposeUpAsync(DeployPhase.P5, ct).ConfigureAwait(false);
-                await WaitForHealthAsync(previous, DeployPhase.P5, ct).ConfigureAwait(false);
-            }
         }
 
-        public async Task RollBackToPreviousAsync(DeployRequest request, DeploySnapshot snapshot, CancellationToken ct)
+        public async Task ResumePreviousAsync(DeployRequest request, CancellationToken ct)
         {
             Need(request);
             if (_startRequested)
             {
-                throw new DeployerException(DeployerErrorCode.StepFailed, "automatic rollback is forbidden after start_requested");
+                throw new DeployerException(DeployerErrorCode.StepFailed, "the previous server must not start after start_requested");
             }
 
-            string previous = request.InstalledVersion ?? throw new DeployerException(DeployerErrorCode.StepFailed, "the previous version is not known");
-
-            // The previous images are checked first: without them the config must not be put back while the new containers still run.
-            foreach (string image in new[] { ServerImage(previous), ThumbsImage(previous) })
+            if (_stoppedServerInP3)
             {
-                if (!await ImageExistsAsync(image, ct).ConfigureAwait(false))
-                {
-                    throw new DeployerException(DeployerErrorCode.StepFailed, "the previous image " + image + " is no longer on the NAS");
-                }
+                await _recovery.StartPreviousAsync(_previousVersion!, _revisionAtStop, ct).ConfigureAwait(false);
             }
-
-            await _snapshots.RestoreConfigAsync(snapshot, _roleMappingWrittenThisRun, ct).ConfigureAwait(false);
-
-            await ComposeUpAsync(DeployPhase.P7, ct).ConfigureAwait(false);
-            await WaitForHealthAsync(previous, DeployPhase.P7, ct).ConfigureAwait(false);
         }
 
-        public async Task RemoveNewContainerAsync(DeployRequest request, CancellationToken ct)
-        {
-            Need(request);
-            if (request.Mode != DeployMode.Bootstrap || !_bootstrapStartAttempted)
-            {
-                return;
-            }
-
-            IReadOnlyDictionary<string, string> owned = await ReadProjectContainersAsync(ct).ConfigureAwait(false);
-            int failed = 0;
-            foreach (string name in StackContainers)
-            {
-                if (!owned.TryGetValue(name, out string? id))
-                {
-                    continue;
-                }
-
-                CommandResult r = await _ssh.RunAsync(_docker.RemoveContainer(id), ct).ConfigureAwait(false);
-                if (!r.Succeeded && r.Stderr.IndexOf("No such container", StringComparison.OrdinalIgnoreCase) < 0)
-                {
-                    failed++;
-                }
-            }
-
-            if (failed > 0)
-            {
-                throw new DeployerException(DeployerErrorCode.StepFailed, failed.ToString(CultureInfo.InvariantCulture) + " container(s) could not be removed");
-            }
-        }
+        public async Task<IReadOnlyList<RoleMappingDifference>> CompareRightsAsync(DeploySnapshot? snapshot, CancellationToken ct) =>
+            snapshot is null
+                ? Array.Empty<RoleMappingDifference>()
+                : await _snapshots.CompareRightsAsync(snapshot.FolderName, ct).ConfigureAwait(false);
 
         private async Task<IReadOnlyDictionary<string, string>> ReadProjectContainersAsync(CancellationToken ct)
         {
@@ -634,7 +649,13 @@ namespace PrintWork.Deployer.Remote.Nas
 
         public async Task SaveFinalStateAsync(DeployResult result, CancellationToken ct)
         {
+            // The journal first: it decides whether the next run may start, the log line is only for reading.
+            await CloseJournalAsync(result, ct).ConfigureAwait(false);
             await _state.AppendLogAsync(result, ct).ConfigureAwait(false);
+        }
+
+        private async Task CloseJournalAsync(DeployResult result, CancellationToken ct)
+        {
             if (_journalRecord is null)
             {
                 return;
@@ -660,38 +681,11 @@ namespace PrintWork.Deployer.Remote.Nas
         private async Task ReverifyBeforeWriteAsync(DeployRequest request, DeploySnapshot snapshot, CancellationToken ct)
         {
             string? image = await ResolveServerImageAsync(request, ct).ConfigureAwait(false);
-            if (image is not null && await _backup.IsServerRunningAsync(ct).ConfigureAwait(false))
+            await _recovery.CheckUnchangedAsync(image, snapshot.DeploymentId, snapshot.SourceSchemaVersion, snapshot.RoleMappingRevision,
+                mustBeStopped: true, DeployPhase.P5, ct).ConfigureAwait(false);
+            if (snapshot.SourceSchemaVersion is int schema)
             {
-                throw new DeployerException(DeployerErrorCode.StepFailed, "server container started unexpectedly before P5 config write", DeployPhase.P5);
-            }
-
-            if (snapshot.DeploymentId is not null)
-            {
-                string currentId = await _backup.ReadDeploymentIdAsync(image, ct).ConfigureAwait(false);
-                if (!string.Equals(currentId, snapshot.DeploymentId, StringComparison.Ordinal))
-                {
-                    throw new DeployerException(DeployerErrorCode.StepFailed, "database DEPLOYMENT_ID changed between P3 and P5", DeployPhase.P5);
-                }
-            }
-
-            if (snapshot.SourceSchemaVersion is int expectedSchema)
-            {
-                int currentSchema = await _backup.ReadSchemaVersionAsync(image, ct).ConfigureAwait(false);
-                if (currentSchema != expectedSchema)
-                {
-                    throw new DeployerException(DeployerErrorCode.StepFailed, "database schema version changed between P3 and P5", DeployPhase.P5);
-                }
-
-                ValidateSchemaTransition(request, currentSchema, DeployPhase.P5);
-            }
-
-            if (snapshot.RoleMappingRevision is not null)
-            {
-                string? onDisk = await _shell.ReadTextAsync(_layout.RoleMappingFile, 1024 * 1024, ct).ConfigureAwait(false);
-                if (onDisk is null || !string.Equals(SnapshotService.ComputeRevision(onDisk), snapshot.RoleMappingRevision, StringComparison.Ordinal))
-                {
-                    throw new DeployerException(DeployerErrorCode.RoleMappingInvalid, "role-mapping.json changed between P3 and P5; reload and retry", DeployPhase.P5);
-                }
+                ValidateSchemaTransition(request, schema, DeployPhase.P5);
             }
         }
 
@@ -754,28 +748,10 @@ namespace PrintWork.Deployer.Remote.Nas
         private static bool IsLockLost(Exception ex) => ex is DeployerException de && de.Code == DeployerErrorCode.DeployLockLost;
 
         // null means no server image is left (for example after a level 2 uninstall): the database is then read with sqlite3 on the NAS itself.
-        private async Task<string?> ResolveServerImageAsync(DeployRequest request, CancellationToken ct)
-        {
-            if (request.InstalledVersion is not null)
-            {
-                return ServerImage(request.InstalledVersion);
-            }
-
-            CommandResult r = await _ssh.RunAsync(_docker.ContainerImage(), ct).ConfigureAwait(false);
-            if (r.Succeeded)
-            {
-                string image = r.Stdout.Trim();
-                return image.Length == 0 ? null : image;
-            }
-
-            // Only "there is no such container" means no image is left; a refused sudo or a busy daemon must not pick the host fallback.
-            if (r.Stderr.IndexOf("No such object", StringComparison.OrdinalIgnoreCase) >= 0 || r.Stderr.IndexOf("No such container", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                return null;
-            }
-
-            throw new DeployerException(DeployerErrorCode.StepFailed, "docker could not report the server image (exit " + r.ExitCode.ToString(CultureInfo.InvariantCulture) + ")", DeployPhase.P3);
-        }
+        private async Task<string?> ResolveServerImageAsync(DeployRequest request, CancellationToken ct) =>
+            request.InstalledVersion is not null
+                ? ServerImage(request.InstalledVersion)
+                : await _backup.ContainerImageAsync(ct).ConfigureAwait(false);
 
         private async Task<bool> ImageExistsAsync(string image, CancellationToken ct) =>
             (await _ssh.RunAsync(_docker.ImageExists(image), ct).ConfigureAwait(false)).Succeeded;
@@ -799,41 +775,6 @@ namespace PrintWork.Deployer.Remote.Nas
             {
                 throw new DeployerException(DeployerErrorCode.StepFailed, "docker compose up failed (exit " + up.ExitCode.ToString(CultureInfo.InvariantCulture) + ")", phase);
             }
-        }
-
-        // Bounded by attempts (not by the clock) so a test can run it instantly. Only the right version counts: the old container must not satisfy it.
-        private async Task WaitForHealthAsync(string version, DeployPhase phase, CancellationToken ct)
-        {
-            int max = Math.Max(1, _opts.HealthMaxAttempts);
-            DateTime started = _utcNow();
-            for (int attempt = 1; attempt <= max; attempt++)
-            {
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    HealthSnapshot health = await _probe.GetHealthAsync(NetworkZone.OfficeLan, ct).ConfigureAwait(false);
-                    if (string.Equals(health.Version, version, StringComparison.Ordinal))
-                    {
-                        return;
-                    }
-                }
-                catch (DeployerException ex) when (ex.Code != DeployerErrorCode.DeployLockLost)
-                {
-                    // The server does not answer yet.
-                }
-
-                if (attempt < max)
-                {
-                    if (_utcNow() - started >= _opts.HealthMaxWait)
-                    {
-                        break;
-                    }
-
-                    await _delay(_opts.HealthPollInterval, ct).ConfigureAwait(false);
-                }
-            }
-
-            throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "the server did not report version " + version + " within the allowed time", phase);
         }
 
         private async Task FetchAsync(DeployRequest request, string name, string remoteFolder, CancellationToken ct)

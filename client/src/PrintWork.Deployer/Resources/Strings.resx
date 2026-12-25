@@ -133,7 +133,7 @@
   <data name="StartupFailed" xml:space="preserve"><value>Không mở được thiết lập Deployer. Kiểm tra quyền truy cập thư mục dữ liệu cục bộ.</value></data>
   <data name="DirectoryEmpty" xml:space="preserve"><value>Không tìm thấy người dùng hoặc nhóm phù hợp.</value></data>
   <data name="RolesValid" xml:space="preserve"><value>Ánh xạ vai trò và tài khoản thử hợp lệ.</value></data>
-  <data name="CanaryRoleInvalid" xml:space="preserve"><value>Chọn tài khoản thử có đúng vai trò Quản lý sản xuất hoặc Điều phối viên.</value></data>
+  <data name="CanaryRoleInvalid" xml:space="preserve"><value>Chọn tài khoản thử có đúng vai trò Quản lý sản xuất.</value></data>
   <data name="PermissionPending" xml:space="preserve"><value>Phép thử đọc và ghi thực tế sẽ chạy sau khi nạp gói, trước khi ghi cấu hình.</value></data>
   <data name="PermissionShareUnknown" xml:space="preserve"><value>{0}: đã đọc ACL thư mục. Chưa xác minh được cách DSM áp quyền SMB cho chia sẻ này.</value></data>
   <data name="PermissionFolder_XuatFile" xml:space="preserve"><value>XuatFile</value></data>
@@ -225,7 +225,7 @@
   <data name="Status_KeptNewVersion" xml:space="preserve"><value>NAS đang giữ phiên bản vừa triển khai.</value></data>
   <data name="Status_CanaryNeedsAttention" xml:space="preserve"><value>Kiểm tra tài khoản đăng nhập thử trước khi tiếp tục.</value></data>
   <data name="Status_LockLost" xml:space="preserve"><value>Đã mất khóa triển khai. Kiểm tra phiên khác trên NAS.</value></data>
-  <data name="ExistingMappingInvalid" xml:space="preserve"><value>Bảng ánh xạ trên NAS không hợp lệ. Tạo lại ánh xạ trước khi triển khai.</value></data>
+  <data name="ExistingMappingInvalid" xml:space="preserve"><value>Bảng ánh xạ trên NAS không hợp lệ. Sửa hoặc gỡ tệp này trên NAS trước khi triển khai.</value></data>
   <data name="UninstallPause" xml:space="preserve"><value>PrintWork sẽ dừng tạm thời để tạo và kiểm chứng bản sao lưu. Bạn sẽ nhập tên NAS để xác nhận gỡ ở bước tiếp theo.</value></data>
   <data name="UninstallDetails" xml:space="preserve"><value>Bản sao trước khi gỡ đã được kiểm chứng. Hiện có {0} phiên và {1} lệnh chưa hoàn thành. Gỡ ứng dụng sẽ giữ cơ sở dữ liệu, bản sao lưu và bảng vai trò.</value></data>
   <data name="UninstallDone" xml:space="preserve"><value>Đã gỡ PrintWork và giữ dữ liệu. Kết nối lại NAS để chuẩn bị cài lại.</value></data>
@@ -263,4 +263,25 @@
   <data name="PermissionInferred" xml:space="preserve"><value> · mức chuẩn chờ xác nhận</value></data>
   <data name="LockReleaseWarning" xml:space="preserve"><value>Không xác minh được việc nhả khóa NAS. Kiểm tra các lượt đang chạy trước khi thử lại.</value></data>
   <data name="RestoreCleanupWarning" xml:space="preserve"><value>Có thể còn tệp tạm của lượt khôi phục trên NAS.</value></data>
+  <data name="PendingRun" xml:space="preserve"><value>Lượt triển khai phiên bản {0} trên {1} chưa kết thúc. Mở thẻ Dữ liệu và chọn Xử lý lượt triển khai dở.</value></data>
+  <data name="PendingRunRights" xml:space="preserve"><value>Máy chủ vẫn đang chạy với quyền hiện tại, có quyền khác với trước khi nâng cấp: {0}. Xử lý sau ca làm việc.</value></data>
+  <data name="RightsDifference" xml:space="preserve"><value>{0} (trước: {1}, nay: {2})</value></data>
+  <data name="RightsMore" xml:space="preserve"><value> và {0} mục khác</value></data>
+  <data name="RightsNotCompared" xml:space="preserve"><value>chưa đối chiếu được quyền trên NAS</value></data>
+  <data name="NoRole" xml:space="preserve"><value>không có quyền</value></data>
+  <data name="ResolveRun" xml:space="preserve"><value>Xử lý lượt triển khai dở</value></data>
+  <data name="ResolveRun_ResumePrevious" xml:space="preserve"><value>Phiên bản {1} chưa được khởi động. Deployer sẽ đưa cấu hình cũ trở lại, chạy tiếp phiên bản {0} nếu trước đó đang chạy và đóng lượt này.</value></data>
+  <data name="ResolveRun_KeepNewVersion" xml:space="preserve"><value>Phiên bản {1} đang chạy và đạt kiểm tra. Xác nhận khi đã xử lý xong các mục bên dưới. Deployer giữ phiên bản này chạy và đóng lượt triển khai.</value></data>
+  <data name="ResolveRun_NothingInstalled" xml:space="preserve"><value>Lượt cài đặt phiên bản {1} chưa để lại dữ liệu hay dịch vụ nào trên NAS. Deployer sẽ đóng lượt này để có thể cài lại.</value></data>
+  <data name="ResolveRunRestoreNeeded" xml:space="preserve"><value>Phiên bản mới đã được khởi động nhưng chưa đạt kiểm tra. Chọn một bản sao lưu rồi bấm Khôi phục để đóng lượt này.</value></data>
+  <data name="ResolveRunNone" xml:space="preserve"><value>Không có lượt triển khai nào còn dở.</value></data>
+  <data name="ResolveRunDone" xml:space="preserve"><value>Đã đóng lượt triển khai dở. Kết nối lại NAS trước khi thao tác tiếp.</value></data>
+  <data name="RestoreForRun" xml:space="preserve"><value>Khôi phục xong, Deployer sẽ đóng lượt triển khai còn dở:</value></data>
+  <data name="RunId" xml:space="preserve"><value>Mã lượt · {0}</value></data>
+  <data name="RunPhase" xml:space="preserve"><value>Pha cuối đã xong · {0}</value></data>
+  <data name="RunBackup" xml:space="preserve"><value>Bản sao lưu · {0}</value></data>
+  <data name="RunRevision" xml:space="preserve"><value>Dấu kiểm ánh xạ vai trò · {0}</value></data>
+  <data name="RunNoBackup" xml:space="preserve"><value>chưa có</value></data>
+  <data name="Status_UnfinishedRun" xml:space="preserve"><value>Lượt triển khai trước chưa kết thúc. Mở thẻ Dữ liệu và chọn Xử lý lượt triển khai dở.</value></data>
+  <data name="Status_RoleMappingKept" xml:space="preserve"><value>NAS đã có bảng ánh xạ vai trò. Deployer giữ bảng đó, không dùng các thay đổi ở bước Ánh xạ vai trò.</value></data>
 </root>

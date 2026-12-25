@@ -5,6 +5,12 @@
     <StackPanel>
         <TextBlock Text="{res:Loc DataTitle}" Style="{StaticResource SectionHeading}" />
         <TextBlock Text="{res:Loc DataHint}" Style="{StaticResource Hint}" />
+        <WrapPanel IsEnabled="{Binding CanResolveRun}"
+                   Visibility="{Binding HasPendingRun, Converter={StaticResource BooleanVisibility}}">
+            <Button Click="ResolveRun"
+                    Content="{res:Loc ResolveRun}"
+                    Style="{StaticResource DangerOutlineButton}" />
+        </WrapPanel>
         <WrapPanel IsEnabled="{Binding CanUseData}">
             <Button Command="{Binding Data.RefreshCommand}" Content="{res:Loc RefreshBackups}" />
             <Button Command="{Binding Data.BackUpNowCommand}"

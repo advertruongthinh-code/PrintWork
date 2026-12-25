@@ -259,10 +259,11 @@ namespace PrintWork.Deployer
             }
         }
 
-        private async Task WithDataLockAsync(Func<ISshSession, NasLayout, DeployLockHandle, CancellationToken, Task> action, CancellationToken ct)
+        private async Task WithDataLockAsync(Func<ISshSession, NasLayout, DeployLockHandle, CancellationToken, Task> action, CancellationToken ct,
+            NasLayout? target = null)
         {
             var ssh = NeedSsh();
-            var layout = ConnectedLayout();
+            var layout = target ?? ConnectedLayout();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromMinutes(20));
             LockFeedback = string.Empty;

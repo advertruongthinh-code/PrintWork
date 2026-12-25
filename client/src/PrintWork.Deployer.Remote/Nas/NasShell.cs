@@ -202,11 +202,11 @@ namespace PrintWork.Deployer.Remote.Nas
 
         /// <summary>
         /// True or false. "Does not exist" has its own exit code (3): a failed sudo also exits with 1, and must never be mistaken for a missing
-        /// file (which could make an upgrade skip its backup).
+        /// file (which could make an upgrade skip its backup). The path may be the PrintWork folder itself.
         /// </summary>
         public async Task<bool> ExistsAsync(string path, CancellationToken ct)
         {
-            CommandResult r = await ShAsync("[ -e \"$1\" ] && exit 0; exit 3", new[] { Inside(path) }, ct).ConfigureAwait(false);
+            CommandResult r = await ShAsync("[ -e \"$1\" ] && exit 0; exit 3", new[] { path == _layout.Home ? path : Inside(path) }, ct).ConfigureAwait(false);
             if (r.ExitCode == 0)
             {
                 return true;

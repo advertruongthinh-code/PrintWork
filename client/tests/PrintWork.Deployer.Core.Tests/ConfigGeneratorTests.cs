@@ -50,6 +50,25 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Fact]
+        public void The_server_container_cannot_see_the_printwork_home_wherever_it_is()
+        {
+            string server = Fixture("docker-compose.yml").Replace("\r\n", "\n").Split(new[] { "\n  printwork-thumbs:\n" }, StringSplitOptions.None)[0];
+            Match mask = Regex.Match(server, @"\n    tmpfs:\n(?:\s+#.*\n)*\s+- \$\{" + ConfigGenerator.HomeInContainerKey + @":-(?<path>[^}]+)\}:(?<options>\S+)\n");
+            Assert.True(mask.Success, "the server service must hide PRINTWORK_HOME under an empty tmpfs");
+            Assert.Contains("mode=0000", mask.Groups["options"].Value, StringComparison.Ordinal);
+
+            EnvSettings s = Env();
+            Assert.Equal(mask.Groups["path"].Value, Parse(ConfigGenerator.GenerateEnv(s))[ConfigGenerator.HomeInContainerKey]);
+            Assert.Equal(mask.Groups["path"].Value, Parse(Fixture("env.example"))[ConfigGenerator.HomeInContainerKey]);
+
+            s.NasVolumeRoot = "/volume2";
+            s.PrintworkHome = "/volume2/Apps/PrintWork";
+            s.XuatFileHostDir = "/volume2/XuatFile";
+            s.SanXuatHostDir = "/volume2/SanXuat";
+            Assert.Equal("/mnt/volume1/Apps/PrintWork", Parse(ConfigGenerator.GenerateEnv(s))[ConfigGenerator.HomeInContainerKey]);
+        }
+
+        [Fact]
         public void Every_generated_key_exists_in_the_env_example_and_every_required_compose_key_is_generated()
         {
             Dictionary<string, string> generated = Parse(ConfigGenerator.GenerateEnv(Env()));
@@ -109,6 +128,7 @@ namespace PrintWork.Deployer.Core.Tests
             yield return new object[] { "Cloudflare", (Action<EnvSettings>)(s => s.CloudflareTunnelToken = "short") };
             yield return new object[] { "not under", (Action<EnvSettings>)(s => s.XuatFileHostDir = "/volume2/XuatFile") };
             yield return new object[] { "clean absolute path", (Action<EnvSettings>)(s => s.SanXuatHostDir = "/volume1/../etc") };
+            yield return new object[] { "must not be inside PRINTWORK_HOME", (Action<EnvSettings>)(s => s.XuatFileHostDir = "/volume1/Setup/PrintWork/XuatFile") };
             yield return new object[] { "PRINTWORK_HOME", (Action<EnvSettings>)(s => s.PrintworkHome = "/volume1/Setup/") };
             yield return new object[] { "PRINTWORK_HOME", (Action<EnvSettings>)(s => s.PrintworkHome = "volume1/Setup") };
         }

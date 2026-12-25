@@ -9,7 +9,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Deployer.Core.Contracts;
 using PrintWork.Deployer.Core.Services;
-using PrintWork.Deployer.Remote.Commands;
 
 namespace PrintWork.Deployer.Remote.Nas
 {
@@ -42,7 +41,9 @@ namespace PrintWork.Deployer.Remote.Nas
             string? roleMappingRevision,
             string? roleMappingHash,
             int? roleMappingEntries,
-            string updatedUtc)
+            string updatedUtc,
+            string? resolvedBy = null,
+            string? resolution = null)
         {
             RunId = ValidateRunId(runId);
             Mode = mode == "Upgrade" || mode == "Bootstrap"
@@ -68,6 +69,8 @@ namespace PrintWork.Deployer.Remote.Nas
             UpdatedUtc = string.IsNullOrWhiteSpace(updatedUtc)
                 ? throw new DeployerException(DeployerErrorCode.StepFailed, "journal updated_utc is required")
                 : updatedUtc;
+            ResolvedBy = resolvedBy;
+            Resolution = resolution;
 
             ValidateConsistency();
         }
@@ -110,9 +113,18 @@ namespace PrintWork.Deployer.Remote.Nas
 
         public string UpdatedUtc { get; }
 
-        /// <summary>Only Done or pre-P6 Aborted is terminal; NeedsManualRecovery or any mid-phase journal blocks subsequent runs.</summary>
+        /// <summary>Who closed an unfinished run by hand; null for every other run.</summary>
+        public string? ResolvedBy { get; }
+
+        /// <summary>How that person closed it (a fixed code, sometimes with a backup name).</summary>
+        public string? Resolution { get; }
+
+        /// <summary>
+        /// Only Done, a pre-P6 Aborted or a run that a person Resolved is terminal; NeedsManualRecovery or any mid-phase journal blocks subsequent runs.
+        /// </summary>
         public bool IsTerminal =>
-            (string.Equals(CompletedPhase, "Done", StringComparison.Ordinal)
+            string.Equals(IntendedPhase, "Resolved", StringComparison.Ordinal)
+            || (string.Equals(CompletedPhase, "Done", StringComparison.Ordinal)
                 && string.Equals(IntendedPhase, "Done", StringComparison.Ordinal))
             || (!StartRequested
                 && string.Equals(CompletedPhase, "Aborted", StringComparison.Ordinal)
@@ -130,14 +142,15 @@ namespace PrintWork.Deployer.Remote.Nas
             string? roleMappingRevision = null,
             string? roleMappingHash = null,
             int? roleMappingEntries = null,
-            DateTime? utcNow = null)
+            DateTime? utcNow = null,
+            string? previousVersion = null)
         {
             bool nextStartRequested = StartRequested || (startRequested ?? false);
             return new DeploymentJournalRecord(
                 RunId,
                 Mode,
                 deploymentId ?? DeploymentId,
-                PreviousVersion,
+                previousVersion ?? PreviousVersion,
                 TargetVersion,
                 PackageChecksum,
                 intendedPhase,
@@ -151,8 +164,18 @@ namespace PrintWork.Deployer.Remote.Nas
                 roleMappingRevision ?? RoleMappingRevision,
                 roleMappingHash ?? RoleMappingHash,
                 roleMappingEntries ?? RoleMappingEntries,
-                (utcNow ?? DateTime.UtcNow).ToUniversalTime().ToString(ConfigGenerator.RoleMappingTimeFormat, CultureInfo.InvariantCulture));
+                Time(utcNow ?? DateTime.UtcNow));
         }
+
+        /// <summary>The terminal record after a person closed this run. The completed phase and start_requested stay as evidence.</summary>
+        public DeploymentJournalRecord Resolve(string actor, string resolution, DateTime utcNow) =>
+            new DeploymentJournalRecord(
+                RunId, Mode, DeploymentId, PreviousVersion, TargetVersion, PackageChecksum, "Resolved", CompletedPhase, StartRequested,
+                SourceSchemaVersion, TargetSchemaVersion, InitiallyRunning, BackupId, SnapshotFolder, RoleMappingRevision, RoleMappingHash,
+                RoleMappingEntries, Time(utcNow), actor, resolution);
+
+        private static string Time(DateTime utc) =>
+            utc.ToUniversalTime().ToString(ConfigGenerator.RoleMappingTimeFormat, CultureInfo.InvariantCulture);
 
         public string ToJson()
         {
@@ -179,6 +202,8 @@ namespace PrintWork.Deployer.Remote.Nas
                 WriteOptionalString(w, "role_mapping_hash", RoleMappingHash);
                 WriteOptionalInt(w, "role_mapping_entries", RoleMappingEntries);
                 w.WriteString("updated_utc", UpdatedUtc);
+                WriteOptionalString(w, "resolved_by", ResolvedBy);
+                WriteOptionalString(w, "resolution", Resolution);
                 w.WriteEndObject();
             }
 
@@ -236,7 +261,9 @@ namespace PrintWork.Deployer.Remote.Nas
                     OptionalString(root, "role_mapping_revision"),
                     OptionalString(root, "role_mapping_hash"),
                     OptionalInt(root, "role_mapping_entries"),
-                    RequiredString(root, "updated_utc"));
+                    RequiredString(root, "updated_utc"),
+                    OptionalString(root, "resolved_by"),
+                    OptionalString(root, "resolution"));
             }
         }
 
@@ -264,6 +291,11 @@ namespace PrintWork.Deployer.Remote.Nas
                 throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal has start_requested set before P6");
             }
 
+            if ((IntendedPhase == "Resolved") != (!string.IsNullOrWhiteSpace(ResolvedBy) && !string.IsNullOrWhiteSpace(Resolution)))
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "a resolved deployment journal, and only that one, names who resolved the run and how");
+            }
+
             if (StartRequested && string.Equals(CompletedPhase, "Aborted", StringComparison.Ordinal))
             {
                 throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal cannot mark Aborted after start_requested");
@@ -282,7 +314,7 @@ namespace PrintWork.Deployer.Remote.Nas
 
         private static string ValidateIntendedPhase(string phase) => phase switch
         {
-            "P2" or "P3" or "P4" or "P5" or "P6" or "P7" or "Done" or "Aborted" or "NeedsManualRecovery" => phase,
+            "P2" or "P3" or "P4" or "P5" or "P6" or "P7" or "Done" or "Aborted" or "NeedsManualRecovery" or "Resolved" => phase,
             _ => throw new DeployerException(DeployerErrorCode.StepFailed, "invalid deployment journal intended_phase"),
         };
 
@@ -304,6 +336,7 @@ namespace PrintWork.Deployer.Remote.Nas
             "Done" => 10,
             "Aborted" => 10,
             "NeedsManualRecovery" => 10,
+            "Resolved" => 10,
             _ => -1,
         };
 
@@ -410,8 +443,8 @@ namespace PrintWork.Deployer.Remote.Nas
     }
 
     /// <summary>
-    /// Writes and inspects durable P2-P7 deployment journals on the NAS under deploy-state/ using
-    /// atomic temp-write + fsync + rename + parent directory fsync. Never writes credentials.
+    /// Writes and inspects durable P2-P7 deployment journals on the NAS under deploy-state/, which belongs to root alone.
+    /// Never writes credentials.
     /// </summary>
     public sealed class DeploymentJournal
     {
@@ -420,21 +453,13 @@ namespace PrintWork.Deployer.Remote.Nas
         private const string JournalSuffix = ".json";
         private static readonly Regex JournalFilePattern = new Regex(@"\Ajournal-[0-9a-f]{32}\.json\z", RegexOptions.CultureInvariant);
 
-        private readonly ISshSession _ssh;
         private readonly NasShell _shell;
         private readonly NasLayout _layout;
-        private readonly bool _elevate;
-        private readonly int _uid;
-        private readonly int _gid;
 
-        public DeploymentJournal(ISshSession ssh, NasShell shell, NasLayout layout, RemoteCapabilities caps, int uid, int gid)
+        public DeploymentJournal(NasShell shell, NasLayout layout)
         {
-            _ssh = ssh ?? throw new ArgumentNullException(nameof(ssh));
             _shell = shell ?? throw new ArgumentNullException(nameof(shell));
             _layout = layout ?? throw new ArgumentNullException(nameof(layout));
-            _elevate = (caps ?? throw new ArgumentNullException(nameof(caps))).ElevateFiles;
-            _uid = uid;
-            _gid = gid;
         }
 
         public string PathFor(string runId) =>
@@ -444,7 +469,7 @@ namespace PrintWork.Deployer.Remote.Nas
         public Task WriteIntentAsync(DeploymentJournalRecord record, CancellationToken ct) =>
             WriteDurableAsync(record, ct);
 
-        /// <summary>Durably writes a phase completion after verifying its outcome.</summary>
+        /// <summary>Durably writes a phase completion (or the end of a run) after verifying its outcome.</summary>
         public Task WriteCompletedAsync(DeploymentJournalRecord record, CancellationToken ct) =>
             WriteDurableAsync(record, ct);
 
@@ -467,11 +492,18 @@ namespace PrintWork.Deployer.Remote.Nas
         }
 
         /// <summary>
-        /// Scans deploy-state/ under lock for unfinished journals. Any corrupt, unreadable or inconsistent journal
-        /// stops the caller immediately rather than guessing success.
+        /// Scans deploy-state/ under lock for unfinished journals. Any corrupt, unreadable or inconsistent journal stops the caller
+        /// immediately rather than guessing success. So does a deploy-state that is missing or not root's on a NAS whose .env was written
+        /// by a Deployer that keeps journals: its history is gone. Without that .env line no journal was ever kept here (first upgrade).
         /// </summary>
         public async Task<IReadOnlyList<DeploymentJournalRecord>> FindIncompleteJournalsAsync(CancellationToken ct)
         {
+            if (await _shell.IsStateDirectoryTrustedAsync(ct).ConfigureAwait(false) != true
+                && await _shell.EnvHasValueAsync(_layout.EnvFile, ConfigGenerator.HomeInContainerKey, ct).ConfigureAwait(false))
+            {
+                throw new DeployerException(DeployerErrorCode.ConfigInvalid, "deploy-state is missing or was replaced, so an unfinished run cannot be ruled out");
+            }
+
             IReadOnlyList<string> names = await _shell.ListNamesAsync(_layout.DeployStateDir, ct).ConfigureAwait(false);
             var incomplete = new List<DeploymentJournalRecord>();
             foreach (string name in names)
@@ -502,56 +534,14 @@ namespace PrintWork.Deployer.Remote.Nas
             return incomplete;
         }
 
-        private async Task WriteDurableAsync(DeploymentJournalRecord record, CancellationToken ct)
+        private Task WriteDurableAsync(DeploymentJournalRecord record, CancellationToken ct)
         {
             if (record is null)
             {
                 throw new ArgumentNullException(nameof(record));
             }
 
-            await _shell.MakeDirectoryAsync(_layout.DeployStateDir, "0700", _uid, _gid, ct).ConfigureAwait(false);
-
-            string target = PathFor(record.RunId);
-            string json = record.ToJson();
-
-            // Atomic temp-write + file fsync + rename + parent directory fsync. Never places content in argv.
-            const string script =
-                "set -eu\n" +
-                "umask 077\n" +
-                "[ ! -L \"$1\" ] || exit 4\n" +
-                "dir=$(dirname -- \"$1\")\n" +
-                "[ -d \"$dir\" ] && [ ! -L \"$dir\" ] || exit 4\n" +
-                "t=\"$1.pw-jnl.$$\"\n" +
-                "trap 'rm -f -- \"$t\"' 0\n" +
-                "cat > \"$t\"\n" +
-                "chown \"$2:$3\" \"$t\"\n" +
-                "chmod 0600 \"$t\"\n" +
-                "if command -v python3 >/dev/null 2>&1; then\n" +
-                "  python3 -c 'import os,sys; fd=os.open(sys.argv[1],os.O_RDONLY); os.fsync(fd); os.close(fd)' \"$t\"\n" +
-                "else\n" +
-                "  sync \"$t\" 2>/dev/null || sync\n" +
-                "fi\n" +
-                "mv -f -- \"$t\" \"$1\"\n" +
-                "if command -v python3 >/dev/null 2>&1; then\n" +
-                "  python3 -c 'import os,sys; fd=os.open(sys.argv[1],os.O_RDONLY); os.fsync(fd); os.close(fd)' \"$dir\"\n" +
-                "else\n" +
-                "  sync \"$dir\" 2>/dev/null || sync\n" +
-                "fi\n" +
-                "trap - 0\n";
-
-            var args = new[]
-            {
-                "-c", script, "sh", target,
-                Arg.Id(_uid, "uid"), Arg.Id(_gid, "gid"),
-            };
-
-            CommandResult result = await _ssh.RunAsync(new RemoteCommand("sh", args, json, _elevate), ct).ConfigureAwait(false);
-            if (!result.Succeeded)
-            {
-                throw new DeployerException(
-                    DeployerErrorCode.StepFailed,
-                    "deployment journal could not be written and synced durably (exit " + result.ExitCode.ToString(CultureInfo.InvariantCulture) + ")");
-            }
+            return _shell.WriteStateFileAsync(PathFor(record.RunId), record.ToJson(), ct);
         }
     }
 }

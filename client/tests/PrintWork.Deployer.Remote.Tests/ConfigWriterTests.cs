@@ -101,25 +101,25 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
-        public async Task An_unchanged_role_mapping_is_not_written_again_and_a_missing_one_leaves_the_file_alone()
+        public async Task An_existing_role_mapping_is_never_replaced_and_a_missing_one_leaves_the_file_alone()
         {
             const string json = "{\"entries\":[]}";
-            FakeSshSession same = Nas(Sha(json));
-            Assert.False(await Writer(same).WriteAsync(Env(), json, DeployMode.Bootstrap, CancellationToken.None));
-            Assert.DoesNotContain(WrittenFiles.Of(same), f => f.Target.EndsWith("role-mapping.json", StringComparison.Ordinal));
-            Assert.Equal(3, WrittenFiles.Of(same).Count);
+            foreach (string existing in new[] { json, "something else" })
+            {
+                FakeSshSession kept = Nas(Sha(existing));
+                Assert.False(await Writer(kept).WriteAsync(Env(), json, DeployMode.Bootstrap, CancellationToken.None));
+                Assert.DoesNotContain(WrittenFiles.Of(kept), f => f.Target.EndsWith("role-mapping.json", StringComparison.Ordinal));
+                Assert.Equal(3, WrittenFiles.Of(kept).Count);
 
-            // The content is the same, but the owner and mode are still put right.
-            RemoteCommand secure = same.Commands.Single(c => c.Program == "sh" && c.Args[1].StartsWith("chown", StringComparison.Ordinal));
-            Assert.Equal(new[] { Home + "/data/role-mapping.json", "1026", "100", "0640" }, secure.Args.Skip(3).ToArray());
+                // The owner and mode are still put right.
+                RemoteCommand secure = kept.Commands.Single(c => c.Program == "sh" && c.Args[1] == NasShell.SecureScript);
+                Assert.Equal(new[] { Home + "/data/role-mapping.json", "1026", "100", "0640" }, secure.Args.Skip(3).ToArray());
+            }
 
             FakeSshSession none = Nas(null);
             Assert.False(await Writer(none).WriteAsync(Env(), null, DeployMode.Bootstrap, CancellationToken.None));
             Assert.DoesNotContain(none.Commands, c => c.Program == "sha256sum" || (c.Program == "sh" && c.Args[1].StartsWith("[ -e", StringComparison.Ordinal)));
             Assert.Equal(3, WrittenFiles.Of(none).Count);
-
-            FakeSshSession different = Nas(Sha("something else"));
-            Assert.True(await Writer(different).WriteAsync(Env(), json, DeployMode.Bootstrap, CancellationToken.None));
         }
 
         [Fact]
@@ -133,9 +133,10 @@ namespace PrintWork.Deployer.Remote.Tests
                 new[]
                 {
                     "0755 " + Home, "0750 " + Home + "/data", "0750 " + Home + "/backup", "0750 " + Home + "/updates", "0750 " + Home + "/config", "0750 " + Home + "/thumbs_cache",
-                    "0700 " + Home + "/secrets", "0700 " + Home + "/deploy-state", "0700 " + Home + "/tmp",
+                    "0700 " + Home + "/secrets", "0700 " + Home + "/tmp",
                 },
                 folders);
+            Assert.Equal(new[] { Home + "/deploy-state", "0", "0" }, ssh.Commands.Single(c => c.Program == "sh" && c.Args[1] == NasShell.MakeStateScript).Args.Skip(3).ToArray());
 
             var files = WrittenFiles.Of(ssh);
             Assert.Equal(new[] { Home + "/config/krb5.conf", Home + "/secrets/ds923_smb_password.txt", Home + "/secrets/workshop_probe_password.txt" }, files.Select(f => f.Target).ToArray());

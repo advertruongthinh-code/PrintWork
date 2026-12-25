@@ -88,7 +88,8 @@ namespace PrintWork.Deployer.Remote.Tests
 
             public string? FailLoadOf { get; set; }
 
-            public string? FailRemoveOf { get; set; }
+            public string? LoadReports { get; set; }
+
             public string ProjectContainers { get; set; } = string.Empty;
 
             public CommandResult Answer(RemoteCommand c)
@@ -99,7 +100,7 @@ namespace PrintWork.Deployer.Remote.Tests
                     return FakeSshSession.Ok();
                 }
 
-                if (c.Program == "sh" && c.Args.Count > 3 && c.Args[1].Contains(".pw-jnl."))
+                if (c.Program == "sh" && c.Args[1] == NasShell.WriteStateScript)
                 {
                     Journals[c.Args[3]] = c.Stdin ?? string.Empty;
                     Existing.Add(c.Args[3]);
@@ -134,7 +135,7 @@ namespace PrintWork.Deployer.Remote.Tests
                     return Existing.Contains(c.Args[3]) ? FakeSshSession.Ok() : FakeSshSession.Exit(3);
                 }
 
-                if (c.Program == "sh" && c.Args.Count == 8 && c.Args[1].StartsWith("[ -e \"$4\" ]", StringComparison.Ordinal))
+                if (c.Program == "sh" && c.Args[1] == NasShell.CopyScript)
                 {
                     if (!Existing.Contains(c.Args[6]))
                     {
@@ -200,7 +201,7 @@ namespace PrintWork.Deployer.Remote.Tests
 
                             string kind = tar.StartsWith("printwork-server-", StringComparison.Ordinal) ? "printwork-server:" : "printwork-thumbs:";
                             Images.Add(kind + "1.1.0");
-                            return FakeSshSession.Ok();
+                            return FakeSshSession.Ok("Loaded image: " + (LoadReports ?? kind + "1.1.0") + "\n");
                         }
 
                     case "rmi":
@@ -235,10 +236,6 @@ namespace PrintWork.Deployer.Remote.Tests
                         return c.Args.Contains("config") ? FakeSshSession.Exit(ComposeConfigExit) : FakeSshSession.Ok();
                     case "ps":
                         return FakeSshSession.Ok(ProjectContainers);
-                    case "rm":
-                        return c.Args.Last() == FailRemoveOf
-                            ? FakeSshSession.WithStderr(1, string.Empty, "Error response from daemon: cannot remove")
-                            : c.Args.Last() == "printwork-cloudflared" ? FakeSshSession.WithStderr(1, string.Empty, "Error: No such container: printwork-cloudflared") : FakeSshSession.Ok();
                     default:
                         if (c.Args.Contains("PRAGMA user_version;"))
                         {
@@ -350,7 +347,8 @@ namespace PrintWork.Deployer.Remote.Tests
                 var decision = new ModeDecision(mode, idSource ?? (mode == DeployMode.Upgrade ? DeploymentIdSource.KeepFromEnv : DeploymentIdSource.Generate));
                 Request = new DeployRequest(
                     decision, verified, ServerPkg, ClientPkg, installed, mode == DeployMode.Upgrade ? "1.0.0" : null, null, "1.1.0", false, 3, "manager",
-                    mode == DeployMode.Upgrade ? Id : null, false, false);
+                    mode == DeployMode.Upgrade ? Id : null, false, false,
+                    mode == DeployMode.Upgrade ? null : SnapshotService.ComputeRevision(Nas.RoleMappingContent), null, new[] { "S-1-5-21-1-2-3-1001" });
 
                 int clockCalls = 0;
                 Ssh = new FakeSshSession(Nas.Answer);
@@ -511,7 +509,7 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
-        public async Task Images_that_already_exist_are_not_loaded_again_and_are_not_reported_as_new()
+        public async Task A_tag_that_already_exists_is_loaded_over_but_never_reported_as_new_or_removed()
         {
             var rig = new Rig(spool: _spool);
             rig.Nas.Images.Add("printwork-server:1.1.0");
@@ -519,7 +517,20 @@ namespace PrintWork.Deployer.Remote.Tests
             await rig.Download();
             ImageLoadResult result = await rig.Ops.LoadImageAsync(rig.Request, _ => Task.CompletedTask, CancellationToken.None);
             Assert.False(result.NewlyLoaded);
-            Assert.DoesNotContain(rig.Ssh.Commands, c => c.Program == Docker && c.Args[0] == "load");
+            Assert.Equal(2, rig.Ssh.Commands.Count(c => c.Program == Docker && c.Args[0] == "load"));
+            await rig.Ops.UnloadImageAsync(rig.Request, CancellationToken.None);
+            Assert.Contains("printwork-server:1.1.0", rig.Nas.Images);
+        }
+
+        [Fact]
+        public async Task A_package_that_holds_another_image_is_refused_even_when_the_wanted_tag_exists()
+        {
+            var rig = new Rig(spool: _spool);
+            rig.Nas.Images.Add("printwork-server:1.1.0");
+            rig.Nas.LoadReports = "printwork-server:9.9.9";
+            await rig.Download();
+            DeployerException ex = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.LoadImageAsync(rig.Request, _ => Task.CompletedTask, CancellationToken.None));
+            Assert.Contains("did not provide the image", ex.Message, StringComparison.Ordinal);
         }
 
         [Fact]
@@ -736,7 +747,7 @@ namespace PrintWork.Deployer.Remote.Tests
             rig.Ssh.Commands.Clear();
             await rig.Ops.PublishClientPackageAsync(rig.Request, "1.0.0", CancellationToken.None);
 
-            RemoteCommand copy = rig.Ssh.Commands.First(c => c.Program == "sh" && c.Args.Count == 8 && c.Args[1].StartsWith("[ -e \"$4\" ]", StringComparison.Ordinal));
+            RemoteCommand copy = rig.Ssh.Commands.First(c => c.Program == "sh" && c.Args[1] == NasShell.CopyScript);
             Assert.Equal(new[] { Home + "/tmp/" + Stamp + "/" + ClientPkg, Home + "/updates/" + ClientPkg }, new[] { copy.Args[6], copy.Args[7] });
             var file = WrittenFiles.Of(rig.Ssh).Single();
             Assert.Equal(Home + "/updates/release-manifest.json", file.Target);
@@ -850,64 +861,6 @@ namespace PrintWork.Deployer.Remote.Tests
         // ---- recovery ------------------------------------------------------------------------------------
 
         [Fact]
-        public async Task A_rollback_puts_the_config_back_recreates_the_old_version_and_waits_for_it()
-        {
-            var rig = new Rig();
-            rig.Nas.Images.Add("printwork-server:1.0.0");
-            rig.Nas.Images.Add("printwork-thumbs:1.0.0");
-            foreach (string f in new[] { ".env", "docker-compose.yml", "docker-compose.production.yml", "role-mapping.json", "snapshot.complete" })
-            {
-                rig.Nas.Existing.Add(Home + "/deploy-state/" + Stamp + "/" + f);
-            }
-
-            rig.Probe.Script.AddRange(new object[] { new DeployerException(DeployerErrorCode.StepFailed, "down"), Rig.Health("1.0.0") });
-            await rig.Ops.RollBackToPreviousAsync(rig.Request, new DeploySnapshot(Stamp, null, true, true), CancellationToken.None);
-            int restore = rig.Ssh.Commands.FindIndex(c => c.Program == "sh" && c.Args.Count == 8 && c.Args[7] == Home + "/.env");
-            int up = rig.Ssh.Commands.FindIndex(c => c.Program == Docker && c.Args.Contains("up"));
-            Assert.True(restore >= 0 && up > restore);
-            Assert.Equal(2, rig.Probe.Calls);
-        }
-
-        [Fact]
-        public async Task A_rollback_without_the_previous_image_stops_before_touching_the_containers()
-        {
-            var rig = new Rig();
-            rig.Nas.Existing.Add(Home + "/deploy-state/" + Stamp + "/.env");
-            rig.Nas.Existing.Add(Home + "/deploy-state/" + Stamp + "/docker-compose.yml");
-            DeployerException ex = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.RollBackToPreviousAsync(rig.Request, new DeploySnapshot(Stamp, null, false, false), CancellationToken.None));
-            Assert.Equal(DeployerErrorCode.StepFailed, ex.Code);
-            Assert.DoesNotContain(rig.Ssh.Commands, c => c.Program == Docker && c.Args.Contains("up"));
-
-            // The config is not put back while the new containers still run.
-            Assert.DoesNotContain(rig.Ssh.Commands, c => c.Program == "sh" && c.Args.Count == 8 && c.Args[7] == Home + "/.env");
-        }
-
-        [Fact]
-        public async Task Bootstrap_recovery_removes_only_container_ids_owned_by_this_project()
-        {
-            var rig = new Rig(DeployMode.Bootstrap, installed: null);
-            string server = new string('a', 64);
-            string thumbs = new string('b', 64);
-            string unrelated = new string('c', 64);
-            await rig.Ops.RemoveNewContainerAsync(rig.Request, CancellationToken.None);
-            Assert.Empty(rig.Ssh.Commands);
-            rig.Probe.Script.Add(Rig.Health("1.1.0"));
-            await rig.Ops.StartNewVersionAsync(rig.Request, CancellationToken.None);
-            rig.Nas.ProjectContainers = server + "|printwork-server\n" + thumbs + "|printwork-thumbs\n" + unrelated + "|other-stack\n";
-            await rig.Ops.RemoveNewContainerAsync(rig.Request, CancellationToken.None);
-            var removals = rig.Ssh.Commands.Where(c => c.Program == Docker && c.Args.FirstOrDefault() == "rm").ToArray();
-            Assert.Equal(new[] { server, thumbs }, removals.Select(c => c.Args.Last()));
-
-            var failing = new Rig(DeployMode.Bootstrap, installed: null);
-            failing.Probe.Script.Add(Rig.Health("1.1.0"));
-            await failing.Ops.StartNewVersionAsync(failing.Request, CancellationToken.None);
-            failing.Nas.ProjectContainers = rig.Nas.ProjectContainers;
-            failing.Nas.FailRemoveOf = server;
-            await Assert.ThrowsAsync<DeployerException>(() => failing.Ops.RemoveNewContainerAsync(failing.Request, CancellationToken.None));
-            Assert.Contains(failing.Ssh.Commands, c => c.Program == Docker && c.Args.FirstOrDefault() == "rm" && c.Args.Last() == thumbs);
-        }
-
-        [Fact]
         public async Task Cleaning_removes_this_runs_tmp_folder_and_does_nothing_before_a_download()
         {
             var rig = new Rig(spool: _spool);
@@ -980,11 +933,11 @@ namespace PrintWork.Deployer.Remote.Tests
             rig.Nas.RoleMappingContent = rig.Nas.RoleMappingContent.Replace("1003", "1003") + " ";
             DeployerException ex = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.WriteConfigAsync(rig.Request, snap, CancellationToken.None));
             Assert.Equal(DeployerErrorCode.RoleMappingInvalid, ex.Code);
-            Assert.Contains("changed between P3 and P5", ex.Message, StringComparison.Ordinal);
+            Assert.Contains("changed since P3", ex.Message, StringComparison.Ordinal);
         }
 
         [Fact]
-        public async Task RestoreConfig_and_RollBackToPrevious_are_forbidden_after_start_requested()
+        public async Task Nothing_old_is_put_back_or_started_after_start_requested()
         {
             var rig = new Rig(maxSchema: 8);
             DeploySnapshot snap = await rig.Ops.BackUpAsync(rig.Request, CancellationToken.None);
@@ -993,8 +946,9 @@ namespace PrintWork.Deployer.Remote.Tests
             DeployerException exRestore = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.RestoreConfigAsync(rig.Request, snap, CancellationToken.None));
             Assert.Contains("forbidden after start_requested", exRestore.Message, StringComparison.Ordinal);
 
-            DeployerException exRollback = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.RollBackToPreviousAsync(rig.Request, snap, CancellationToken.None));
-            Assert.Contains("forbidden after start_requested", exRollback.Message, StringComparison.Ordinal);
+            DeployerException exResume = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.ResumePreviousAsync(rig.Request, CancellationToken.None));
+            Assert.Contains("after start_requested", exResume.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(rig.Ssh.Commands, c => c.Args.FirstOrDefault() == "restart");
         }
 
         [Fact]

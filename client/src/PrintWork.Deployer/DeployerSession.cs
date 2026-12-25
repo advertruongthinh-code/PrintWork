@@ -34,7 +34,9 @@ namespace PrintWork.Deployer
         private readonly DeployerSettings _settings;
         private readonly ManifestVerifier _verifier;
         private readonly RolesStep _rolesStep;
-        private SshNetSession? _ssh;
+        private readonly Func<ConnectionInput, CancellationToken, Task<ISshSession>> _open;
+        private readonly Func<string, string, IReadOnlyList<string>, CancellationToken, bool> _confirm;
+        private ISshSession? _ssh;
         private string? _nasUser;
         private string? _installedVersion;
         private string _packageFolder = string.Empty;
@@ -45,7 +47,20 @@ namespace PrintWork.Deployer
         private readonly string _currentDeployerVersion;
 
         public DeployerSession(string folder, Func<Window?> window)
+            : this(folder, window, null, null, null)
         {
+        }
+
+        /// <summary>For tests: a fake NAS, another signing key and an answer to the confirmation window. null means the real one.</summary>
+        internal DeployerSession(
+            string folder,
+            Func<Window?> window,
+            Func<ConnectionInput, CancellationToken, Task<ISshSession>>? open,
+            ManifestVerifier? verifier,
+            Func<string, string, IReadOnlyList<string>, CancellationToken, bool>? confirm)
+        {
+            _open = open ?? OpenNasAsync;
+            _confirm = confirm ?? ConfirmChange;
             _folder = folder;
             _window = window;
             _store = new SettingsStore(folder);
@@ -57,7 +72,7 @@ namespace PrintWork.Deployer
                 throw new DeployerException(DeployerErrorCode.VersionInvalid, "invalid Deployer version");
             }
 
-            _verifier = ManifestVerifier.CreatePinned(parsed);
+            _verifier = verifier ?? ManifestVerifier.CreatePinned(parsed);
             _currentDeployerVersion = parsed.Raw;
             var github = new GitHubReleaseSource(_releaseHttp, _settings.GitHubRepo);
             ActiveSource = github;
@@ -90,6 +105,7 @@ namespace PrintWork.Deployer
                     RefreshReview();
                 }
             };
+            LoadPendingRun();
         }
 
         public MainViewModel Wizard { get; }
@@ -113,6 +129,7 @@ namespace PrintWork.Deployer
         public bool CanEditOptions => !_working && !Review.IsRunning && !Data.IsBusy && !Connect.IsBusy && !Package.IsBusy;
         public bool CanEditConnection => !_working && !Review.IsRunning && !Data.IsBusy && !Package.IsBusy;
         public bool CanUseData => CanEditOptions && Connect.IsConnected && _mode?.Mode == DeployMode.Upgrade;
+        public bool CanResolveRun => CanEditOptions && Connect.IsConnected;
         public bool CanManageBackups => CanUseData && Data.IsListCurrent;
         public bool HighRiskEnabled => _settings.EnableHighRiskFeatures;
         public string PackageFeedback { get => _packageFeedback; private set => SetProperty(ref _packageFeedback, value); }
@@ -132,7 +149,7 @@ namespace PrintWork.Deployer
             }
         }
 
-        private async Task<string> ConnectNasAsync(ConnectionInput input, CancellationToken ct)
+        private async Task<ISshSession> OpenNasAsync(ConnectionInput input, CancellationToken ct)
         {
             var hostKeys = new HostKeyStore(Path.Combine(_folder, "known_hosts.json"));
             var connector = new SshConnector(hostKeys, (offer, token) =>
@@ -149,8 +166,13 @@ namespace PrintWork.Deployer
                     return dialog.ShowDialog() == true;
                 }, System.Windows.Threading.DispatcherPriority.Normal, token).Task);
             using var pending = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            SshNetSession ssh = await connector.ConnectAsync(
+            return await connector.ConnectAsync(
                 new SshConnectionOptions(input.Host, input.Port, input.Username, input.Password), pending.Token);
+        }
+
+        private async Task<string> ConnectNasAsync(ConnectionInput input, CancellationToken ct)
+        {
+            ISshSession ssh = await _open(input, ct);
             try
             {
                 string hostname = (await RunTextAsync(ssh, new RemoteCommand("hostname"), ct)).Trim();
@@ -167,8 +189,9 @@ namespace PrintWork.Deployer
                 }
 
                 await DiscoverTargetAsync(ssh, input.Host, hostname, groups[0].Dn, ct);
+                await RefreshPendingRunAsync(ssh, Layout(), hostname, ct);
                 ct.ThrowIfCancellationRequested();
-                _ssh?.Dispose();
+                (_ssh as IDisposable)?.Dispose();
                 _ssh = ssh;
                 _nasUser = input.Username;
                 UpdateGroups(groups);
@@ -176,7 +199,7 @@ namespace PrintWork.Deployer
             }
             catch
             {
-                ssh.Dispose();
+                (ssh as IDisposable)?.Dispose();
                 throw;
             }
         }
@@ -194,7 +217,7 @@ namespace PrintWork.Deployer
 
         private void ResetTarget()
         {
-            _ssh?.Dispose();
+            (_ssh as IDisposable)?.Dispose();
             _ssh = null;
             _mode = null;
             _installedVersion = null;
@@ -308,6 +331,7 @@ namespace PrintWork.Deployer
             OnPropertyChanged(nameof(CanForgetHostKey));
             OnPropertyChanged(nameof(CanRollback));
             OnPropertyChanged(nameof(CanUseData));
+            OnPropertyChanged(nameof(CanResolveRun));
             OnPropertyChanged(nameof(CanManageBackups));
         }
 
@@ -332,7 +356,7 @@ namespace PrintWork.Deployer
 
         private bool IsReady() => Connect.IsComplete && Package.IsComplete && _rolesStep.IsComplete && !Data.IsBusy && !_working;
 
-        private SshNetSession NeedSsh() =>
+        private ISshSession NeedSsh() =>
             _ssh ?? throw new DeployerException(DeployerErrorCode.ConnectionFailed, "the NAS is not connected");
 
         private static async Task<string> RunTextAsync(ISshSession ssh, RemoteCommand command, CancellationToken ct)
@@ -356,7 +380,7 @@ namespace PrintWork.Deployer
             }
 
             _disposed = true;
-            _ssh?.Dispose();
+            (_ssh as IDisposable)?.Dispose();
             _releaseHttp.Dispose();
             _probeHttp.Dispose();
         }

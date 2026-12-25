@@ -107,6 +107,13 @@ namespace PrintWork.Deployer
                     new[] { LocExtension.Format("AclPreviewRow", "r-x---a-R-c--", "group:EXAMPLE\\Design:allow:rwxpdDaARWc--:fd--") });
             }
 
+            if (screen == 5)
+            {
+                session.PendingRunWarning = LocExtension.Format("PendingRun", "1.1.0", "nas-office.example.test") + " " +
+                    LocExtension.Format("PendingRunRights", LocExtension.Format("RightsDifference", "Office Dept.",
+                        LocExtension.Get("Coordinator"), LocExtension.Get("Manager")));
+            }
+
             var window = new MainWindow(session);
             window.Preview(screen);
             return window;

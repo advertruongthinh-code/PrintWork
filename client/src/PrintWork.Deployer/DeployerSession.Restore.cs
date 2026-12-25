@@ -33,32 +33,30 @@ namespace PrintWork.Deployer
             {
                 var mode = VersionPolicy.DecideMode(true, true, false);
                 var stack = await RequireOwnedStackAsync(ssh, layout, mode, token);
-                if (!stack.TryGetValue(_caps.ContainerName, out string? serverId))
-                {
-                    throw new DeployerException(DeployerErrorCode.RestoreBlocked, "the installed container is unavailable");
-                }
-
-                string version = await ReadContainerVersionAsync(ssh, token) ??
-                    throw new DeployerException(DeployerErrorCode.RestoreBlocked, "the installed version is unavailable");
-                if (version != _installedVersion)
-                {
-                    throw new DeployerException(DeployerErrorCode.RestoreBlocked, "the installed version changed");
-                }
-
+                stack.TryGetValue(_caps.ContainerName, out string? serverId);
+                string? running = await ReadContainerVersionAsync(ssh, token);
                 var installed = await ReadTargetEnvAsync(ssh, layout, token);
                 EnvSettings env = InstalledService(installed);
-                if (env.DeploymentId != DeploymentId || env.AppVersion != version)
+
+                // A confirmed restore is the way out of a run whose new version was started but does not pass. That start may have failed
+                // before compose replaced the old container, or after it removed it; the configuration then already names the new version.
+                DeploymentJournalRecord? run = await FindUnfinishedRunAsync(ssh, layout, token);
+                bool interrupted = run is { StartRequested: true } && env.AppVersion == run.TargetVersion &&
+                    (running is null || running == run.PreviousVersion || running == run.TargetVersion);
+                if (!interrupted && (serverId is null || running != _installedVersion))
+                {
+                    throw new DeployerException(DeployerErrorCode.RestoreBlocked, "the installed version changed or its container is unavailable");
+                }
+
+                string version = interrupted ? env.AppVersion : running ??
+                    throw new DeployerException(DeployerErrorCode.RestoreBlocked, "the installed version is unavailable");
+                if (env.DeploymentId != DeploymentId || env.AppVersion != version || (run?.DeploymentId is string runId && runId != DeploymentId))
                 {
                     throw new DeployerException(DeployerErrorCode.RestoreBlocked, "the installed identity changed");
                 }
                 Uri officeListener = OfficeProbeAddress(env);
 
                 var shell = new NasShell(ssh, layout, _caps);
-                var journal = new DeploymentJournal(ssh, shell, layout, _caps, env.PrintworkUid, env.PrintworkGid);
-                if ((await journal.FindIncompleteJournalsAsync(token)).Count > 0)
-                {
-                    throw new DeployerException(DeployerErrorCode.RestoreBlocked, "an unfinished deployment journal exists; resolve it before restoring");
-                }
 
                 string? roleJson = await shell.ReadTextAsync(layout.RoleMappingFile, 1024 * 1024, token);
                 if (roleJson is null || RoleMappingFile.Parse(roleJson).CanonicalHash() !=
@@ -87,8 +85,24 @@ namespace PrintWork.Deployer
                 await VerifyBackupFileAsync(ssh, layout, entry, token);
                 string restoredId = plan.DeploymentId ??
                     throw new DeployerException(DeployerErrorCode.BackupInvalid, "the backup has no deployment identity");
-                var dialog = new DangerConfirmDialog(DangerConfirmViewModel.ForRestore(plan),
-                    LocExtension.Get("RestoreDetails")) { Owner = _window() };
+                if (run is not null && restoredId != run.DeploymentId)
+                {
+                    throw new DeployerException(DeployerErrorCode.BackupInvalid, "the backup belongs to another deployment than the unfinished run");
+                }
+
+                var docker = new DockerCommands(_caps);
+                string image = "printwork-server:" + version;
+                var fs = new SshRemoteFileSystem(ssh);
+                var backups = new DbBackupService(ssh, shell, fs, layout, docker, env.PrintworkUid, env.PrintworkGid,
+                    () => DateTime.UtcNow, _nasUser ?? "deployer", new HostSqliteCommands(_caps));
+                if (await backups.BackupHasPendingRoleMappingIntentAsync(image, entry.Name, entry.Descriptor.SchemaVersion, token))
+                {
+                    throw new DeployerException(DeployerErrorCode.BackupInvalid, "the backup holds an unfinished role mapping change");
+                }
+
+                string details = LocExtension.Get("RestoreDetails") + (run is null ? string.Empty :
+                    Environment.NewLine + LocExtension.Get("RestoreForRun") + Environment.NewLine + string.Join(Environment.NewLine, DescribeRun(run)));
+                var dialog = new DangerConfirmDialog(DangerConfirmViewModel.ForRestore(plan), details) { Owner = _window() };
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(TimeSpan.FromMinutes(2));
                 using CancellationTokenRegistration close = deadline.Token.Register(() =>
@@ -99,11 +113,6 @@ namespace PrintWork.Deployer
                 }
 
                 await lease.RenewAsync(token);
-                var docker = new DockerCommands(_caps);
-                string image = "printwork-server:" + version;
-                var fs = new SshRemoteFileSystem(ssh);
-                var backups = new DbBackupService(ssh, shell, fs, layout, docker, env.PrintworkUid, env.PrintworkGid,
-                    () => DateTime.UtcNow, _nasUser ?? "deployer", new HostSqliteCommands(_caps));
                 var snapshots = new SnapshotService(shell, layout, env.PrintworkUid, env.PrintworkGid, () => DateTime.UtcNow);
                 DeploySnapshot configuration = await snapshots.CaptureAsync(null, token);
                 bool initiallyRunning = await backups.IsServerRunningAsync(token);
@@ -125,7 +134,7 @@ namespace PrintWork.Deployer
                     await PrepareRestoredDatabaseAsync(ssh, docker, layout, env, image, nonce, entry.Descriptor.SchemaVersion, restoredId, token);
                     if (initiallyRunning)
                     {
-                        await RunTextAsync(ssh, new RemoteCommand(_caps.DockerPath, new[] { "stop", serverId }, elevate: _caps.ElevateDocker), token);
+                        await RunTextAsync(ssh, new RemoteCommand(_caps.DockerPath, new[] { "stop", serverId! }, elevate: _caps.ElevateDocker), token);
                     }
 
                     string? saved = await backups.BackUpAsync(version, env.DeploymentId, image, BackupReason.PreRestore, token);
@@ -182,7 +191,7 @@ namespace PrintWork.Deployer
                         }
                         else if (initiallyRunning)
                         {
-                            await RunTextAsync(ssh, new RemoteCommand(_caps.DockerPath, new[] { "start", serverId },
+                            await RunTextAsync(ssh, new RemoteCommand(_caps.DockerPath, new[] { "start", serverId! },
                                 elevate: _caps.ElevateDocker), recovery.Token);
                         }
                     }
@@ -213,6 +222,14 @@ namespace PrintWork.Deployer
                             LockFeedback = LocExtension.Get("RestoreCleanupWarning");
                         }
                     }
+                }
+
+                // Only here, after the restored instance passed: a failure to close the run must not undo the restore.
+                if (run is not null)
+                {
+                    await lease.RenewAsync(token);
+                    await MakeRecovery(ssh, layout, run).CloseAsync(run, Actor, "restored:" + entry.Name, token);
+                    await RefreshPendingRunAsync(ssh, layout, Connect.NasName, token);
                 }
             }, ct);
         }, text => DataFeedback = text);

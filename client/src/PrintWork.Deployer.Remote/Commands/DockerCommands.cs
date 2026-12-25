@@ -71,8 +71,8 @@ namespace PrintWork.Deployer.Remote.Commands
             Docker("exec", Arg.Name(_caps.ContainerName, "container"), "sqlite3", ReadOnlyDatabase(backupInContainer), Arg.Text(sql, "sql"));
 
         /// <summary>One sqlite3 statement against a backup file from a throwaway container that mounts only the backup folder, read-only.</summary>
-        public RemoteCommand BackupQueryStopped(string image, int uid, int gid, DockerMount backupMount, string backupInContainer, string sql) =>
-            Run(image, uid, gid, new[] { new DockerMount(backupMount.HostPath, backupMount.ContainerPath, true) }, "sqlite3",
+        public RemoteCommand BackupQueryStopped(string image, int uid, int gid, string backupDir, string backupInContainer, string sql) =>
+            Run(image, uid, gid, new[] { new DockerMount(backupDir, Nas.NasLayout.ContainerBackupDir, true) }, "sqlite3",
                 ReadOnlyDatabase(backupInContainer), Arg.Text(sql, "sql"));
 
         public RemoteCommand StopContainer() => Docker("stop", Arg.Name(_caps.ContainerName, "container"));

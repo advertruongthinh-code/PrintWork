@@ -67,6 +67,28 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Fact]
+        public void Differences_name_the_subject_and_both_roles_and_ignore_a_changed_label()
+        {
+            string Entry(string rid, string role, string name) =>
+                "{\"sid\":\"" + Domain + "-" + rid + "\",\"kind\":\"group\",\"role\":\"" + role + "\",\"display_name_snapshot\":\"" + name + "\"}";
+            RoleMappingFile Parse(params string[] entries) =>
+                RoleMappingFile.Parse("{\"schema_version\":1,\"entries\":[" + string.Join(",", entries) + "]}");
+
+            RoleMappingFile before = Parse(Entry("1", "manager", "Boss"), Entry("2", "coordinator", "Office"), Entry("3", "operator", "Print"), Entry("4", "operator", "Old label"));
+            RoleMappingFile now = Parse(Entry("1", "manager", "Boss"), Entry("2", "manager", "Office"), Entry("4", "operator", "New label"), Entry("5", "operator", "Guest"));
+
+            Assert.Equal(
+                new (string, PrintWorkRole?, PrintWorkRole?)[]
+                {
+                    ("Office", PrintWorkRole.Coordinator, PrintWorkRole.Manager),
+                    ("Print", PrintWorkRole.Operator, null),
+                    ("Guest", null, PrintWorkRole.Operator),
+                },
+                before.DifferencesTo(now).Select(d => (d.Name, d.Before, d.Now)));
+            Assert.Empty(before.DifferencesTo(before));
+        }
+
+        [Fact]
         public void Entries_sort_by_byte_order_not_numeric_order()
         {
             RoleMappingFile m = RoleMappingFile.Parse(Json(

@@ -19,6 +19,7 @@ namespace PrintWork.Deployer.Remote.Nas
         private static readonly Regex DeploymentIdPattern = new Regex(@"\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z", RegexOptions.CultureInvariant);
 
         private const string EmptySha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        private const string PendingIntentSql = "PRAGMA query_only = ON; SELECT COUNT(*) FROM role_mapping_change;";
 
         private readonly ISshSession _ssh;
         private readonly NasShell _shell;
@@ -67,13 +68,32 @@ namespace PrintWork.Deployer.Remote.Nas
                 return string.Equals(r.Stdout.Trim(), "true", StringComparison.Ordinal);
             }
 
-            if (r.Stderr.IndexOf("No such object", StringComparison.OrdinalIgnoreCase) >= 0 || r.Stderr.IndexOf("No such container", StringComparison.OrdinalIgnoreCase) >= 0)
+            if (IsMissing(r))
             {
                 return false;
             }
 
             throw new DeployerException(DeployerErrorCode.StepFailed, "docker could not report the state of the server container (exit " + r.ExitCode.ToString(CultureInfo.InvariantCulture) + ")");
         }
+
+        /// <summary>The image tag of the server container, running or not; null when there is no such container. Any other failure is an error.</summary>
+        public async Task<string?> ContainerImageAsync(CancellationToken ct)
+        {
+            CommandResult r = await _ssh.RunAsync(_docker.ContainerImage(), ct).ConfigureAwait(false);
+            if (r.Succeeded)
+            {
+                string image = r.Stdout.Trim();
+                return image.Length == 0 ? null : image;
+            }
+
+            // A refused sudo or a busy daemon must not be read as "nothing is installed".
+            return IsMissing(r)
+                ? null
+                : throw new DeployerException(DeployerErrorCode.StepFailed, "docker could not report the server image (exit " + r.ExitCode.ToString(CultureInfo.InvariantCulture) + ")");
+        }
+
+        private static bool IsMissing(CommandResult r) =>
+            r.Stderr.IndexOf("No such object", StringComparison.OrdinalIgnoreCase) >= 0 || r.Stderr.IndexOf("No such container", StringComparison.OrdinalIgnoreCase) >= 0;
 
         /// <summary>
         /// Backs up the database and returns the backup file name; null when there is no database yet (nothing to back up).
@@ -128,13 +148,13 @@ namespace PrintWork.Deployer.Remote.Nas
                     throw new DeployerException(DeployerErrorCode.BackupInvalid, "the database backup command failed (exit " + made.ExitCode.ToString(CultureInfo.InvariantCulture) + ")");
                 }
 
-                string check = (await QueryAsync(running, image, partialInContainer, "PRAGMA integrity_check;", ct).ConfigureAwait(false)).Trim();
+                string check = (await QueryBackupAsync(running, image, partialName, "PRAGMA integrity_check;", ct).ConfigureAwait(false)).Trim();
                 if (!string.Equals(check, "ok", StringComparison.Ordinal))
                 {
                     throw new DeployerException(DeployerErrorCode.BackupInvalid, "the new database backup did not pass the integrity check");
                 }
 
-                string copiedSchema = (await QueryAsync(running, image, partialInContainer, "PRAGMA user_version;", ct).ConfigureAwait(false)).Trim();
+                string copiedSchema = (await QueryBackupAsync(running, image, partialName, "PRAGMA user_version;", ct).ConfigureAwait(false)).Trim();
                 if (!string.Equals(copiedSchema, schema.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal))
                 {
                     throw new DeployerException(DeployerErrorCode.BackupInvalid, "the new database backup has another schema version than the database");
@@ -179,7 +199,7 @@ namespace PrintWork.Deployer.Remote.Nas
                 throw new DeployerException(DeployerErrorCode.BackupInvalid, "the server is stopped and its image is not on the NAS, so the database cannot be read");
             }
 
-            string text = (await QueryAsync(running, image, NasLayout.ContainerDatabase, "SELECT deployment_id FROM deployment_identity WHERE id = 1;", ct).ConfigureAwait(false)).Trim();
+            string text = (await QueryAsync(running, image, "SELECT deployment_id FROM deployment_identity WHERE id = 1;", ct).ConfigureAwait(false)).Trim();
             if (!DeploymentIdPattern.IsMatch(text))
             {
                 throw new DeployerException(DeployerErrorCode.StepFailed, "the database holds no valid DEPLOYMENT_ID");
@@ -217,8 +237,20 @@ namespace PrintWork.Deployer.Remote.Nas
                 throw new DeployerException(DeployerErrorCode.BackupInvalid, "the server is stopped and its image is not on the NAS, so the database cannot be read");
             }
 
-            string raw = (await QueryAsync(running, image, NasLayout.ContainerDatabase, "PRAGMA query_only = ON; SELECT COUNT(*) FROM role_mapping_change;", ct).ConfigureAwait(false)).Trim();
-            if (!int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int count))
+            return HasRows(await QueryAsync(running, image, PendingIntentSql, ct).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// The same check on a finished backup, read-only. Restoring such a backup would make the server finish or undo a role mapping
+        /// change of the past against the mapping of today.
+        /// </summary>
+        public async Task<bool> BackupHasPendingRoleMappingIntentAsync(string image, string backupName, int schemaVersion, CancellationToken ct) =>
+            schemaVersion >= RestorePlanner.AdSidsSchemaVersion
+            && HasRows(await QueryBackupAsync(false, image, backupName, PendingIntentSql, ct).ConfigureAwait(false));
+
+        private static bool HasRows(string counted)
+        {
+            if (!int.TryParse(counted.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int count))
             {
                 throw new DeployerException(DeployerErrorCode.BackupInvalid, "could not read role_mapping_change recovery state from database");
             }
@@ -257,7 +289,7 @@ namespace PrintWork.Deployer.Remote.Nas
             }
 
             int liveSchema = await SchemaVersionAsync(running: false, image, ct).ConfigureAwait(false);
-            string liveId = (await QueryAsync(false, image, NasLayout.ContainerDatabase, "SELECT deployment_id FROM deployment_identity WHERE id = 1;", ct).ConfigureAwait(false)).Trim();
+            string liveId = (await QueryAsync(false, image, "SELECT deployment_id FROM deployment_identity WHERE id = 1;", ct).ConfigureAwait(false)).Trim();
             if (!DeploymentIdPattern.IsMatch(liveId))
             {
                 throw new DeployerException(DeployerErrorCode.BackupInvalid, "the stopped database holds no valid DEPLOYMENT_ID");
@@ -303,20 +335,20 @@ namespace PrintWork.Deployer.Remote.Nas
                     throw new DeployerException(DeployerErrorCode.BackupInvalid, "the database backup command failed (exit " + made.ExitCode.ToString(CultureInfo.InvariantCulture) + ")");
                 }
 
-                string check = (await QueryAsync(false, image, partialInContainer, "PRAGMA integrity_check;", ct).ConfigureAwait(false)).Trim();
+                string check = (await QueryBackupAsync(false, image, partialName, "PRAGMA integrity_check;", ct).ConfigureAwait(false)).Trim();
                 if (!string.Equals(check, "ok", StringComparison.Ordinal))
                 {
                     throw new DeployerException(DeployerErrorCode.BackupInvalid, "the new database backup did not pass the integrity check");
                 }
 
                 // Read schema and deployment_id directly from the backup file itself; never trust the request's ID blindly.
-                string copiedSchemaText = (await QueryAsync(false, image, partialInContainer, "PRAGMA user_version;", ct).ConfigureAwait(false)).Trim();
+                string copiedSchemaText = (await QueryBackupAsync(false, image, partialName, "PRAGMA user_version;", ct).ConfigureAwait(false)).Trim();
                 if (!int.TryParse(copiedSchemaText, NumberStyles.None, CultureInfo.InvariantCulture, out int copiedSchema) || copiedSchema != liveSchema)
                 {
                     throw new DeployerException(DeployerErrorCode.BackupInvalid, "the new database backup has another schema version than the database");
                 }
 
-                string copiedId = (await QueryAsync(false, image, partialInContainer, "SELECT deployment_id FROM deployment_identity WHERE id = 1;", ct).ConfigureAwait(false)).Trim();
+                string copiedId = (await QueryBackupAsync(false, image, partialName, "SELECT deployment_id FROM deployment_identity WHERE id = 1;", ct).ConfigureAwait(false)).Trim();
                 if (!DeploymentIdPattern.IsMatch(copiedId) || !string.Equals(copiedId, liveId, StringComparison.Ordinal))
                 {
                     throw new DeployerException(DeployerErrorCode.BackupInvalid, "the new database backup deployment_id does not match the stopped database");
@@ -360,7 +392,7 @@ namespace PrintWork.Deployer.Remote.Nas
 
         private async Task<int> SchemaVersionAsync(bool running, string? image, CancellationToken ct)
         {
-            string text = (await QueryAsync(running, image, NasLayout.ContainerDatabase, "PRAGMA user_version;", ct).ConfigureAwait(false)).Trim();
+            string text = (await QueryAsync(running, image, "PRAGMA user_version;", ct).ConfigureAwait(false)).Trim();
             if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int schema))
             {
                 throw new DeployerException(DeployerErrorCode.BackupInvalid, "the database schema version could not be read");
@@ -369,13 +401,27 @@ namespace PrintWork.Deployer.Remote.Nas
             return schema;
         }
 
-        private async Task<string> QueryAsync(bool running, string? image, string dbInContainer, string sql, CancellationToken ct)
+        private Task<string> QueryAsync(bool running, string? image, string sql, CancellationToken ct) =>
+            QueryAsync(
+                image is null
+                    ? _host.Query(_layout.DatabaseFile, sql)
+                    : running
+                        ? _docker.SqliteQueryRunning(NasLayout.ContainerDatabase, sql)
+                        : _docker.SqliteQueryStopped(image, _uid, _gid, _layout.DataMounts, NasLayout.ContainerDatabase, sql),
+                ct);
+
+        // A finished copy is only ever opened read-only, so the check cannot change the bytes that are hashed right after it.
+        private Task<string> QueryBackupAsync(bool running, string? image, string backupName, string sql, CancellationToken ct) =>
+            QueryAsync(
+                image is null
+                    ? _host.BackupQuery(_layout.BackupFile(backupName), sql)
+                    : running
+                        ? _docker.BackupQueryRunning(_layout.ContainerBackupFile(backupName), sql)
+                        : _docker.BackupQueryStopped(image, _uid, _gid, _layout.BackupDir, _layout.ContainerBackupFile(backupName), sql),
+                ct);
+
+        private async Task<string> QueryAsync(RemoteCommand cmd, CancellationToken ct)
         {
-            RemoteCommand cmd = image is null
-                ? _host.Query(HostPath(dbInContainer), sql)
-                : running
-                    ? _docker.SqliteQueryRunning(dbInContainer, sql)
-                    : _docker.SqliteQueryStopped(image, _uid, _gid, _layout.DataMounts, dbInContainer, sql);
             CommandResult r = await _ssh.RunAsync(cmd, ct).ConfigureAwait(false);
             if (!r.Succeeded)
             {
@@ -383,22 +429,6 @@ namespace PrintWork.Deployer.Remote.Nas
             }
 
             return r.Stdout;
-        }
-
-        // The same file as seen from the NAS host (the container paths are the compose mounts).
-        private string HostPath(string pathInContainer)
-        {
-            if (string.Equals(pathInContainer, NasLayout.ContainerDatabase, StringComparison.Ordinal))
-            {
-                return _layout.DatabaseFile;
-            }
-
-            if (pathInContainer.StartsWith(NasLayout.ContainerBackupDir + "/", StringComparison.Ordinal))
-            {
-                return _layout.BackupDir + pathInContainer.Substring(NasLayout.ContainerBackupDir.Length);
-            }
-
-            throw new DeployerException(DeployerErrorCode.BackupInvalid, "this container path has no host path");
         }
 
         // A half-made backup file is removed on its own short timeout, so a cancelled run does not leave one behind.

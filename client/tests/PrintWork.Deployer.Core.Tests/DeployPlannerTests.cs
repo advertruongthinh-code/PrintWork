@@ -66,21 +66,24 @@ namespace PrintWork.Deployer.Core.Tests
             bool workshop = false,
             bool external = false,
             int entries = 3,
-            bool withClientPackage = true)
+            bool withClientPackage = true,
+            int? maxSchema = 8,
+            bool canarySids = true)
         {
             string clientEntry = withClientPackage
                 ? ",{\"name\":\"" + ClientPkg + "\",\"size\":20,\"sha256\":\"" + Hash + "\"}"
                 : string.Empty;
             string json = "{\"schema_version\":1,\"version\":\"1.1.0\",\"sequence\":7,\"min_deployer_version\":\"1.0.0\","
                 + "\"created_utc\":\"2026-11-29T00:00:00Z\",\"packages\":[{\"name\":\"" + ServerPkg + "\",\"size\":10,\"sha256\":\""
-                + Hash + "\",\"max_schema_version\":8}" + clientEntry + "],\"signature\":\"AAAA\"}";
+                + Hash + "\"" + (maxSchema is null ? string.Empty : ",\"max_schema_version\":" + maxSchema) + "}" + clientEntry + "],\"signature\":\"AAAA\"}";
             var verified = new ManifestVerification(DeployManifest.Parse(json), Hash);
             var decision = new ModeDecision(mode, idSource ?? (mode == DeployMode.Upgrade ? DeploymentIdSource.KeepFromEnv : DeploymentIdSource.Generate));
             return new DeployRequest(
                 decision, verified, ServerPkg, ClientPkg, installed, current, env, pkgMin, keep, entries, role,
                 mode == DeployMode.Upgrade ? Id : null, workshop, external,
                 expectedRoleMappingRevision: mode == DeployMode.Bootstrap ? FakeDeploy.DefaultRoleRevision : null,
-                expectedRoleMappingHash: mode == DeployMode.Bootstrap ? FakeDeploy.DefaultRoleHash : null);
+                expectedRoleMappingHash: mode == DeployMode.Bootstrap ? FakeDeploy.DefaultRoleHash : null,
+                canarySids: canarySids ? new[] { "S-1-5-21-1-2-3-1001" } : null);
         }
 
         private static DeployRequest BootstrapReq(DeploymentIdSource? idSource = null) =>
@@ -268,16 +271,16 @@ namespace PrintWork.Deployer.Core.Tests
 
         [Theory]
         [InlineData("PreflightAsync", DeployOutcome.Failed, DeployPhase.P1, "")]
-        [InlineData("BackUpAsync", DeployOutcome.Failed, DeployPhase.P3, "CleanTempAsync,SaveFinalStateAsync")]
-        [InlineData("DownloadAndVerifyPackagesAsync", DeployOutcome.Failed, DeployPhase.P4, "CleanTempAsync,SaveFinalStateAsync")]
-        [InlineData("LoadImageAsync", DeployOutcome.Failed, DeployPhase.P4, "CleanTempAsync,SaveFinalStateAsync")]
-        [InlineData("ProbePermissionsAsync", DeployOutcome.Failed, DeployPhase.P4, "UnloadImageAsync,CleanTempAsync,SaveFinalStateAsync")]
-        [InlineData("WriteConfigAsync", DeployOutcome.Failed, DeployPhase.P5, "UnloadImageAsync,RestoreConfigAsync,CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("BackUpAsync", DeployOutcome.Failed, DeployPhase.P3, "ResumePreviousAsync,CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("DownloadAndVerifyPackagesAsync", DeployOutcome.Failed, DeployPhase.P4, "ResumePreviousAsync,CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("LoadImageAsync", DeployOutcome.Failed, DeployPhase.P4, "ResumePreviousAsync,CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("ProbePermissionsAsync", DeployOutcome.Failed, DeployPhase.P4, "UnloadImageAsync,ResumePreviousAsync,CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("WriteConfigAsync", DeployOutcome.Failed, DeployPhase.P5, "UnloadImageAsync,RestoreConfigAsync,ResumePreviousAsync,CleanTempAsync,SaveFinalStateAsync")]
         [InlineData("StartNewVersionAsync", DeployOutcome.Failed, DeployPhase.P6, "CleanTempAsync,SaveFinalStateAsync")]
-        [InlineData("GetHealth:OfficeLan", DeployOutcome.Failed, DeployPhase.P7, "CleanTempAsync,SaveFinalStateAsync")]
-        [InlineData("VerifyPostStartAsync", DeployOutcome.Failed, DeployPhase.P7, "CleanTempAsync,SaveFinalStateAsync")]
-        [InlineData("LoginCanary", DeployOutcome.Failed, DeployPhase.P7, "CleanTempAsync,SaveFinalStateAsync")]
-        [InlineData("VerifyAdminRoleMapping", DeployOutcome.Failed, DeployPhase.P7, "CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("GetHealth:OfficeLan", DeployOutcome.Failed, DeployPhase.P7, "CompareRightsAsync,CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("VerifyPostStartAsync", DeployOutcome.Failed, DeployPhase.P7, "CompareRightsAsync,CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("LoginCanary", DeployOutcome.Failed, DeployPhase.P7, "CompareRightsAsync,CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("VerifyAdminRoleMapping", DeployOutcome.Failed, DeployPhase.P7, "CompareRightsAsync,CleanTempAsync,SaveFinalStateAsync")]
         [InlineData("PublishClientPackageAsync", DeployOutcome.KeptNewVersion, DeployPhase.P8, "RestoreReleaseManifestAsync,CleanTempAsync,SaveFinalStateAsync")]
         [InlineData("TryDownload:OfficeLan", DeployOutcome.KeptNewVersion, DeployPhase.P9, "RestoreReleaseManifestAsync,CleanTempAsync,SaveFinalStateAsync")]
         [InlineData("CheckWorkshopNasAsync", DeployOutcome.KeptNewVersion, DeployPhase.P10, "CleanTempAsync,SaveFinalStateAsync")]
@@ -293,7 +296,6 @@ namespace PrintWork.Deployer.Core.Tests
             Assert.Equal(phase, r.LastPhase);
             Assert.Equal(DeployerErrorCode.StepFailed, r.Code);
             Assert.Equal(recovery, s.After(failStep));
-            Assert.DoesNotContain("RollBackToPreviousAsync", s.Ops.Calls);
             Assert.False(s.LockFileExists);
         }
 
@@ -304,7 +306,6 @@ namespace PrintWork.Deployer.Core.Tests
             s.Ops.Fail["SetMinSupportedVersionAsync"] = Boom();
             DeployResult r = await s.Run(Req());
             Assert.Equal(new[] { "1.0.0" }, s.Ops.SetMinValues);
-            Assert.DoesNotContain("RollBackToPreviousAsync", s.Ops.Calls);
             Assert.Equal("1.0.0", r.FinalMinSupportedVersion);
         }
 
@@ -312,14 +313,14 @@ namespace PrintWork.Deployer.Core.Tests
 
         [Theory]
         [InlineData("PreflightAsync", DeployOutcome.Failed, DeployPhase.P1, "")]
-        [InlineData("PrepareBootstrapAsync", DeployOutcome.Failed, DeployPhase.P3, "CleanTempAsync,SaveFinalStateAsync")]
-        [InlineData("DownloadAndVerifyPackagesAsync", DeployOutcome.Failed, DeployPhase.P4, "CleanTempAsync,SaveFinalStateAsync")]
-        [InlineData("LoadImageAsync", DeployOutcome.Failed, DeployPhase.P4, "CleanTempAsync,SaveFinalStateAsync")]
-        [InlineData("ProbePermissionsAsync", DeployOutcome.Failed, DeployPhase.P4, "UnloadImageAsync,CleanTempAsync,SaveFinalStateAsync")]
-        [InlineData("WriteConfigAsync", DeployOutcome.Failed, DeployPhase.P5, "UnloadImageAsync,CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("PrepareBootstrapAsync", DeployOutcome.Failed, DeployPhase.P3, "ResumePreviousAsync,CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("DownloadAndVerifyPackagesAsync", DeployOutcome.Failed, DeployPhase.P4, "ResumePreviousAsync,CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("LoadImageAsync", DeployOutcome.Failed, DeployPhase.P4, "ResumePreviousAsync,CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("ProbePermissionsAsync", DeployOutcome.Failed, DeployPhase.P4, "UnloadImageAsync,ResumePreviousAsync,CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("WriteConfigAsync", DeployOutcome.Failed, DeployPhase.P5, "UnloadImageAsync,ResumePreviousAsync,CleanTempAsync,SaveFinalStateAsync")]
         [InlineData("StartNewVersionAsync", DeployOutcome.Failed, DeployPhase.P6, "CleanTempAsync,SaveFinalStateAsync")]
-        [InlineData("GetHealth:OfficeLan", DeployOutcome.Failed, DeployPhase.P7, "CleanTempAsync,SaveFinalStateAsync")]
-        [InlineData("LoginCanary", DeployOutcome.Failed, DeployPhase.P7, "CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("GetHealth:OfficeLan", DeployOutcome.Failed, DeployPhase.P7, "CompareRightsAsync,CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("LoginCanary", DeployOutcome.Failed, DeployPhase.P7, "CompareRightsAsync,CleanTempAsync,SaveFinalStateAsync")]
         [InlineData("PublishClientPackageAsync", DeployOutcome.KeptNewVersion, DeployPhase.P8, "RestoreReleaseManifestAsync,CleanTempAsync,SaveFinalStateAsync")]
         [InlineData("TryDownload:OfficeLan", DeployOutcome.KeptNewVersion, DeployPhase.P9, "RestoreReleaseManifestAsync,CleanTempAsync,SaveFinalStateAsync")]
         [InlineData("CheckWorkshopNasAsync", DeployOutcome.KeptNewVersion, DeployPhase.P10, "CleanTempAsync,SaveFinalStateAsync")]
@@ -334,9 +335,7 @@ namespace PrintWork.Deployer.Core.Tests
             Assert.Equal(phase, r.LastPhase);
             Assert.Equal(recovery, s.After(failStep));
             Assert.False(s.LockFileExists);
-            Assert.DoesNotContain("RollBackToPreviousAsync", s.Ops.Calls);
             Assert.DoesNotContain("RestoreConfigAsync", s.Ops.Calls);
-            Assert.DoesNotContain("RemoveNewContainerAsync", s.Ops.Calls);
         }
 
         [Fact]
@@ -370,7 +369,6 @@ namespace PrintWork.Deployer.Core.Tests
             DeployResult r = await s.Run(BootstrapReq(DeploymentIdSource.ReadFromDatabase));
             Assert.Equal(DeployOutcome.Failed, r.Outcome);
             Assert.Equal(s.Ops.Snapshot.BackupFileName, r.BackupFileName);
-            Assert.DoesNotContain("RollBackToPreviousAsync", s.Ops.Calls);
         }
 
         // ---- same version and image handling -------------------------------------------------------------
@@ -405,7 +403,7 @@ namespace PrintWork.Deployer.Core.Tests
             DeployResult r = await s.Run(Req());
             Assert.Equal(DeployerErrorCode.PermissionProbeFailed, r.Code);
             Assert.Equal(DeployPhase.P4, r.LastPhase);
-            Assert.Equal("UnloadImageAsync,CleanTempAsync,SaveFinalStateAsync", s.After("ProbePermissionsAsync"));
+            Assert.Equal("UnloadImageAsync,ResumePreviousAsync,CleanTempAsync,SaveFinalStateAsync", s.After("ProbePermissionsAsync"));
             Assert.Contains("cannot test create in XuatFile", r.Warnings);
         }
 
@@ -446,14 +444,35 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Theory]
-        [InlineData("operator", 3)]
-        [InlineData("manager", 0)]
-        public async Task The_canary_role_and_the_expected_entries_are_checked_at_p1(string role, int entries)
+        [InlineData("operator", 3, true)]
+        [InlineData("coordinator", 3, true)]
+        [InlineData("manager", 0, true)]
+        [InlineData("manager", 3, false)]
+        public async Task The_canary_role_and_the_expected_entries_are_checked_at_p1(string role, int entries, bool sids)
         {
             var s = new Scenario();
-            DeployResult r = await s.Run(Req(role: role, entries: entries));
+            DeployResult r = await s.Run(Req(role: role, entries: entries, canarySids: sids));
             Assert.Equal(DeployerErrorCode.PreflightFailed, r.Code);
             Assert.Empty(s.Ops.Calls);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData(6)]
+        [InlineData(7)]
+        [InlineData(9)]
+        public async Task A_package_without_a_tested_upgrade_path_is_stopped_at_p1_before_the_server_is_touched(int? maxSchema)
+        {
+            foreach (DeployMode mode in new[] { DeployMode.Upgrade, DeployMode.Bootstrap })
+            {
+                var s = new Scenario();
+                DeployResult r = await s.Run(mode == DeployMode.Upgrade
+                    ? Req(maxSchema: maxSchema) : Req(mode, installed: null, current: null, maxSchema: maxSchema));
+                Assert.Equal(DeployerErrorCode.ManifestInvalid, r.Code);
+                Assert.Equal(DeployPhase.P1, r.LastPhase);
+                Assert.Empty(s.Ops.Calls);
+                Assert.Empty(s.Nas.Files);
+            }
         }
 
         [Fact]
@@ -532,7 +551,6 @@ namespace PrintWork.Deployer.Core.Tests
 
             Assert.Equal(DeployOutcome.CanaryNeedsAttention, r.Outcome);
             Assert.Equal(new[] { 1, 2, 3 }, s.Attempts);
-            Assert.DoesNotContain("RollBackToPreviousAsync", s.Ops.Calls);
             Assert.DoesNotContain("PublishClientPackageAsync", s.Ops.Calls);
             Assert.Equal("CleanTempAsync,SaveFinalStateAsync", string.Join(",", s.Ops.Calls.Skip(s.Ops.Calls.LastIndexOf("LoginCanary") + 1)));
             Assert.False(s.LockFileExists);
@@ -546,7 +564,6 @@ namespace PrintWork.Deployer.Core.Tests
             DeployResult r = await s.Run(Req());
             Assert.Equal(DeployOutcome.CanaryNeedsAttention, r.Outcome);
             Assert.Equal(new[] { 1 }, s.Attempts);
-            Assert.DoesNotContain("RollBackToPreviousAsync", s.Ops.Calls);
         }
 
         [Fact]
@@ -557,7 +574,6 @@ namespace PrintWork.Deployer.Core.Tests
             DeployResult r = await s.Run(Req());
             Assert.Equal(DeployOutcome.CanaryNeedsAttention, r.Outcome);
             Assert.DoesNotContain("LoginCanary", s.Ops.Calls);
-            Assert.DoesNotContain("RollBackToPreviousAsync", s.Ops.Calls);
         }
 
         [Theory]
@@ -571,7 +587,6 @@ namespace PrintWork.Deployer.Core.Tests
             DeployResult r = await s.Run(Req());
             Assert.Equal(DeployOutcome.Failed, r.Outcome);
             Assert.Equal(DeployerErrorCode.CanaryFailed, r.Code);
-            Assert.DoesNotContain("RollBackToPreviousAsync", s.Ops.Calls);
             Assert.DoesNotContain("RestoreConfigAsync", s.Ops.Calls);
             Assert.DoesNotContain("!", r.Message, StringComparison.Ordinal);
         }
@@ -584,7 +599,6 @@ namespace PrintWork.Deployer.Core.Tests
             DeployResult r = await s.Run(Req(role: "manager"));
             Assert.Equal(DeployOutcome.Failed, r.Outcome);
             Assert.Equal(DeployerErrorCode.CanaryFailed, r.Code);
-            Assert.DoesNotContain("RollBackToPreviousAsync", s.Ops.Calls);
         }
 
         [Fact]
@@ -596,7 +610,6 @@ namespace PrintWork.Deployer.Core.Tests
             Assert.Equal(DeployOutcome.Failed, r.Outcome);
             Assert.Equal(DeployPhase.P7, r.LastPhase);
             Assert.Equal(DeployerErrorCode.CanaryFailed, r.Code);
-            Assert.DoesNotContain("RollBackToPreviousAsync", s.Ops.Calls);
             Assert.DoesNotContain("RestoreConfigAsync", s.Ops.Calls);
             Assert.DoesNotContain("PublishClientPackageAsync", s.Ops.Calls);
             Assert.Contains(r.Warnings, w => w.Contains("automatic rollback is forbidden after start_requested"));
@@ -607,7 +620,8 @@ namespace PrintWork.Deployer.Core.Tests
         {
             Assert.True(DeployPlanner.IsSupportedSchemaTransition(7, 8));
             Assert.True(DeployPlanner.IsSupportedSchemaTransition(8, 8));
-            Assert.True(DeployPlanner.IsSupportedSchemaTransition(7, 7));
+            Assert.False(DeployPlanner.IsSupportedSchemaTransition(7, 7));
+            Assert.False(DeployPlanner.IsSupportedSchemaTransition(0, 8));
             Assert.False(DeployPlanner.IsSupportedSchemaTransition(8, 7));
             Assert.False(DeployPlanner.IsSupportedSchemaTransition(8, 6));
             Assert.False(DeployPlanner.IsSupportedSchemaTransition(5, 8));
@@ -641,7 +655,6 @@ namespace PrintWork.Deployer.Core.Tests
             Assert.Equal(DeployOutcome.Failed, r.Outcome);
             Assert.Equal(DeployerErrorCode.HealthCheckFailed, r.Code);
             Assert.DoesNotContain("LoginCanary", s.Ops.Calls);
-            Assert.DoesNotContain("RollBackToPreviousAsync", s.Ops.Calls);
             Assert.DoesNotContain("RestoreConfigAsync", s.Ops.Calls);
         }
 
@@ -721,7 +734,6 @@ namespace PrintWork.Deployer.Core.Tests
             Assert.Equal(DeployOutcome.Failed, r.Outcome);
             Assert.Equal(DeployerErrorCode.Cancelled, r.Code);
             Assert.True(s.Ops.TokenCancelled["LoginCanary"]);
-            Assert.DoesNotContain("RollBackToPreviousAsync", s.Ops.Calls);
             Assert.DoesNotContain("RestoreConfigAsync", s.Ops.Calls);
             Assert.False(s.Ops.TokenCancelled["CleanTempAsync"]);
             Assert.False(s.Ops.TokenCancelled["SaveFinalStateAsync"]);
@@ -729,7 +741,7 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Theory]
-        [InlineData("BackUpAsync", DeployOutcome.Failed, "CleanTempAsync,SaveFinalStateAsync")]
+        [InlineData("BackUpAsync", DeployOutcome.Failed, "ResumePreviousAsync,CleanTempAsync,SaveFinalStateAsync")]
         [InlineData("PublishClientPackageAsync", DeployOutcome.KeptNewVersion, "RestoreReleaseManifestAsync,CleanTempAsync,SaveFinalStateAsync")]
         [InlineData("SetMinSupportedVersionAsync", DeployOutcome.KeptNewVersion, "SetMinSupportedVersionAsync,CleanTempAsync,SaveFinalStateAsync")]
         public async Task Cancelling_at_other_steps_follows_the_same_failure_table(string step, DeployOutcome outcome, string recovery)
@@ -759,7 +771,6 @@ namespace PrintWork.Deployer.Core.Tests
             DeployResult r = await s.Run(Req(), CancellationToken.None);
             Assert.Equal(DeployOutcome.Failed, r.Outcome);
             Assert.Equal(DeployerErrorCode.StepFailed, r.Code);
-            Assert.DoesNotContain("RollBackToPreviousAsync", s.Ops.Calls);
         }
 
         [Fact]
@@ -802,6 +813,63 @@ namespace PrintWork.Deployer.Core.Tests
             Assert.Equal(r.LastPhase, s.Ops.SavedResult.LastPhase);
         }
 
+        [Theory]
+        [InlineData("BackUpAsync")]
+        [InlineData("LoadImageAsync")]
+        [InlineData("WriteConfigAsync")]
+        public async Task A_previous_server_that_does_not_come_back_is_never_reported_as_a_clean_failure(string failStep)
+        {
+            var s = new Scenario();
+            s.Ops.Fail[failStep] = Boom();
+            s.Ops.Fail["ResumePreviousAsync"] = new DeployerException(DeployerErrorCode.HealthCheckFailed, "no answer");
+            DeployResult r = await s.Run(Req());
+            Assert.Equal(DeployOutcome.RollbackFailed, r.Outcome);
+            Assert.Equal(DeployOutcome.RollbackFailed, s.Ops.SavedResult!.Outcome);
+            Assert.Contains(r.Warnings, w => w.Contains("start the previous server"));
+        }
+
+        [Theory]
+        [InlineData("BackUpAsync")]
+        [InlineData("WriteConfigAsync")]
+        [InlineData("LoginCanary")]
+        [InlineData("TryDownload:OfficeLan")]
+        [InlineData("SetMinSupportedVersionAsync")]
+        public async Task A_lock_that_is_gone_when_a_step_fails_stops_the_recovery_before_it_touches_anything(string failStep)
+        {
+            var s = new Scenario();
+            string other = new DeployLock("pc2", "other", 5, s.Now.AddMinutes(1), s.Now.AddMinutes(31)).ToJson();
+            s.Ops.OnCall = name =>
+            {
+                if (name == failStep)
+                {
+                    s.Nas.Files[LockPath] = other;
+                }
+            };
+            s.Ops.Fail[failStep] = Boom();
+
+            DeployResult r = await s.Run(Req());
+
+            Assert.Equal(DeployOutcome.LockLost, r.Outcome);
+            Assert.Equal(DeployerErrorCode.DeployLockLost, r.Code);
+            Assert.Equal(failStep, s.Ops.Calls.Last());
+            Assert.Equal(other, s.Nas.Files[LockPath]);
+            Assert.Contains(r.Warnings, w => w.Contains("boom"));
+        }
+
+        [Fact]
+        public async Task A_rights_mismatch_at_p7_lists_who_changed_and_says_the_server_keeps_running()
+        {
+            var s = new Scenario();
+            s.Ops.AdminRoleMappingResult = new AdminRoleMappingProbeResult(false, "admin role-mapping permission hash mismatch");
+            s.Ops.RightsDifferences.Add(new RoleMappingDifference("Office\nDept.", PrintWorkRole.Coordinator, PrintWorkRole.Manager));
+            s.Ops.RightsDifferences.Add(new RoleMappingDifference("Former manager", PrintWorkRole.Manager, null));
+            DeployResult r = await s.Run(Req());
+            Assert.Equal(DeployOutcome.Failed, r.Outcome);
+            Assert.Contains("rights differ for Office Dept.: coordinator before, manager now", r.Warnings);
+            Assert.Contains("rights differ for Former manager: manager before, no role now", r.Warnings);
+            Assert.Contains(r.Warnings, w => w.Contains("still running with the current rights") && w.Contains("after the shift"));
+        }
+
         [Fact]
         public async Task A_failed_p5_config_restore_gets_rollback_failed_and_the_lock_is_still_released()
         {
@@ -810,6 +878,9 @@ namespace PrintWork.Deployer.Core.Tests
             s.Ops.Fail["RestoreConfigAsync"] = new DeployerException(DeployerErrorCode.StepFailed, "restore failed");
             DeployResult r = await s.Run(Req());
             Assert.Equal(DeployOutcome.RollbackFailed, r.Outcome);
+
+            // The old server never starts on a configuration that is only half put back.
+            Assert.DoesNotContain("ResumePreviousAsync", s.Ops.Calls);
             Assert.Contains(r.Warnings, w => w.IndexOf("restore config", StringComparison.Ordinal) >= 0);
             Assert.False(s.LockFileExists);
         }
@@ -823,7 +894,6 @@ namespace PrintWork.Deployer.Core.Tests
             DeployResult r = await s.Run(Req());
             Assert.Equal(DeployOutcome.Failed, r.Outcome);
             Assert.Equal(DeployerErrorCode.HealthCheckFailed, r.Code);
-            Assert.DoesNotContain("RollBackToPreviousAsync", s.Ops.Calls);
             Assert.DoesNotContain("RestoreConfigAsync", s.Ops.Calls);
             Assert.Contains(r.Warnings, w => w.Contains("automatic rollback is forbidden after start_requested"));
         }

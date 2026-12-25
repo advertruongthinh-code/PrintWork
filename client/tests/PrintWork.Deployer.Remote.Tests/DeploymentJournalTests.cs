@@ -47,8 +47,7 @@ namespace PrintWork.Deployer.Remote.Tests
         private static DeploymentJournal Journal(FakeSshSession ssh)
         {
             var layout = new NasLayout(Home, "/volume1");
-            var caps = new RemoteCapabilities();
-            return new DeploymentJournal(ssh, new NasShell(ssh, layout, caps), layout, caps, 1026, 100);
+            return new DeploymentJournal(new NasShell(ssh, layout, new RemoteCapabilities()), layout);
         }
 
         [Fact]
@@ -57,7 +56,7 @@ namespace PrintWork.Deployer.Remote.Tests
             var stored = new Dictionary<string, string>(StringComparer.Ordinal);
             var ssh = new FakeSshSession(c =>
             {
-                if (c.Program == "sh" && c.Args.Count > 3 && c.Args[1].Contains(".pw-jnl."))
+                if (c.Program == "sh" && c.Args[1] == NasShell.WriteStateScript)
                 {
                     stored[c.Args[3]] = c.Stdin ?? string.Empty;
                     return FakeSshSession.Ok();
@@ -75,13 +74,10 @@ namespace PrintWork.Deployer.Remote.Tests
             DeploymentJournalRecord rec = Sample("P6", "P5", startRequested: true);
             await journal.WriteIntentAsync(rec, CancellationToken.None);
 
-            RemoteCommand write = ssh.Commands.Single(c => c.Program == "sh" && c.Args[1].Contains(".pw-jnl."));
+            // What the script does is proven in a real shell (StateScriptTests); here only what it is given.
+            RemoteCommand write = ssh.Commands.Single(c => c.Program == "sh" && c.Args[1] == NasShell.WriteStateScript);
             Assert.True(write.Elevate);
-            Assert.Equal(Home + "/deploy-state/journal-" + RunId + ".json", write.Args[3]);
-            Assert.Contains("os.fsync", write.Args[1], StringComparison.Ordinal);
-            Assert.Contains("mv -f -- \"$t\" \"$1\"", write.Args[1], StringComparison.Ordinal);
-            Assert.Contains("chmod 0600 \"$t\"", write.Args[1], StringComparison.Ordinal);
-            Assert.Contains("[ ! -L \"$1\" ]", write.Args[1], StringComparison.Ordinal);
+            Assert.Equal(new[] { Home + "/deploy-state/journal-" + RunId + ".json", SnapshotService.ComputeRevision(rec.ToJson()), "0", "0" }, write.Args.Skip(3).ToArray());
             Assert.DoesNotContain(Checksum, string.Join(" ", write.Args), StringComparison.Ordinal);
             Assert.NotNull(write.Stdin);
 
@@ -103,7 +99,7 @@ namespace PrintWork.Deployer.Remote.Tests
         public async Task Sync_or_write_failure_throws_immediately_and_leaves_previous_journal_intact()
         {
             var ssh = new FakeSshSession(c =>
-                c.Program == "sh" && c.Args.Count > 1 && c.Args[1].Contains(".pw-jnl.")
+                c.Program == "sh" && c.Args[1] == NasShell.WriteStateScript
                     ? FakeSshSession.Exit(1)
                     : FakeSshSession.Ok());
 
@@ -145,6 +141,19 @@ namespace PrintWork.Deployer.Remote.Tests
             DeploymentJournalRecord abortedPreP6 = Sample("P4", "P3", startRequested: false).WithUpdate("Aborted", "Aborted");
             Assert.False(abortedPreP6.StartRequested);
             Assert.True(abortedPreP6.IsTerminal);
+        }
+
+        [Fact]
+        public void A_run_is_only_resolved_with_a_name_and_a_reason_and_keeps_its_evidence()
+        {
+            DeploymentJournalRecord stuck = Sample("NeedsManualRecovery", "P6", startRequested: true);
+            DeploymentJournalRecord closed = DeploymentJournalRecord.Parse(stuck.Resolve("owner@pc", "new-version-kept", new DateTime(2026, 12, 26, 0, 0, 0, DateTimeKind.Utc)).ToJson());
+            Assert.True(closed.IsTerminal);
+            Assert.Equal(("owner@pc", "new-version-kept", "P6", true, "2026-12-26T00:00:00Z"), (closed.ResolvedBy, closed.Resolution, closed.CompletedPhase, closed.StartRequested, closed.UpdatedUtc));
+
+            Assert.Throws<DeployerException>(() => stuck.Resolve(" ", "new-version-kept", DateTime.UtcNow));
+            Assert.Throws<DeployerException>(() => stuck.Resolve("owner@pc", string.Empty, DateTime.UtcNow));
+            Assert.Throws<DeployerException>(() => DeploymentJournalRecord.Parse(stuck.ToJson().Replace("\"NeedsManualRecovery\"", "\"Resolved\"")));
         }
 
         [Fact]

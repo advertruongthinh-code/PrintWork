@@ -69,7 +69,7 @@ namespace PrintWork.Deployer.Remote.Tests
                         return FakeSshSession.Ok(Running ? "true\n" : "false\n");
                     }
 
-                    bool isBackupTarget = c.Args.Any(a => a.EndsWith(".partial", StringComparison.Ordinal));
+                    bool isBackupTarget = c.Args.Any(a => a.Contains(".partial?"));
                     if (c.Args.Contains("PRAGMA user_version;"))
                     {
                         return FakeSshSession.Ok((isBackupTarget && CopiedSchema is not null ? CopiedSchema : Schema) + "\n");
@@ -141,6 +141,23 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal(("1.0.0", 7, Id, "ok", Hash, 4096L, "owner@pc", BackupReason.PreUpgrade), (d.AppVersion, d.SchemaVersion, d.DeploymentId, d.IntegrityCheck, d.Sha256, d.Size, d.CreatedBy, d.Reason));
             Assert.Equal(Hash, d.RoleMappingSha256);
             Assert.Equal(Now, d.CreatedUtc);
+        }
+
+        [Theory]
+        [InlineData(true, false)]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        public async Task A_finished_backup_is_only_ever_opened_read_only_so_checking_it_cannot_change_it(bool running, bool noImage)
+        {
+            var nas = new FakeNas { Running = running };
+            var ssh = new FakeSshSession(c => c.Program == "sqlite3" ? nas.Answer(new RemoteCommand(Docker, new[] { "run" }.Concat(c.Args).ToArray())) : nas.Answer(c));
+            Assert.Equal(Name, await Service(ssh).BackUpAsync("1.0.0", Id, noImage ? null : "printwork-server:1.0.0", BackupReason.Manual, CancellationToken.None));
+
+            RemoteCommand[] checks = ssh.Commands.Where(c => c.Args.Any(a => a.Contains(Name + ".partial?"))).ToArray();
+            Assert.Equal(2, checks.Length);
+            Assert.All(checks, c => Assert.Contains(c.Args, a => a.StartsWith("file:/", StringComparison.Ordinal) && a.EndsWith("?mode=ro&immutable=1", StringComparison.Ordinal)));
+            Assert.All(checks.Where(c => c.Args[0] == "run" && c.Program == Docker), c => Assert.Equal(Home + "/backup:/backup:ro", c.Args[c.Args.ToList().IndexOf("-v") + 1]));
+            Assert.All(checks.Where(c => c.Args[0] == "run" && c.Program == Docker), c => Assert.Single(c.Args, a => a == "-v"));
         }
 
         [Fact]

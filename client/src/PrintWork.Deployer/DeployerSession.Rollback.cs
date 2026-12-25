@@ -70,10 +70,9 @@ namespace PrintWork.Deployer
                 var docker = new DockerCommands(_caps);
                 await RunTextAsync(ssh, docker.ImageExists("printwork-server:" + prior.Version), token);
                 EnvSettings env = await ReadInstalledServiceAsync(ssh, layout, token);
-                var journal = new DeploymentJournal(ssh, shell, layout, _caps, env.PrintworkUid, env.PrintworkGid);
-                if ((await journal.FindIncompleteJournalsAsync(token)).Count > 0)
+                if (await FindUnfinishedRunAsync(ssh, layout, token) is not null)
                 {
-                    throw new DeployerException(DeployerErrorCode.StepFailed, "an unfinished deployment journal exists; resolve it before rolling back");
+                    throw new DeployerException(DeployerErrorCode.UnfinishedRun, "an unfinished deployment journal exists; resolve it before rolling back");
                 }
 
                 var backups = new DbBackupService(ssh, shell, new SshRemoteFileSystem(ssh), layout, docker,
