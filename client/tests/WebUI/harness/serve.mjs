@@ -1,6 +1,6 @@
 // Test-only mock of the Desktop loopback host for Web UI QA screenshots. Not shipped.
 // Usage: node client/tests/WebUI/harness/serve.mjs [port, 0 = any]  then open http://127.0.0.1:<port>/ui/<scenario>/
-// Scenarios: mockup, lan-ok, lan-confirm, cert-mismatch, soft-update, update-required, update-progress.
+// Scenarios: slow-routes (GET routes waits for /qa/release; /qa/hold starts holding in any scenario), mockup, lan-ok, lan-confirm, cert-mismatch, soft-update, update-required, update-progress.
 // Same wire shapes as NativeBridgeController; the dictionary is read from the real Strings.resx.
 import http from "node:http";
 import { readFileSync, existsSync } from "node:fs";
@@ -25,11 +25,16 @@ let scenario = "lan-ok";
 let routes = [];
 let revision = 1;
 let settings = null;
+let held = null; // while set, GET routes waits for it
+let release = () => {};
+function hold() { held = new Promise((resolve) => { release = () => { held = null; resolve(); }; }); }
 const CERT = { subject: "CN=ds923.adver-tt.local", issuer: "CN=ADVER-TT-CA, DC=adver-tt, DC=local", not_before: "2026-01-05T00:00:00Z", not_after: "2027-01-05T00:00:00Z", fingerprint: "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07", previous_fingerprint: null };
 const PINNED = "9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6";
 
 function resetScenario(name) {
   scenario = name;
+  release();
+  if (name === "slow-routes") hold();
   routes = baseRoutes.map((r) => Object.assign({}, r));
   // "mockup" reproduces the mockup's four sample rows exactly, for pixel comparison only.
   if (name === "mockup") routes = routes.slice(0, 4).map((r) => Object.assign(r, { locked: false }));
@@ -73,7 +78,7 @@ async function api(req, res, path) {
     settings = body;
     return send(res, 200, settings);
   }
-  if (path === "/local/api/routes" && req.method === "GET") return send(res, 200, { revision: "r" + revision, routes });
+  if (path === "/local/api/routes" && req.method === "GET") { await held; return send(res, 200, { revision: "r" + revision, routes }); }
   if (path === "/local/api/routes" && req.method === "PUT") {
     const body = await readBody(req);
     if (body.expected_revision !== "r" + revision) return send(res, 409, { error_code: "stale_routes", message: "" });
@@ -116,6 +121,7 @@ const server = http.createServer(async (req, res) => {
     req.on("close", () => clearInterval(hb));
     return;
   }
+  if (path === "/qa/hold" || path === "/qa/release") { if (path === "/qa/hold") hold(); else release(); return send(res, 204, ""); }
   if (path.startsWith("/local/api/")) return api(req, res, path);
   const ui = /^\/ui\/([a-z-]+)\/$/.exec(path);
   if (ui) {

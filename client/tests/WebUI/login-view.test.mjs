@@ -155,6 +155,39 @@ test("servers can be added, edited and deleted, then saved together", async () =
   await page.close();
 });
 
+test("Settings opens only once the server list has loaded, and saving then keeps every server", async () => {
+  const page = await browser.open("slow-routes", { ready: "document.documentElement.classList.contains('pw-ready')" });
+  assert.equal(await page.run(() => document.getElementById("settingsBtn").disabled), true);
+  await click(page, "#settingsBtn");
+  assert.equal(await shown(page, "settingsView"), false);
+  await page.run(() => fetch("/qa/release").then(() => null));
+  await page.until("!document.getElementById('settingsBtn').disabled");
+  const before = await page.run(() => document.querySelectorAll(".route-row").length);
+  await click(page, "#settingsBtn");
+  assert.equal((await savedRoutes(page)).length, before);
+  await page.close();
+});
+
+test("a server list that changed after Settings opened makes the save stale instead of overwriting it", async () => {
+  const page = await browser.open("lan-ok");
+  await page.run(() => fetch("/qa/hold").then(() => null));
+  await click(page, "#probeBtn");
+  await click(page, "#settingsBtn");
+  // Another window adds a server, then the held list arrives with the newer revision.
+  await page.run(async () => {
+    const headers = { "X-PrintWork-Local-Token": "qa-csrf", "Content-Type": "application/json" };
+    const routes = [{ endpoint_id: "other", label: "Other window", origin: "https://other.local:8443" }];
+    await fetch("/local/api/routes", { method: "PUT", headers, body: JSON.stringify({ expected_revision: "r1", routes }) });
+    await fetch("/qa/release");
+  });
+  await page.until("!document.getElementById('probeBtn').disabled");
+  await click(page, "#saveSettingsBtn");
+  await page.until("document.getElementById('settingsMsg').textContent");
+  assert.equal(await shown(page, "settingsView"), true);
+  assert.deepEqual(await page.run(() => Array.from(document.querySelectorAll(".ep-name"), (n) => n.textContent)), ["Other window"]);
+  await page.close();
+});
+
 test("the move buttons reorder servers from the keyboard, keep focus and are saved", async () => {
   const page = await openSettings();
   const names = () => page.run(() => Array.from(document.querySelectorAll(".ep-name"), (n) => n.textContent));
