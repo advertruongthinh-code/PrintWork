@@ -22,7 +22,7 @@ use printwork_server::db::{
     Db, RoleMappingChangePhase, RoleMappingRecoveryOutcome, recover_role_mapping_change,
 };
 use printwork_server::domain::{
-    NasState, NetworkZone, RoleCode, now_ms, vn_date_from_ms, vn_year_month_from_ms,
+    ActorScope, NasState, NetworkZone, RoleCode, now_ms, vn_date_from_ms, vn_year_month_from_ms,
 };
 use printwork_server::error::ErrorCode;
 use printwork_server::events::{AlertKind, EventHub, ServerEventType, should_deliver};
@@ -7722,5 +7722,926 @@ async fn lat0_publish_intent_crash_ambiguous_rename_and_concurrent_cancel() {
         assert_eq!(final_order["order"]["status"], "cancelled");
         assert!(final_order["order"]["published_at"].is_null());
         assert!(!h.backend.recycled().is_empty());
+    }
+}
+
+/// ADR #211: one signed-in PC. Every request carries its device id and the deployment header.
+struct Pc<'a> {
+    h: &'a TestHarness,
+    device: &'static str,
+    token: String,
+}
+
+impl<'a> Pc<'a> {
+    async fn login(h: &'a TestHarness, username: &str, device: &'static str) -> Self {
+        let mut pc = Self {
+            h,
+            device,
+            token: String::new(),
+        };
+        let body = json!({ "username": username, "password": "secret" });
+        let session = pc.ok("POST", "/api/auth/login", Some(body)).await;
+        pc.token = must_some(session["token"].as_str(), "token").to_string();
+        pc
+    }
+
+    fn request(&self, method: &str, uri: &str, body: Option<Value>) -> Request<Body> {
+        must(
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("X-PrintWork-Client-Version", "1.0.0")
+                .header("X-PrintWork-Device-Id", self.device)
+                .header(
+                    "X-PrintWork-Deployment-Id",
+                    self.h.deployment_id.to_string(),
+                )
+                .header(header::AUTHORIZATION, format!("Bearer {}", self.token))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string()))),
+            "build request",
+        )
+    }
+
+    async fn send(&self, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let req = self.request(method, uri, body);
+        let resp = must(self.h.router.clone().oneshot(req).await, "oneshot");
+        let status = resp.status();
+        let bytes = must(resp.into_body().collect().await, "collect").to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn ok(&self, method: &str, uri: &str, body: Option<Value>) -> Value {
+        let (status, value) = self.send(method, uri, body).await;
+        assert!(status.is_success(), "{method} {uri} -> {status}: {value}");
+        value
+    }
+
+    async fn detail(&self, id: i64) -> Value {
+        self.ok("GET", &format!("/api/orders/{id}"), None).await
+    }
+
+    async fn list_item(&self, uri: &str, id: i64) -> Value {
+        let page = self.ok("GET", uri, None).await;
+        let items = must_some(page["items"].as_array(), "items");
+        must_some(items.iter().find(|i| i["id"] == id), "listed order").clone()
+    }
+
+    async fn ack(&self, items: Vec<Value>) -> Vec<Value> {
+        let body = Some(json!({ "items": items }));
+        let response = self.ok("POST", "/api/deliveries/ack", body).await;
+        must_some(response["results"].as_array(), "results").clone()
+    }
+
+    /// Creates and publishes `count` orders for `performer`.
+    async fn publish(
+        &self,
+        performer: &str,
+        count: usize,
+        printer: i64,
+        material: i64,
+    ) -> Vec<i64> {
+        let files: Vec<String> = (0..count)
+            .map(|_| format!("{}.tif", uuid::Uuid::new_v4().simple()))
+            .collect();
+        for file in &files {
+            must(
+                std::fs::write(self.h.dropzone_dir.join(file), b"tif"),
+                "write file",
+            );
+        }
+        let draft = json!({ "dropzone_rel_paths": files, "common": {
+            "customer_name": "ACME", "performer_username": performer, "received_date": "2026-12-01",
+            "printer_id": printer, "material_id": material, "width_mm": 100, "height_mm": 100, "quantity": 1
+        }});
+        let drafts = self
+            .ok("POST", "/api/orders/batch-draft", Some(draft))
+            .await;
+        let items: Vec<Value> = must_some(drafts["items"].as_array(), "drafts")
+            .iter()
+            .map(|d| {
+                assert!(d["delivery_summary"].is_null(), "draft: {d}");
+                assert_eq!(d["order"]["delivery_seq"], 0);
+                json!({ "id": d["order"]["id"], "expected_revision": d["order"]["revision"] })
+            })
+            .collect();
+        let body = Some(json!({ "items": items }));
+        let published = self.ok("POST", "/api/orders/batch/publish", body).await;
+        let ids: Vec<i64> = must_some(published["succeeded"].as_array(), "succeeded")
+            .iter()
+            .filter_map(|s| s["id"].as_i64())
+            .collect();
+        assert_eq!(ids.len(), count, "{published}");
+        ids
+    }
+}
+
+fn ack_item(order_id: i64, my_delivery: &Value, milestone: &str) -> Value {
+    json!({
+        "delivery_id": my_delivery["delivery_id"], "order_id": order_id,
+        "delivery_seq": my_delivery["delivery_seq"], "file_version": my_delivery["file_version"],
+        "milestone": milestone
+    })
+}
+
+fn ack_statuses(results: &[Value]) -> Vec<&str> {
+    results
+        .iter()
+        .filter_map(|r| r["status"].as_str())
+        .collect()
+}
+
+fn raw_db(h: &TestHarness) -> rusqlite::Connection {
+    must(
+        rusqlite::Connection::open(h._root.path().join("printwork.db")),
+        "raw db",
+    )
+}
+
+fn count_rows(h: &TestHarness, sql: &str) -> i64 {
+    must(raw_db(h).query_row(sql, [], |r| r.get(0)), sql)
+}
+
+/// Every event published since the last call.
+fn drain(
+    rx: &mut tokio::sync::broadcast::Receiver<printwork_server::events::ServerEvent>,
+) -> Vec<printwork_server::events::ServerEvent> {
+    std::iter::from_fn(|| rx.try_recv().ok()).collect()
+}
+
+fn assert_office_only(events: &[printwork_server::events::ServerEvent], ids: &[i64]) {
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].event_type, ServerEventType::OrdersChanged);
+    assert_eq!(events[0].order_ids.as_deref(), Some(ids));
+    for (scope, delivered) in [
+        (ActorScope::Coordinator("coord1".to_string()), true),
+        (ActorScope::Operator("in01".to_string()), false),
+        (ActorScope::Operator("in02".to_string()), false),
+    ] {
+        assert_eq!(
+            should_deliver(&events[0], 1, &scope),
+            delivered,
+            "{scope:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn adr211_two_pcs_of_one_account_are_tracked_separately_and_shown_per_role() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let coord = Pc::login(&h, "coord1", "PC-OFFICE").await;
+    let pc1 = Pc::login(&h, "in01", "PC-01").await;
+    let pc2 = Pc::login(&h, "in01", "PC-02").await;
+    // A second session on the same PC must not create a second row.
+    Pc::login(&h, "in01", "PC-02").await;
+    let id = boss.publish("in01", 1, p1, m1).await[0];
+
+    let sent = coord.detail(id).await;
+    let summary = &sent["delivery_summary"];
+    assert_eq!(summary["aggregate_state"], "sent");
+    assert_eq!(summary["target_device_count"], 2);
+    assert_eq!(summary["delivery_seq"], 1);
+    assert_eq!(summary["sent_at"], sent["order"]["last_dispatched_at"]);
+    assert!(summary["wave_reason"].is_null());
+    assert!(sent["my_delivery"].is_null());
+    assert_eq!(sent["deliveries"][0]["device_id"], "PC-01");
+    assert_eq!(sent["deliveries"][1]["device_id"], "PC-02");
+    assert_eq!(sent["deliveries"][0]["performer_username"], "in01");
+    assert!(sent["deliveries"][0].get("delivery_id").is_none());
+
+    let mine1 = pc1.list_item("/api/orders", id).await;
+    let mine2 = pc2.detail(id).await;
+    assert!(mine1["delivery_summary"].is_null() && mine2["delivery_summary"].is_null());
+    assert_eq!(mine2["deliveries"], json!([]));
+    assert_eq!(mine1["my_delivery"]["state"], "sent");
+    assert_ne!(
+        mine1["my_delivery"]["delivery_id"],
+        mine2["my_delivery"]["delivery_id"]
+    );
+    let (d1, d2) = (&mine1["my_delivery"], &mine2["my_delivery"]);
+
+    let mut rx = h.events.subscribe();
+    let first = pc1.ack(vec![ack_item(id, d1, "received")]).await;
+    assert_eq!(
+        first[0],
+        json!({
+            "delivery_id": d1["delivery_id"], "milestone": "received", "status": "applied",
+            "ignored_stale": false, "revision": sent["order"]["revision"],
+            "current_file_version": 1, "current_delivery_seq": 1
+        })
+    );
+    assert_office_only(&drain(&mut rx), &[id]);
+    let half = coord.list_item("/api/orders", id).await;
+    assert_eq!(half["delivery_summary"]["aggregate_state"], "received");
+    assert_eq!(half["delivery_summary"]["received_device_count"], 1);
+    assert_eq!(half["delivery_summary"]["target_device_count"], 2);
+    let received_at = pc1.detail(id).await["my_delivery"]["received_at"].clone();
+    assert!(received_at.is_i64());
+
+    // The repeat is idempotent: same timestamp and no event.
+    let again = pc1.ack(vec![ack_item(id, d1, "received")]).await;
+    assert_eq!(ack_statuses(&again), ["already_applied"]);
+    assert!(drain(&mut rx).is_empty());
+    assert_eq!(
+        pc1.detail(id).await["my_delivery"]["received_at"],
+        received_at
+    );
+
+    pc2.ack(vec![ack_item(id, d2, "received")]).await;
+    let both = coord.detail(id).await;
+    assert_eq!(both["delivery_summary"]["received_device_count"], 2);
+    assert!(both["order"]["seen_at"].is_null());
+
+    pc1.ack(vec![ack_item(id, d1, "seen")]).await;
+    let seen = coord.detail(id).await;
+    assert_eq!(seen["delivery_summary"]["aggregate_state"], "seen");
+    assert_eq!(seen["delivery_summary"]["seen_device_count"], 1);
+    assert_eq!(seen["deliveries"][0]["state"], "seen");
+    assert_eq!(seen["deliveries"][1]["state"], "received");
+    assert_eq!(seen["order"]["revision"], sent["order"]["revision"]);
+    let first_seen_at = seen["order"]["seen_at"].clone();
+    assert_eq!(seen["delivery_summary"]["first_seen_at"], first_seen_at);
+
+    // The second PC keeps its own (late) mark; the order keeps the first one.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let mut late = ack_item(id, d2, "seen");
+    late["queued_offline"] = json!(true);
+    assert_eq!(ack_statuses(&pc2.ack(vec![late]).await), ["applied"]);
+    let all = boss.detail(id).await;
+    assert_eq!(all["order"]["seen_at"], first_seen_at);
+    assert_eq!(all["delivery_summary"]["seen_device_count"], 2);
+    assert_eq!(all["delivery_summary"]["seen_queued_offline"], false);
+    assert_eq!(all["deliveries"][1]["seen_queued_offline"], true);
+    assert_ne!(all["deliveries"][1]["seen_at"], first_seen_at);
+
+    // The network zone is for managers only.
+    assert_eq!(all["deliveries"][0]["last_network_zone"], "workshop_lan");
+    assert!(
+        coord.detail(id).await["deliveries"][0]
+            .get("last_network_zone")
+            .is_none()
+    );
+    let stats = "/api/order-statistics?from=2026-12-01&through=2026-12-01";
+    let counted = coord.list_item(stats, id).await;
+    assert_eq!(counted["delivery_summary"], all["delivery_summary"]);
+    assert_eq!(counted["delivery_seq"], 1);
+}
+
+#[tokio::test]
+async fn adr211_ack_rejections_write_nothing() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let pc1 = Pc::login(&h, "in01", "PC-01").await;
+    let pc2 = Pc::login(&h, "in01", "PC-02").await;
+    // Another operator on the very same PC: the performer check must win over the device check.
+    let other = Pc::login(&h, "in02", "PC-01").await;
+    let id = boss.publish("in01", 1, p1, m1).await[0];
+    let mine = pc1.detail(id).await["my_delivery"].clone();
+    let good = ack_item(id, &mine, "received");
+    let with = |key: &str, value: Value| {
+        let mut item = good.clone();
+        item[key] = value;
+        item
+    };
+    let mut rx = h.events.subscribe();
+
+    for (pc, item, status, code) in [
+        (
+            &pc1,
+            with("delivery_id", json!("nope")),
+            404,
+            "delivery_not_found",
+        ),
+        (&other, good.clone(), 403, "forbidden_role"),
+        (&pc2, good.clone(), 403, "delivery_device_mismatch"),
+        (
+            &pc1,
+            with("order_id", json!(id + 1)),
+            400,
+            "validation_failed",
+        ),
+        (
+            &pc1,
+            with("delivery_seq", json!(2)),
+            400,
+            "validation_failed",
+        ),
+        (
+            &pc1,
+            with("file_version", json!(2)),
+            400,
+            "validation_failed",
+        ),
+    ] {
+        let result = &pc.ack(vec![item]).await[0];
+        assert_eq!(result["status"], "rejected", "{result}");
+        assert_eq!(result["status_code"], status, "{result}");
+        assert_eq!(result["error_code"], code, "{result}");
+        for hidden in ["revision", "current_file_version", "current_delivery_seq"] {
+            assert_eq!(result.get(hidden), Some(&Value::Null), "{hidden}: {result}");
+        }
+    }
+
+    // Whole-request rejections.
+    let ack = "/api/deliveries/ack";
+    let body = |items: Vec<Value>| Some(json!({ "items": items }));
+    for items in [
+        vec![],
+        vec![good.clone(), good.clone()],
+        (0..51)
+            .map(|i| with("delivery_id", json!(i.to_string())))
+            .collect(),
+    ] {
+        let (status, err) = pc1.send("POST", ack, body(items)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    }
+    let (status, err) = boss.send("POST", ack, body(vec![good.clone()])).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(err["error_code"], "forbidden_role");
+    for missing in ["X-PrintWork-Deployment-Id", "X-PrintWork-Device-Id"] {
+        let mut req = pc1.request("POST", ack, body(vec![good.clone()]));
+        req.headers_mut().remove(missing);
+        let resp = must(h.router.clone().oneshot(req).await, "oneshot");
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{missing}");
+    }
+
+    assert!(drain(&mut rx).is_empty());
+    let touched = "SELECT COUNT(*) FROM order_deliveries WHERE received_at IS NOT NULL OR seen_at IS NOT NULL";
+    assert_eq!(count_rows(&h, touched), 0);
+
+    // One bad item does not block the good one in the same request.
+    let mixed = pc1
+        .ack(vec![with("delivery_id", json!("nope")), good])
+        .await;
+    assert_eq!(ack_statuses(&mixed), ["rejected", "applied"]);
+}
+
+#[tokio::test]
+async fn adr211_every_redispatch_opens_a_wave_and_old_acks_go_stale() {
+    let h = TestHarness::new(0);
+    let (p1, p2, _, m2) = h.seed_catalogs();
+    let post_process = must(
+        h.db.create_post_process(
+            "Cut",
+            1,
+            "boss",
+            h.seed_db_session_id(),
+            NetworkZone::OfficeLan,
+        ),
+        "post process",
+    );
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let pc1 = Pc::login(&h, "in01", "PC-01").await;
+    let ids = boss.publish("in01", 2, p1, m2).await;
+    let id = ids[0];
+    must(std::fs::write(h.dropzone_dir.join("v2.tif"), b"v2"), "v2");
+
+    // (batch route, method, path, fields, reason of the new wave or None when the wave must stay)
+    let steps = [
+        (false, "PATCH", "", json!({"customer_name": "New"}), None),
+        (
+            false,
+            "POST",
+            "/replace-file",
+            json!({"dropzone_rel_path": "v2.tif"}),
+            Some("file_replaced"),
+        ),
+        (
+            false,
+            "POST",
+            "/change-printer",
+            json!({"printer_id": p2}),
+            Some("printer_changed"),
+        ),
+        (
+            false,
+            "PATCH",
+            "",
+            json!({"quantity": 2}),
+            Some("spec_changed"),
+        ),
+        (false, "POST", "/complete", json!({}), None),
+        (false, "POST", "/reopen", json!({}), Some("reopened")),
+        (
+            true,
+            "POST",
+            "change-printer",
+            json!({"printer_id": p1}),
+            Some("printer_changed"),
+        ),
+        (
+            true,
+            "POST",
+            "patch-fields",
+            json!({"notes": "call first"}),
+            None,
+        ),
+        (
+            true,
+            "POST",
+            "patch-fields",
+            json!({"post_process_ids": [post_process.id]}),
+            Some("spec_changed"),
+        ),
+        (false, "POST", "/complete", json!({}), None),
+        (true, "POST", "reopen", json!({}), Some("reopened")),
+    ];
+    let mut seq = 1;
+    for (batch, method, path, mut body, reason) in steps {
+        let step = format!("{path} {body}");
+        let before = pc1.detail(id).await["my_delivery"].clone();
+        pc1.ack(vec![ack_item(id, &before, "received")]).await;
+        let before = pc1.detail(id).await["my_delivery"].clone();
+        assert_eq!(before["state"], "received", "{step}");
+        let revision = boss.detail(id).await["order"]["revision"].clone();
+        let uri = if batch {
+            body["items"] = json!([{ "id": id, "expected_revision": revision }]);
+            format!("/api/orders/batch/{path}")
+        } else {
+            body["expected_revision"] = revision;
+            format!("/api/orders/{id}{path}")
+        };
+        let response = boss.ok(method, &uri, Some(body)).await;
+        assert!(
+            !batch
+                || response["succeeded"]
+                    .as_array()
+                    .is_some_and(|s| s.len() == 1),
+            "{step}: {response}"
+        );
+
+        let after = pc1.detail(id).await["my_delivery"].clone();
+        let Some(reason) = reason else {
+            assert_eq!(after, before, "{step} must keep the wave");
+            continue;
+        };
+        seq += 1;
+        let office = boss.detail(id).await;
+        let summary = &office["delivery_summary"];
+        assert_eq!(summary["delivery_seq"], seq, "{step}");
+        assert_eq!(summary["wave_reason"], reason, "{step}");
+        assert_eq!(summary["aggregate_state"], "sent", "{step}");
+        assert_eq!(summary["target_device_count"], 1, "{step}");
+        assert_eq!(
+            after["file_version"], office["order"]["file_version"],
+            "{step}"
+        );
+        assert_ne!(after["delivery_id"], before["delivery_id"], "{step}");
+        // The milestone that was already recorded answers first, the new one is stale.
+        let acks = pc1
+            .ack(vec![
+                ack_item(id, &before, "received"),
+                ack_item(id, &before, "seen"),
+            ])
+            .await;
+        assert_eq!(
+            ack_statuses(&acks),
+            ["already_applied", "ignored_stale"],
+            "{step}"
+        );
+        assert_eq!(acks[1]["ignored_stale"], true);
+        assert_eq!(acks[1]["current_delivery_seq"], seq, "{step}");
+        assert!(
+            boss.detail(id).await["order"]["seen_at"].is_null(),
+            "{step}"
+        );
+        let closed: String = must(
+            raw_db(&h).query_row(
+                "SELECT superseded_reason FROM order_deliveries WHERE delivery_id = ?1",
+                [before["delivery_id"].as_str()],
+                |r| r.get(0),
+            ),
+            "closed row",
+        );
+        assert_eq!(closed, reason, "{step}");
+    }
+
+    // Reassignment, single and batch: the old operator learns nothing about the new state.
+    let mine = pc1.detail(id).await["my_delivery"].clone();
+    for (batch, performer) in [(false, "in02"), (true, "in01"), (true, "in02")] {
+        let revision = boss.detail(id).await["order"]["revision"].clone();
+        if batch {
+            let body = json!({ "performer_username": performer,
+                "items": [{ "id": id, "expected_revision": revision }] });
+            boss.ok("POST", "/api/orders/batch/patch-fields", Some(body))
+                .await;
+        } else {
+            let body = json!({ "performer_username": performer, "expected_revision": revision });
+            boss.ok("PATCH", &format!("/api/orders/{id}"), Some(body))
+                .await;
+        }
+        seq += 1;
+        let office = boss.detail(id).await;
+        assert_eq!(office["delivery_summary"]["delivery_seq"], seq);
+        assert_eq!(office["delivery_summary"]["wave_reason"], "reassigned");
+        // in02 is not signed in anywhere.
+        let state = if performer == "in02" {
+            "waiting_device"
+        } else {
+            "sent"
+        };
+        assert_eq!(office["delivery_summary"]["aggregate_state"], state);
+    }
+    let gone = pc1.ack(vec![ack_item(id, &mine, "seen")]).await;
+    assert_eq!(ack_statuses(&gone), ["ignored_stale"]);
+    for hidden in ["revision", "current_file_version", "current_delivery_seq"] {
+        assert_eq!(gone[0].get(hidden), Some(&Value::Null), "{hidden}");
+    }
+    let (status, _) = pc1.send("GET", &format!("/api/orders/{id}"), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Cancel then soft delete, single and batch.
+    let second = ids[1];
+    let mine = pc1.detail(second).await["my_delivery"].clone();
+    pc1.ack(vec![ack_item(second, &mine, "received")]).await;
+    let first_cancel = |rev: &Value| json!({ "expected_revision": rev });
+    let rev = boss.detail(id).await["order"]["revision"].clone();
+    boss.ok(
+        "POST",
+        &format!("/api/orders/{id}/cancel"),
+        Some(first_cancel(&rev)),
+    )
+    .await;
+    let rev = boss.detail(second).await["order"]["revision"].clone();
+    let items = json!({ "items": [{ "id": second, "expected_revision": rev }] });
+    boss.ok("POST", "/api/orders/batch/cancel", Some(items))
+        .await;
+    let cancelled = boss.detail(second).await;
+    assert!(cancelled["delivery_summary"].is_null());
+    assert_eq!(cancelled["deliveries"], json!([]));
+    assert_eq!(
+        pc1.detail(second).await["my_delivery"]["state"],
+        "superseded"
+    );
+    let stale = pc1.ack(vec![ack_item(second, &mine, "seen")]).await;
+    assert_eq!(ack_statuses(&stale), ["ignored_stale"]);
+    assert_eq!(stale[0]["revision"], cancelled["order"]["revision"]);
+    let open = "SELECT COUNT(*) FROM order_deliveries WHERE superseded_at IS NULL";
+    assert_eq!(count_rows(&h, open), 0);
+    let by_cancel = "SELECT COUNT(*) FROM order_deliveries WHERE superseded_reason = 'cancelled'";
+    assert_eq!(count_rows(&h, by_cancel), 1);
+
+    let rev = boss.detail(id).await["order"]["revision"].clone();
+    boss.ok(
+        "POST",
+        &format!("/api/orders/{id}/soft-delete"),
+        Some(first_cancel(&rev)),
+    )
+    .await;
+    let items =
+        json!({ "items": [{ "id": second, "expected_revision": cancelled["order"]["revision"] }] });
+    boss.ok("POST", "/api/orders/batch/soft-delete", Some(items))
+        .await;
+    let deleted = pc1.ack(vec![ack_item(second, &mine, "seen")]).await;
+    assert_eq!(ack_statuses(&deleted), ["ignored_stale"]);
+    assert_eq!(deleted[0].get("revision"), Some(&Value::Null));
+    let by_delete =
+        "SELECT COUNT(*) FROM order_deliveries WHERE superseded_reason = 'soft_deleted'";
+    assert_eq!(count_rows(&h, by_delete), 1);
+}
+
+#[tokio::test]
+async fn adr211_done_order_still_records_the_pc_that_was_off() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let pc1 = Pc::login(&h, "in01", "PC-01").await;
+    let pc2 = Pc::login(&h, "in01", "PC-02").await;
+    let id = boss.publish("in01", 1, p1, m1).await[0];
+    let late = pc2.detail(id).await["my_delivery"].clone();
+    let revision = pc1.detail(id).await["order"]["revision"].clone();
+    let complete = |rev: &Value| Some(json!({ "expected_revision": rev }));
+    let done = pc1
+        .ok(
+            "POST",
+            &format!("/api/orders/{id}/complete"),
+            complete(&revision),
+        )
+        .await;
+    assert_eq!(done["my_delivery"]["state"], "sent");
+
+    // Completing keeps the wave open, so the summary still counts both PCs.
+    let office = boss.detail(id).await;
+    assert_eq!(office["delivery_summary"]["aggregate_state"], "sent");
+    assert_eq!(office["delivery_summary"]["target_device_count"], 2);
+
+    let mut seen = ack_item(id, &late, "seen");
+    seen["queued_offline"] = json!(true);
+    assert_eq!(ack_statuses(&pc2.ack(vec![seen]).await), ["applied"]);
+    let office = boss.detail(id).await;
+    assert_eq!(office["deliveries"][1]["state"], "seen");
+    assert_eq!(office["delivery_summary"]["seen_queued_offline"], true);
+    assert!(office["order"]["seen_at"].is_null());
+    assert_eq!(office["order"]["revision"], done["order"]["revision"]);
+
+    // A PC that signs in after completion gets no row for it.
+    let pc3 = Pc::login(&h, "in01", "PC-03").await;
+    assert!(pc3.detail(id).await["my_delivery"].is_null());
+
+    // Done without any PC and without a seen mark shows nothing.
+    let unseen = boss.publish("in02", 1, p1, m1).await[0];
+    let revision = boss.detail(unseen).await["order"]["revision"].clone();
+    let done = boss
+        .ok(
+            "POST",
+            &format!("/api/orders/{unseen}/complete"),
+            complete(&revision),
+        )
+        .await;
+    assert!(done["delivery_summary"].is_null());
+}
+
+#[tokio::test]
+async fn adr211_late_pc_catches_up_and_reads_never_fail_on_it() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let id = boss.publish("in01", 1, p1, m1).await[0];
+    let waiting = boss.detail(id).await;
+    assert_eq!(
+        waiting["delivery_summary"]["aggregate_state"],
+        "waiting_device"
+    );
+    assert_eq!(waiting["delivery_summary"]["target_device_count"], 0);
+    assert_eq!(waiting["deliveries"], json!([]));
+
+    // Unnamed PCs read their orders but have no delivery and cannot ack.
+    for device in ["PC-UNKNOWN", "unknown"] {
+        let unnamed = Pc::login(&h, "in01", device).await;
+        assert!(unnamed.list_item("/api/orders", id).await["my_delivery"].is_null());
+        assert!(unnamed.detail(id).await["my_delivery"].is_null());
+        let item = json!({ "delivery_id": "x", "order_id": id, "delivery_seq": 1,
+            "file_version": 1, "milestone": "received" });
+        let body = Some(json!({ "items": [item] }));
+        let (status, err) = unnamed.send("POST", "/api/deliveries/ack", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(err["error_code"], "validation_failed");
+    }
+    let all = "SELECT COUNT(*) FROM order_deliveries";
+    assert_eq!(count_rows(&h, all), 0);
+
+    // A database failure during catch-up is logged; the list is still served.
+    let pc = Pc::login(&h, "in01", "PC-03").await;
+    must(
+        raw_db(&h).execute_batch(
+            "CREATE TRIGGER fail_catch_up BEFORE INSERT ON order_deliveries
+             BEGIN SELECT RAISE(ABORT, 'simulated'); END;",
+        ),
+        "install trigger",
+    );
+    assert!(pc.list_item("/api/orders", id).await["my_delivery"].is_null());
+    must(
+        raw_db(&h).execute_batch("DROP TRIGGER fail_catch_up;"),
+        "drop",
+    );
+
+    let first = pc.list_item("/api/orders", id).await["my_delivery"].clone();
+    assert_eq!(first["state"], "sent");
+    for _ in 0..3 {
+        assert_eq!(pc.list_item("/api/orders", id).await["my_delivery"], first);
+    }
+    assert_eq!(count_rows(&h, all), 1);
+    let sent = boss.detail(id).await;
+    assert_eq!(sent["delivery_summary"]["aggregate_state"], "sent");
+    // "Sent at" stays the dispatch time, not the catch-up time.
+    assert_eq!(
+        sent["delivery_summary"]["sent_at"],
+        waiting["delivery_summary"]["sent_at"]
+    );
+}
+
+#[tokio::test]
+async fn adr211_session_revoked_between_auth_and_write_changes_nothing() {
+    for route in ["ack", "list"] {
+        let hooks = TestHooks::new();
+        let mut h = TestHarness::new(0);
+        h.state.test_hooks = Some(Arc::clone(&hooks));
+        h.router = build_router(h.state.clone(), NetworkZone::WorkshopLan, None);
+        let (p1, _, m1, _) = h.seed_catalogs();
+        let seed = h.seed_db_session_id();
+        let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+        let pc1 = Pc::login(&h, "in01", "PC-01").await;
+        let id = boss.publish("in01", 1, p1, m1).await[0];
+        let mine = pc1.detail(id).await["my_delivery"].clone();
+        // PC-02 signs in after the dispatch, so its first list has a row to create.
+        let pc2 = Pc::login(&h, "in01", "PC-02").await;
+
+        let gate = hooks.pause_at(HookPoint::AfterAuthSession);
+        let body = Some(json!({ "items": [ack_item(id, &mine, "received")] }));
+        let call = async {
+            if route == "ack" {
+                pc1.send("POST", "/api/deliveries/ack", body).await
+            } else {
+                pc2.send("GET", "/api/orders", None).await
+            }
+        };
+        let revoke = async {
+            gate.wait_reached().await;
+            must(
+                h.db.revoke_all_sessions("boss", seed, NetworkZone::OfficeLan),
+                "revoke",
+            );
+            gate.release();
+        };
+        let ((status, err), ()) = tokio::join!(call, revoke);
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{route}: {err}");
+        assert_eq!(err["error_code"], "session_revoked", "{route}");
+        let untouched = "SELECT COUNT(*) FROM order_deliveries WHERE received_at IS NULL";
+        assert_eq!(count_rows(&h, untouched), 1, "{route}");
+        assert_eq!(count_rows(&h, "SELECT COUNT(*) FROM order_deliveries"), 1);
+    }
+}
+
+#[tokio::test]
+async fn adr211_batch_of_50_orders_reaches_two_pcs_without_lag_or_leak() {
+    use futures_util::StreamExt;
+
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let pc1 = Pc::login(&h, "in01", "PC-01").await;
+    let pc2 = Pc::login(&h, "in01", "PC-02").await;
+    let other = Pc::login(&h, "in02", "PC-03").await;
+    let mut streams = Vec::new();
+    for pc in [&boss, &pc1, &pc2, &other] {
+        let req = pc.request("GET", "/api/events", None);
+        let resp = must(h.router.clone().oneshot(req).await, "open stream");
+        assert_eq!(resp.status(), StatusCode::OK);
+        streams.push(resp.into_body().into_data_stream());
+    }
+
+    let mut ids = boss.publish("in01", 50, p1, m1).await;
+    ids.sort_unstable();
+    for pc in [&pc1, &pc2] {
+        let page = pc.ok("GET", "/api/orders?status=pending", None).await;
+        let items: Vec<Value> = must_some(page["items"].as_array(), "items")
+            .iter()
+            .map(|o| {
+                ack_item(
+                    must_some(o["id"].as_i64(), "id"),
+                    &o["my_delivery"],
+                    "received",
+                )
+            })
+            .collect();
+        assert_eq!(items.len(), 50);
+        assert!(pc.ack(items).await.iter().all(|r| r["status"] == "applied"));
+    }
+    let page = boss.ok("GET", "/api/orders?limit=50", None).await;
+    let items = must_some(page["items"].as_array(), "items");
+    assert_eq!(items.len(), 50);
+    for order in items {
+        assert_eq!(order["delivery_summary"]["received_device_count"], 2);
+        assert_eq!(order["delivery_summary"]["target_device_count"], 2);
+        assert_eq!(order["delivery_summary"]["aggregate_state"], "received");
+        assert!(order["seen_at"].is_null());
+    }
+
+    // A lagged receiver ends its stream; every stream must still be open after its backlog.
+    let mut texts = Vec::new();
+    for stream in &mut streams {
+        let mut text = String::new();
+        while let Ok(frame) =
+            tokio::time::timeout(std::time::Duration::from_millis(100), stream.next()).await
+        {
+            let bytes = must(must_some(frame, "stream stays open"), "frame");
+            text.push_str(&String::from_utf8_lossy(&bytes));
+        }
+        texts.push(text);
+    }
+    let changed = |text: &str| text.matches("\"type\":\"orders_changed\"").count();
+    assert_eq!(
+        texts[0].matches(&json!(ids).to_string()).count(),
+        3,
+        "the publish and two acks"
+    );
+    // The performer's PCs get one signal per draft and one for the publish; the acks add none.
+    assert_eq!(changed(&texts[1]), 51);
+    assert_eq!(changed(&texts[2]), 51);
+    assert_eq!(changed(&texts[3]), 0);
+    let theirs = other.ok("GET", "/api/orders", None).await;
+    assert_eq!(theirs["items"], json!([]));
+}
+
+#[tokio::test]
+async fn adr211_legacy_seen_route_marks_the_calling_pc() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let pc1 = Pc::login(&h, "in01", "PC-01").await;
+    let pc2 = Pc::login(&h, "in01", "PC-02").await;
+    let ids = boss.publish("in01", 2, p1, m1).await;
+    let uri = format!("/api/orders/{}/seen", ids[0]);
+    let body = || Some(json!({ "expected_file_version": 1 }));
+    let mut rx = h.events.subscribe();
+
+    let first = pc1.ok("POST", &uri, body()).await;
+    assert_eq!(
+        first,
+        json!({ "order_id": ids[0], "file_version": 1, "seen_at": first["seen_at"],
+            "revision": first["revision"], "ignored_stale": false, "newly_marked": true })
+    );
+    let events = drain(&mut rx);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].target_username.as_deref(), Some("in01"));
+    let office = boss.detail(ids[0]).await;
+    assert_eq!(office["deliveries"][0]["state"], "seen");
+    assert_eq!(office["deliveries"][0]["received_at"], first["seen_at"]);
+    assert_eq!(office["deliveries"][1]["state"], "sent");
+
+    // The second PC is recorded too, although the order was already seen.
+    let second = pc2.ok("POST", &uri, body()).await;
+    assert_eq!(second["newly_marked"], false);
+    assert_eq!(second["seen_at"], first["seen_at"]);
+    assert_office_only(&drain(&mut rx), &[ids[0]]);
+    let office = boss.detail(ids[0]).await;
+    assert_eq!(office["delivery_summary"]["seen_device_count"], 2);
+    pc2.ok("POST", &uri, body()).await;
+    assert!(drain(&mut rx).is_empty());
+    let mine = pc2.detail(ids[0]).await["my_delivery"].clone();
+    let acked = pc2.ack(vec![ack_item(ids[0], &mine, "seen")]).await;
+    assert_eq!(ack_statuses(&acked), ["already_applied"]);
+
+    // An unnamed PC still marks the order; no PC is credited for it.
+    let unnamed = Pc::login(&h, "in01", "PC-UNKNOWN").await;
+    let uri = format!("/api/orders/{}/seen", ids[1]);
+    assert_eq!(unnamed.ok("POST", &uri, body()).await["newly_marked"], true);
+    let summary = boss.detail(ids[1]).await["delivery_summary"].clone();
+    assert_eq!(summary["aggregate_state"], "seen");
+    assert_eq!(summary["seen_device_count"], 0);
+    assert!(summary["first_seen_at"].is_null());
+}
+
+#[tokio::test]
+async fn adr211_orders_from_before_the_upgrade_keep_their_seen_mark() {
+    for start in [7, 8] {
+        let mut h = TestHarness::new(0);
+        let path = h._root.path().join("old.db");
+        let old = must(rusqlite::Connection::open(&path), "old db");
+        let migrations = [
+            include_str!("../migrations/0001_initial_schema.sql"),
+            include_str!("../migrations/0002_dropzone_inbox.sql"),
+            include_str!("../migrations/0003_deletion_audit_log.sql"),
+            include_str!("../migrations/0004_duplicate_batch_receipts.sql"),
+            include_str!("../migrations/0005_network_zone.sql"),
+            include_str!("../migrations/0006_sessions_role_mapping_hash.sql"),
+            include_str!("../migrations/0007_expected_delivery_and_catalog_lifecycle.sql"),
+            include_str!("../migrations/0008_sessions_ad_sids.sql"),
+        ];
+        for sql in &migrations[..start] {
+            must(old.execute_batch(sql), "old migration");
+        }
+        for (id, status, seen_at) in [
+            (1, "pending", Some(150)),
+            (2, "pending", None),
+            (3, "done", Some(150)),
+            (4, "done", None),
+            (5, "cancelled", Some(150)),
+        ] {
+            must(
+                old.execute(
+                    "INSERT INTO orders (id, code, assignee_username, assignee_display_name, performer_username, file_version,
+                                         published_at, file_published_at, seen_at, status, created_at, updated_at)
+                     VALUES (?1, 'OLD-' || ?1, 'coord1', 'Coord One', 'in01', 1, 100, 120, ?2, ?3, ?4, ?4)",
+                    rusqlite::params![id, seen_at, status, now_ms()],
+                ),
+                "old order",
+            );
+        }
+        drop(old);
+        h.db = must(Db::open_with_deployment(&path, h.deployment_id), "upgrade");
+        h.state.db = h.db.clone();
+        h.router = build_router(h.state.clone(), NetworkZone::WorkshopLan, None);
+
+        let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+        for (id, state) in [
+            (1, json!("seen")),
+            (2, json!("waiting_device")),
+            (3, json!("seen")),
+            (4, Value::Null),
+            (5, Value::Null),
+        ] {
+            let order = boss.list_item("/api/orders", id).await;
+            assert_eq!(order["delivery_summary"]["aggregate_state"], state, "{id}");
+            assert_eq!(order["last_dispatched_at"], 120);
+        }
+
+        let pc = Pc::login(&h, "in01", "PC-01").await;
+        assert!(pc.detail(3).await["my_delivery"].is_null());
+        let mine = pc.list_item("/api/orders", 1).await["my_delivery"].clone();
+        assert_eq!(mine["state"], "sent");
+        assert!(mine["seen_at"].is_null());
+        pc.ack(vec![ack_item(1, &mine, "received")]).await;
+        let order = boss.detail(1).await;
+        assert_eq!(order["delivery_summary"]["aggregate_state"], "seen");
+        assert_eq!(order["delivery_summary"]["seen_device_count"], 0);
+        assert_eq!(order["deliveries"][0]["state"], "received");
+        assert_eq!(order["order"]["seen_at"], 150);
     }
 }
