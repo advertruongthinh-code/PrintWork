@@ -500,6 +500,58 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task Catalogs_read_for_the_previous_session_do_not_count_as_fresh_and_reads_take_turns()
+        {
+            int open = 0;
+            int most = 0;
+            bool switched = false;
+            _http.Gate = async r =>
+            {
+                if (r.RequestUri.AbsolutePath != "/api/catalogs/printers")
+                {
+                    return;
+                }
+                most = Math.Max(most, Interlocked.Increment(ref open));
+                await Task.Delay(30);
+                if (!switched)
+                {
+                    switched = true;
+                    SignIn("manager", session: 2);
+                    Assert.True(_bridge.HasSession);
+                }
+                Interlocked.Decrement(ref open);
+            };
+            await SendAsync("GET", "catalogs", null, 200);
+            await SendAsync("GET", "orders", null, 200);
+            Assert.Equal(2, _http.Paths("GET /api/catalogs/printers").Count(p => !p.Contains("/materials")));
+            await Task.WhenAll(SendAsync("GET", "catalogs", null, 200), SendAsync("GET", "catalogs", null, 200));
+            Assert.Equal(1, most);
+        }
+
+        [Fact]
+        public void A_reconnected_page_hears_that_its_session_is_over()
+        {
+            _bridge.OnStreamOpened();
+            Assert.DoesNotContain(_pushed, p => p.Name == "session_revoked");
+            _api.SetBearerToken(null);
+            _bridge.OnStreamOpened();
+            Assert.Single(_pushed, p => p.Name == "session_revoked");
+            Assert.Equal(2, _pushed.Count(p => p.Name == "local.nas_status"));
+        }
+
+        [Theory]
+        [InlineData("orders/batch/complete", "{\"items\":[null]}")]
+        [InlineData("orders/batch/duplicate", "{\"items\":[null]}")]
+        [InlineData("exports/xlsx", "{\"load_id\":\"L\",\"scope\":\"filtered\",\"rows\":[null],\"selected_ids\":[],\"columns\":[\"code\"]}")]
+        public async Task A_null_list_item_is_a_bad_request(string path, string body)
+        {
+            JsonElement list = await SendAsync("GET", "orders", null, 200);
+            JsonElement error = await SendJsonAsync("POST", path, body.Replace("\"L\"", "\"" + list.GetProperty("load_id").GetString() + "\""), 400);
+            Assert.Equal("validation_failed", error.GetProperty("error_code").GetString());
+            Assert.Empty(_http.Paths("POST "));
+        }
+
+        [Fact]
         public async Task Picked_files_are_checked_staged_and_returned_as_items()
         {
             _native.PickFiles = root => Task.FromResult<IReadOnlyList<string>?>(new[]

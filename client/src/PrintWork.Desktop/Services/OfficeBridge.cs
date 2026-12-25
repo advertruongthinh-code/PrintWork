@@ -63,7 +63,9 @@ namespace PrintWork.Desktop.Services
         private Task _touchWork = Task.CompletedTask;
         private bool _touchRunning;
         private bool _dropzonePending;
-        private volatile bool _catalogsLoaded;
+        // Moves with every new session and catalog.updated; the catalogs are fresh only when they were read for the current value.
+        private long _catalogEpoch;
+        private long _catalogsReadFor = -1;
         private volatile bool _live;
         private long _generation;
         private DateTimeOffset _syncLostAt = DateTimeOffset.MinValue;
@@ -242,7 +244,7 @@ namespace PrintWork.Desktop.Services
                         RefreshDropzone();
                         break;
                     case "catalog.updated":
-                        _catalogsLoaded = false;
+                        Interlocked.Increment(ref _catalogEpoch);
                         PushEvent(ev);
                         ReloadTables();
                         break;
@@ -271,6 +273,16 @@ namespace PrintWork.Desktop.Services
         /// <summary>DS923+ follows the event connection; DS918+ stays unknown until the Lat 3a workshop folder observer.</summary>
         public void AnnounceNasStatus() =>
             Push?.Invoke("local.nas_status", new { ds923 = _live ? "online" : "offline", ds918 = "unknown" });
+
+        /// <summary>A page (re)connected its stream: state it may have missed goes out again, first of all that its session is over.</summary>
+        public void OnStreamOpened()
+        {
+            AnnounceNasStatus();
+            if (CurrentActor() is null)
+            {
+                PushEvent(new ServerEventMessage { Type = "session_revoked" });
+            }
+        }
 
         /// <summary>15 s fallback poll without a live connection.</summary>
         public void OnFallbackPoll()
@@ -848,8 +860,7 @@ namespace PrintWork.Desktop.Services
 
         private async Task<LocalResponse> CatalogsAsync(Call c)
         {
-            await _catalogs.RefreshAsync(_api, c.Ct).ConfigureAwait(false);
-            _catalogsLoaded = true;
+            await ReadCatalogsAsync(force: true, c.Ct).ConfigureAwait(false);
             return LocalResponse.Json(200, new
             {
                 printers = _catalogs.Printers,
@@ -864,19 +875,20 @@ namespace PrintWork.Desktop.Services
             });
         }
 
-        private async Task EnsureCatalogsAsync(CancellationToken ct)
+        private bool CatalogsFresh => Interlocked.Read(ref _catalogsReadFor) == Interlocked.Read(ref _catalogEpoch);
+
+        private Task EnsureCatalogsAsync(CancellationToken ct) => CatalogsFresh ? Task.CompletedTask : ReadCatalogsAsync(force: false, ct);
+
+        private async Task ReadCatalogsAsync(bool force, CancellationToken ct)
         {
-            if (_catalogsLoaded)
-            {
-                return;
-            }
             await _catalogGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                if (!_catalogsLoaded)
+                if (force || !CatalogsFresh)
                 {
+                    long epoch = Interlocked.Read(ref _catalogEpoch);
                     await _catalogs.RefreshAsync(_api, ct).ConfigureAwait(false);
-                    _catalogsLoaded = true;
+                    Interlocked.Exchange(ref _catalogsReadFor, epoch);
                 }
             }
             finally
@@ -1267,7 +1279,7 @@ namespace PrintWork.Desktop.Services
                 _session = session;
                 _layout?.Close();
                 _layout = deployment is Guid id ? _store.CreateUiLayoutScope(id, username, _store.BeginUiLayoutSession(), 0) : null;
-                _catalogsLoaded = false;
+                Interlocked.Increment(ref _catalogEpoch);
                 _touched.Clear();
                 _period.Store.Reset();
                 _all.Store.Reset();
@@ -1296,13 +1308,14 @@ namespace PrintWork.Desktop.Services
 
         private static RevisionReasonRequest ReadReason(LocalRequest r) => Read<RevisionReasonRequest>(r, "expected_revision");
 
-        /// <summary>Typed body: a missing or null required field is a 400; fields outside the type are never forwarded.</summary>
+        /// <summary>Typed body: a missing or null required field, or a null in a required list, is a 400; fields outside the type are never forwarded.</summary>
         private static T Read<T>(LocalRequest r, params string[] required)
             where T : class
         {
             using JsonDocument doc = JsonDocument.Parse(r.Body);
             if (doc.RootElement.ValueKind != JsonValueKind.Object ||
-                required.Any(f => !doc.RootElement.TryGetProperty(f, out JsonElement v) || v.ValueKind == JsonValueKind.Null))
+                required.Any(f => !doc.RootElement.TryGetProperty(f, out JsonElement v) || v.ValueKind == JsonValueKind.Null ||
+                    (v.ValueKind == JsonValueKind.Array && v.EnumerateArray().Any(i => i.ValueKind == JsonValueKind.Null))))
             {
                 throw new BridgeException(400, "validation_failed");
             }

@@ -350,7 +350,7 @@ namespace PrintWork.Desktop
             if (backend.Office is OfficeBridge office)
             {
                 office.Push += host.Broadcast;
-                host.StreamOpened += office.AnnounceNasStatus;
+                host.StreamOpened += office.OnStreamOpened;
             }
             return host;
         }
