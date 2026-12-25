@@ -1,11 +1,15 @@
 // Test-only mock of the Desktop loopback host for Web UI QA screenshots. Not shipped.
 // Usage: node client/tests/WebUI/harness/serve.mjs [port]  then open http://127.0.0.1:<port>/ui/<scenario>/
 // Scenarios: mockup, lan-ok, lan-confirm, cert-mismatch, soft-update, update-required, update-progress.
+// Office (Lat 2): /office/<dataset>-<actor>/?theme=light|dark with dataset office2000 (OfficeQaDataset seed 20261225)
+// or fixture (client/tests/fixtures/gh-filter-orders-fixture.json) and actor mgr-1 | coord-1 | op-1. Port 0 picks a free port.
 // Same wire shapes as NativeBridgeController; the dictionary is read from the real Strings.resx.
 import http from "node:http";
 import { readFileSync, existsSync } from "node:fs";
 import { join, extname, normalize, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
+import { projectOrder, generateOffice2000, detailFor, OFFICE_PRINTERS, OFFICE_MATERIALS, OFFICE_POST } from "./office-data.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..", "..");
@@ -13,9 +17,15 @@ const webui = join(repo, "client", "src", "PrintWork.Desktop", "WebUI");
 const mockups = join(repo, "docs", "designs", "mockups");
 const resx = readFileSync(join(repo, "client", "src", "PrintWork.Desktop", "Resources", "Strings.resx"), "utf8");
 const XML_ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'" };
-const dict = JSON.stringify(Object.fromEntries(Array.from(
+// Lat 2 keys not yet in Strings.resx come from a test-only pending dictionary (resx wins once a key lands there).
+const pending = JSON.parse(readFileSync(join(here, "i18n-lat2-pending.json"), "utf8"));
+const dict = JSON.stringify(Object.assign({}, pending, Object.fromEntries(Array.from(
   resx.matchAll(/<data name="([^"]+)"[^>]*>\s*<value>([\s\S]*?)<\/value>/g),
-  (m) => [m[1], m[2].replace(/&(amp|lt|gt|quot|apos);/g, (e) => XML_ENTITIES[e])])));
+  (m) => [m[1], m[2].replace(/&(amp|lt|gt|quot|apos);/g, (e) => XML_ENTITIES[e])]))));
+const fixturePath = join(repo, "client", "tests", "fixtures", "gh-filter-orders-fixture.json");
+const fixtureBytes = readFileSync(fixturePath);
+const fixture = JSON.parse(fixtureBytes.toString("utf8"));
+const office2000 = generateOffice2000();
 const baseRoutes = JSON.parse(readFileSync(join(here, "routes-mock.json"), "utf8"));
 const port = Number(process.argv[2] || 4917);
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
@@ -25,6 +35,8 @@ let scenario = "lan-ok";
 let routes = [];
 let revision = 1;
 let settings = null;
+// Office state: source orders (OrderRecord shape), signed-in actor, tray files.
+let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-16", dropzone: [], generation: 1 };
 const CERT = { subject: "CN=ds923.adver-tt.local", issuer: "CN=ADVER-TT-CA, DC=adver-tt, DC=local", not_before: "2026-01-05T00:00:00Z", not_after: "2027-01-05T00:00:00Z", fingerprint: "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07", previous_fingerprint: null };
 const PINNED = "9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6";
 
@@ -60,8 +72,78 @@ function readBody(req) {
   });
 }
 
-async function api(req, res, path) {
+const DAY = 86400000;
+function resetOffice(dataset, actorId, theme) {
+  const actor = fixture.actors.find((a) => a.id === actorId) || fixture.actors[1];
+  office = {
+    dataset,
+    actor,
+    orders: dataset === "fixture" ? fixture.orders.map((o) => Object.assign({}, o)) : office2000.map((o) => Object.assign({}, o)),
+    today: dataset === "fixture" ? fixture.todayIso : "2026-12-16",
+    generation: 1,
+    dropzone: [
+      { rel_path: "XuatFile/2026-12/AnKhang_Banner_Tet.tif", size_bytes: 48213504, modified_at: Date.parse("2026-12-16T08:15:00+07:00"), state: "ready", attached_order_code: null, added_at: Date.parse("2026-12-16T08:16:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null },
+      { rel_path: "XuatFile/2026-12/MinhDuc_Standee_02.pdf", size_bytes: 9123840, modified_at: Date.parse("2026-12-16T08:22:00+07:00"), state: "ready", attached_order_code: null, added_at: Date.parse("2026-12-16T08:23:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null },
+      { rel_path: "XuatFile/2026-11/OldFile_Poster_Cu.tif", size_bytes: 30408704, modified_at: Date.parse("2026-11-24T10:05:00+07:00"), state: "stale_gt_7d", attached_order_code: null, added_at: Date.parse("2026-11-24T10:06:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null }
+    ]
+  };
+  settings = { workshop_unc_root: "\\\\192.168.1.10\\SanXuat", office_dropzone_unc_root: "\\\\10.0.0.10\\XuatFile", office_sanxuat_unc_root: "\\\\10.0.0.10\\SanXuat", theme_mode: theme === "dark" ? "dark" : "light" };
+}
+
+// WebOrderListResponse for a set of source orders (Core caps at 2,000 unique IDs; load_id only when complete).
+function listResponse(orders) {
+  const truncated = orders.length > 2000;
+  const rows = orders.slice(0, 2000).map((o) => projectOrder(o, office.actor.role === "manager"));
+  return { load_id: truncated ? null : "qa-load-" + office.generation, generation: office.generation, complete: !truncated, truncated, unsynced: false, rows };
+}
+// Period rule of spec section 7: done by done_at day, other statuses by received_date (UTC+7).
+function inPeriod(o, from, through) {
+  const day = o.status === "done" && o.done_at ? new Date(o.done_at + 7 * 3600000).toISOString().slice(0, 10) : o.received_date;
+  return Boolean(day) && day >= from && day <= through;
+}
+
+async function officeApi(req, res, path, url) {
+  const role = office.actor ? office.actor.role : "coordinator";
+  if (path === "/local/api/auth/me") return send(res, 200, { status: "authenticated", user: { username: office.actor.username, display_name: office.actor.display_name, role }, deployment_id: "0b1e7f7a-6a3d-4c55-9a51-2f8f0c3d9e11" });
+  if (path === "/local/api/qa/fixture") return send(res, 200, { sha256: createHash("sha256").update(fixtureBytes).digest("hex"), dataset: office.dataset, today: office.today });
+  if (path === "/local/api/order-statistics") {
+    const from = url.searchParams.get("from");
+    const through = url.searchParams.get("through");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from || "") || !/^\d{4}-\d{2}-\d{2}$/.test(through || "") || from > through) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
+    return send(res, 200, listResponse(office.orders.filter((o) => inPeriod(o, from, through))));
+  }
+  if (path === "/local/api/orders" && req.method === "GET") return send(res, 200, listResponse(office.orders));
+  if (path === "/local/api/catalogs") {
+    const names = office.dataset === "fixture" ? null : { printers: OFFICE_PRINTERS, materials: OFFICE_MATERIALS, post_processes: OFFICE_POST };
+    if (!names) return send(res, 200, fixture.catalogs);
+    const mk = (list, p) => list.map((name, i) => ({ id: i + 1, name, active: true, read_token: p + (i + 1), delete_action: "archive" }));
+    return send(res, 200, { printers: mk(names.printers, "qa-p"), materials: mk(names.materials, "qa-m"), post_processes: mk(names.post_processes, "qa-pp"), printer_materials: [] });
+  }
+  if (path === "/local/api/dropzone/files" && req.method === "GET") return send(res, 200, { items: office.dropzone });
+  if (path === "/local/api/dropzone/files/remove") {
+    const body = await readBody(req);
+    const drop = new Set(Array.isArray(body.rel_paths) ? body.rel_paths : []);
+    office.dropzone = office.dropzone.filter((f) => !drop.has(f.rel_path));
+    return send(res, 200, { items: office.dropzone });
+  }
+  if (path === "/local/api/dropzone/pick") return send(res, 204, "");
+  if (path === "/local/api/smb/open") return send(res, 204, "");
+  if (path === "/local/api/exports/xlsx") return send(res, 200, { saved: false });
+  const detail = /^\/local\/api\/orders\/(\d+)$/.exec(path);
+  if (detail && req.method === "GET") {
+    const o = office.orders.find((x) => x.id === Number(detail[1]));
+    return o ? send(res, 200, detailFor(o)) : send(res, 404, { error_code: "not_found", message: "Err_not_found" });
+  }
+  if (/^\/local\/api\/orders\/(\d+)\/seen$/.test(path)) return send(res, 200, { status: "ok" });
+  return null;
+}
+
+async function api(req, res, path, url) {
   if (req.headers["x-printwork-local-token"] !== "qa-csrf") return send(res, 403, { error_code: "local_origin_rejected", message: "" });
+  if (office.actor) {
+    const handled = await officeApi(req, res, path, url);
+    if (handled !== null) return handled;
+  }
   if (path === "/local/api/update/status") return send(res, 200, updateStatus());
   if (path === "/local/api/update/start") return send(res, 200, Object.assign(updateStatus(), { state: "preparing", progress_percent: 42, can_exit: false }));
   if (path === "/local/api/update/check" || path === "/local/api/update/exit") return send(res, 200, updateStatus());
@@ -104,7 +186,7 @@ async function api(req, res, path) {
   return send(res, 404, { error_code: "not_found", message: "" });
 }
 
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
   const path = url.pathname;
   if (path === "/local/i18n.js") return send(res, 200, "export const I18N = " + dict + ";\n", MIME[".js"]);
@@ -116,9 +198,16 @@ http.createServer(async (req, res) => {
     req.on("close", () => clearInterval(hb));
     return;
   }
-  if (path.startsWith("/local/api/")) return api(req, res, path);
+  if (path.startsWith("/local/api/")) return api(req, res, path, url);
+  const off = /^\/office\/(office2000|fixture)-([a-z]+-\d)\/$/.exec(path);
+  if (off) {
+    resetOffice(off[1], off[2], url.searchParams.get("theme"));
+    const html = readFileSync(join(webui, "app.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="fedcba9876543210fedcba9876543210">\n<meta name="pw-today" content="' + office.today + '">');
+    return send(res, 200, html, MIME[".html"]);
+  }
   const ui = /^\/ui\/([a-z-]+)\/$/.exec(path);
   if (ui) {
+    office.actor = null;
     resetScenario(ui[1]);
     const html = readFileSync(join(webui, "login.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="fedcba9876543210fedcba9876543210">');
     return send(res, 200, html, MIME[".html"]);
@@ -132,4 +221,5 @@ http.createServer(async (req, res) => {
   const file = normalize(join(webui, path));
   if (!file.startsWith(webui) || !MIME[extname(file)] || !existsSync(file)) return send(res, 404, "", "text/plain");
   return send(res, 200, readFileSync(file), MIME[extname(file)]);
-}).listen(port, "127.0.0.1", () => console.log("http://127.0.0.1:" + port + "/ui/lan-ok/"));
+});
+server.listen(port, "127.0.0.1", () => console.log("http://127.0.0.1:" + server.address().port + "/ui/lan-ok/"));

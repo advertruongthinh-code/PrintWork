@@ -1,0 +1,331 @@
+{
+  "schema_version": 1,
+  "view": "orders",
+  "fixture": "client/tests/fixtures/gh-filter-orders-fixture.json",
+  "note": "Every id must run and pass in gh-filter-ui.test.mjs; the suite compares id sets, not counts.",
+  "cases": [
+    {
+      "id": "fixture-sha256",
+      "kind": "fixture",
+      "steps": "GET /local/api/qa/fixture; sha256 equals the SHA-256 of the fixture bytes read by Node"
+    },
+    {
+      "id": "query:empty-query",
+      "kind": "query",
+      "actor": "mgr-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:status-draft",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:status-sync",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:status-ready",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:status-done",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:status-cancelled",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:neg-group-or",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:and-or-precedence",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:me-operator",
+      "kind": "query",
+      "actor": "op-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:me-coordinator",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:zone-manager",
+      "kind": "query",
+      "actor": "mgr-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:zone-forbidden-coord",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:zone-forbidden-op",
+      "kind": "query",
+      "actor": "op-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:area-exact-mm2",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:area-gt-1",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:qty-zero-not-empty",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:has-qty-includes-zero",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:no-received",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:no-note-whitespace",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:no-finishes",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:due-midnight-vn-prev",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:due-midnight-vn-today",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:done-midnight-vn",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:done-prev-day-vn",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:received-week",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:version-v-prefix",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:version-numeric",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:finishes-multi",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:printer-material-ds",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:dims-and-code",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:seen-at-vn",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:text-starts-quoted",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:text-ends-quoted",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:text-exact-quoted",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:quoted-star-and-escape",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:quoted-comma",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:customer-diacritics-folded",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:err-invalid-number",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:err-unclosed-quote",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:err-comma-decimal",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:err-invalid-date",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:err-invalid-range",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:err-bad-operator-lead",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:err-exact-with-star",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:err-internal-colkey",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:err-missing-value",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:err-bad-escape",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "suggest-field-and-value-by-keyboard",
+      "kind": "interaction",
+      "actor": "coord-1",
+      "steps": "type \"trang\", ArrowDown+Enter picks trang_thai:, type \"dra\", ArrowDown+Enter picks draft, Enter commits; rows equal status-draft"
+    },
+    {
+      "id": "edit-chip-by-double-click",
+      "kind": "interaction",
+      "actor": "coord-1",
+      "steps": "commit trang_thai:draft, double-click the chip, the query returns to the input, change to done, Enter; rows equal status-done"
+    },
+    {
+      "id": "toggle-and-or",
+      "kind": "interaction",
+      "actor": "coord-1",
+      "steps": "commit \"trang_thai:draft OR trang_thai:done\", click the operator chip; operator reads AND and rows are empty"
+    },
+    {
+      "id": "backspace-removes-last-chip",
+      "kind": "interaction",
+      "actor": "coord-1",
+      "steps": "with one chip and empty input, Backspace removes it; all rows return"
+    },
+    {
+      "id": "esc-cancels-and-returns-focus",
+      "kind": "interaction",
+      "actor": "coord-1",
+      "steps": "type text, Esc clears it, closes suggestions, keeps chips and moves focus to #ordersTableWrap"
+    },
+    {
+      "id": "error-then-recover",
+      "kind": "interaction",
+      "actor": "coord-1",
+      "steps": "Enter on dien_tich:abc shows invalid_number at offset 10, Esc clears the error, a valid query then filters"
+    }
+  ]
+}
