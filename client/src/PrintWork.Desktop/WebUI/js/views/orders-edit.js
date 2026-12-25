@@ -1,6 +1,6 @@
 // Inline edit of one Orders row (mockup startInlineOrderEdit). The form starts from the order detail, every write carries the revision
 // that was read, and a 409 shows both versions: nothing is overwritten until the user picks one.
-import { API, $, t, el, ico, call, errorText, store, fmtDate, isoFromMs, dimFromMm, dimToMm, loadCatalogs } from "../core/store.js";
+import { API, $, t, el, ico, call, isStale, errorText, store, fmtDate, isoFromMs, dimFromMm, dimToMm, loadCatalogs } from "../core/store.js";
 import { FIELDS, same, catalog, materialsFor, withPrinter, valuesOf, keepInput, changedKeys, problems, saveRequests, sendRequests } from "../core/order-fields.js";
 import { setNotice } from "../core/notice-bar.js";
 import { closePopover, showToast, requestConfirm } from "../core/confirm-modal.js";
@@ -245,7 +245,7 @@ export function createRowEditor(ctx) {
     if (res.status === 409 && res.data.error_code === "revision_conflict") { conflict(s, changed, reason); return; }
     const why = partly ? t("Office_EditPartial", s.code, errorText(res)) : errorText(res);
     showToast(why);
-    if (res.status === 403 || res.status === 404 || res.status === 409) ctx.onStale(s.id);
+    if (res.status === 403 || res.status === 404 || isStale(res)) ctx.onStale(s.id);
     else reopen(s, why);
   }
 

@@ -85,7 +85,7 @@ test("assign an operator by typing an account; change printer lists the active p
 
 test("duplicate, cancel, soft delete and delete drafts reach their own routes", async () => {
   await app.open({ rows: 60 });
-  for (const [status, action, delta] of [["draft", "duplicate", 12], ["ready", "cancel", 0], ["done", "soft-delete", -12], ["draft", "delete-drafts", -24]]) {
+  for (const [status, action, delta] of [["draft", "duplicate", 12], ["ready", "cancel", 0], ["cancelled", "soft-delete", -24], ["draft", "delete-drafts", -24]]) {
     const count = (await rows()).length;
     const n = (await batches()).length;
     await pick(status);

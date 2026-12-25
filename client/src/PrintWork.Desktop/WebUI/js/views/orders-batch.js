@@ -34,7 +34,7 @@ export function createBatchBar(ctx) {
     // A menu opened before a reload still holds the old rows: send the revisions now on screen.
     const now = new Map(store.rows.map((r) => [r.id, r]));
     const list = picked.map((r) => now.get(r.id) || r);
-    const needsReason = Boolean(o.group) && !ctx.isManager() && list.some(published);
+    const needsReason = Boolean(o.group) && !ctx.isManager() && (action === "soft-delete" || list.some(published));
     let reason = { reason_code: null, reason_text: null };
     if (o.ask || needsReason) {
       reason = await requestConfirm({ message: o.message || t("Office_BatchConfirm", label, list.length), danger: o.danger, reasonGroup: o.group, requireReason: needsReason });
@@ -115,7 +115,7 @@ export function createBatchBar(ctx) {
       popSep(),
       item(t("Btn_CancelOrder"), rows.filter((r) => r.status !== "cancelled"), "cancel", { group: "cancel_delete", danger: true }),
       item(t("Office_BatchDeleteDrafts"), rows.filter((r) => r.status === "draft"), "delete-drafts", { danger: true }),
-      item(t("Btn_SoftDelete"), rows.filter(published), "soft-delete", { group: "cancel_delete", danger: true })
+      item(t("Btn_SoftDelete"), rows.filter((r) => r.status === "cancelled"), "soft-delete", { group: "cancel_delete", danger: true })
     ].filter(Boolean), { minWidth: 200, alignRight: true, label: t("Office_BatchStatusTip") });
   }
 

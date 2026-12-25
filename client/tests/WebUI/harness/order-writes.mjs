@@ -27,7 +27,7 @@ export function writeBatch(orders, route, body, role) {
     }
     // The batch change-printer route also takes drafts; the single one does not.
     const single = action === "change-printer" && o && !o.published_at ? "edit" : action === "duplicate" ? "edit" : action;
-    const err = !o ? fail(404, "order_not_found") : (action === "delete") && o.published_at ? fail(409, "order_immutable_in_status") : writeOrder(o, single, Object.assign({}, body, item), role);
+    const err = !o ? fail(404, "order_not_found") : (action === "delete") && o.published_at ? fail(422, "order_immutable_in_status") : writeOrder(o, single, Object.assign({}, body, item), role);
     if (err) failed.push({ id: item.id, code: o ? o.order_code : "", status_code: err.status, error_code: err.body.error_code, message: err.body.error_code });
     else ok.push({ id: o.id, code: o.order_code, revision: o.revision, status: o.status, file_version: o.file_version });
   });
@@ -45,15 +45,15 @@ export function writeOrder(o, action, body, role) {
   if (role === "operator" && action !== "complete") return fail(403, "forbidden_role");
   if (body.expected_revision !== (o.revision || 1)) return fail(409, "revision_conflict");
   const published = Boolean(o.published_at);
-  if (published && role === "coordinator" && REASON_NEEDED.has(action) && !body.reason_code && !body.reason_text) return fail(400, "reason_required");
+  if ((published || action === "soft-delete") && role === "coordinator" && REASON_NEEDED.has(action) && !body.reason_code && !body.reason_text) return fail(400, "reason_required");
   const pending = o.status === "pending";
   const fits = (printer, material) => PRINTER_MATERIALS[printer - 1].material_ids.includes(material);
   const printerId = OFFICE_PRINTERS.indexOf(o.printer_name) + 1;
   const materialId = OFFICE_MATERIALS.indexOf(o.material_name) + 1;
   if (action === "edit") {
-    if (!pending) return fail(409, "order_immutable_in_status");
-    if (published && body.printer_id !== undefined) return fail(409, "printer_change_forbidden_after_publish");
-    if (!fits(body.printer_id || printerId, body.material_id || materialId)) return fail(400, "material_incompatible");
+    if (!pending) return fail(422, "order_immutable_in_status");
+    if (published && body.printer_id !== undefined) return fail(422, "printer_change_forbidden_after_publish");
+    if (!fits(body.printer_id || printerId, body.material_id || materialId)) return fail(422, "material_incompatible");
     const map = { customer_name: "customer_name", expected_delivery_at: "expected_delivery_at", width_mm: "width_mm", height_mm: "length_mm", quantity: "quantity", notes: "note", performer_username: "performer_username", performer_display_name: "performer_display_name", manual_file_rel_path: "file_rel_path" };
     Object.keys(map).forEach((k) => { if (body[k] !== undefined) o[map[k]] = body[k]; });
     if (body.printer_id) o.printer_name = OFFICE_PRINTERS[body.printer_id - 1];
@@ -61,20 +61,21 @@ export function writeOrder(o, action, body, role) {
     if (body.post_process_ids) o.post_process_names = body.post_process_ids.map((id) => OFFICE_POST[id - 1]);
     o.area_mm2 = o.width_mm * o.length_mm * o.quantity;
   } else if (action === "change-printer") {
-    if (!pending || !published) return fail(409, "order_immutable_in_status");
-    if (!fits(body.printer_id, materialId)) return fail(400, "material_incompatible");
+    if (!pending || !published) return fail(422, "order_immutable_in_status");
+    if (!fits(body.printer_id, materialId)) return fail(422, "material_incompatible");
     o.printer_name = OFFICE_PRINTERS[body.printer_id - 1];
   } else if (action === "replace-file") {
-    if (!pending || !published) return fail(409, "order_immutable_in_status");
+    if (!pending || !published) return fail(422, "order_immutable_in_status");
     o.file_version++;
   } else if (action === "done-at") {
-    if (o.status !== "done") return fail(409, "order_immutable_in_status");
+    if (o.status !== "done") return fail(422, "order_immutable_in_status");
     o.done_at = body.done_at;
   } else if (action === "publish") {
     Object.assign(o, { published_at: Date.parse("2026-12-16T09:00:00+07:00"), file_version: 1, ds923_status: "ready", ds918_status: "syncing" });
   } else if (action === "complete") {
     Object.assign(o, { status: "done", done_at: Date.parse("2026-12-16T09:00:00+07:00") });
   } else if (action === "soft-delete" || action === "delete") {
+    if (action === "soft-delete" && o.status !== "cancelled") return fail(422, "order_immutable_in_status");
     o.deleted = true;
   } else if (action === "reopen") o.status = "pending";
   else if (action === "cancel") o.status = "cancelled";

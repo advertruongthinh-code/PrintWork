@@ -102,6 +102,9 @@ export async function call(method, path, body) {
   return out;
 }
 
+// The order moved on since it was read: what is on screen has to be read again.
+export const isStale = (res) => res.status === 409 || (res.data || {}).error_code === "order_immutable_in_status";
+
 export function errorText(res) {
   const d = res.data || {};
   if (res.status === 0) return t("Login_LocalHostUnreachable");

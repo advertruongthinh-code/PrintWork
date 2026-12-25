@@ -1,7 +1,7 @@
 // "Chi tiet lenh": preview + SMB open on top, Info / History tabs below, editable fields, footer actions and Save.
 // Each selection loads GET /local/api/orders/{id}; a response is applied only while id, session and request generation still
 // match. Edits live in a draft over the loaded revision: a newer server revision is compared with it, never overwritten.
-import { API, $, t, el, ico, clear, call, errorText, store, badge, fmtDate, fmtDateTime, fmtShort, fmtAreaUnit, units, dimFromMm, dimToMm, orderImageUrl, time12, isoFromMs, addDays, loadCatalogs, isOverdue } from "../core/store.js";
+import { API, $, t, el, ico, clear, call, isStale, errorText, store, badge, fmtDate, fmtDateTime, fmtShort, fmtAreaUnit, units, dimFromMm, dimToMm, orderImageUrl, time12, isoFromMs, addDays, loadCatalogs, isOverdue } from "../core/store.js";
 import { requestConfirm, showToast, openPopover, closePopover, popItem, popTitle, popSep, REASON_LABEL } from "../core/confirm-modal.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import * as fields from "../core/order-fields.js";
@@ -19,8 +19,8 @@ function allowed(status, role) {
   const office = role === "manager" || role === "coordinator";
   const coord = role === "coordinator";
   if (status === "draft") return { publish: office, cancel: office, deleteDraft: office };
-  if (status === "sync" || status === "ready") return { complete: office || status === "ready", completeReason: coord, cancel: office, cancelReason: coord, softDelete: office, delReason: coord };
-  if (status === "done") return { reopen: office, reopenReason: coord, cancel: office, cancelReason: coord, softDelete: office, delReason: coord };
+  if (status === "sync" || status === "ready") return { complete: office || status === "ready", completeReason: coord, cancel: office, cancelReason: coord };
+  if (status === "done") return { reopen: office, reopenReason: coord, cancel: office, cancelReason: coord };
   if (status === "cancelled") return { softDelete: office, delReason: coord };
   return {};
 }
@@ -654,7 +654,7 @@ export function initInspector(app) {
     if (!here()) return failed;
     render();
     if (failed && (failed.status === 403 || failed.status === 404)) refresh(); // the reload tells whether it is still ours to see
-    else if (again || (failed && failed.status === 409)) await refresh();
+    else if (again || (failed && isStale(failed))) await refresh();
     if (failed && !conflict) showToast(errorText(failed));
     return failed;
   }
@@ -686,24 +686,26 @@ export function initInspector(app) {
     f.id = "rpFooter";
     const line = el("div", "rp-footer-row");
     const acts = el("div", "rp-footer-actions");
-    const mk = (cls, iconName, labelKey, fn) => {
+    const mk = (cls, iconName, labelKey, action, opts) => {
       const b = el("button", "btn adaptive-btn w-footer-act " + cls);
       b.type = "button";
+      b.dataset.act = action;
       b.dataset.tip = t(labelKey);
       const bi = el("span", "btn-ico");
       bi.appendChild(ico(iconName, 13, 1.6));
       b.appendChild(bi);
       b.appendChild(el("span", "btn-txt", t(labelKey)));
-      b.addEventListener("click", fn);
+      b.addEventListener("click", act(action, labelKey, opts));
       acts.appendChild(b);
     };
-    const mkIcon = (iconName, labelKey, fn) => {
+    const mkIcon = (iconName, labelKey, action, opts) => {
       const b = el("button", "btn-icon pw-ico-danger pw-ring");
       b.type = "button";
+      b.dataset.act = action;
       b.dataset.tip = t(labelKey);
       b.setAttribute("aria-label", t(labelKey));
       b.appendChild(ico(iconName, 13, 1.6));
-      b.addEventListener("click", fn);
+      b.addEventListener("click", act(action, labelKey, opts));
       acts.appendChild(b);
     };
     const act = (action, labelKey, opts) => async () => {
@@ -719,19 +721,19 @@ export function initInspector(app) {
       const one = res.ok && Array.isArray(res.data.results) ? res.data.results[0] : null;
       if (!res.ok || (one && one.status !== "completed")) {
         showToast(errorText(one ? { status: 409, data: { error_code: one.error_code } } : res));
-        if (one || res.status === 409) refresh();
+        if (one || isStale(res)) refresh();
         return;
       }
       showToast(t("Office_ActionDone", t(labelKey), now.code));
       if (!detail || detail.order.id !== now.id) return;
       if (action === "delete" || action === "soft-delete") gone(); else refresh();
     };
-    if (p.publish) mk("btn-primary", "send-16", "Btn_Publish", act("publish", "Btn_Publish", {}));
-    if (p.complete) mk("btn-success-ghost sec", "check", "Btn_Complete", act("complete", "Btn_Complete", { group: "complete", reason: p.completeReason }));
-    if (p.reopen) mk("sec", "reopen-16", "Btn_Reopen", act("reopen", "Btn_Reopen", { group: "reopen", reason: p.reopenReason }));
-    if (p.cancel) mk("btn-danger-ghost sec", "cancel-16", "Btn_CancelOrder", act("cancel", "Btn_CancelOrder", { danger: true, group: "cancel_delete", reason: p.cancelReason }));
-    if (p.deleteDraft) mkIcon("trash-16", "Office_DeleteDraft", act("delete", "Office_DeleteDraft", { danger: true }));
-    if (p.softDelete) mkIcon("trash-16", "Btn_SoftDelete", act("soft-delete", "Btn_SoftDelete", { danger: true, group: "cancel_delete", reason: p.delReason }));
+    if (p.publish) mk("btn-primary", "send-16", "Btn_Publish", "publish", {});
+    if (p.complete) mk("btn-success-ghost sec", "check", "Btn_Complete", "complete", { group: "complete", reason: p.completeReason });
+    if (p.reopen) mk("sec", "reopen-16", "Btn_Reopen", "reopen", { group: "reopen", reason: p.reopenReason });
+    if (p.cancel) mk("btn-danger-ghost sec", "cancel-16", "Btn_CancelOrder", "cancel", { danger: true, group: "cancel_delete", reason: p.cancelReason });
+    if (p.deleteDraft) mkIcon("trash-16", "Office_DeleteDraft", "delete", { danger: true });
+    if (p.softDelete) mkIcon("trash-16", "Btn_SoftDelete", "soft-delete", { danger: true, group: "cancel_delete", reason: p.delReason });
     line.appendChild(acts);
     if (canEdit(detail) || (isOffice() && draft.status === "done")) {
       const s = el("button", "btn adaptive-btn w-footer-save");
