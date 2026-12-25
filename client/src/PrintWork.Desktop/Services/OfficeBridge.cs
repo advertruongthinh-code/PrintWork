@@ -67,6 +67,8 @@ namespace PrintWork.Desktop.Services
         private long _catalogEpoch;
         private long _catalogsReadFor = -1;
         private volatile bool _live;
+        /// <summary>unknown until the first connection attempt of the session ends: a page must not open with a red line.</summary>
+        private volatile string _ds923 = "unknown";
         private long _generation;
         private DateTimeOffset _syncLostAt = DateTimeOffset.MinValue;
         private string _session = string.Empty;
@@ -256,8 +258,10 @@ namespace PrintWork.Desktop.Services
             }
         }
 
-        public void SetLive(bool live)
+        /// <summary>Null while a connection is being made: the last known state stays on screen.</summary>
+        public void SetLive(bool? state)
         {
+            bool live = state == true;
             lock (_lock)
             {
                 if (_live && !live)
@@ -265,6 +269,7 @@ namespace PrintWork.Desktop.Services
                     // Events may be missed from here on: exports wait for the next full load.
                     _syncLostAt = _clock();
                 }
+                _ds923 = live ? "online" : state is null && !_live ? _ds923 : "offline";
                 _live = live;
             }
             AnnounceNasStatus();
@@ -272,13 +277,14 @@ namespace PrintWork.Desktop.Services
 
         /// <summary>DS923+ follows the event connection; DS918+ stays unknown until the Lat 3a workshop folder observer.</summary>
         public void AnnounceNasStatus() =>
-            Push?.Invoke("local.nas_status", new { ds923 = _live ? "online" : "offline", ds918 = "unknown" });
+            Push?.Invoke("local.nas_status", new { ds923 = _ds923, ds918 = "unknown" });
 
         /// <summary>A page (re)connected its stream: state it may have missed goes out again, first of all that its session is over.</summary>
         public void OnStreamOpened()
         {
+            bool over = CurrentActor() is null;
             AnnounceNasStatus();
-            if (CurrentActor() is null)
+            if (over)
             {
                 PushEvent(new ServerEventMessage { Type = "session_revoked" });
             }
@@ -1330,6 +1336,7 @@ namespace PrintWork.Desktop.Services
                     return;
                 }
                 _session = session;
+                _ds923 = _live ? "online" : "unknown";
                 _layout?.Close();
                 _layout = deployment is Guid id ? _store.CreateUiLayoutScope(id, username, _store.BeginUiLayoutSession(), 0) : null;
                 Interlocked.Increment(ref _catalogEpoch);

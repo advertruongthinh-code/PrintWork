@@ -1011,6 +1011,31 @@ namespace PrintWork.Core.Tests
             Assert.All(_pushed, p => Assert.Equal("unknown", p.Data.GetProperty("ds918").GetString()));
         }
 
+        [Fact]
+        public void Nas_status_stays_unknown_until_the_first_connection_attempt_of_a_session_ends()
+        {
+            List<string?> Seen()
+            {
+                List<string?> seen = _pushed.Where(p => p.Name == "local.nas_status").Select(p => p.Data.GetProperty("ds923").GetString()).ToList();
+                _pushed.Clear();
+                return seen;
+            }
+            _bridge.OnStreamOpened();
+            _bridge.SetLive(null);
+            _bridge.SetLive(false);
+            _bridge.SetLive(null);
+            _bridge.SetLive(true);
+            _bridge.SetLive(null);
+            Assert.Equal(new[] { "unknown", "unknown", "offline", "offline", "online", "offline" }, Seen());
+
+            // Logout stops the stream; the next login starts without the old red line.
+            _bridge.SetLive(false);
+            SignIn("coordinator", session: 2);
+            _pushed.Clear();
+            _bridge.OnStreamOpened();
+            Assert.Equal(new[] { "unknown" }, Seen());
+        }
+
         // ---- --qa --mock ---------------------------------------------------------------------------------------------
 
         [Fact]
