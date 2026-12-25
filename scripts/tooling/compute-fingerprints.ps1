@@ -76,7 +76,7 @@ function Get-PrintWorkDeployerFingerprint {
 
 function Get-PrintWorkDeployerSmokeFiles {
   foreach ($screen in @('w1','w2','w3','w4','advanced','data','danger-dialog','hostkey-dialog','acl-dialog','data-down',
-      'resolve-resume','resolve-keep','resolve-return','resolve-retry','resolve-nothing','resolve-state-lost')) {
+      'resolve-resume','resolve-keep','resolve-return','resolve-return-instead','resolve-retry','resolve-nothing','resolve-state-lost')) {
     foreach ($theme in @('light','dark')) { "deployer-$screen-$theme.png" }
   }
 }

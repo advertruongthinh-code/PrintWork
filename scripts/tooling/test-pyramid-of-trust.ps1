@@ -49,12 +49,12 @@ New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 
 try {
   if ($Chunk -eq 1) {
-  # 11. Deployer UI smoke contract: Get-PrintWorkDeployerSmokeFiles lists 32 distinct screenshots, among them one dialog for every way to
-  # close an unfinished run (card #207), the Deployer and release code share one checkpoint zone, and the Deployer has its own UI
+  # 11. Deployer UI smoke contract: Get-PrintWorkDeployerSmokeFiles lists 34 distinct screenshots, among them every question about an
+  # unfinished run (card #207), the Deployer and release code share one checkpoint zone, and the Deployer has its own UI
   # fingerprint (moved from verify.ps1, card #178).
   $deployerScreens = @(Get-PrintWorkDeployerSmokeFiles)
-  $resolveScreens = @('resume', 'keep', 'return', 'retry', 'nothing', 'state-lost' | ForEach-Object { "deployer-resolve-$_-light.png"; "deployer-resolve-$_-dark.png" })
-  if ($deployerScreens.Count -ne 32 -or @($deployerScreens | Sort-Object -Unique).Count -ne 32 -or
+  $resolveScreens = @('resume', 'keep', 'return', 'return-instead', 'retry', 'nothing', 'state-lost' | ForEach-Object { "deployer-resolve-$_-light.png"; "deployer-resolve-$_-dark.png" })
+  if ($deployerScreens.Count -ne 34 -or @($deployerScreens | Sort-Object -Unique).Count -ne 34 -or
       @($resolveScreens | Where-Object { $deployerScreens -notcontains $_ }).Count -ne 0 -or
       $deployerScreens -notcontains 'deployer-hostkey-dialog-dark.png' -or $deployerScreens -notcontains 'deployer-acl-dialog-light.png') {
     throw "Unexpected Deployer UI screenshot contract ($($deployerScreens.Count) files)"
