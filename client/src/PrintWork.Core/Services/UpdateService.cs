@@ -31,11 +31,67 @@ namespace PrintWork.Core.Services
         private const int MinimumRsaKeySizeBits = 3072;
         private readonly ApiClient _apiClient;
         private readonly LocalConfigStore _configStore;
+        private readonly object _sync = new();
+        private Task<UpdateEvaluationResult>? _inflightCheck;
+        private string? _announcedVersion;
+        private int _mandatoryLocked;
 
         public UpdateService(ApiClient apiClient, LocalConfigStore configStore)
         {
             _apiClient = apiClient;
             _configStore = configStore;
+            _apiClient.UpgradeRequired += (_, _) => MarkUpgradeRequired();
+        }
+
+        /// <summary>Soft signal: a newer optional version exists. Raised once per announced version.</summary>
+        public event EventHandler<string>? UpdateAvailable;
+
+        /// <summary>Raised once when the process enters the mandatory-update lock.</summary>
+        public event EventHandler? MandatoryUpdateRequired;
+
+        /// <summary>
+        /// Process-lifetime lock set by a mandatory result, HTTP 426 or a hello below the minimum.
+        /// A later failed or newer check never clears it.
+        /// </summary>
+        public bool IsMandatoryLocked => Volatile.Read(ref _mandatoryLocked) == 1;
+
+        public void MarkUpgradeRequired()
+        {
+            if (Interlocked.Exchange(ref _mandatoryLocked, 1) == 0)
+            {
+                MandatoryUpdateRequired?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        /// <summary>Wires the events stream: server.hello drives the soft signal, 426 drives the lock.</summary>
+        public void Attach(SseEventListener listener)
+        {
+            listener.ServerHelloReceived += (_, hello) => ObserveServerHello(hello);
+            listener.UpgradeRequired += (_, _) => MarkUpgradeRequired();
+        }
+
+        public UpdateEvaluationStatus ObserveServerHello(ServerHello hello)
+        {
+            UpdateEvaluationStatus status = EvaluateManifest(_apiClient.ClientVersion, new ReleaseManifestResponse
+            {
+                LatestVersion = hello.LatestVersion,
+                MinSupportedVersion = hello.MinSupportedVersion,
+            }).Status;
+            Publish(status, hello.LatestVersion);
+            return status;
+        }
+
+        private void Publish(UpdateEvaluationStatus status, string? latestVersion)
+        {
+            if (status == UpdateEvaluationStatus.MandatoryUpdateRequired)
+            {
+                MarkUpgradeRequired();
+            }
+            else if (status == UpdateEvaluationStatus.SoftUpdateAvailable && latestVersion is not null &&
+                !string.Equals(Interlocked.Exchange(ref _announcedVersion, latestVersion), latestVersion, StringComparison.Ordinal))
+            {
+                UpdateAvailable?.Invoke(this, latestVersion);
+            }
         }
 
         public static UpdateEvaluationResult EvaluateManifest(
@@ -87,12 +143,27 @@ namespace PrintWork.Core.Services
             };
         }
 
-        public async Task<UpdateEvaluationResult> CheckForUpdatesAsync(CancellationToken ct = default)
+        /// <summary>Concurrent callers (WPF and Web) share one in-flight request; no timer is started.</summary>
+        public Task<UpdateEvaluationResult> CheckForUpdatesAsync(CancellationToken ct = default)
+        {
+            lock (_sync)
+            {
+                if (_inflightCheck is { IsCompleted: false } running)
+                {
+                    return running;
+                }
+                return _inflightCheck = CheckCoreAsync(ct);
+            }
+        }
+
+        private async Task<UpdateEvaluationResult> CheckCoreAsync(CancellationToken ct)
         {
             try
             {
                 ReleaseManifestResponse manifest = await _apiClient.GetVersionAsync(ct);
-                return EvaluateManifest(_apiClient.ClientVersion, manifest);
+                UpdateEvaluationResult result = EvaluateManifest(_apiClient.ClientVersion, manifest);
+                Publish(result.Status, manifest.LatestVersion);
+                return result;
             }
             catch (ApiException ex)
             {
