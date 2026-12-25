@@ -353,7 +353,9 @@ body.pw-login { overflow: hidden; display: flex; flex-direction: column; }
 .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 .view-login { padding: 16px; }
-.login-form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+/* 200 % zoom leaves 220 x 227 CSS px: scroll instead of crushing the server list */
+.view-login, .view-update { overflow-y: auto; }
+.login-form { display: flex; flex-direction: column; flex: 1 0 auto; }
 .field { margin-bottom: 10px; }
 .field label { display: block; font-size: 12px; font-weight: 500; color: var(--ink-secondary); margin-bottom: 4px; }
 .input-ctrl {

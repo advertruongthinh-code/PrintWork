@@ -90,10 +90,11 @@ export async function launch() {
   }
 
   async function close() {
-    await send("Browser.close").catch(() => {});
+    const exited = chrome.exitCode === null ? new Promise((resolve) => chrome.once("exit", resolve)) : null;
+    send("Browser.close").catch(() => {}); // the socket may drop before the reply arrives, so only the exit is awaited
+    await exited;
     ws.close();
     server.kill();
-    if (chrome.exitCode === null) await new Promise((resolve) => chrome.once("exit", resolve));
     rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
   return { open, close };

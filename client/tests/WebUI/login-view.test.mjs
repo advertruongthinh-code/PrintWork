@@ -97,3 +97,29 @@ test("starting an update keeps focus inside the update view", async () => {
   assert.equal(await focused(page), "updTitle");
   await page.close();
 });
+
+test("at 200 % zoom the login view scrolls to a full-height server list and the submit button", async () => {
+  const page = await browser.open("lan-ok", { width: 220, height: 227 });
+  const measure = (selector) => page.run((s) => {
+    const n = document.querySelector(s);
+    n.scrollIntoView({ block: "center" });
+    const r = n.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { height: r.height, reachable: r.top >= 47 && r.bottom <= innerHeight && !!hit && n.contains(hit) };
+  }, selector);
+  assert.deepEqual(await measure("#routeList"), { height: 114, reachable: true });
+  assert.deepEqual(await measure("#submitBtn"), { height: 38, reachable: true });
+  await page.close();
+
+  const update = await browser.open("update-required", { width: 220, height: 227, ready: "document.querySelector('.upd-actions')" });
+  assert.equal(await update.run(() => {
+    document.querySelector("#updateView").scrollTop = 0;
+    return document.querySelector(".upd-head").getBoundingClientRect().top >= 47;
+  }), true);
+  await update.close();
+
+  // The normal window size needs no scrolling, so no scrollbar may appear.
+  const normal = await browser.open("lan-ok");
+  assert.equal(await normal.run(() => { const v = document.querySelector("#loginView"); return v.scrollHeight - v.clientHeight; }), 0);
+  await normal.close();
+});
