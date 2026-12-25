@@ -127,6 +127,11 @@ namespace PrintWork.Core.Contracts
         [JsonPropertyName("unsynced")]
         public bool Unsynced { get; set; }
 
+        // Sent only when true: catalog names in the rows may be old or missing ("#7"), GET catalogs tries again.
+        [JsonPropertyName("catalogs_unavailable")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool CatalogsUnavailable { get; set; }
+
         [JsonPropertyName("rows")]
         public List<WebOrderRow> Rows { get; set; } = new();
     }

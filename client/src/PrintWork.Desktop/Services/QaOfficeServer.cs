@@ -21,11 +21,32 @@ namespace PrintWork.Desktop.Services
     /// <summary>
     /// In-memory /api for --qa --mock: ApiClient, OrderSnapshotStore and the bridge run unchanged on top of a QA dataset, so the
     /// orders (2,000 of OfficeQaDataset by default) travel the real paging path. Nothing leaves the process; timestamps come from the dataset anchor day.
-    /// Rules are only as strict as QA of the page needs: revision, status and a reason on published orders.
+    /// Revision, status, role and reason follow server/src/db/orders.rs through the Rules table; field checks are left out.
     /// </summary>
     internal sealed class QaOfficeServer : HttpMessageHandler
     {
-        private static readonly string[] ReasonActions = { "patch", "change-printer", "replace-file", "complete", "reopen", "cancel", "soft-delete" };
+        /// <summary>Whether a coordinator owes a reason; a manager never does. Always is refused before the order is looked at.</summary>
+        private enum Reason
+        {
+            None,
+            WhenPublished,
+            Always,
+        }
+
+        private static readonly Dictionary<string, (Func<OrderRecord, bool> Allowed, Reason Reason)> Rules = new(StringComparer.Ordinal)
+        {
+            ["publish"] = (IsDraft, Reason.None),
+            ["delete"] = (IsDraft, Reason.None),
+            ["patch"] = (o => o.Status == "pending", Reason.WhenPublished),
+            ["replace-file"] = (IsLive, Reason.Always),
+            ["change-printer"] = (IsLive, Reason.Always),
+            ["batch/change-printer"] = (o => o.Status == "pending", Reason.WhenPublished),
+            ["complete"] = (IsLive, Reason.WhenPublished),
+            ["done-at"] = (o => o.Status == "done", Reason.None),
+            ["reopen"] = (o => o.Status == "done", Reason.Always),
+            ["cancel"] = (o => o.Status != "cancelled", Reason.WhenPublished),
+            ["soft-delete"] = (o => o.Status == "cancelled", Reason.Always),
+        };
         private readonly Func<OfficeQaDatasetResult> _createData;
         private readonly object _lock = new();
         private OfficeQaDatasetResult _data = new();
@@ -142,6 +163,7 @@ namespace PrintWork.Desktop.Services
                     order.SeenAt ??= Tick();
                     return Json(200, new SeenResult { OrderId = order.Id, FileVersion = order.FileVersion, SeenAt = order.SeenAt, Revision = order.Revision });
             }
+            RequireRequest(action, body);
             Apply(action, order, (long?)body["expected_revision"] ?? 0, body);
             return Json(200, DetailOf(order));
         }
@@ -152,6 +174,11 @@ namespace PrintWork.Desktop.Services
             if (items.Count is 0 or > 50)
             {
                 throw new BridgeException(400, "validation_failed");
+            }
+            action = action switch { "patch-fields" => "patch", "delete-drafts" => "delete", "change-printer" => "batch/change-printer", _ => action };
+            if (action != "duplicate")
+            {
+                RequireRequest(action, body);
             }
             var response = new BatchOrderResponse();
             foreach (JsonNode? item in items)
@@ -167,9 +194,10 @@ namespace PrintWork.Desktop.Services
                         RequireRevision(order, revision);
                         order = Duplicate(order, (string?)body["received_date"]);
                     }
-                    else
+                    else if (action != "complete" || order.Status != "done" || (int?)item["expected_file_version"] != order.FileVersion)
                     {
-                        Apply(action switch { "patch-fields" => "patch", "delete-drafts" => "delete", _ => action }, order, revision, body);
+                        // An order of the same file version that is already done counts as completed.
+                        Apply(action, order, revision, body);
                     }
                     response.Succeeded.Add(new BatchOrderSucceeded
                     {
@@ -194,29 +222,23 @@ namespace PrintWork.Desktop.Services
         {
             RequireRevision(order, revision);
             bool published = order.PublishedAt is not null;
-            if (published && ReasonActions.Contains(action) && string.IsNullOrEmpty((string?)body["reason_code"]))
-            {
-                throw new BridgeException(400, "validation_failed");
-            }
-            bool allowed = action switch
-            {
-                "publish" => !published && order.Status == "pending",
-                "delete" => !published,
-                "replace-file" or "complete" => published && order.Status == "pending",
-                "patch" or "change-printer" or "cancel" => order.Status == "pending",
-                "reopen" => order.Status != "pending",
-                "done-at" => order.Status == "done",
-                "soft-delete" => true,
-                _ => throw new BridgeException(404, "not_found"),
-            };
-            if (!allowed)
+            if (!Rules[action].Allowed(order) || (published && (bool?)body["draft_only"] == true))
             {
                 throw new BridgeException(409, "order_immutable_in_status");
+            }
+            if (action == "patch" && published && body["printer_id"] is not null)
+            {
+                throw new BridgeException(409, "printer_change_forbidden_after_publish");
+            }
+            if (published && Rules[action].Reason == Reason.WhenPublished)
+            {
+                RequireReason(body);
             }
             switch (action)
             {
                 case "patch":
                 case "change-printer":
+                case "batch/change-printer":
                     CopyFields(order, body);
                     break;
                 case "publish":
@@ -250,6 +272,40 @@ namespace PrintWork.Desktop.Services
             }
             order.Revision++;
             order.UpdatedAt = Tick();
+        }
+
+        private static bool IsDraft(OrderRecord o) => o.Status == "pending" && o.PublishedAt is null;
+
+        private static bool IsLive(OrderRecord o) => o.Status == "pending" && o.PublishedAt is not null;
+
+        /// <summary>What the server refuses for the whole request, before it reads any order.</summary>
+        private void RequireRequest(string action, JsonObject body)
+        {
+            if (!Rules.TryGetValue(action, out (Func<OrderRecord, bool> Allowed, Reason Reason) rule))
+            {
+                throw new BridgeException(404, "not_found");
+            }
+            if (_me.RoleCode == "operator" && action != "complete")
+            {
+                throw new BridgeException(403, "forbidden_role");
+            }
+            if (rule.Reason == Reason.Always)
+            {
+                RequireReason(body);
+            }
+        }
+
+        private void RequireReason(JsonObject body)
+        {
+            string? code = (string?)body["reason_code"];
+            if (_me.RoleCode == "coordinator" && string.IsNullOrEmpty(code))
+            {
+                throw new BridgeException(400, "validation_failed");
+            }
+            if (_me.RoleCode != "manager" && code == "manager_override")
+            {
+                throw new BridgeException(403, "forbidden_role");
+            }
         }
 
         private OrderListItemResponse Create(JsonObject fields, string source, string? relPath)

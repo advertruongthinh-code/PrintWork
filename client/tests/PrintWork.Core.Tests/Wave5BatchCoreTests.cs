@@ -489,6 +489,7 @@ namespace PrintWork.Core.Tests
             Assert.Equal(2, persistedAtFirstSend);
             Assert.Single(bodies);
             Assert.Equal(2, first.Batches.Count);
+            Assert.Equal("server_unreachable", first.Batches[0].LastError);
             using (JsonDocument doc = JsonDocument.Parse(bodies[0]))
             {
                 Assert.Equal(OfficeDuplicateBatchService.MaxItemsPerBatch, doc.RootElement.GetProperty("items").GetArrayLength());
