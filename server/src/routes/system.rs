@@ -12,7 +12,7 @@ use tokio_util::io::ReaderStream;
 use crate::auth::{
     extract_client_ip, generate_session_token, sha256_hex, validate_sam_account_name,
 };
-use crate::config::{is_safe_installer_filename, read_release_manifest};
+use crate::config::{is_safe_installer_filename, load_release_manifest};
 use crate::domain::{NetworkZone, RoleCode};
 use crate::error::{AppError, ErrorCode};
 use crate::events::{events_response, server_hello_json};
@@ -47,7 +47,8 @@ pub async fn health(
     Extension(network_zone): Extension<NetworkZone>,
 ) -> Json<HealthResponse> {
     let db_ok = state.db.health_check().is_ok();
-    let (manifest_ok, manifest_error) = match read_release_manifest(&state.updates_dir) {
+    let (manifest_ok, manifest_error) = match load_release_manifest(state.updates_dir.clone()).await
+    {
         Ok(_) => (true, None),
         Err(e) => (false, Some(e.message)),
     };
@@ -82,7 +83,7 @@ pub async fn health(
 }
 
 pub async fn version(State(state): State<AppState>) -> Result<Response, AppError> {
-    let manifest = read_release_manifest(&state.updates_dir)?;
+    let manifest = load_release_manifest(state.updates_dir.clone()).await?;
     Ok(Json(manifest).into_response())
 }
 
@@ -93,7 +94,7 @@ pub async fn download_update(
     if !is_safe_installer_filename(&filename) {
         return Err(AppError::validation("invalid update filename"));
     }
-    let manifest = read_release_manifest(&state.updates_dir)?;
+    let manifest = load_release_manifest(state.updates_dir.clone()).await?;
     if manifest.filename != filename {
         return Err(AppError::new(
             ErrorCode::CatalogItemNotFound,
@@ -279,11 +280,9 @@ pub async fn events(
         .db
         .touch_session_network_zone(auth.id, auth.network_zone);
     // A missing manifest skips the hello; GET /api/version and the 426 gate still apply.
-    let updates_dir = state.updates_dir.clone();
-    let hello = tokio::task::spawn_blocking(move || read_release_manifest(&updates_dir))
+    let hello = load_release_manifest(state.updates_dir.clone())
         .await
         .ok()
-        .and_then(Result::ok)
         .map(|m| server_hello_json(&m.latest_version, &m.min_supported_version));
     Ok(events_response(
         &state.events,
