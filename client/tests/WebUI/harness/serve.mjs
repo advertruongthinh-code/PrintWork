@@ -205,7 +205,7 @@ async function officeApi(req, res, path, url) {
     push("local.refresh", { scope: "dropzone", generation: ++office.generation });
     return send(res, 200, { removed, skipped_attached: Array.from(drop).filter((p) => !removed.includes(p)), items: office.dropzone });
   }
-  if (path === "/local/api/dropzone/pick") return send(res, 204, "");
+  if (path === "/local/api/dropzone/pick") return office.picked ? send(res, 200, Object.assign({ added: [], already_present: [], items: office.dropzone }, office.picked)) : send(res, 204, "");
   if (path === "/local/api/smb/open") return send(res, 204, "");
   if (path === "/local/api/exports/xlsx") {
     office.writes.push({ method: req.method, path, body: await readBody(req) });
@@ -358,6 +358,7 @@ const server = http.createServer(async (req, res) => {
     });
     if (c.faults) office.faults = c.faults;
     if (c.update) office.update = c.update; // fields over GET update/status
+    if (c.picked) office.picked = c.picked; // {rejected: [{rel_path, reason}]}: what the file dialog leads to
     if (c.duplicates) office.duplicates = c.duplicates;
     if (c.event === "session_revoked") office.signedOut = true;
     if (c.signed_out) Object.assign(office, { signedOut: true, noPage: true }); // the first load after it brings nothing

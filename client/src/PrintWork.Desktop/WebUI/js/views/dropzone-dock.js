@@ -1,6 +1,7 @@
 // "Khay nhap file in": 164 px bottom tray, pinned or hover-peek, multi-select, remove, batch draft from selection.
 import { API, $, t, el, clear, call, errorText, store, loadDropzone, isoFromMs, time12, fmtShort } from "../core/store.js";
 import { showToast, requestConfirm } from "../core/confirm-modal.js";
+import { setNotice } from "../core/notice-bar.js";
 
 const STATE_LABEL = {
   ready: () => t("Dropzone_ready"),
@@ -8,6 +9,15 @@ const STATE_LABEL = {
   attached: () => t("Dropzone_attached"),
   stale_gt_7d: () => t("Dropzone_stale_gt_7d"),
   missing: () => t("Dropzone_missing")
+};
+
+// Why Core or the server kept a picked file out of the tray.
+const REFUSED = {
+  directory_not_allowed: () => t("Office_PickWhy_directory_not_allowed"),
+  outside_xuat_file: () => t("Office_PickWhy_outside_xuat_file"),
+  forbidden_system_segment: () => t("Office_PickWhy_forbidden_system_segment"),
+  unsupported_extension: () => t("Office_PickWhy_unsupported_extension"),
+  not_found: () => t("Office_PickWhy_not_found")
 };
 
 export function initDropzone(app) {
@@ -135,6 +145,12 @@ export function initDropzone(app) {
     const res = await call("POST", API.dropzonePick);
     if (!res.ok) { showToast(errorText(res)); return; }
     if (Array.isArray(res.data.items)) { store.dropzone = res.data.items; render(); }
+    const refused = res.data.rejected || [];
+    setNotice("tray", refused.length ? {
+      tab: "orders", danger: true, text: t("Office_PickRejected", refused.length),
+      detail: refused.map((f) => baseName(f.rel_path) + ": " + (REFUSED[f.reason] || (() => t("Office_PickWhy_invalid_path")))()).join(" \u00b7 "),
+      actions: [[t("Btn_Close"), () => setNotice("tray", null)]]
+    } : null);
   }
   $("dzList").addEventListener("dblclick", (e) => { if (!e.target.closest(".dz-item")) pick(); });
 

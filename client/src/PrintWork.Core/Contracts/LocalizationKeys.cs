@@ -1020,6 +1020,13 @@ namespace PrintWork.Core.Contracts
         public const string OfficeFilterNotApplied = "Office_FilterNotApplied";
         public const string OfficeDupWaiting = "Office_DupWaiting";
         public const string OfficeCatalogsDown = "Office_CatalogsDown";
+        public const string OfficePickRejected = "Office_PickRejected";
+        public const string OfficePickWhyDirectoryNotAllowed = "Office_PickWhy_directory_not_allowed";
+        public const string OfficePickWhyForbiddenSystemSegment = "Office_PickWhy_forbidden_system_segment";
+        public const string OfficePickWhyInvalidPath = "Office_PickWhy_invalid_path";
+        public const string OfficePickWhyNotFound = "Office_PickWhy_not_found";
+        public const string OfficePickWhyOutsideXuatFile = "Office_PickWhy_outside_xuat_file";
+        public const string OfficePickWhyUnsupportedExtension = "Office_PickWhy_unsupported_extension";
         public const string SettingsUncInvalid = "Settings_UncInvalid";
 
         public static string NetworkZoneKey(string? zone) => zone switch
