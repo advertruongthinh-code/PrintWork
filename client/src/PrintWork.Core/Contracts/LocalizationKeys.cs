@@ -687,6 +687,8 @@ namespace PrintWork.Core.Contracts
         public const string RouteOffline = "Route_Offline";
         public const string SettingsServerName = "Settings_ServerName";
         public const string SettingsServerAddress = "Settings_ServerAddress";
+        public const string SettingsMoveUpFormat = "Settings_MoveUpFormat";
+        public const string SettingsMoveDownFormat = "Settings_MoveDownFormat";
         public const string SettingsEditServer = "Settings_EditServer";
         public const string SettingsDeleteServer = "Settings_DeleteServer";
         public const string SettingsLocked = "Settings_Locked";
@@ -738,6 +740,7 @@ namespace PrintWork.Core.Contracts
         public const string UpdateNeedsIntervention = "Update_NeedsIntervention";
         public const string ErrorOfflineOutboxLocked = "Err_offline_outbox_locked";
         public const string HostWebView2Missing = "Host_WebView2Missing";
+        public const string HostWebView2Failed = "Host_WebView2Failed";
         public const string HostChromiumMissing = "Host_ChromiumMissing";
         public const string HostChromiumTooOld = "Host_ChromiumTooOld";
         public const string ErrorStaleWindow = "Err_stale_window";

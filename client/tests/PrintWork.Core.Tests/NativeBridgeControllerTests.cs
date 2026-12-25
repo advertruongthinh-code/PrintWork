@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
 using PrintWork.Desktop.Services;
 using Xunit;
@@ -62,6 +64,31 @@ namespace PrintWork.Core.Tests
             settings.WorkshopUncRoot = @"\\unknown.adver-tt.local\SanXuat";
             Assert.Equal("validation_failed", Assert.Throws<BridgeException>(() => backend.PutSettings(settings)).Code);
             Assert.NotEqual(settings.WorkshopUncRoot, store.LoadConfig().WorkshopUncRoot);
+        }
+
+        [Fact]
+        public async Task Built_in_server_names_are_shown_with_accents_and_saved_back_unchanged()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var catalog = new ConfiguredEndpointCatalog(TrustedEndpointCatalog.Parse("{\"catalog_version\":1,\"endpoints\":[]}"), store);
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((_, _) => new HttpResponseMessage(HttpStatusCode.NotFound)), catalog);
+            var backend = new CoreBridgeBackend(api, store, new UpdateService(api, store), () => null, () => { }, () => new string[0]);
+            string[] stored = store.LoadUserEndpoints().Select(e => e.Label).ToArray();
+
+            RoutesView shown = await backend.GetRoutesAsync(CancellationToken.None);
+            string office = PrintWork.Desktop.Resources.DesktopLocalizationProvider.Instance.Get(LocalizationKeys.SettingsEndpointOffice) + " (10.0.0.10)";
+            Assert.Equal(office, shown.Routes.Single(r => r.EndpointId == "lan-office").Label);
+            Assert.DoesNotContain(shown.Routes, r => stored.Contains(r.Label));
+
+            List<RouteEdit> edits = shown.Routes.Select(r => new RouteEdit { EndpointId = r.EndpointId, Label = r.Label, Origin = r.Origin }).ToList();
+            shown = await backend.PutRoutesAsync(shown.Revision, edits, CancellationToken.None);
+            Assert.Equal(stored, store.LoadUserEndpoints().Select(e => e.Label));
+
+            edits[0].Label = "NAS moi";
+            shown = await backend.PutRoutesAsync(shown.Revision, edits, CancellationToken.None);
+            Assert.Equal("NAS moi", store.LoadUserEndpoints()[0].Label);
+            Assert.Equal("NAS moi", shown.Routes[0].Label);
         }
 
         [Fact]
@@ -195,6 +222,23 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task Qa_mock_adds_renames_and_deletes_servers_like_core()
+        {
+            string revision = (await SendAsync("GET", "/local/api/routes", null, 200)).GetProperty("revision").GetString()!;
+            var added = new { endpoint_id = "custom-1", label = "New", origin = "https://new.adver-tt.local:8443" };
+            var office = new { endpoint_id = "lan-office", label = "Office 2", origin = "https://10.0.0.10:8443" };
+
+            JsonElement saved = await SendAsync("PUT", "/local/api/routes", new { expected_revision = revision, routes = new[] { added, office } }, 200);
+
+            JsonElement read = await SendAsync("GET", "/local/api/routes", null, 200);
+            Assert.Equal(new[] { "custom-1:New", "lan-office:Office 2" }, read.GetProperty("routes").EnumerateArray()
+                .Select(r => r.GetProperty("endpoint_id").GetString() + ":" + r.GetProperty("label").GetString()));
+            revision = saved.GetProperty("revision").GetString()!;
+            await SendAsync("PUT", "/local/api/routes", new { expected_revision = revision, routes = new[] { added, added } }, 400);
+            await SendAsync("PUT", "/local/api/routes", new { expected_revision = revision, routes = new[] { added }.Take(0) }, 400);
+        }
+
+        [Fact]
         public async Task Settings_round_trip_three_unc_roots_and_reject_bad_theme()
         {
             JsonElement settings = await SendAsync("GET", "/local/api/settings", null, 200);
@@ -264,6 +308,38 @@ namespace PrintWork.Core.Tests
             Assert.Equal(UiSurface.Wpf, plain.Surface);
             Assert.True(HostWindowManager.IsWin7(new Version(6, 1, 7601)));
             Assert.False(HostWindowManager.IsWin7(new Version(6, 2, 9200)));
+        }
+
+        [Fact]
+        public async Task WebView2_failing_after_the_window_opened_reports_a_failure_not_a_close_by_the_user()
+        {
+            using var tmp = new TempDirScope();
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            using var windows = new HostWindowManager(host, new LocalConfigStore(tmp.Path), devTools: false);
+            var failures = new List<string>();
+            int closedByUser = 0;
+            windows.WebWindowFailed += failures.Add;
+            windows.WebWindowClosedByUser += () => closedByUser++;
+            using var form = new System.Windows.Forms.Form(); // never shown
+            var browser = new TaskCompletionSource<bool>();
+
+            Task run = windows.RunWindow(form, host.RegisterWindow(), () => browser.Task);
+            Assert.Empty(failures);
+            browser.SetException(new System.Runtime.InteropServices.COMException("browser gone"));
+            await run;
+
+            Assert.Equal(new[] { LocalizationKeys.HostWebView2Failed }, failures);
+            Assert.Equal(0, closedByUser);
+            Assert.True(form.IsDisposed);
+
+            // A window the program closed first stays silent.
+            using var second = new System.Windows.Forms.Form();
+            var late = new TaskCompletionSource<bool>();
+            run = windows.RunWindow(second, host.RegisterWindow(), () => late.Task);
+            windows.Close();
+            late.SetException(new System.Runtime.InteropServices.COMException("closed"));
+            await run;
+            Assert.Single(failures);
         }
 
         [Theory]

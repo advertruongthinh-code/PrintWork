@@ -494,6 +494,33 @@ namespace PrintWork.Core.Tests
             Assert.Null(api.GetLanCertificateMismatch(endpoint));
         }
 
+        [Fact]
+        public async Task CertificateChangedWhileTheDialogIsOpenTellsTheUserToTryAgain()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            store.SaveUserEndpoints(new[] { new UserEndpointEntry { Id = "lan-office", Label = "Office", BaseUrl = "https://10.0.0.10:8443", Kind = "lan" } });
+            var catalog = new ConfiguredEndpointCatalog(
+                TrustedEndpointCatalog.Parse("{\"catalog_version\":1,\"endpoints\":[]}"), store);
+            using var handler = new StubHttpHandler((_, _) => Health(Deployment));
+            using var api = new ApiClient(store, "1.0.0", handler, catalog);
+            TrustedEndpoint endpoint = Assert.Single(catalog.Endpoints);
+            using RSA caKey = RSA.Create(2048);
+            using X509Certificate2 ca = CreateInternalCa(caKey);
+            using X509Certificate2 first = CreateLanLeaf("10.0.0.10", ca, caKey);
+            using X509Certificate2 second = CreateLanLeaf("10.0.0.10", ca, caKey);
+            var vm = new LoginViewModel(api, store, new UpdateService(api, store), new TestLocalizationProvider(),
+                requireTrustedRoutes: true) { Username = "in01" };
+            await vm.DiscoverRoutesAsync();
+            Assert.False(api.ValidateRouteCertificate(endpoint, first, null));
+
+            Assert.Null(await vm.LoginAsync("fixture", confirm: _ => false));
+            Assert.Equal(string.Empty, vm.ErrorMessage); // the user cancelled: nothing to explain
+
+            Assert.Null(await vm.LoginAsync("fixture", confirm: _ => !api.ValidateRouteCertificate(endpoint, second, null)));
+            Assert.Equal($"loc:{LocalizationKeys.LoginStaleOffer}", vm.ErrorMessage);
+        }
+
         [Theory]
         [InlineData("00000000-0000-0000-0000-000000000000")]
         [InlineData("11111111-1111-1111-1111-111111111111")]
