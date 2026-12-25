@@ -1020,7 +1020,13 @@ async fn api_contract_matches_committed_files() {
         version.split('.').next().unwrap_or_default().parse(),
         "MAJOR",
     );
-    let update = std::env::var("UPDATE_API_CONTRACT").is_ok_and(|v| v == "1");
+    // Against main (verify.ps1), as an update of a throwaway copy: only a breaking change without a new major is refused.
+    if let Ok(base) = std::env::var("API_CONTRACT_BASE") {
+        let result = check_or_update(std::path::Path::new(&base), &rendered, major, true);
+        must(result, "compared with main");
+    }
+    let update = std::env::var_os("CI").is_none()
+        && std::env::var("UPDATE_API_CONTRACT").is_ok_and(|v| v == "1");
     if let Err(report) = check_or_update(&root.join("contracts/api"), &rendered, major, update) {
         panic!("{report}");
     }
