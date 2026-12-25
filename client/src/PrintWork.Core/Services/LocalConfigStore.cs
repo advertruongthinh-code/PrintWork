@@ -1562,6 +1562,20 @@ namespace PrintWork.Core.Services
         /// <summary>ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION or ERROR_UNABLE_TO_REMOVE_REPLACED: antivirus or backup holds the file.</summary>
         internal static bool IsBusy(Exception ex) => ex is IOException && (ex.HResult & 0xFFFF) is 32 or 33 or 1175;
 
+        /// <summary>True when another program keeps the file from being read right now.</summary>
+        internal static bool IsHeld(string path)
+        {
+            try
+            {
+                using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                return false;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return IsBusy(ex);
+            }
+        }
+
         private static void RetryWhileBusy(Action action)
         {
             for (int attempt = 1; ; attempt++)

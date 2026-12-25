@@ -118,12 +118,26 @@ namespace PrintWork.Core.Tests
         public async Task Child_flow_over_real_pipes_holds_the_update_lock_on_one_thread_through_the_swap()
         {
             string dir = Path.Combine(Path.GetTempPath(), "pw-child-" + Guid.NewGuid().ToString("N"));
-            var journal = new PortableSwapJournal { RunId = RunId, TargetDir = dir, Nonce = Nonce };
+            bool heldDuringSwap = false;
+
+            int code = await RunReplacerAsync(new PortableSwapJournal { RunId = RunId, TargetDir = dir, Nonce = Nonce }, (_, _) =>
+            {
+                heldDuringSwap = Task.Run(() => PortableUpdateHandoff.IsUpdateLockHeld(dir)).Result;
+                return PortableSwapPhase.Done;
+            });
+
+            Assert.Equal(PortableUpdateHandoff.ExitOk, code);
+            Assert.True(heldDuringSwap);
+            Assert.False(PortableUpdateHandoff.IsUpdateLockHeld(dir));
+        }
+
+        /// <summary>Runs the replacer side over real pipes, with this test as the parent that commits.</summary>
+        internal static async Task<int> RunReplacerAsync(PortableSwapJournal journal, Func<string, string, PortableSwapPhase> swap)
+        {
             using var toChild = new AnonymousPipeServerStream(PipeDirection.Out);
             using var fromChild = new AnonymousPipeServerStream(PipeDirection.In);
-            Assert.True(StartupOptions.TryParse(new[] { "--apply-portable-update", "--run-id", RunId,
+            Assert.True(StartupOptions.TryParse(new[] { "--apply-portable-update", "--run-id", journal.RunId,
                 "--pipe-in", toChild.GetClientHandleAsString(), "--pipe-out", fromChild.GetClientHandleAsString() }, out StartupOptions options, out _));
-            bool heldDuringSwap = false;
             int code = -1;
             Exception? error = null;
             // The replacer's main thread: the pipe reads complete on pool threads, the lock must still be released here.
@@ -131,11 +145,7 @@ namespace PrintWork.Core.Tests
             {
                 try
                 {
-                    code = PortableUpdateHandoff.RunLocked(options, journal, 4242, ChildStart, () => true, (_, _) =>
-                    {
-                        heldDuringSwap = Task.Run(() => PortableUpdateHandoff.IsUpdateLockHeld(dir)).Result;
-                        return PortableSwapPhase.Done;
-                    });
+                    code = PortableUpdateHandoff.RunLocked(options, journal, 4242, ChildStart, () => true, swap);
                 }
                 catch (Exception ex)
                 {
@@ -147,7 +157,7 @@ namespace PrintWork.Core.Tests
             using (var writer = new StreamWriter(toChild, new UTF8Encoding(false), 1024, leaveOpen: true) { AutoFlush = true, NewLine = "\n" })
             {
                 Assert.Equal(HandoffOutcome.Committed,
-                    await PortableUpdateHandoff.ParentExchangeAsync(reader, writer, RunId, Nonce, 4242, ChildStart, Short));
+                    await PortableUpdateHandoff.ParentExchangeAsync(reader, writer, journal.RunId, journal.Nonce, 4242, ChildStart, Short));
                 child.Join();
             }
             // The child closed its handles; the server copies are the same OS handles and must not be closed twice.
@@ -155,9 +165,7 @@ namespace PrintWork.Core.Tests
             fromChild.ClientSafePipeHandle.SetHandleAsInvalid();
 
             Assert.Null(error);
-            Assert.Equal(PortableUpdateHandoff.ExitOk, code);
-            Assert.True(heldDuringSwap);
-            Assert.False(PortableUpdateHandoff.IsUpdateLockHeld(dir));
+            return code;
         }
 
         [Fact]

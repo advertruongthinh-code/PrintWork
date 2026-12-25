@@ -40,6 +40,8 @@ namespace PrintWork.Desktop.Services
         public const int ExitParentAlive = 7;
         public const int ExitSwapFailed = 8;
         public const int ExitNeedsIntervention = 9;
+        /// <summary>Another program held a file of the run: the restarted Desktop finishes or undoes it from the journal.</summary>
+        public const int ExitUnfinished = 10;
 
         /// <summary>Phase 1 set by App: close the Web host, its windows and the SSE listener before the replacer starts.</summary>
         internal static Func<Task>? BeforeHandoff { get; set; }
@@ -248,7 +250,7 @@ namespace PrintWork.Desktop.Services
         /// <summary>
         /// Replacer entry (--apply-portable-update). Runs before any UI or session lock. The target is the verified
         /// parent's install root and must match the journal; <paramref name="swap"/> runs only after commit and after
-        /// that parent exited. Done or rolled back restarts through the fixed launcher once the lock is released;
+        /// that parent exited. Done, rolled back or unfinished restarts through the fixed launcher once the lock is released;
         /// a failure after commit tells the user what to do.
         /// </summary>
         public static int RunChild(StartupOptions options, Func<string, string> installRootOf,
@@ -270,20 +272,13 @@ namespace PrintWork.Desktop.Services
             int code = RunLocked(options, journal, self.Id, self.StartTime.ToUniversalTime(),
                 () => parent.WaitForExit((int)PortableSwapService.ParentExitTimeout.TotalMilliseconds) && parent.HasExited, swap);
             ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-            string? notice = code switch
+            (string? noticeKey, bool restart) = AfterReplace(code, parent.HasExited);
+            if (noticeKey is not null)
             {
-                ExitSwapFailed => loc.Get(LocalizationKeys.UpdateNotApplied),
-                ExitNoCommit when parent.HasExited => loc.Get(LocalizationKeys.UpdateNotApplied),
-                ExitParentAlive => loc.Get(LocalizationKeys.UpdateParentStillRunning),
-                ExitNeedsIntervention => loc.Format(LocalizationKeys.UpdateNeedsIntervention, journal.TargetDir),
-                _ => null,
-            };
-            if (notice is not null)
-            {
-                System.Windows.MessageBox.Show(notice, loc.Get(LocalizationKeys.AppTitle),
+                System.Windows.MessageBox.Show(loc.Format(noticeKey, journal.TargetDir), loc.Get(LocalizationKeys.AppTitle),
                     System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
             }
-            if (code is ExitOk or ExitSwapFailed || (code == ExitNoCommit && parent.HasExited))
+            if (restart)
             {
                 string? exe = new[]
                 {
@@ -298,6 +293,17 @@ namespace PrintWork.Desktop.Services
             }
             return code;
         }
+
+        /// <summary>What the replacer does after an exit code: the message to show, if any, and whether it starts the launcher.</summary>
+        internal static (string? NoticeKey, bool Restart) AfterReplace(int code, bool parentExited) => code switch
+        {
+            ExitOk or ExitUnfinished => (null, true),
+            ExitSwapFailed => (LocalizationKeys.UpdateNotApplied, true),
+            ExitNoCommit when parentExited => (LocalizationKeys.UpdateNotApplied, true),
+            ExitParentAlive => (LocalizationKeys.UpdateParentStillRunning, false),
+            ExitNeedsIntervention => (LocalizationKeys.UpdateNeedsIntervention, false),
+            _ => (null, false),
+        };
 
         /// <summary>
         /// Lock, ready/commit, parent exit and swap on the calling thread only: a Mutex must be released by the thread
@@ -337,7 +343,8 @@ namespace PrintWork.Desktop.Services
                 {
                     PortableSwapPhase.Done => ExitOk,
                     PortableSwapPhase.RolledBack => ExitSwapFailed,
-                    _ => ExitNeedsIntervention,
+                    PortableSwapPhase.NeedsIntervention => ExitNeedsIntervention,
+                    _ => ExitUnfinished,
                 };
             }
             finally
