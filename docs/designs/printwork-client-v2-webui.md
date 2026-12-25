@@ -591,13 +591,13 @@ Lát 0 là việc mức Nặng theo `AGENTS.md` §4: lập kế hoạch rủi ro
 
 | Quyết định | Nơi dùng | Giá trị đang ghi | Việc bị chặn |
 | --- | --- | --- | --- |
-| Gói `Microsoft.Web.WebView2` và phiên bản WebView2 Runtime tối thiểu | mục 10 | `1.0.4402.50` | Lát 1 trên Win10/11 |
-| Bật kiểm cập nhật định kỳ, chu kỳ, độ lệch giữa các máy, thời hạn hoãn bản tùy chọn | mục 9 | chưa có | Bật kiểm định kỳ |
-| Hai hạn chờ bàn giao và chờ tiến trình cha thoát | §2, mục 9 | 15 giây mỗi hạn | Phần cập nhật của Lát 1 |
-| Cách khắc phục khoảng đích vắng: bố cục gói có tệp khởi chạy cố định hay lối tắt phục hồi | mục 9 | chưa có | Phần cập nhật của Lát 1 |
-| Ngưỡng phiên bản Chromium tối thiểu trên Win7 | §2, mục 9 | chưa có | Lát 1 trên Win7 |
-| Trần kết nối, hạn đọc, hạn rảnh của `LocalWebHost` và số yêu cầu ảnh đồng thời | mục 9 | chưa có | Lát 1 |
-| Tên giá trị chính sách GPO cho `OfficeSanXuatUncRoot` | mục 8 | chưa có | Gia cố gốc SanXuat văn phòng ở Lát 1 |
+| Gói `Microsoft.Web.WebView2` và phiên bản WebView2 Runtime tối thiểu | mục 10 | Đã duyệt 2026-12-25: `1.0.4402.50` | Không chặn |
+| Bật kiểm cập nhật định kỳ, chu kỳ, độ lệch giữa các máy, thời hạn hoãn bản tùy chọn | mục 9 | Đã duyệt 2026-12-25: không hỏi định kỳ; dùng observer, mỗi lần nối SSE `/api/events` Server gửi sự kiện `server.hello` kèm `latest_version`, `min_supported_version`, máy trạm so với bản đang chạy để báo bản mới; bản bắt buộc vẫn chặn bằng `426` | Không chặn |
+| Hai hạn chờ bàn giao và chờ tiến trình cha thoát | §2, mục 9 | Đã duyệt 2026-12-25: 15 giây mỗi hạn | Không chặn |
+| Cách khắc phục khoảng đích vắng: bố cục gói có tệp khởi chạy cố định hay lối tắt phục hồi | mục 9 | Đã duyệt 2026-12-25: tệp khởi chạy cố định `PrintWork.exe` đứng ngoài thư mục phiên bản, không bị thay khi cập nhật, tự chọn bản hiện hành hoặc bản phục hồi | Không chặn |
+| Ngưỡng phiên bản Chromium tối thiểu trên Win7 | §2, mục 9 | Đã duyệt 2026-12-25: Chrome 109; thấp hơn thì báo cần Chrome 109 và dùng WPF | Không chặn |
+| Trần kết nối, hạn đọc, hạn rảnh của `LocalWebHost` và số yêu cầu ảnh đồng thời | mục 9 | Đã duyệt 2026-12-25: 32 kết nối, hạn đọc yêu cầu 10 giây, đóng kết nối rảnh sau 60 giây (trừ SSE), 6 yêu cầu ảnh đồng thời | Không chặn |
+| Tên giá trị chính sách GPO cho `OfficeSanXuatUncRoot` | mục 8 | Đã duyệt 2026-12-25: `OfficeProduction` trong khóa `HKLM\SOFTWARE\Policies\PrintWork\SmbShares\<deployment-id>` | Không chặn |
 | Server chặn SID rộng bằng `400` và việc mở rộng tập ngoài `RoleMappingValidator.IsBroad` | §6.2, mục 4 | Đã duyệt 2026-12-25: tập của Deployer, không mở rộng | Không chặn |
 | Nhãn ánh xạ tối đa 128 ký tự | §6.2, mục 1 | Đã duyệt 2026-12-25: 128 | Không chặn |
 | Tên và trạng thái HTTP của mã `role_mapping_drift` | mục 3, mục 4 | Đã duyệt 2026-12-25: `409 role_mapping_drift` | Không chặn |
