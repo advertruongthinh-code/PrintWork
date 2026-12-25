@@ -464,6 +464,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Cache NuGet packages on hosted runner
@@ -500,7 +501,19 @@ jobs:
 
       - name: Verify Windows client build and tests (no Hyper-V)
         shell: pwsh
-        run: pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Client
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:EVENT_NAME -eq 'pull_request') {
+            $env:WEBUI_STAGE_BASE_REF = $env:PR_BASE_SHA
+          } elseif ($env:EVENT_NAME -eq 'push' -and $env:PUSH_BEFORE -and $env:PUSH_BEFORE -ne '0000000000000000000000000000000000000000') {
+            & git cat-file -e "$($env:PUSH_BEFORE)^{commit}" 2>$null
+            if ($LASTEXITCODE -eq 0) { $env:WEBUI_STAGE_BASE_REF = $env:PUSH_BEFORE }
+          }
+          pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Client
 
       - name: Run Windows UI smoke screenshots (interactive self-hosted runner)
         if: vars.RUNNER_MODE == 'local' && vars.ENABLE_WINDOWS_UI_SMOKE == 'true'
