@@ -204,6 +204,13 @@ namespace PrintWork.Deployer.Remote.Nas
                         await RunAsync(_docker.RemoveContainer(id), "a container of the failed install could not be removed", ct).ConfigureAwait(false);
                     }
 
+                    // The rights this run brought along, unless somebody edited them since. Left behind, the next install would keep them.
+                    if (run.RoleMappingCreated && seen.RoleMappingRevision == run.RoleMappingRevision
+                        && await ReadRoleMappingRevisionAsync(ct).ConfigureAwait(false) == run.RoleMappingRevision)
+                    {
+                        await _shell.RemoveFileAsync(_layout.RoleMappingFile, ct).ConfigureAwait(false);
+                    }
+
                     how = "nothing-installed";
                     break;
             }
@@ -271,6 +278,15 @@ namespace PrintWork.Deployer.Remote.Nas
             }
         }
 
+        /// <summary>Throws unless the active role mapping still gives everybody the same role (hash of the permissions; a label may differ). null: not compared.</summary>
+        internal async Task CheckRightsAsync(string? rights, CancellationToken ct)
+        {
+            if (rights is not null && !string.Equals((await ReadRoleMappingAsync(ct).ConfigureAwait(false)).Rights, rights, StringComparison.Ordinal))
+            {
+                throw new DeployerException(DeployerErrorCode.RightsChanged, "the rights changed while the server was down");
+            }
+        }
+
         /// <summary>SHA-256 of the active role-mapping.json; null when there is none.</summary>
         internal async Task<string?> ReadRoleMappingRevisionAsync(CancellationToken ct) => (await ReadRoleMappingAsync(ct).ConfigureAwait(false)).Revision;
 
@@ -298,7 +314,7 @@ namespace PrintWork.Deployer.Remote.Nas
         /// Starts the container that P3 stopped and returns only once it is healthy. It stays stopped when the database or the rights are not
         /// the ones it was stopped with (null values are not known and not compared).
         /// </summary>
-        internal async Task StartPreviousAsync(string version, string? deploymentId, int? schema, string? revision, bool stopProven, CancellationToken ct)
+        internal async Task StartPreviousAsync(string version, string? deploymentId, int? schema, string? rights, bool stopProven, CancellationToken ct)
         {
             try
             {
@@ -309,7 +325,7 @@ namespace PrintWork.Deployer.Remote.Nas
                 // It could not be read, which proves no change. The server itself refuses a foreign or newer database.
             }
 
-            await CheckUnchangedAsync(null, null, null, revision, mustBeStopped: false, DeployPhase.None, ct).ConfigureAwait(false);
+            await CheckRightsAsync(rights, ct).ConfigureAwait(false);
 
             // Running after a proven stop means that somebody started it. After a lost answer to the stop it may still be going down, and
             // restart waits for that.
@@ -422,8 +438,8 @@ namespace PrintWork.Deployer.Remote.Nas
             else if (start)
             {
                 await keepAlive(ct).ConfigureAwait(false);
-                await TryPreviousAsync(run, () => StartPreviousAsync(version, run.DeploymentId, run.SourceSchemaVersion, seen.RoleMappingRevision, stopProven: true, ct), ct)
-                    .ConfigureAwait(false);
+                await CheckUnchangedAsync(null, null, null, seen.RoleMappingRevision, mustBeStopped: false, DeployPhase.None, ct).ConfigureAwait(false);
+                await TryPreviousAsync(run, () => StartPreviousAsync(version, run.DeploymentId, run.SourceSchemaVersion, null, stopProven: true, ct), ct).ConfigureAwait(false);
             }
         }
 
@@ -630,7 +646,7 @@ namespace PrintWork.Deployer.Remote.Nas
         }
 
         private async Task<bool> IsNothingInstalledAsync(DeploymentJournalRecord run, CancellationToken ct) =>
-            run.Mode == "Bootstrap" && !await _shell.ExistsAsync(_layout.DatabaseFile, ct).ConfigureAwait(false);
+            run.Mode == "Bootstrap" && run.BackupId is null && !await _shell.ExistsAsync(_layout.DatabaseFile, ct).ConfigureAwait(false);
 
         private async Task RunAsync(RemoteCommand command, string failure, CancellationToken ct)
         {

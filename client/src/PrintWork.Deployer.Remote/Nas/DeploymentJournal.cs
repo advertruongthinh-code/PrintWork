@@ -44,7 +44,8 @@ namespace PrintWork.Deployer.Remote.Nas
             string updatedUtc,
             string? resolvedBy = null,
             string? resolution = null,
-            string? failure = null)
+            string? failure = null,
+            bool roleMappingCreated = false)
         {
             RunId = ValidateRunId(runId);
             Mode = mode == "Upgrade" || mode == "Bootstrap"
@@ -73,6 +74,7 @@ namespace PrintWork.Deployer.Remote.Nas
             ResolvedBy = resolvedBy;
             Resolution = resolution;
             Failure = failure;
+            RoleMappingCreated = roleMappingCreated;
 
             ValidateConsistency();
         }
@@ -124,6 +126,9 @@ namespace PrintWork.Deployer.Remote.Nas
         /// <summary>Error code and reason of the step this run stopped at; null when it was cut off without a result.</summary>
         public string? Failure { get; }
 
+        /// <summary>There was no role-mapping.json, so this run brought its own (true from right before it is written).</summary>
+        public bool RoleMappingCreated { get; }
+
         /// <summary>
         /// Only Done, a pre-P6 Aborted or a run that a person Resolved is terminal; NeedsManualRecovery or any mid-phase journal blocks subsequent runs.
         /// </summary>
@@ -149,7 +154,8 @@ namespace PrintWork.Deployer.Remote.Nas
             int? roleMappingEntries = null,
             DateTime? utcNow = null,
             string? previousVersion = null,
-            string? failure = null)
+            string? failure = null,
+            bool roleMappingCreated = false)
         {
             bool nextStartRequested = StartRequested || (startRequested ?? false);
             return new DeploymentJournalRecord(
@@ -171,7 +177,8 @@ namespace PrintWork.Deployer.Remote.Nas
                 roleMappingHash ?? RoleMappingHash,
                 roleMappingEntries ?? RoleMappingEntries,
                 Time(utcNow ?? DateTime.UtcNow),
-                failure: failure ?? Failure);
+                failure: failure ?? Failure,
+                roleMappingCreated: RoleMappingCreated || roleMappingCreated);
         }
 
         /// <summary>The terminal record after a person closed this run. The completed phase and start_requested stay as evidence.</summary>
@@ -179,7 +186,7 @@ namespace PrintWork.Deployer.Remote.Nas
             new DeploymentJournalRecord(
                 RunId, Mode, DeploymentId, PreviousVersion, TargetVersion, PackageChecksum, "Resolved", CompletedPhase, StartRequested,
                 SourceSchemaVersion, TargetSchemaVersion, InitiallyRunning, BackupId, SnapshotFolder, RoleMappingRevision, RoleMappingHash,
-                RoleMappingEntries, Time(utcNow), actor, resolution, Failure);
+                RoleMappingEntries, Time(utcNow), actor, resolution, Failure, RoleMappingCreated);
 
         private static string Time(DateTime utc) =>
             utc.ToUniversalTime().ToString(ConfigGenerator.RoleMappingTimeFormat, CultureInfo.InvariantCulture);
@@ -212,6 +219,7 @@ namespace PrintWork.Deployer.Remote.Nas
                 WriteOptionalString(w, "resolved_by", ResolvedBy);
                 WriteOptionalString(w, "resolution", Resolution);
                 WriteOptionalString(w, "failure", Failure);
+                w.WriteBoolean("role_mapping_created", RoleMappingCreated);
                 w.WriteEndObject();
             }
 
@@ -272,7 +280,8 @@ namespace PrintWork.Deployer.Remote.Nas
                     RequiredString(root, "updated_utc"),
                     OptionalString(root, "resolved_by"),
                     OptionalString(root, "resolution"),
-                    OptionalString(root, "failure"));
+                    OptionalString(root, "failure"),
+                    OptionalBool(root, "role_mapping_created") == true);
             }
         }
 

@@ -350,6 +350,50 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
+        public async Task The_banner_says_when_the_rights_were_edited_while_the_server_was_down()
+        {
+            using DeployerSession session = Open();
+            await ConnectAsync(session);
+            _nas.Intercept = (index, after) =>
+            {
+                if (!after && _nas.Commands[index].Args.FirstOrDefault() == "load")
+                {
+                    _nas.Put(StatefulNas.Mapping, StatefulNas.DefaultMapping.Replace("\"operator\"", "\"manager\""), "0640");
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "failed");
+                }
+            };
+            await DeployAsync(session);
+            Assert.False(_nas.Running);
+            Assert.EndsWith(" Quy\u1ec1n \u0111\u00e3 b\u1ecb s\u1eeda trong l\u00fac d\u1eebng, c\u1ea7n x\u00e1c nh\u1eadn.", session.PendingRunWarning, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task The_banner_says_when_the_server_uses_other_rights_than_the_file_holds()
+        {
+            _nas.LoginError = "ad_unavailable";
+            using DeployerSession session = Open();
+            await ConnectAsync(session);
+            await DeployAsync(session);
+            Assert.DoesNotContain(Resources.LocExtension.Get("PendingRunRightsNotLoaded"), session.PendingRunWarning, StringComparison.Ordinal);
+            _nas.Put(StatefulNas.Mapping, StatefulNas.DefaultMapping.Replace("\"operator\"", "\"manager\""), "0640");
+            await ConnectAsync(session);
+            Assert.EndsWith(" " + Resources.LocExtension.Get("PendingRunRightsNotLoaded"), session.PendingRunWarning, StringComparison.Ordinal);
+            Assert.DoesNotContain("Production Dept.", session.PendingRunWarning, StringComparison.Ordinal);
+
+            // The connection itself reads the file first; only the later read, for the banner, fails here.
+            int reads = 0;
+            _nas.Intercept = (index, after) =>
+            {
+                if (!after && _nas.Commands[index].Args.Any(a => a == StatefulNas.Mapping) && ++reads == 2)
+                {
+                    _nas.FailAt = index;
+                }
+            };
+            await ConnectAsync(session);
+            Assert.EndsWith(" " + Resources.LocExtension.Get("RightsNotCompared"), session.PendingRunWarning, StringComparison.Ordinal);
+        }
+
+        [Fact]
         public async Task Rights_that_the_server_has_not_loaded_are_never_confirmed_and_the_server_keeps_running()
         {
             _nas.LoginError = "ad_unavailable";

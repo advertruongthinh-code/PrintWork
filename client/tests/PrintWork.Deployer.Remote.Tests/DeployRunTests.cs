@@ -452,6 +452,38 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal("previous-version-resumed;rights=" + SnapshotService.ComputeRevision(accepted) + ";rights-differences=1", w.Nas.Journals().Single().Resolution);
         }
 
+        [Theory]
+        [InlineData("load")]
+        [InlineData("config")]
+        public async Task A_label_that_was_corrected_while_the_server_was_down_does_not_keep_it_down(string failingStep)
+        {
+            World w = NewWorld();
+            string labelled = StatefulNas.DefaultMapping.Replace("Office Dept.", "Office");
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (!after && w.Nas.Commands[index].Args.Contains(failingStep))
+                {
+                    w.Nas.Put(StatefulNas.Mapping, labelled, "0640");
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "failed");
+                }
+            };
+            Assert.Equal(DeployOutcome.Failed, (await w.DeployAsync()).Outcome);
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+            Assert.Equal(labelled, RightsOf(w.Nas));
+            Assert.Null(w.Unfinished());
+        }
+
+        [Fact]
+        public async Task An_upgrade_never_stops_a_server_whose_role_mapping_file_is_broken()
+        {
+            World w = NewWorld();
+            w.Nas.Put(StatefulNas.Mapping, "{ broken", "0640");
+            DeployResult r = await w.DeployAsync();
+            Assert.Equal((DeployPhase.P3, DeployerErrorCode.RoleMappingInvalid), (r.LastPhase, r.Code));
+            Assert.DoesNotContain(w.Nas.Commands, c => c.Args.FirstOrDefault() is "stop" or "restart");
+            Assert.Equal(StatefulNas.DefaultMapping, w.Nas.LoadedMapping);
+        }
+
         [Fact]
         public async Task A_run_cut_off_while_the_old_server_still_ran_is_closed_with_the_rights_a_manager_saved_since()
         {
@@ -915,7 +947,7 @@ namespace PrintWork.Deployer.Remote.Tests
                 {
                     w.Nas.Running = change == "writer";
                     w.Nas.Db = (change == "identity" ? "22222222-2222-4222-8222-222222222222" : StatefulNas.DeploymentId, change == "schema" ? 8 : 7, 0, "order-1");
-                    w.Nas.Put(StatefulNas.Mapping, StatefulNas.DefaultMapping + (change == "rights" ? " " : string.Empty), "0640");
+                    w.Nas.Put(StatefulNas.Mapping, change == "rights" ? StatefulNas.DefaultMapping.Replace("\"operator\"", "\"coordinator\"") : StatefulNas.DefaultMapping, "0640");
                     throw new DeployerException(DeployerErrorCode.ConfigInvalid, "compose says no");
                 }
             };
@@ -1083,9 +1115,58 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal(RunResolution.NothingInstalled, seen.Way);
             await w.ResolveAsync(seen);
             Assert.Null(w.Nas.Container);
+
+            // The rights this run brought along go with it, so that the next install starts with the ones chosen then.
+            Assert.Null(w.Nas.Text(StatefulNas.Mapping));
             w.Nas.OnStart = null;
-            w.Candidate = null;
+            w.Candidate = StatefulNas.DefaultMapping.Replace("\"coordinator\"", "\"operator\"");
             Assert.True((await w.DeployAsync(FirstInstall)).Succeeded);
+            Assert.Equal(w.Candidate, w.Nas.LoadedMapping);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task A_role_mapping_that_was_there_before_or_was_edited_since_survives_a_failed_first_install(bool before)
+        {
+            World w = EmptyWorld();
+            if (before)
+            {
+                w.Nas.Put(StatefulNas.Mapping, StatefulNas.DefaultMapping, "0640");
+                w.Candidate = null;
+            }
+
+            w.Nas.OnStart = _ =>
+            {
+                w.Nas.Running = false;
+                w.Nas.Nodes.Remove(StatefulNas.Database);
+            };
+            await w.DeployAsync(FirstInstall);
+            w.Restart();
+            string kept = before ? StatefulNas.DefaultMapping : StatefulNas.DefaultMapping.Replace("\"operator\"", "\"coordinator\"");
+            w.Nas.Put(StatefulNas.Mapping, kept, "0640");
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal(RunResolution.NothingInstalled, seen.Way);
+            await w.ResolveAsync(seen);
+            Assert.Equal(kept, w.Nas.Text(StatefulNas.Mapping));
+        }
+
+        [Fact]
+        public async Task An_install_over_a_database_that_is_gone_now_never_says_that_nothing_was_installed()
+        {
+            World w = NewWorld();
+            w.Nas.Container = null;
+            w.Nas.Running = false;
+            w.Nas.Nodes.Remove(StatefulNas.Env);
+            w.Nas.OnStart = _ =>
+            {
+                w.Nas.Running = false;
+                w.Nas.Nodes.Remove(StatefulNas.Database);
+            };
+            await w.DeployAsync(new ModeDecision(DeployMode.Bootstrap, DeploymentIdSource.ReadFromDatabase));
+            w.Restart();
+            Assert.NotNull(w.Unfinished()!.BackupId);
+            Assert.Equal(RunResolution.RetryInstall, (await w.InspectAsync()).Way);
         }
 
         [Fact]

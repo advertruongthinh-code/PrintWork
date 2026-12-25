@@ -52,7 +52,7 @@ namespace PrintWork.Deployer.Remote.Nas
         private bool _stoppedServerInP3;
         private bool _stopProven;
         private string? _previousVersion;
-        private string? _revisionAtStop;
+        private string? _rightsAtStop;
         private DeploymentJournalRecord? _journalRecord;
 
         public DeploySnapshot? LastSnapshot { get; private set; }
@@ -197,6 +197,13 @@ namespace PrintWork.Deployer.Remote.Nas
             string appVersion = request.InstalledVersion ?? (image is null ? "0.0.0" : TagOf(image));
             bool initiallyRunning = image is not null && await _backup.IsServerRunningAsync(ct).ConfigureAwait(false);
             _previousVersion = image is null ? null : appVersion;
+            (string? revision, string? rights) = await _recovery.ReadRoleMappingAsync(ct).ConfigureAwait(false);
+            if (rights is null && request.Mode == DeployMode.Upgrade)
+            {
+                // The running server still works with the rights it loaded. Stopped and started again, it would let nobody in.
+                throw new DeployerException(DeployerErrorCode.RoleMappingInvalid, "role-mapping.json is missing or invalid, so the server is not stopped", DeployPhase.P3);
+            }
+
             if (_journalRecord is not null)
             {
                 // Before the stop, so that a crash right after it still tells the next Deployer what has to run again, and on which rights.
@@ -204,7 +211,8 @@ namespace PrintWork.Deployer.Remote.Nas
                     "P3",
                     _journalRecord.CompletedPhase,
                     initiallyRunning: initiallyRunning,
-                    roleMappingRevision: await _recovery.ReadRoleMappingRevisionAsync(ct).ConfigureAwait(false),
+                    roleMappingRevision: revision,
+                    roleMappingHash: rights,
                     utcNow: _utcNow(),
                     previousVersion: _previousVersion);
                 await _journal.WriteIntentAsync(_journalRecord, ct).ConfigureAwait(false);
@@ -223,7 +231,7 @@ namespace PrintWork.Deployer.Remote.Nas
                 _stopProven = true;
 
                 // Read again: until the stop a manager could still save another mapping.
-                _revisionAtStop = await _recovery.ReadRoleMappingRevisionAsync(ct).ConfigureAwait(false);
+                _rightsAtStop = (await _recovery.ReadRoleMappingAsync(ct).ConfigureAwait(false)).Rights;
             }
 
             DbBackupVerified? verified = await _backup.BackUpStoppedVerifiedAsync(appVersion, request.DeploymentId, image, BackupReason.PreUpgrade, ct).ConfigureAwait(false);
@@ -404,6 +412,12 @@ namespace PrintWork.Deployer.Remote.Nas
             env.AppVersion = request.TargetVersion;
             env.MinSupportedVersion = VersionPolicy.PublishedThreshold(request);
             env.DeploymentId = id;
+            if (!hadMapping && _journalRecord is not null)
+            {
+                _journalRecord = _journalRecord.WithUpdate(_journalRecord.IntendedPhase, _journalRecord.CompletedPhase, utcNow: _utcNow(), roleMappingCreated: true);
+                await _journal.WriteIntentAsync(_journalRecord, ct).ConfigureAwait(false);
+            }
+
             try
             {
                 _roleMappingWrittenThisRun = await _config.WriteAsync(env, _opts.RoleMappingJson, request.Mode, ct).ConfigureAwait(false);
@@ -589,8 +603,8 @@ namespace PrintWork.Deployer.Remote.Nas
             }
 
             string? image = await ResolveServerImageAsync(request, ct).ConfigureAwait(false);
-            await _recovery.CheckUnchangedAsync(image, snapshot.DeploymentId, snapshot.SourceSchemaVersion,
-                _roleMappingWrittenThisRun ? null : snapshot.RoleMappingRevision, mustBeStopped: true, DeployPhase.P5, ct).ConfigureAwait(false);
+            await _recovery.CheckUnchangedAsync(image, snapshot.DeploymentId, snapshot.SourceSchemaVersion, null, mustBeStopped: true, DeployPhase.P5, ct).ConfigureAwait(false);
+            await _recovery.CheckRightsAsync(_roleMappingWrittenThisRun ? null : snapshot.RoleMappingHash, ct).ConfigureAwait(false);
             await _snapshots.RestoreConfigAsync(snapshot, _roleMappingWrittenThisRun, ct).ConfigureAwait(false);
         }
 
@@ -605,7 +619,7 @@ namespace PrintWork.Deployer.Remote.Nas
             if (_stoppedServerInP3)
             {
                 await _recovery.StartPreviousAsync(_previousVersion!, LastSnapshot?.DeploymentId ?? request.DeploymentId, LastSnapshot?.SourceSchemaVersion,
-                    _revisionAtStop, _stopProven, ct).ConfigureAwait(false);
+                    _rightsAtStop, _stopProven, ct).ConfigureAwait(false);
             }
         }
 

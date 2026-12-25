@@ -138,15 +138,17 @@ namespace PrintWork.Deployer
             new RunProbe(ssh, _probeHttp, OfficeProbeAddress(Advanced.Settings), null, null, run.DeploymentId,
                 run.StartRequested ? run.TargetVersion : run.PreviousVersion ?? run.TargetVersion);
 
-        private async Task<bool> IsServingAsync(ISshSession ssh, DeploymentJournalRecord run, CancellationToken ct)
+        // null: nobody can work with it.
+        private async Task<HealthSnapshot?> ReadServingAsync(ISshSession ssh, DeploymentJournalRecord run, CancellationToken ct)
         {
             try
             {
-                return (await MakeProbe(ssh, run).GetHealthAsync(NetworkZone.OfficeLan, ct)).DbOk;
+                HealthSnapshot health = await MakeProbe(ssh, run).GetHealthAsync(NetworkZone.OfficeLan, ct);
+                return health.DbOk ? health : null;
             }
             catch (DeployerException)
             {
-                return false;
+                return null;
             }
         }
 
@@ -243,23 +245,49 @@ namespace PrintWork.Deployer
                 return;
             }
 
-            bool serving = await IsServingAsync(ssh, run, ct);
-            string text = LocExtension.Format(serving ? "PendingRun" : "PendingRunDown", run.TargetVersion, nas);
-            if (serving && run.StartRequested)
+            HealthSnapshot? serving = await ReadServingAsync(ssh, run, ct);
+            string text = LocExtension.Format(serving is null ? "PendingRunDown" : "PendingRun", run.TargetVersion, nas);
+            try
             {
-                IReadOnlyList<RoleMappingDifference>? rights = await MakeRecovery(ssh, layout, run).CompareRightsAsync(run, ct);
-                if (rights is null)
-                {
-                    text += " " + LocExtension.Get("RightsNotCompared");
-                }
-                else if (rights.Count > 0)
-                {
-                    string more = rights.Count > MaxListedDifferences ? LocExtension.Format("RightsMore", rights.Count - MaxListedDifferences) : string.Empty;
-                    text += " " + LocExtension.Format("PendingRunRights", string.Join("; ", rights.Take(MaxListedDifferences).Select(DescribeRight)) + more);
-                }
+                text += await DescribeRightsStateAsync(MakeRecovery(ssh, layout, run), run, serving, ct);
+            }
+            catch (DeployerException)
+            {
+                // The open run is the message. That its rights could not be read must not keep anybody from connecting.
+                text += " " + LocExtension.Get("RightsNotCompared");
             }
 
             SavePendingRun(nas, text);
+        }
+
+        // What the owner has to know about rights now, with a leading blank; empty when there is nothing.
+        private static async Task<string> DescribeRightsStateAsync(RunRecovery recovery, DeploymentJournalRecord run, HealthSnapshot? serving, CancellationToken ct)
+        {
+            string? inFile = (await recovery.ReadRoleMappingAsync(ct)).Rights;
+            if (serving is null)
+            {
+                return !run.StartRequested && run.RoleMappingHash is string before && inFile != before ? " " + LocExtension.Get("PendingRunRightsEdited") : string.Empty;
+            }
+
+            if (inFile is null || !serving.HasLoaded(inFile))
+            {
+                return " " + LocExtension.Get("PendingRunRightsNotLoaded");
+            }
+
+            if (!run.StartRequested)
+            {
+                return string.Empty;
+            }
+
+            IReadOnlyList<RoleMappingDifference>? rights = await recovery.CompareRightsAsync(run, ct);
+            if (rights is null)
+            {
+                return " " + LocExtension.Get("RightsNotCompared");
+            }
+
+            string more = rights.Count > MaxListedDifferences ? LocExtension.Format("RightsMore", rights.Count - MaxListedDifferences) : string.Empty;
+            return rights.Count == 0 ? string.Empty
+                : " " + LocExtension.Format("PendingRunRights", string.Join("; ", rights.Take(MaxListedDifferences).Select(DescribeRight)) + more);
         }
 
         private void LoadPendingRun()
