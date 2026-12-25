@@ -208,9 +208,8 @@ namespace PrintWork.Core.Services
             bool trusted = CertificatePinValidator.ValidateCertificate(endpoint, cert, chain,
                 _catalog is ConfiguredEndpointCatalog ? _configStore : null,
                 _catalog is ConfiguredEndpointCatalog
-                    // A background handshake never replaces the first-use offer the user may be reading; a mismatch always wins.
-                    ? (target, observed) => _pendingLanCertificates.AddOrUpdate(target, observed,
-                        (_, existing) => existing.IsMismatch || observed.IsMismatch ? observed : existing)
+                    // The latest certificate wins; ConfirmLanCertificate accepts only the fingerprint that is still on offer.
+                    ? (target, observed) => _pendingLanCertificates[target] = observed
                     : (Action<TrustedEndpoint, ObservedLanCertificate>?)null,
                 target => _untrustedRoots.TryAdd(target, 0));
             if (trusted)

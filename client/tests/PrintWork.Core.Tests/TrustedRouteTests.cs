@@ -462,7 +462,7 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public void BackgroundHandshakeKeepsTheOfferAndAPinnedMatchClearsAStaleMismatch()
+        public void LatestCertificateReplacesTheOfferAndAPinnedMatchClearsAStaleMismatch()
         {
             using var tmp = new TempDirScope();
             var store = new LocalConfigStore(tmp.Path);
@@ -475,15 +475,22 @@ namespace PrintWork.Core.Tests
             using X509Certificate2 first = CreateLanLeaf("10.0.0.10", ca, caKey);
             using X509Certificate2 second = CreateLanLeaf("10.0.0.10", ca, caKey);
             string firstDigest = CertificatePinValidator.ComputeCertificateSha256Hex(first);
+            string secondDigest = CertificatePinValidator.ComputeCertificateSha256Hex(second);
 
             Assert.False(api.ValidateRouteCertificate(endpoint, first, null));
             Assert.False(api.ValidateRouteCertificate(endpoint, second, null));
-            Assert.Equal(firstDigest, api.GetPendingLanCertificate(endpoint));
+            Assert.Equal(secondDigest, api.GetPendingLanCertificate(endpoint));
 
-            Assert.True(api.ConfirmLanCertificate(endpoint, firstDigest));
-            Assert.False(api.ValidateRouteCertificate(endpoint, second, null));
+            // The user was still reading the first fingerprint: that confirmation is void.
+            Assert.False(api.ConfirmLanCertificate(endpoint, firstDigest));
+            Assert.False(store.TryGetTofuPin(CertificatePinValidator.GetPinKey(endpoint.Origin), out _));
+            Assert.True(api.ConfirmLanCertificate(endpoint, secondDigest));
+
+            Assert.False(api.ValidateRouteCertificate(endpoint, first, null));
             Assert.NotNull(api.GetLanCertificateMismatch(endpoint));
-            Assert.True(api.ValidateRouteCertificate(endpoint, first, null));
+            Assert.Null(api.GetPendingLanCertificate(endpoint));
+            Assert.False(api.ConfirmLanCertificate(endpoint, firstDigest));
+            Assert.True(api.ValidateRouteCertificate(endpoint, second, null));
             Assert.Null(api.GetLanCertificateMismatch(endpoint));
         }
 

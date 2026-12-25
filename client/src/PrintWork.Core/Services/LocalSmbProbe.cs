@@ -206,6 +206,20 @@ namespace PrintWork.Core.Services
         internal const string OfficeProductionValue = "OfficeProduction";
         internal const string WorkshopProductionValue = "WorkshopProduction";
 
+        /// <summary>GPO-approved share roots of every deployment these endpoints serve.</summary>
+        public static IReadOnlyCollection<string> ApprovedShareRoots(IEnumerable<TrustedEndpoint> endpoints) => endpoints
+            .Where(e => e.ExpectedDeploymentId != Guid.Empty)
+            .GroupBy(e => e.ExpectedDeploymentId)
+            .Select(g => g.First())
+            .SelectMany(e => new[]
+            {
+                ReadApprovedShare(e, OfficeDropzoneValue, "XuatFile"),
+                ReadApprovedShare(e, OfficeProductionValue, "SanXuat"),
+                ReadApprovedShare(e, WorkshopProductionValue, "SanXuat"),
+            })
+            .OfType<string>()
+            .ToList();
+
         private static async Task<string?> VerifyShareAsync(string? unc, CancellationToken ct)
         {
             if (unc is null)

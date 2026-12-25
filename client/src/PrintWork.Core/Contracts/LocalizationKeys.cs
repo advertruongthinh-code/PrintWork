@@ -751,6 +751,10 @@ namespace PrintWork.Core.Contracts
         public const string ErrorNotFound = "Err_not_found";
         public const string ErrorNotImplemented = "Err_not_implemented";
         public const string ErrorMethodNotAllowed = "Err_method_not_allowed";
+        public const string ErrorFileMissing = "Err_file_missing";
+        public const string ErrorSmbUnreachable = "Err_smb_unreachable";
+        public const string ErrorExportWriteFailed = "Err_export_write_failed";
+        public const string ErrorDialogOpen = "Err_dialog_open";
         public const string UpdateHandoffFailed = "Update_HandoffFailed";
         public const string SettingsNetworkFolders = "Settings_NetworkFolders";
         public const string SettingsOfficeSanXuatUnc = "Settings_OfficeSanXuatUnc";

@@ -19,7 +19,7 @@ use axum::routing::{get, post};
 use uuid::Uuid;
 
 use crate::auth::{AdAuthenticator, LoginRateLimiter, extract_device_id, sha256_hex};
-use crate::config::read_release_manifest;
+use crate::config::load_release_manifest;
 use crate::db::Db;
 use crate::domain::{ActorScope, NetworkZone, RoleCode, SemVer, now_ms};
 use crate::error::{AppError, ErrorCode};
@@ -430,7 +430,7 @@ async fn version_gate_middleware(
         return Ok(next.run(req).await);
     }
 
-    let min_ver_opt = match read_release_manifest(&state.updates_dir) {
+    let min_ver_opt = match load_release_manifest(state.updates_dir.clone()).await {
         Ok(manifest) => SemVer::parse(&manifest.min_supported_version)
             .ok()
             .map(|v| (v, manifest.min_supported_version)),

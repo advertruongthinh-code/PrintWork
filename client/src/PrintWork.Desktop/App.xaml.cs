@@ -33,6 +33,7 @@ namespace PrintWork.Desktop
         private LocalWebHost? _webHost;
         private HostWindowManager? _webWindows;
         private bool _webLoginShown;
+        private Task _webBrowserExit = Task.CompletedTask;
 
         private Mutex? _singleInstanceMutex;
         private EventWaitHandle? _wakeEvent;
@@ -56,6 +57,10 @@ namespace PrintWork.Desktop
         private PrintWork.Desktop.Services.WpfThumbnailImageCache? _thumbImageCache;
         private ThumbnailByteCacheService? _thumbByteCache;
         private ThumbnailFetchScheduler? _thumbScheduler;
+        // One instance each for the WPF Office shell and the Web bridge: an alert or duplicate batch is never handled twice.
+        private AlertCatchUpService? _alertCatchUp;
+        private OfficeDuplicateBatchService? _duplicateBatches;
+        private OfficeBridge? _officeBridge;
         private bool _interactiveAudit;
 
         public static App CreateForInteractiveAudit()
@@ -93,7 +98,7 @@ namespace PrintWork.Desktop
             {
                 // Replacer copy started by PortableUpdateHandoff: no UI, no session lock, no tray.
                 var swap = new PortableSwapService(new LocalConfigStore());
-                int replaceCode = PortableUpdateHandoff.RunChild(options, swap.LoadJournal, (runId, target) => swap.ApplyRun(runId, target));
+                int replaceCode = PortableUpdateHandoff.RunChild(options, swap.InstallRootOf, swap.LoadJournal, (runId, target) => swap.ApplyRun(runId, target));
                 Shutdown(replaceCode);
                 return;
             }
@@ -119,7 +124,7 @@ namespace PrintWork.Desktop
             _configStore = new LocalConfigStore(_qaDataDir);
             var portable = new PortableSwapService(_configStore);
             // A recovery copy the launcher started serves the install its verified journal names.
-            string installRoot = portable.LoadRecoveryJournal(appDir)?.TargetDir ?? UpdateService.FindInstallRoot(appDir);
+            string installRoot = portable.InstallRootOf(appDir);
             string sessionMutexName = @"Local\PrintWorkDesktopSingleInstance" + _instanceSuffix;
             bool otherSession = Mutex.TryOpenExisting(sessionMutexName, out Mutex? running);
             running?.Dispose();
@@ -137,7 +142,7 @@ namespace PrintWork.Desktop
             }
             if (!qaMock && PortableUpdateHandoff.ActiveVersionElsewhere(installRoot, appDir) is string activeExe)
             {
-                // A flat install after its first swap, or an old folder: the version current.json names runs instead.
+                // A flat install after its first swap, an old folder, or a newer flat copy beside it: the selected version runs instead.
                 PortableUpdateHandoff.StartDesktop(activeExe, e.Args);
                 Shutdown(0);
                 return;
@@ -182,6 +187,8 @@ namespace PrintWork.Desktop
             var catalog = new ConfiguredEndpointCatalog(protectedCatalog, _configStore);
             _apiClient = new ApiClient(_configStore, currentVersion, endpointCatalog: catalog);
             _updateService = new UpdateService(_apiClient, _configStore);
+            _alertCatchUp = new AlertCatchUpService(_apiClient);
+            _duplicateBatches = new OfficeDuplicateBatchService(_apiClient, _configStore);
             _smbProbe = new LocalSmbProbe(_configStore, () => _apiClient?.Routes.State.ActiveDataEndpoint);
             _eventListener = new SseEventListener(_configStore, _apiClient);
             _updateService.Attach(_eventListener);
@@ -195,7 +202,7 @@ namespace PrintWork.Desktop
                 DesktopLocalizationProvider.Instance.Get(LocalizationKeys.UpdateAvailableTitle),
                 DesktopLocalizationProvider.Instance.Format(LocalizationKeys.LoginSoftUpdateBanner, version))));
             PortableUpdateHandoff.BeforeHandoff = () => Dispatcher.InvokeAsync(CloseForPortableHandoffAsync).Task.Unwrap();
-            PortableUpdateHandoff.HandoffFailed = () => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null)));
+            PortableUpdateHandoff.HandoffFailed = failureKey => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null, failureKey)));
             _apiClient.SessionInvalidated += (_, _) => Dispatcher.BeginInvoke(new Action(HandleSessionInvalidated));
             InitializeTrayIcon();
             if (options.Surface == UiSurface.Web)
@@ -208,12 +215,21 @@ namespace PrintWork.Desktop
 
         private void StartCoreWebHost()
         {
-            if (_apiClient is null || _configStore is null || _updateService is null)
+            if (_apiClient is null || _configStore is null || _updateService is null || _alertCatchUp is null || _duplicateBatches is null ||
+                _thumbScheduler is null || _smbProbe is not LocalSmbProbe smb)
             {
                 return;
             }
+            _officeBridge = new OfficeBridge(_apiClient, _configStore, () => _currentSession?.Session.Actor, _alertCatchUp, _duplicateBatches,
+                _thumbScheduler, DesktopLocalizationProvider.Instance, new OfficeNative
+                {
+                    PickSavePath = name => Dispatcher.InvokeAsync(() => PickSavePath(name)).Task,
+                    PickFiles = root => Dispatcher.InvokeAsync(() => PickPrintFilesAsync(root)).Task.Unwrap(),
+                    Open = smb.OpenVerifiedAsync,
+                });
             var backend = new CoreBridgeBackend(_apiClient, _configStore, _updateService, () => _currentSession,
-                () => Dispatcher.Invoke(ExitForUpdateInstaller));
+                () => Dispatcher.Invoke(ExitForUpdateInstaller), office: _officeBridge);
+            ConnectOfficeEvents(_officeBridge);
             backend.Authenticated += (session, remember) => Dispatcher.BeginInvoke(new Action(() =>
             {
                 // Lat 1 keeps the WPF shell after login: the Web login window hands the shared Core session over.
@@ -226,16 +242,69 @@ namespace PrintWork.Desktop
             StartWebHost(backend);
         }
 
+        /// <summary>
+        /// Server events reach the bridge only while no WPF shell is open. Until the Web shell takes over the main window, --webui still
+        /// hands the session to WPF after login (Lat 1) and that shell stays the one consumer.
+        /// </summary>
+        private void ConnectOfficeEvents(OfficeBridge office)
+        {
+            if (_eventListener is null || _apiClient is null)
+            {
+                return;
+            }
+            void WhenWebOwnsSession(Action action) => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_activeWindow is null && _currentSessionId.HasValue)
+                {
+                    action();
+                }
+            }));
+            _eventListener.EventReceived += (_, ev) => WhenWebOwnsSession(() => _ = office.HandleServerEventAsync(ev));
+            _eventListener.FallbackPollRequested += (_, _) => WhenWebOwnsSession(office.OnFallbackPoll);
+            _eventListener.ConnectionStateChanged += (_, state) =>
+                office.SetLive(state is LiveConnectionState.ConnectedSse or LiveConnectionState.ConnectedWs);
+            _eventListener.ServerHelloReceived += (_, hello) => _webHost?.Broadcast(SseEventListener.ServerHelloType,
+                new { latest_version = hello.LatestVersion, min_supported_version = hello.MinSupportedVersion });
+            _apiClient.SessionInvalidated += (_, _) => office.EndSession();
+        }
+
+        private string? PickSavePath(string suggestedName)
+        {
+            using var dialog = new System.Windows.Forms.SaveFileDialog
+            {
+                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                FileName = suggestedName,
+                DefaultExt = "xlsx",
+            };
+            return dialog.ShowDialog(_webWindows?.DialogOwner) == System.Windows.Forms.DialogResult.OK ? dialog.FileName : null;
+        }
+
+        private async Task<IReadOnlyList<string>?> PickPrintFilesAsync(string root)
+        {
+            // An unreachable share must not freeze the dialog: same 400 ms budget as the WPF dropzone.
+            Task<bool> probe = Task.Run(() => Directory.Exists(root));
+            bool reachable = await Task.WhenAny(probe, Task.Delay(400)) == probe && await probe;
+            using var dialog = new System.Windows.Forms.OpenFileDialog
+            {
+                Multiselect = true,
+                CheckFileExists = true,
+                Filter = DesktopLocalizationProvider.Instance.Get(LocalizationKeys.DropzoneBrowseFilter),
+                InitialDirectory = reachable ? root : string.Empty,
+            };
+            return dialog.ShowDialog(_webWindows?.DialogOwner) == System.Windows.Forms.DialogResult.OK ? dialog.FileNames : null;
+        }
+
         private void StartQaMock()
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            if (_options.QaScenario is string scenario && Array.IndexOf(QaMockBackend.Scenarios, scenario) < 0)
+            if ((_options.QaScenario is string scenario && Array.IndexOf(QaMockBackend.Scenarios, scenario) < 0) ||
+                (_options.QaScenario == "office-2000" && _options.QaActor is string actor && !QaMockBackend.OfficeActors.ContainsKey(actor)))
             {
-                _configStore?.LogError("Unknown --qa-scenario: " + scenario);
+                _configStore?.LogError("Unknown --qa-scenario or --qa-actor: " + _options.QaScenario + " " + _options.QaActor);
                 Shutdown(2);
                 return;
             }
-            StartWebHost(new QaMockBackend(AppVersionInfo.GetCurrentVersion(), _options.QaScenario));
+            StartWebHost(new QaMockBackend(AppVersionInfo.GetCurrentVersion(), _options.QaScenario, _configStore, _options.QaActor));
             if (_webHost is not null && _options.Headless)
             {
                 // Exactly one JSON line on the redirected stdout of the test harness; never printed for a real session.
@@ -261,10 +330,21 @@ namespace PrintWork.Desktop
                 return;
             }
             NativeBridgeController? controller = null;
-            var host = new LocalWebHost((request, ct) => controller!.HandleAsync(request, ct),
-                LocalWebHost.LoadEmbeddedWebFiles(typeof(App).Assembly), LocalizationJsBuilder.Build());
+            IReadOnlyDictionary<string, byte[]> files = LocalWebHost.LoadEmbeddedWebFiles(typeof(App).Assembly);
+            var host = new LocalWebHost((request, ct) => controller!.HandleAsync(request, ct), files, LocalizationJsBuilder.Build())
+            {
+                // An open WPF shell owns the session: its page stays the login page.
+                PageSelector = _ => _activeWindow is null && backend.Office?.HasSession == true && files.ContainsKey("app.html") ? "app.html" : "login.html",
+                QaPages = _options.Qa,
+                QaToday = _options.Mock ? OfficeQaDataset.DefaultAnchorDay : null,
+            };
             controller = new NativeBridgeController(backend, host.IsCurrentDocument);
             backend.UpdateStatusChanged += status => host.Broadcast("local.update_status", status);
+            if (backend.Office is OfficeBridge office)
+            {
+                office.Push += host.Broadcast;
+                host.StreamOpened += office.AnnounceNasStatus;
+            }
             host.Start();
             _webHost = host;
             if (!_options.Headless)
@@ -804,7 +884,7 @@ namespace PrintWork.Desktop
                 }
                 else
                 {
-                    var vm = new OfficeShellViewModel(_apiClient, _configStore, _smbProbe, loc);
+                    var vm = new OfficeShellViewModel(_apiClient, _configStore, _smbProbe, loc, alertCatchUp: _alertCatchUp, duplicateBatches: _duplicateBatches);
                     var win = new OfficeShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin, _thumbScheduler, _thumbImageCache);
                     SwapActiveWindow(win, showWindow: !startMinimized || _wakeRequested);
                     await vm.InitializeAsync(actor);
@@ -817,7 +897,9 @@ namespace PrintWork.Desktop
             }
         }
 
-        private void OpenUpdateGate(ReleaseManifestResponse? preloadedManifest)
+        private void OpenUpdateGate(ReleaseManifestResponse? preloadedManifest) => OpenUpdateGate(preloadedManifest, failureKey: null);
+
+        private void OpenUpdateGate(ReleaseManifestResponse? preloadedManifest, string? failureKey)
         {
             if (_isExitingForUpdate || _apiClient is null || _updateService is null || _configStore is null)
             {
@@ -836,7 +918,7 @@ namespace PrintWork.Desktop
             _ = _eventListener?.StopAsync();
             _webWindows?.Close();
             _webLoginShown = false;
-            var win = new UpdateGateWindow(_apiClient, _updateService, _configStore, preloadedManifest, ExitForUpdateInstaller);
+            var win = new UpdateGateWindow(_apiClient, _updateService, _configStore, preloadedManifest, ExitForUpdateInstaller, failureKey: failureKey);
             SwapActiveWindow(win, showWindow: true);
         }
 
@@ -952,6 +1034,7 @@ namespace PrintWork.Desktop
                 workshop.CancelPendingWork();
             }
             SetRememberLogin(false);
+            _officeBridge?.EndSession();
             _currentSession = null;
             _currentSessionId = null;
             UpdateTrayTooltip(null);
@@ -999,17 +1082,22 @@ namespace PrintWork.Desktop
             }
         }
 
-        /// <summary>Phase 1 of the Portable handoff: the Web host, its windows and the SSE listener close before the replacer starts.</summary>
+        /// <summary>Phase 1 of the Portable handoff: the Web host, its windows, their WebView2 browser and the SSE listener close before the replacer starts.</summary>
         private async Task CloseForPortableHandoffAsync()
         {
             if (_eventListener is not null)
             {
                 await _eventListener.StopAsync();
             }
-            _webWindows?.Dispose();
-            _webWindows = null;
+            if (_webWindows is not null)
+            {
+                _webBrowserExit = _webWindows.CloseForHandoff();
+                _webWindows = null;
+            }
             _webHost?.Dispose();
             _webHost = null;
+            // Kept in a field: a retry after a timeout waits for the same browser again. StartAsync holds the time limit.
+            await _webBrowserExit;
         }
 
         private void ExitForUpdateInstaller()

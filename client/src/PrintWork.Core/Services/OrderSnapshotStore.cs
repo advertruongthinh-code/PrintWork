@@ -280,7 +280,7 @@ namespace PrintWork.Core.Services
             }
         }
 
-        internal static OrderListItemResponse ToListItem(OrderDetailResponse detail)
+        public static OrderListItemResponse ToListItem(OrderDetailResponse detail)
         {
             OrderListItemResponse item = JsonSerializer.Deserialize<OrderListItemResponse>(
                 JsonSerializer.Serialize(detail.Order, ApiClient.JsonOptions), ApiClient.JsonOptions) ?? new OrderListItemResponse();

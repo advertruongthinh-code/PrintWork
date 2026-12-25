@@ -876,7 +876,7 @@
   <data name="Update_UnsafeLocation" xml:space="preserve"><value>Không thể tự cập nhật vì thư mục dữ liệu PrintWork nằm trong thư mục cài đặt. Hãy cập nhật bằng gói Portable đã ký hoặc liên hệ quản trị.</value></data>
   <data name="Update_NotApplied" xml:space="preserve"><value>Bản cập nhật chưa được cài. PrintWork sẽ mở lại bản đang dùng.</value></data>
   <data name="Update_ParentStillRunning" xml:space="preserve"><value>PrintWork chưa đóng kịp nên bản cập nhật chưa được cài. Hãy thoát hẳn PrintWork ở khay hệ thống rồi mở lại để cập nhật.</value></data>
-  <data name="Update_NeedsIntervention" xml:space="preserve"><value>Không xác định được bản PrintWork hoàn chỉnh sau lần cập nhật dở. Hãy giải nén lại gói Portable đã ký vào thư mục {0} hoặc liên hệ quản trị.</value></data>
+  <data name="Update_NeedsIntervention" xml:space="preserve"><value>Không xác định được bản PrintWork hoàn chỉnh sau lần cập nhật dở. Hãy giải nén lại gói Portable đã ký vào thư mục {0}. Nếu gói cùng phiên bản với bản bị hỏng, hãy xóa thêm hai tệp current.json và current.json.bak trong thư mục đó rồi mở lại PrintWork. Nếu vẫn lỗi, liên hệ quản trị.</value></data>
   <data name="Err_offline_outbox_locked" xml:space="preserve"><value>Không đọc được hàng đợi lệnh chờ trên máy này. Đã khóa thêm lệnh mới cho tài khoản này; hãy báo quản trị kiểm tra.</value></data>
   <data name="Host_WebView2Missing" xml:space="preserve"><value>Máy này chưa có Microsoft Edge WebView2 Runtime nên PrintWork mở giao diện cũ. Hãy báo quản trị cài WebView2.</value></data>
   <data name="Host_ChromiumMissing" xml:space="preserve"><value>Không tìm thấy Chrome hoặc Edge để mở giao diện mới nên PrintWork mở giao diện cũ.</value></data>
@@ -896,4 +896,8 @@
   <data name="Settings_NetworkFolders" xml:space="preserve"><value>Thư mục mạng</value></data>
   <data name="Settings_OfficeSanXuatUnc" xml:space="preserve"><value>Đường dẫn SMB SanXuat (Văn phòng)</value></data>
   <data name="Settings_UncInvalid" xml:space="preserve"><value>Đường dẫn SMB phải có dạng \\máy\thư mục.</value></data>
+  <data name="Err_file_missing" xml:space="preserve"><value>Không tìm thấy tệp tại đường dẫn đã lưu.</value></data>
+  <data name="Err_smb_unreachable" xml:space="preserve"><value>Chưa mở được thư mục mạng. Kiểm tra kết nối tới NAS rồi thử lại.</value></data>
+  <data name="Err_export_write_failed" xml:space="preserve"><value>Chưa lưu được tệp Excel. Đóng tệp nếu đang mở hoặc chọn nơi lưu khác.</value></data>
+  <data name="Err_dialog_open" xml:space="preserve"><value>Hộp thoại chọn tệp đang mở. Hãy hoàn tất hộp thoại đó trước.</value></data>
 </root>

@@ -223,6 +223,19 @@ pub struct ReleaseManifestResponse {
     pub release_notes: String,
 }
 
+/// For async handlers: reads the manifest on the blocking pool, never on the executor.
+pub async fn load_release_manifest(
+    updates_dir: PathBuf,
+) -> Result<ReleaseManifestResponse, AppError> {
+    tokio::task::spawn_blocking(move || read_release_manifest(&updates_dir))
+        .await
+        .unwrap_or_else(|e| {
+            Err(AppError::internal(format!(
+                "manifest read task failed: {e}"
+            )))
+        })
+}
+
 pub fn read_release_manifest(updates_dir: &Path) -> Result<ReleaseManifestResponse, AppError> {
     let manifest_path = updates_dir.join("release-manifest.json");
     let raw = std::fs::read_to_string(&manifest_path).map_err(|e| {
