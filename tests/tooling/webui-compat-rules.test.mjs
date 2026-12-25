@@ -142,7 +142,8 @@ test('stage 2 refuses a tree without one of the Office browser suites', () => {
     const gate = fileURLToPath(new URL('../../scripts/tooling/test-webui-compat.mjs', import.meta.url));
     const run = spawnSync(process.execPath, [gate, '--root', root, '--base-ref', 'HEAD'], { encoding: 'utf8' });
     assert.equal(run.status, 1);
-    const missing = ['orders-table', 'orders-edit', 'orders-batch', 'office-panels', 'office-states', 'office-layout']
+    const missing = ['orders-table', 'orders-edit', 'orders-batch', 'office-panels', 'office-states', 'office-layout',
+      'office-actions', 'office-tray', 'office-keyboard', 'office-calendar', 'office-contrast', 'built-desktop']
       .filter((name) => !run.stderr.includes('stage 2: client/tests/WebUI/' + name + '.test.mjs'));
     assert.deepEqual(missing, []);
   } finally {
