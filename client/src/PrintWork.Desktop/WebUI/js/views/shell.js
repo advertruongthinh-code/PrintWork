@@ -31,7 +31,7 @@ const layout = {
   inspectorFloatOpen: false,
   dropzoneDocked: false,
   dropzoneFloatOpen: false,
-  dzBottomH: 156,
+  dzBottomH: 164, // panelLayout.dzBottomH of the approved mockup
   rightDockW: 364
 };
 
@@ -70,6 +70,7 @@ function syncSidebar() {
 const toggleSidebar = () => { layout.sidebarMode = layout.sidebarMode === "open" ? "slim" : "open"; syncSidebar(); };
 
 function initSidebar() {
+  $("sidebarEdge").setAttribute("aria-label", t("Office_SidebarCollapse"));
   $("sidebarToggleBtn").addEventListener("click", toggleSidebar);
   $("sbReopenBtn").addEventListener("click", () => { layout.sidebarMode = "open"; syncSidebar(); });
   const edge = $("sidebarEdge");
@@ -138,7 +139,11 @@ function syncDocks() {
     b.classList.toggle("active", layout.inspectorDocked);
     b.dataset.tip = t(layout.inspectorDocked ? "Office_UnpinInspector" : "Office_PinInspector");
     b.setAttribute("aria-label", b.dataset.tip);
+    b.setAttribute("aria-pressed", String(layout.inspectorDocked));
   });
+  dzBtn.setAttribute("aria-pressed", String(layout.dropzoneDocked));
+  rightSpl.setAttribute("aria-valuenow", String(layout.rightDockW));
+  bottomSpl.setAttribute("aria-valuenow", String(layout.dzBottomH));
   dz.classList.remove("floating", "floating-open", "slot-bottom", "is-horiz", "hidden");
   dz.style.removeProperty("height");
   dz.style.removeProperty("flex");
@@ -193,15 +198,31 @@ function pinInspector() {
   syncDocks();
 }
 
-// Pointer splitter; dragging toward the start edge grows the pane (right dock, bottom dock).
-function splitter(node, axis, get, set) {
+// Splitter for the mouse and the arrow keys. sign -1: the pane is after the bar (right dock, bottom dock), 1: before it.
+function splitter(node, axis, sign, label, min, max, get, set) {
+  node.setAttribute("aria-label", label);
+  node.setAttribute("aria-valuemin", String(min));
+  node.setAttribute("aria-valuemax", String(max));
+  const apply = (v) => {
+    set(Math.max(min, Math.min(max, v)));
+    node.setAttribute("aria-valuenow", String(Math.round(get())));
+  };
+  node.addEventListener("keydown", (e) => {
+    const step = (e.shiftKey ? 32 : 8) * sign;
+    if (e.key === (axis === "x" ? "ArrowRight" : "ArrowDown")) apply(get() + step);
+    else if (e.key === (axis === "x" ? "ArrowLeft" : "ArrowUp")) apply(get() - step);
+    else if (e.key === "Home") apply(min);
+    else if (e.key === "End") apply(max);
+    else return;
+    e.preventDefault();
+  });
   node.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
     const start = axis === "x" ? e.clientX : e.clientY;
     const base = get();
     node.classList.add("dragging");
-    const move = (ev) => { set(base - ((axis === "x" ? ev.clientX : ev.clientY) - start)); syncDocks(); };
+    const move = (ev) => apply(base + sign * ((axis === "x" ? ev.clientX : ev.clientY) - start));
     const up = () => {
       node.classList.remove("dragging");
       document.removeEventListener("mousemove", move);
@@ -237,28 +258,38 @@ function initDocks() {
   });
   $("rightPanel").addEventListener("mouseenter", () => clearTimeout(rpTimer));
   $("rightPanel").addEventListener("mouseleave", closeFloat);
-  splitter($("rightDockSplitter"), "x", () => layout.rightDockW, (v) => { layout.rightDockW = Math.max(300, Math.min(560, v)); });
-  splitter($("dzBottomSplitter"), "y", () => layout.dzBottomH, (v) => { layout.dzBottomH = Math.max(120, Math.min(360, v)); });
+  splitter($("rightDockSplitter"), "x", -1, t("Office_ResizeInspector"), 300, 540, () => layout.rightDockW, (v) => { layout.rightDockW = v; syncDocks(); });
+  splitter($("dzBottomSplitter"), "y", -1, t("Office_ResizeDropzone"), 136, 360, () => layout.dzBottomH, (v) => { layout.dzBottomH = v; syncDocks(); });
+  splitter($("calSplitter"), "y", 1, t("Office_ResizeCalendar"), 120, 480, () => $("calLeft").offsetHeight, (v) => {
+    $("calLeft").style.setProperty("height", v + "px");
+    $("calLeft").style.setProperty("flex", "0 0 auto");
+  });
 }
 
 const views = {};
 function switchTab(tab) {
   layout.tab = tab;
-  document.querySelectorAll("#mainNav .sb-nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll("#mainNav .sb-nav-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === tab);
+    if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
   $("tb-orders").classList.toggle("hidden", tab !== "orders");
   $("tb-calendar").classList.toggle("hidden", tab !== "calendar");
   $("view-orders").classList.toggle("hidden", tab !== "orders");
   $("view-calendar").classList.toggle("hidden", tab !== "calendar");
   closePopover();
   syncDocks();
+  // The inspector keeps the selected order across tabs; the calendar highlights the same one.
   if (tab === "calendar") views.calendar.render(); else views.orders.render();
-  views.inspector.showFor(tab === "calendar" ? views.calendar.selectedIds() : views.orders.selectedIds());
 }
+
+// The page lives at /ui/{window_id}/; Core serves the sign-in page there once the session is gone. "/" is a 404.
+const reopen = () => window.location.replace(window.location.pathname);
 
 async function loadIdentity() {
   const me = await call("GET", API.me);
   if (me.status === 401) {
-    window.location.replace("/");
+    reopen();
     return false;
   }
   if (!me.ok || !me.data.user) {
@@ -296,7 +327,11 @@ async function boot() {
   initOverlayScrollbars();
   if (!(await loadIdentity())) return;
 
-  const app = { layout, syncDocks, pinInspector, views };
+  const endSession = () => {
+    views.inspector.resetSession();
+    reopen();
+  };
+  const app = { layout, syncDocks, pinInspector, views, endSession, uncRoots: settings };
   views.inspector = initInspector(app);
   views.dropzone = initDropzone(app);
   views.orders = initOrders(app);
@@ -314,14 +349,28 @@ async function boot() {
   });
 
   await Promise.all([loadCatalogs(), loadDropzone(), views.orders.reload()]);
-  connectEvents({
-    rows: (ids) => { views.orders.reload(); views.inspector.touched(ids); },
+  // Core announces new rows as local.refresh {scope, generation}, one scope per loaded set: the table reads "orders" when it
+  // shows all periods and "order-statistics" otherwise, the calendar always reads "orders".
+  const refresh = {
+    orders: (d) => { reloadTable("orders", d.generation); views.calendar.refresh(d.generation); },
+    "order-statistics": (d) => reloadTable("order-statistics", d.generation),
+    dropzone: () => loadDropzone(),
+    duplicates: () => store.emit("duplicates")
+  };
+  const reloadTable = (scope, generation) => {
+    const loaded = $("ordersTableWrap").dataset.loadedScope; // absent while a load runs: read again to be safe
+    if (loaded && scope !== (loaded === "all_server" ? "orders" : "order-statistics")) return;
+    if (generation !== store.snapshotGeneration) views.orders.reload();
+  };
+  const stream = connectEvents({
+    rows: (ids) => views.inspector.touched(ids),
     deleted: (id) => { removeRow(id); views.inspector.touched([id], true); },
     dropzone: () => loadDropzone(),
-    snapshot: (d) => { if (d.generation === undefined || d.generation !== store.snapshotGeneration) views.orders.reload(); },
-    reconnected: () => { views.orders.reload(); loadDropzone(); views.inspector.touched(null); },
-    revoked: () => window.location.replace("/")
+    snapshot: (d) => { if (refresh[d.scope]) refresh[d.scope](d); },
+    reconnected: () => { views.orders.reload(); views.calendar.refresh(); loadDropzone(); views.inspector.touched(null); },
+    revoked: endSession
   });
+  if (stream) stream.addEventListener("catalog.updated", () => loadCatalogs());
   document.documentElement.dataset.pwBooted = "1";
 }
 

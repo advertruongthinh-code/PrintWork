@@ -81,15 +81,15 @@ function splitMix(seed) {
   };
 }
 
-const CUSTOMERS = ["Công ty TNHH Đại Nam", "Cty An Phát", "Shop Minh Đức", "Nhà sách Hồng Hà", "Quán cà phê Sáng", "Trường THPT Lê Lợi",
-  "Ngân hàng Việt Á", "Siêu thị Bình Minh", "Khách sạn Sông Hàn", "Studio Ánh Dương", "Phòng khám Thiện Tâm", "Nhà hàng Biển Đông"];
-const ASSIGNEES = [["ha.lt", "Lê Thu Hà"], ["minh.pm", "Phạm Minh"], ["lan.nt", "Nguyễn Thị Lan"]];
-const PERFORMERS = [["an.nv", "Nguyễn Văn An"], ["binh.tq", "Trần Quốc Bình"], ["cuong.lv", "Lê Văn Cường"]];
+const CUSTOMERS = ["C\u00f4ng ty TNHH \u0110\u1ea1i Nam", "Cty An Ph\u00e1t", "Shop Minh \u0110\u1ee9c", "Nh\u00e0 s\u00e1ch H\u1ed3ng H\u00e0", "Qu\u00e1n c\u00e0 ph\u00ea S\u00e1ng", "Tr\u01b0\u1eddng THPT L\u00ea L\u1ee3i",
+  "Ng\u00e2n h\u00e0ng Vi\u1ec7t \u00c1", "Si\u00eau th\u1ecb B\u00ecnh Minh", "Kh\u00e1ch s\u1ea1n S\u00f4ng H\u00e0n", "Studio \u00c1nh D\u01b0\u01a1ng", "Ph\u00f2ng kh\u00e1m Thi\u1ec7n T\u00e2m", "Nh\u00e0 h\u00e0ng Bi\u1ec3n \u0110\u00f4ng"];
+const ASSIGNEES = [["ha.lt", "L\u00ea Thu H\u00e0"], ["minh.pm", "Ph\u1ea1m Minh"], ["lan.nt", "Nguy\u1ec5n Th\u1ecb Lan"]];
+const PERFORMERS = [["an.nv", "Nguy\u1ec5n V\u0103n An"], ["binh.tq", "Tr\u1ea7n Qu\u1ed1c B\u00ecnh"], ["cuong.lv", "L\u00ea V\u0103n C\u01b0\u1eddng"]];
 const GROUPS = ["draft", "sync", "ready", "done", "cancelled"];
 const ZONES = ["office_lan", "workshop_lan", "external_internet"];
 export const OFFICE_PRINTERS = ["Taimes T5", "Mimaki JV100", "Roland VG3", "HP Latex 365"];
-export const OFFICE_MATERIALS = ["Bạt Hiflex", "Decal PP", "Decal trong", "Canvas", "Backlit", "Giấy ảnh"];
-export const OFFICE_POST = ["Đục khoen", "Cán mờ", "Cán bóng", "Bế demi"];
+export const OFFICE_MATERIALS = ["B\u1ea1t Hiflex", "Decal PP", "Decal trong", "Canvas", "Backlit", "Gi\u1ea5y \u1ea3nh"];
+export const OFFICE_POST = ["\u0110\u1ee5c khoen", "C\u00e1n m\u1edd", "C\u00e1n b\u00f3ng", "B\u1ebf demi"];
 
 // Same draw order as OfficeQaDataset.Generate so both sides agree on values.
 export function generateOffice2000(seed = 20261225, anchorIso = "2026-12-16", count = 2000) {
@@ -185,10 +185,10 @@ export function detailFor(o) {
       received_date: o.received_date || null, expected_delivery_at: o.expected_delivery_at || null,
       printer_id: idOf(OFFICE_PRINTERS, o.printer_name), material_id: idOf(OFFICE_MATERIALS, o.material_name),
       printer_name: o.printer_name || null, material_name: o.material_name || null,
-      width_mm: o.width_mm || null, height_mm: o.length_mm || null, dim_unit: "mm", quantity: o.quantity || null,
+      width_mm: o.width_mm || null, height_mm: o.length_mm || o.height_mm || null, dim_unit: "mm", quantity: o.quantity || null,
       area_mm2: o.area_mm2 || null, notes: o.note || null, file_version: o.file_version || 0,
       file_rel_path: versions.length ? versions[versions.length - 1].file_rel_path : o.file_rel_path || null,
-      dropzone_rel_path: versions.length || o.file_rel_path ? null : "2026-12/" + (o.order_code || o.code) + ".tif",
+      dropzone_rel_path: versions.length || o.file_rel_path ? null : o.dropzone_rel_path || "2026-12/" + (o.order_code || o.code) + ".tif",
       path_source_type: o.path_source_type || "dropzone", published_at: o.published_at || null,
       done_at: o.done_at || null, seen_at: o.seen_at || null, last_network_zone: o.last_network_zone || null,
       post_process_ids: postIds

@@ -1,4 +1,4 @@
-// "Khay nhap file in": 156 px bottom tray, pinned or hover-peek, multi-select, remove, batch draft from selection.
+// "Khay nhap file in": 164 px bottom tray, pinned or hover-peek, multi-select, remove, batch draft from selection.
 import { API, $, t, el, clear, call, errorText, store, loadDropzone, isoFromMs, time12, fmtShort } from "../core/store.js";
 import { showToast, requestConfirm } from "../core/confirm-modal.js";
 
@@ -14,6 +14,7 @@ export function initDropzone(app) {
   const { layout, syncDocks } = app;
   const sel = new Set();
   let anchor = null;
+  let preselected = false;
   let hideTimer = 0;
   const drawer = $("dropzoneDrawer");
   const btn = $("toggleDropzoneBtn");
@@ -24,6 +25,12 @@ export function initDropzone(app) {
     const items = store.dropzone;
     const live = new Set(items.map((f) => f.rel_path));
     sel.forEach((p) => { if (!live.has(p)) sel.delete(p); });
+    // The mockup opens with the first ready file selected; only the first load does this.
+    if (!preselected && items.length) {
+      preselected = true;
+      const first = items.find((f) => f.state === "ready");
+      if (first && !sel.size) { sel.add(first.rel_path); anchor = first.rel_path; }
+    }
     $("dzCount").textContent = String(items.length);
     const badgeEl = $("dzBtnCount");
     badgeEl.textContent = String(items.length);
@@ -36,14 +43,19 @@ export function initDropzone(app) {
     $("dzDeleteBtn").disabled = sel.size === 0;
     $("newOrderBtn").dataset.tip = sel.size ? t("Office_CreateDraftsFromTray", sel.size) : t("Office_CreateDraftTip");
     const list = clear($("dzList"));
+    list.removeAttribute("aria-activedescendant");
     if (!items.length) {
       list.appendChild(el("div", "dz-empty pw-dz-empty", t("Office_EmptyTray")));
       return;
     }
-    items.forEach((f) => {
+    items.forEach((f, i) => {
       const item = el("div", "dz-item" + (sel.has(f.rel_path) ? " selected" : ""));
       item.dataset.dz = f.rel_path;
       item.title = f.rel_path;
+      item.id = "dzItem" + i;
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", String(sel.has(f.rel_path)));
+      if (f.rel_path === anchor) { item.classList.add("is-anchor"); list.setAttribute("aria-activedescendant", item.id); }
       item.appendChild(el("div", "pw-dz-name", baseName(f.rel_path)));
       const meta = el("div", "pw-dz-meta");
       meta.appendChild(el("span", null, (STATE_LABEL[f.state] || STATE_LABEL.ready)()));
@@ -56,7 +68,8 @@ export function initDropzone(app) {
 
   $("dzList").addEventListener("mousedown", (e) => {
     const item = e.target.closest(".dz-item");
-    if (!item || e.button !== 0) return;
+    if (e.button !== 0) return;
+    if (!item) { sel.clear(); render(); return; }
     const id = item.dataset.dz;
     const order = store.dropzone.map((f) => f.rel_path);
     if (e.shiftKey && anchor && order.indexOf(anchor) >= 0) {
@@ -74,9 +87,32 @@ export function initDropzone(app) {
     }
     render();
   });
+  // The list is one tab stop: arrows move, Shift extends, Space toggles, Ctrl+A selects all, Esc clears, Del removes.
+  const listEl = $("dzList");
+  listEl.tabIndex = 0;
+  listEl.setAttribute("role", "listbox");
+  listEl.setAttribute("aria-multiselectable", "true");
+  listEl.setAttribute("aria-label", t("Office_DropzoneTitle"));
+  drawer.removeAttribute("tabindex");
+  drawer.setAttribute("aria-label", t("Office_DropzoneTitle"));
   drawer.addEventListener("keydown", (e) => {
-    if (e.key === "Delete") { e.preventDefault(); removeSelected(); }
-    else if (e.key === "a" && e.ctrlKey) { e.preventDefault(); store.dropzone.forEach((f) => sel.add(f.rel_path)); render(); }
+    const order = store.dropzone.map((f) => f.rel_path);
+    const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (e.key === "Delete") removeSelected();
+    else if (e.target !== listEl) return;
+    else if (e.key.toLowerCase() === "a" && (e.ctrlKey || e.metaKey)) { order.forEach((p) => sel.add(p)); render(); }
+    else if (e.key === "Escape") { sel.clear(); render(); }
+    else if (e.key === " " && anchor) { if (sel.has(anchor)) sel.delete(anchor); else sel.add(anchor); render(); }
+    else if (by && order.length) {
+      anchor = order[Math.max(0, Math.min(order.length - 1, order.indexOf(anchor) + by))];
+      if (!e.shiftKey) sel.clear();
+      sel.add(anchor);
+      render();
+      const n = listEl.querySelector(".is-anchor");
+      if (n) n.scrollIntoView({ block: "nearest" });
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
   });
 
   async function removeSelected() {
@@ -88,14 +124,16 @@ export function initDropzone(app) {
     if (!res.ok) { showToast(errorText(res)); return; }
     sel.clear();
     if (Array.isArray(res.data.items)) { store.dropzone = res.data.items; render(); } else await loadDropzone();
-    showToast(t("Office_FilesRemoved", paths.length));
+    // Files attached to a draft stay in the tray (skipped_attached).
+    const removed = Array.isArray(res.data.removed) ? res.data.removed.length : paths.length;
+    showToast(removed ? t("Office_FilesRemoved", removed) : t("Dropzone_attached"));
   }
   $("dzDeleteBtn").addEventListener("click", removeSelected);
 
   // Native OpenFileDialog through Core (spec section 4); WebView2 drops arrive from the host with full UNC paths.
   async function pick() {
     const res = await call("POST", API.dropzonePick);
-    if (!res.ok) { if (res.status !== 204) showToast(errorText(res)); return; }
+    if (!res.ok) { showToast(errorText(res)); return; }
     if (Array.isArray(res.data.items)) { store.dropzone = res.data.items; render(); }
   }
   $("dzList").addEventListener("dblclick", (e) => { if (!e.target.closest(".dz-item")) pick(); });
@@ -103,12 +141,11 @@ export function initDropzone(app) {
   $("newOrderBtn").addEventListener("click", async () => {
     if (!sel.size) { showToast(t("Office_SelectTrayFiles")); return; }
     const paths = Array.from(sel);
-    const res = await call("POST", API.batchDraft, { rel_paths: paths });
+    const res = await call("POST", API.batchDraft, { dropzone_rel_paths: paths, common: {} });
     if (!res.ok) { showToast(errorText(res)); return; }
     sel.clear();
     await loadDropzone();
-    app.views.orders.reload();
-    showToast(t("Office_DraftsCreated", paths.length));
+    showToast(t("Office_DraftsCreated", Array.isArray(res.data.items) ? res.data.items.length : paths.length));
   });
 
   function openFloat() {

@@ -105,6 +105,7 @@ const ICONS = {
   "f-seenAt": [["path", { d: "M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" }], ["circle", { cx: "12", cy: "12", r: "3" }]],
   "f-note": [["path", { d: "M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2Z" }], ["path", { d: "M14 2v6h6" }]],
   "f-zone": [["circle", { cx: "12", cy: "12", r: "10" }], ["path", { d: "M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" }], ["path", { d: "M2 12h20" }]],
+  "save": [["path", { d: "M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" }], ["path", { d: "M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7" }], ["path", { d: "M7 3v4a1 1 0 0 0 1 1h7" }]],
   "chevron-down": [["path", { d: "m6 9 6 6 6-6" }]],
   // 16 x 16 glyphs drawn inline by the same mockup (batch bar, inspector footer, week search).
   "send-16": { viewBox: "0 0 16 16", children: [["path", { d: "M2 8l11-5-3.5 11-2.5-4L2 8z" }]] },

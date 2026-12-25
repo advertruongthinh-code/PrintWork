@@ -18,17 +18,22 @@ export function initCalendar(app) {
   let printerFilter = null;
   let statusFilter = null;
   let query = "";
-  let selected = [];
   let agendaSort = null; // {key, dir}
   // The calendar reads its own All set (by delivery day), independent of the table's statistics period (spec item 13).
   let rows = [];
   let loaded = false;
   let byDay = new Map();
+  let loadGen = 0;
+  let generation = null; // Core snapshot the rows came from
+  const selected = () => app.views.inspector.currentIds();
 
   async function load() {
+    const gen = ++loadGen;
     const res = await call("GET", API.orders);
+    if (gen !== loadGen) return;
     if (!res.ok) { showToast(errorText(res)); return; }
     rows = Array.isArray(res.data.rows) ? res.data.rows : [];
+    generation = res.data.generation;
     byDay = new Map();
     rows.forEach((r) => {
       const d = dueIso(r);
@@ -62,6 +67,7 @@ export function initCalendar(app) {
     for (let i = 0; i < offset; i++) {
       const b = el("button", "cal-day empty");
       b.tabIndex = -1;
+      b.setAttribute("aria-hidden", "true");
       grid.appendChild(b);
     }
     for (let d = 1; d <= days; d++) {
@@ -72,8 +78,11 @@ export function initCalendar(app) {
       const b = el("button", ["cal-day", heat(iso), iso === store.todayIso ? "today" : "", on ? "selected" : ""].join(" ").trim(), String(d));
       b.type = "button";
       b.dataset.iso = iso;
-      b.setAttribute("aria-selected", String(on));
+      b.setAttribute("aria-pressed", String(on));
       b.dataset.tip = list.length ? t("Office_DayTip", fmtDate(iso), list.length, fmtArea(m2)) : t("Office_DayTipEmpty", fmtDate(iso));
+      b.setAttribute("aria-label", b.dataset.tip);
+      if (iso === store.todayIso) b.setAttribute("aria-current", "date");
+      b.tabIndex = iso === (dateAnchor.slice(0, 7) === iso.slice(0, 7) ? dateAnchor : iso.slice(0, 8) + "01") ? 0 : -1;
       grid.appendChild(b);
     }
     const sel = sortedDates();
@@ -133,6 +142,8 @@ export function initCalendar(app) {
     }
     const head = clear($("calAgendaThead"));
     const table = $("calAgendaTable");
+    table.setAttribute("role", "grid"); // rows are selectable
+    table.setAttribute("aria-label", datesLabel(sel));
     let cg = table.querySelector("colgroup");
     if (!cg) { cg = document.createElement("colgroup"); table.insertBefore(cg, table.firstChild); }
     clear(cg);
@@ -173,8 +184,11 @@ export function initCalendar(app) {
       body.appendChild(er);
     }
     agendaRows.forEach((r) => {
-      const row = el("tr", selected.indexOf(r.id) >= 0 ? "selected" : "");
+      const on = selected().indexOf(r.id) >= 0;
+      const row = el("tr", on ? "selected" : "");
       row.dataset.oid = String(r.id);
+      row.tabIndex = 0;
+      row.setAttribute("aria-selected", String(on));
       const timeText = (multi ? fmtShort(dueIso(r)) + " " : "") + time12(r.due_sort * 1000);
       row.appendChild(el("td", "num " + (isOverdue(r, store.todayIso) ? "cell-overdue" : "cell-secondary"), timeText));
       row.appendChild(el("td", "cell-code num", r.code));
@@ -221,8 +235,13 @@ export function initCalendar(app) {
       col.appendChild(head);
       const body = el("div", "week-col-body");
       items.forEach((r) => {
-        const card = el("div", "week-item" + (selected.indexOf(r.id) >= 0 ? " selected" : ""));
+        const on = selected().indexOf(r.id) >= 0;
+        const card = el("div", "week-item" + (on ? " selected" : ""));
         card.dataset.oid = String(r.id);
+        card.tabIndex = 0;
+        card.setAttribute("role", "button");
+        card.setAttribute("aria-pressed", String(on));
+        card.setAttribute("aria-label", [r.code, r.customer, time12(r.due_sort * 1000), t(STATUS_META[r.status].key)].filter(Boolean).join(", "));
         const top = el("div", "week-item-top");
         top.appendChild(el("span", "num" + (isOverdue(r, store.todayIso) ? " overdue" : ""), time12(r.due_sort * 1000)));
         top.appendChild(badge(r.status));
@@ -231,7 +250,7 @@ export function initCalendar(app) {
         prod.appendChild(el("div", "k-card-spec-primary", r.printer || ""));
         prod.appendChild(el("div", "k-card-material", r.material || ""));
         const line = el("div", "k-card-specs-line");
-        line.appendChild(el("span", "num", (r.dims || "") + (r.qty ? " \u00d7 " + r.qty : "")));
+        line.appendChild(el("span", "num", (r.dims || "").replace(" x ", "\u00d7") + (r.qty ? " \u00d7 " + r.qty : "")));
         line.appendChild(el("span", "week-item-area num", (r.area || "") + " m\u00b2"));
         prod.appendChild(line);
         if (r.finishes && r.finishes.length) {
@@ -252,22 +271,52 @@ export function initCalendar(app) {
 
   function render() {
     const week = mode === "week";
+    // Rebuilding the grid keeps the keyboard on the same day, order or filter.
+    const at = document.activeElement;
+    const key = at && $("view-calendar").contains(at) ? ["iso", "oid", "calPr", "agendaSort"].filter((k) => at.dataset[k]).map((k) => "[data-" + k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()) + '="' + at.dataset[k] + '"]')[0] : null;
     $("calSearchWrap").classList.toggle("hidden", !week);
     $("calStatusFilters").classList.toggle("hidden", !week);
     $("calMonthView").classList.toggle("hidden", week);
     $("calWeekView").classList.toggle("hidden", !week);
-    document.querySelectorAll("#calModeSeg [data-cal-mode]").forEach((b) => b.classList.toggle("active", b.dataset.calMode === mode));
+    document.querySelectorAll("#calModeSeg [data-cal-mode]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.calMode === mode);
+      b.setAttribute("aria-pressed", String(b.dataset.calMode === mode));
+    });
     $("calPrevBtn").dataset.tip = t(week ? "Office_PrevWeek" : "Calendar_PrevPeriod");
     $("calNextBtn").dataset.tip = t(week ? "Office_NextWeek" : "Calendar_NextPeriod");
     if (week) renderWeek(); else renderMonth();
+    const back = key && $("view-calendar").querySelector(key);
+    if (back) back.focus();
   }
 
-  function selectOrders(ids) {
-    selected = ids;
+  async function selectOrder(id) {
+    await app.views.inspector.showFor([id]);
     render();
-    app.views.inspector.showFor(ids);
+  }
+  function pinOrder(id) {
+    app.pinInspector();
+    selectOrder(id);
+  }
+  // Mockup: choosing days moves the inspector to their first order unless the shown one is among them.
+  function followDates() {
+    const dayRows = [];
+    sortedDates().forEach((iso) => dayRows.push(...(byDay.get(iso) || [])));
+    if (dayRows.length && !dayRows.some((r) => selected().indexOf(r.id) >= 0)) selectOrder(dayRows[0].id);
   }
 
+  $("calDaysGrid").addEventListener("keydown", (e) => {
+    const move = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    const iso = e.target.dataset.iso;
+    if (!move || !iso) return;
+    e.preventDefault();
+    const to = addDays(iso, move);
+    if (to.slice(0, 7) !== iso.slice(0, 7)) { step(move > 0 ? 1 : -1); }
+    const b = $("calDaysGrid").querySelector('[data-iso="' + to + '"]');
+    if (!b) return;
+    $("calDaysGrid").querySelectorAll('[tabindex="0"]').forEach((n) => { n.tabIndex = -1; });
+    b.tabIndex = 0;
+    b.focus();
+  });
   $("calDaysGrid").addEventListener("click", (e) => {
     const b = e.target.closest(".cal-day[data-iso]");
     if (!b) return;
@@ -284,6 +333,13 @@ export function initCalendar(app) {
       dateAnchor = iso;
     }
     render();
+    followDates();
+  });
+  // Enter or Space on a focused order works like a click.
+  $("view-calendar").addEventListener("keydown", (e) => {
+    if ((e.key !== "Enter" && e.key !== " ") || !e.target.dataset.oid) return;
+    e.preventDefault();
+    selectOrder(Number(e.target.dataset.oid));
   });
   $("calDaySummary").addEventListener("click", (e) => {
     const b = e.target.closest("[data-cal-pr]");
@@ -300,19 +356,19 @@ export function initCalendar(app) {
   });
   $("calAgendaTbody").addEventListener("click", (e) => {
     const tr = e.target.closest("tr[data-oid]");
-    if (tr) selectOrders([Number(tr.dataset.oid)]);
+    if (tr) selectOrder(Number(tr.dataset.oid));
   });
   $("calAgendaTbody").addEventListener("dblclick", (e) => {
     const tr = e.target.closest("tr[data-oid]");
-    if (tr) { app.pinInspector(); app.views.inspector.showFor([Number(tr.dataset.oid)], { pinned: true }); }
+    if (tr) pinOrder(Number(tr.dataset.oid));
   });
   $("calWeekView").addEventListener("click", (e) => {
     const c = e.target.closest(".week-item[data-oid]");
-    if (c) selectOrders([Number(c.dataset.oid)]);
+    if (c) selectOrder(Number(c.dataset.oid));
   });
   $("calWeekView").addEventListener("dblclick", (e) => {
     const c = e.target.closest(".week-item[data-oid]");
-    if (c) { app.pinInspector(); app.views.inspector.showFor([Number(c.dataset.oid)], { pinned: true }); }
+    if (c) pinOrder(Number(c.dataset.oid));
   });
   $("calStatusFilters").addEventListener("click", (e) => {
     const b = e.target.closest("[data-cal-st]");
@@ -355,11 +411,15 @@ export function initCalendar(app) {
     render();
   });
   $("calSearchClear").addEventListener("click", () => { search.value = ""; query = ""; $("calSearchClear").classList.add("hidden"); render(); });
-  store.on("rows", () => { if (loaded && app.layout.tab === "calendar") load(); });
+  // Off screen the set is only marked stale; opening the tab loads it again.
+  function refresh(next) {
+    if (!loaded || (next !== undefined && next === generation)) return;
+    if (app.layout.tab === "calendar") load(); else loaded = false;
+  }
 
   return {
     render: () => { if (!loaded) load(); render(); },
-    selectedIds: () => selected.slice(),
+    refresh,
     setMode: (m) => { mode = m; render(); }
   };
 }

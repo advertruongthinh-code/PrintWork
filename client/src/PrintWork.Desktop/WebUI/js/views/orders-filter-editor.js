@@ -98,7 +98,7 @@ export function openFilterEditor(anchor, o) {
       list.appendChild(row);
     });
     if (!o.values.length) list.appendChild(el("div", "pw-ac-hint", t("Office_NoValues")));
-    body.appendChild(textBox("", t("Office_SearchValue"), (q) => {
+    body.appendChild(textBox("", t("Filter_SearchValues"), (q) => {
       Array.from(list.children).forEach((n) => n.classList.toggle("hidden", Boolean(q) && !norm(n.textContent).includes(norm(q))));
     }));
     body.appendChild(list);

@@ -9,6 +9,37 @@ export const PRINTER_WIDTH_MM = [3200, 1600, 3200, 5000];
 const fail = (status, code) => ({ status, body: { error_code: code, message: "Err_" + code } });
 const REASON_NEEDED = new Set(["edit", "change-printer", "replace-file", "done-at", "complete", "reopen", "cancel", "soft-delete"]);
 
+// Batch routes: {succeeded, failed}; complete answers {results} with status completed, conflict or rejected (OfficeBridge.CompleteAsync),
+// duplicate adds {batches, auth_required, last_error_code}. Null when the request itself is refused (server limit: 50 items, no repeats).
+export function writeBatch(orders, route, body, role) {
+  const items = body.items || [];
+  if (!items.length || (route !== "duplicate" && items.length > 50) || new Set(items.map((i) => i.id)).size !== items.length) return null;
+  const action = { "delete-drafts": "delete", "patch-fields": "edit" }[route] || route;
+  const ok = [];
+  const failed = [];
+  items.forEach((item) => {
+    const o = orders.find((x) => x.id === item.id);
+    if (o && action === "duplicate" && item.expected_revision === (o.revision || 1)) {
+      const id = Math.max(...orders.map((x) => x.id)) + 1;
+      orders.unshift(Object.assign({}, o, { id, order_code: "PW-2026-" + String(id).padStart(6, "0"), status: "pending", published_at: null, file_version: 0, revision: 1, done_at: null, seen_at: null }));
+      ok.push({ id, source_id: item.id });
+      return;
+    }
+    // The batch change-printer route also takes drafts; the single one does not.
+    const single = action === "change-printer" && o && !o.published_at ? "edit" : action === "duplicate" ? "edit" : action;
+    const err = !o ? fail(404, "order_not_found") : (action === "delete") && o.published_at ? fail(409, "order_immutable_in_status") : writeOrder(o, single, Object.assign({}, body, item), role);
+    if (err) failed.push({ id: item.id, code: o ? o.order_code : "", status_code: err.status, error_code: err.body.error_code, message: err.body.error_code });
+    else ok.push({ id: o.id, code: o.order_code, revision: o.revision, status: o.status, file_version: o.file_version });
+  });
+  if (action === "duplicate") return { succeeded: ok, failed, batches: [], auth_required: false, last_error_code: null };
+  if (action !== "complete") return { succeeded: ok, failed };
+  return { results: items.map(({ id }) => {
+    const f = failed.find((x) => x.id === id);
+    const s = ok.find((x) => x.id === id);
+    return { id, client_op_id: null, status: s ? "completed" : f.status_code === 409 ? "conflict" : "rejected", error_code: f ? f.error_code : null, current_revision: s ? s.revision : null, current_file_version: s ? s.file_version : null };
+  }) };
+}
+
 // Returns null when done, or an error response. o is changed in place.
 export function writeOrder(o, action, body, role) {
   if (role === "operator" && action !== "complete") return fail(403, "forbidden_role");
@@ -43,6 +74,8 @@ export function writeOrder(o, action, body, role) {
     Object.assign(o, { published_at: Date.parse("2026-12-16T09:00:00+07:00"), file_version: 1, ds923_status: "ready", ds918_status: "syncing" });
   } else if (action === "complete") {
     Object.assign(o, { status: "done", done_at: Date.parse("2026-12-16T09:00:00+07:00") });
+  } else if (action === "soft-delete" || action === "delete") {
+    o.deleted = true;
   } else if (action === "reopen") o.status = "pending";
   else if (action === "cancel") o.status = "cancelled";
   else return fail(404, "not_found");

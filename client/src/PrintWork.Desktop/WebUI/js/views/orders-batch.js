@@ -147,9 +147,9 @@ export function createBatchBar(ctx) {
         group: "edit", message: t("Office_BatchPerformerConfirm", x.label, live.length), fields: { performer_username: x.value, performer_display_name: x.label }
       })
     }), true);
-    mk("ordBatchPrinterBtn", "", "pen-16", t("Office_BatchPrinter"), t("Office_BatchPrinterTip"), live, (b) => openPicker(b, activePrinters().map((p) => ({ value: p.id, label: printerLabel(p), name: p.name })), {
+    mk("ordBatchPrinterBtn", "", "pen-16", t("Batch_ChangePrinter"), t("Office_BatchPrinterTip"), live, (b) => openPicker(b, activePrinters().map((p) => ({ value: p.id, label: printerLabel(p), name: p.name })), {
       alignRight: true, label: t("Office_BatchPrinterTip"),
-      onPick: (x) => run("change-printer", t("Office_BatchPrinter"), live, {
+      onPick: (x) => run("change-printer", t("Batch_ChangePrinter"), live, {
         group: "change_printer", message: t("Office_BatchChangePrinterConfirm", x.name, live.length), fields: { printer_id: x.value }
       })
     }), true);
