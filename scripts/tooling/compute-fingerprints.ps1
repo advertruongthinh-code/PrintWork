@@ -89,7 +89,7 @@ function Get-PrintWorkUiFingerprint {
     return ""
   }
 
-  $allowedExts = @('.xaml', '.cs', '.resx', '.csproj', '.manifest')
+  $allowedExts = @('.xaml', '.cs', '.resx', '.csproj', '.manifest', '.html', '.css', '.js')
   $files = @(Get-ChildItem -LiteralPath $projectRoot -Recurse -File |
     Where-Object {
       $full = $_.FullName
@@ -120,7 +120,7 @@ function Get-PrintWorkVerifyFingerprint {
     [string]$RepoRoot
   )
 
-  $allowedExts = @('.cs', '.xaml', '.resx', '.csproj', '.sln', '.props', '.manifest', '.config', '.rs', '.c', '.h', '.toml', '.lock', '.sql', '.ps1', '.iss', '.json', '.yml', '.yaml', '.cer')
+  $allowedExts = @('.cs', '.xaml', '.resx', '.csproj', '.sln', '.props', '.manifest', '.config', '.rs', '.c', '.h', '.toml', '.lock', '.sql', '.ps1', '.iss', '.json', '.yml', '.yaml', '.cer', '.html', '.css', '.js', '.mjs')
   $roots = @(
     (Join-Path (Join-Path $RepoRoot 'client') 'src'),
     (Join-Path (Join-Path $RepoRoot 'client') 'tests'),
@@ -130,8 +130,10 @@ function Get-PrintWorkVerifyFingerprint {
     (Join-Path (Join-Path (Join-Path $RepoRoot 'crates') 'printwork-thumbs') 'src'),
     (Join-Path (Join-Path $RepoRoot 'scripts') 'tooling'),
     (Join-Path (Join-Path $RepoRoot 'scripts') 'release'),
+    (Join-Path (Join-Path $RepoRoot 'tests') 'tooling'),
     (Join-Path (Join-Path $RepoRoot '.agents') 'hooks'),
     (Join-Path $RepoRoot '.githooks'),
+    (Join-Path $RepoRoot 'contracts'),
     (Join-Path $RepoRoot 'installer')
   )
 

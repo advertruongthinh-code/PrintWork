@@ -1,0 +1,31 @@
+{
+  "endpoint": "POST /api/orders/batch/complete",
+  "response": {
+    "failed": [
+      {
+        "client_op_id?": "string",
+        "code?": "string",
+        "conflict?": {
+          "current_file_version": "integer",
+          "current_revision": "integer",
+          "current_status": "string"
+        },
+        "error_code": "string",
+        "id": "integer",
+        "message": "string",
+        "status_code": "integer"
+      }
+    ],
+    "succeeded": [
+      {
+        "client_op_id?": "string",
+        "code": "string",
+        "file_version": "integer",
+        "id": "integer",
+        "last_network_zone?": "string",
+        "revision": "integer",
+        "status": "string"
+      }
+    ]
+  }
+}

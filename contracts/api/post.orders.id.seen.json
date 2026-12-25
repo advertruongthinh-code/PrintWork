@@ -1,0 +1,11 @@
+{
+  "endpoint": "POST /api/orders/{id}/seen",
+  "response": {
+    "file_version": "integer",
+    "ignored_stale": "boolean",
+    "newly_marked": "boolean",
+    "order_id": "integer",
+    "revision": "integer",
+    "seen_at|null": "integer"
+  }
+}

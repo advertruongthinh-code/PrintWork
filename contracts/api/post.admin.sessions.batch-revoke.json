@@ -1,0 +1,17 @@
+{
+  "endpoint": "POST /api/admin/sessions/batch-revoke",
+  "response": {
+    "failed": [
+      {
+        "session_id": "integer",
+        "status_code": "integer"
+      }
+    ],
+    "succeeded": [
+      {
+        "outcome": "string",
+        "session_id": "integer"
+      }
+    ]
+  }
+}

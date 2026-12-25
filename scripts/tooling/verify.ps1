@@ -27,8 +27,26 @@ foreach ($s in $normalizedScopes) {
 
 $runRepo = ($normalizedScopes -contains 'All') -or ($normalizedScopes -contains 'Repo')
 $toolDrift = $false
+$script:webUiNodeChecksDone = $false
 $runServer = ($normalizedScopes -contains 'All') -or ($normalizedScopes -contains 'Server')
 $runClient = ($normalizedScopes -contains 'All') -or ($normalizedScopes -contains 'Client')
+
+function Invoke-PrintWorkWebUiNodeChecks {
+  if ($script:webUiNodeChecksDone) { return }
+  $script:webUiNodeChecksDone = $true
+  if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js is required for WebUI checks (node not found)' }
+  $nodeMajor = (& node -p 'process.versions.node.split(".")[0]')
+  if ($LASTEXITCODE -ne 0 -or [int]$nodeMajor -lt 20) {
+    throw "Node.js >= 20 is required for WebUI checks (found '$nodeMajor')"
+  }
+  Push-Location -LiteralPath $root
+  try {
+    & node 'scripts/tooling/test-webui-compat.mjs'
+    if ($LASTEXITCODE -ne 0) { throw 'WebUI compatibility gate failed' }
+    & node --test 'tests/tooling/webui-compat-rules.test.mjs' 'client/tests/WebUI/gh-filter-engine.test.mjs'
+    if ($LASTEXITCODE -ne 0) { throw 'WebUI compatibility rule samples or filter engine unit tests failed' }
+  } finally { Pop-Location }
+}
 
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
 $pwshExe = (Get-Process -Id $PID).Path
@@ -103,8 +121,8 @@ try {
     # 3. Block emoji characters in repo text files (deterministic enforcement).
     $textExtensions = @(
       '.md', '.ps1', '.json', '.toml', '.yml', '.yaml', '.rs', '.c', '.h', '.cpp', '.hpp',
-      '.txt', '.sh', '.sql', '.js', '.ts', '.tsx', '.py', '.go', '.cs', '.xaml',
-      '.iss', '.csproj', '.sln', '.props', '.config', '.manifest'
+      '.txt', '.sh', '.sql', '.js', '.mjs', '.ts', '.tsx', '.py', '.go', '.cs', '.xaml',
+      '.html', '.css', '.iss', '.csproj', '.sln', '.props', '.config', '.manifest'
     )
     $emojiRegex = [regex]'[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u26FF\u2700-\u27BF]'
     foreach ($file in $repoFiles) {
@@ -124,16 +142,19 @@ try {
     # 4. Block Vietnamese diacritics in source and config files; keep Vietnamese UI strings in .resx files.
     # shortcut: checks Vietnamese diacritics only (not unaccented Vietnamese), add spellcheck if unaccented Vietnamese ever slips in
     $codeExtensions = @(
-      '.rs', '.cs', '.xaml', '.ps1', '.sql', '.sh', '.py', '.js', '.ts', '.tsx', '.go',
+      '.rs', '.cs', '.xaml', '.ps1', '.sql', '.sh', '.py', '.js', '.mjs', '.ts', '.tsx', '.go',
       '.c', '.h', '.cpp', '.hpp', '.toml', '.yml', '.yaml', '.iss', '.csproj', '.sln',
       '.props', '.config', '.manifest'
     )
     $vietnameseRegex = [regex]'[\u00C0-\u00C3\u00C8-\u00CA\u00CC-\u00CD\u00D2-\u00D5\u00D9-\u00DA\u00DD\u00E0-\u00E3\u00E8-\u00EA\u00EC-\u00ED\u00F2-\u00F5\u00F9-\u00FA\u00FD\u0102-\u0103\u0110-\u0111\u0128-\u0129\u0168-\u0169\u01A0-\u01A1\u01AF-\u01B0\u1EA0-\u1EF9\u0300-\u0303\u0306\u0309\u031B\u0323]'
     foreach ($file in $repoFiles) {
       if ($file -match '\.Designer\.cs$' -or $file -match '^\.github/ISSUE_TEMPLATE/.*\.ya?ml$') { continue }
+      # Shared Node guard files match literal Vietnamese owner phrases from transcripts.
+      if ($file -match '^(scripts/tooling/pre-tool-guard\.mjs|scripts/tooling/hooks/.*\.mjs|tests/tooling/.*\.mjs)$') { continue }
       $ext = [System.IO.Path]::GetExtension($file).ToLowerInvariant()
       $fileName = [System.IO.Path]::GetFileName($file)
-      if (($ext -notin $codeExtensions) -and ($fileName -ine 'Dockerfile')) { continue }
+      $isWebUiMarkup = ($ext -in @('.html', '.css')) -and ($file -like 'client/src/PrintWork.Desktop/WebUI/*')
+      if (($ext -notin $codeExtensions) -and (-not $isWebUiMarkup) -and ($fileName -ine 'Dockerfile')) { continue }
       $full = Join-Path $root $file
       if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
       $lines = [System.IO.File]::ReadAllLines($full)
@@ -254,6 +275,9 @@ try {
     } finally { Pop-Location }
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-guard-parity.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Pinned Node pre-tool guard cases failed' }
+
+    # 7a-0. WebUI Chrome 109 static compatibility gate and deterministic filter engine unit tests (once per run).
+    Invoke-PrintWorkWebUiNodeChecks
 
     # Every UI gate trusts the hidden-desktop runner to pass exit codes and timeouts through.
     if (($env:OS -eq 'Windows_NT') -and ($env:GITHUB_ACTIONS -ne 'true')) {
@@ -387,6 +411,17 @@ try {
       throw "cargo clippy production unwrap/expect check failed with exit code $LASTEXITCODE."
     }
 
+    # The contract on main: api_contract.rs refuses a breaking change against it, so editing contracts/api by hand on the
+    # branch does not hide one.
+    $contractBase = Join-Path $root '.dev\api-contract-base'
+    if (Test-Path -LiteralPath $contractBase) { Remove-Item -LiteralPath $contractBase -Recurse -Force }
+    New-Item -ItemType Directory -Force $contractBase | Out-Null
+    $baseCommit = & git -C $root merge-base origin/main HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'API contract gate: no merge-base with origin/main; run git fetch origin main (CI: fetch-depth 0)' }
+    foreach ($file in @(& git -C $root ls-tree -r --name-only $baseCommit -- contracts/api)) {
+      & git -C $root show "${baseCommit}:$file" | Set-Content -LiteralPath (Join-Path $contractBase (Split-Path -Leaf $file))
+    }
+    $env:API_CONTRACT_BASE = $contractBase
     & cargo test --workspace --features printwork-server/test-hooks
     if ($LASTEXITCODE -ne 0) {
       throw "cargo test --workspace --features printwork-server/test-hooks failed with exit code $LASTEXITCODE."
@@ -398,6 +433,7 @@ try {
     if (-not $runRepo) {
       & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-mockup-parity.ps1') -Root $root
       if ($LASTEXITCODE -ne 0) { throw 'UI/UX Mockup Parity gate failed' }
+      Invoke-PrintWorkWebUiNodeChecks
     }
     $slnFiles = @($repoFiles | Where-Object { $_ -match '\.sln$' })
     $csprojFiles = @($repoFiles | Where-Object { $_ -match '\.csproj$' })

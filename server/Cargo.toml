@@ -3,6 +3,8 @@ name = "printwork-server"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+# tests/api_contract.rs is a module of tests/integration_api.rs; a new test file needs its own [[test]].
+autotests = false
 
 [lints]
 workspace = true
