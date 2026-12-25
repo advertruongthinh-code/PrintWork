@@ -295,8 +295,8 @@ export function initCalendar(app) {
     if (back) back.focus();
   }
 
-  async function selectOrder(id) {
-    await app.views.inspector.showFor([id]);
+  async function selectOrder(id, opts) {
+    await app.views.inspector.showFor([id], opts);
     render();
   }
   function pinOrder(id) {
@@ -307,7 +307,7 @@ export function initCalendar(app) {
   function followDates() {
     const dayRows = [];
     sortedDates().forEach((iso) => dayRows.push(...(byDay.get(iso) || [])));
-    if (dayRows.length && !dayRows.some((r) => selected().indexOf(r.id) >= 0)) selectOrder(dayRows[0].id);
+    if (dayRows.length && !dayRows.some((r) => selected().indexOf(r.id) >= 0)) selectOrder(dayRows[0].id, { passive: true });
   }
 
   $("calDaysGrid").addEventListener("keydown", (e) => {

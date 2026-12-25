@@ -81,6 +81,9 @@ export function initInspector(app) {
   let asking = false;
   let tab = "info";
   let reqGen = 0;
+  let passive = false;
+  let marking = null; // the order object whose seen mark was sent
+  const onScreen = () => app.layout.inspectorDocked || app.layout.inspectorFloatOpen;
   const head = $("rpHeaderTitle");
   const body = $("rpContent");
 
@@ -114,9 +117,16 @@ export function initInspector(app) {
     detail = base = draft = conflict = failure = null;
   }
 
+  // opts.passive: shown as a side effect of something else, which does not count as opening the order.
   async function showFor(nextIds, opts) {
     let next = (nextIds || []).slice();
-    if (!(opts && opts.force) && same(next, ids) && (detail || !next.length)) { render(); return; }
+    const sideEffect = Boolean(opts && opts.passive);
+    if (!(opts && opts.force) && same(next, ids) && (detail || !next.length)) {
+      if (!sideEffect) passive = false;
+      render();
+      if (detail) markSeen();
+      return;
+    }
     if (dirtyKeys().length && !same(next, ids)) {
       if (asking) return;
       asking = true;
@@ -126,6 +136,7 @@ export function initInspector(app) {
     }
     discard();
     ids = next;
+    passive = sideEffect;
     if (ids.length === 1) load(ids[0]); else render();
   }
 
@@ -179,8 +190,9 @@ export function initInspector(app) {
   // Seen mark only when the assignee opens the detail of the version shown (spec item 12); hover or prefetch never writes.
   async function markSeen() {
     const ord = detail.order;
-    if (!store.user || ord.status !== "pending" || !ord.published_at || ord.seen_at) return;
+    if (!store.user || !onScreen() || passive || marking === ord || ord.status !== "pending" || !ord.published_at || ord.seen_at) return;
     if (ord.performer_username !== store.user.username) return;
+    marking = ord;
     const res = await call("POST", API.orderAction(ord.id, "seen"), { expected_file_version: ord.file_version });
     if (res.ok && detail && detail.order === ord) refresh();
   }
@@ -851,6 +863,7 @@ export function initInspector(app) {
 
   return {
     showFor,
+    shown: () => { if (detail) markSeen(); },
     dirty: () => dirtyKeys().length > 0,
     currentIds: () => ids.slice(),
     // Event touched these IDs (null = reconnect); refresh or drop the open detail.

@@ -5,7 +5,7 @@
 // or fixture (client/tests/fixtures/gh-filter-orders-fixture.json) and actor mgr-1 | coord-1 | op-1. Port 0 picks a free port.
 // Same wire shapes as NativeBridgeController; the dictionary is read from the real Strings.resx.
 import http from "node:http";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, extname, normalize, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
@@ -19,9 +19,11 @@ const webui = join(repo, "client", "src", "PrintWork.Desktop", "WebUI");
 const mockups = join(repo, "docs", "designs", "mockups");
 const resx = readFileSync(join(repo, "client", "src", "PrintWork.Desktop", "Resources", "Strings.resx"), "utf8");
 const XML_ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'" };
-const dict = JSON.stringify(Object.fromEntries(Array.from(
+// i18n-*-pending.json: texts of a lane that Strings.resx does not have yet.
+const pending = readdirSync(here).filter((n) => /^i18n-.+-pending\.json$/.test(n)).map((n) => JSON.parse(readFileSync(join(here, n), "utf8")));
+const dict = JSON.stringify(Object.assign({}, ...pending, Object.fromEntries(Array.from(
   resx.matchAll(/<data name="([^"]+)"[^>]*>\s*<value>([\s\S]*?)<\/value>/g),
-  (m) => [m[1], m[2].replace(/&(amp|lt|gt|quot|apos);/g, (e) => XML_ENTITIES[e])])));
+  (m) => [m[1], m[2].replace(/&(amp|lt|gt|quot|apos);/g, (e) => XML_ENTITIES[e])]))));
 // A missing or broken fixture stops the harness, so no screenshot is taken of a page without its data.
 const fixturePath = process.env.PW_QA_FIXTURE || join(repo, "client", "tests", "fixtures", "gh-filter-orders-fixture.json");
 if (!existsSync(fixturePath)) throw new Error("QA fixture is missing: " + fixturePath);
