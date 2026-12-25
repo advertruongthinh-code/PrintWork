@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using PrintWork.Core.Contracts;
 
 namespace PrintWork.Desktop.Services
 {
@@ -10,14 +11,19 @@ namespace PrintWork.Desktop.Services
     /// Synthetic backend for --qa --mock only: no network, no NAS, no saved session. Lat 1 covers the login and
     /// settings flows (first-run LAN certificate and deployment confirmation on 10.0.0.10, remote route ready,
     /// workshop route hidden). The orders fixture loader arrives with the Lat 2 order endpoints.
+    /// --qa-scenario: update-required (426 gate), update-optional (soft notice), cert-mismatch (changed LAN pin).
     /// </summary>
     internal sealed class QaMockBackend : IBridgeBackend
     {
         private static readonly Guid MockDeployment = new("3f2b8c1e-6a4d-4e7b-9c1a-2d5e8f0a7b64");
         private const string MockFingerprint = "5d41402abc4b2a76b9719d911017c592ae2c4f3d1b7e9a8c6f0e2d4b6a8c0e1f";
+        private const string MockPinnedFingerprint = "9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6";
+        public static readonly string[] Scenarios = { "update-required", "update-optional", "cert-mismatch" };
 
         private readonly object _lock = new();
         private readonly string _version;
+        private readonly string? _scenario;
+        private UpdateStatusView _update;
         private List<RouteView> _routes;
         private int _revision = 1;
         private bool _certConfirmed;
@@ -31,9 +37,19 @@ namespace PrintWork.Desktop.Services
             ThemeMode = "light",
         };
 
-        public QaMockBackend(string version)
+        public QaMockBackend(string version, string? scenario = null)
         {
             _version = version;
+            _scenario = scenario;
+            _update = new UpdateStatusView
+            {
+                State = scenario switch { "update-required" => "required", "update-optional" => "optional_available", _ => "up_to_date" },
+                CurrentVersion = version,
+                LatestVersion = scenario is "update-required" or "update-optional" ? "99.0.0" : version,
+                MinSupportedVersion = scenario == "update-required" ? "99.0.0" : version,
+                CanRetry = scenario is "update-required" or "update-optional",
+                CanExit = true,
+            };
             _routes = new List<RouteView>
             {
                 new() { EndpointId = "lan-office", Label = "NAS Van Phong (10.0.0.10)", Origin = "https://10.0.0.10:8443" },
@@ -55,7 +71,7 @@ namespace PrintWork.Desktop.Services
             }
         }
 
-        public bool IsUpdateRequired => false;
+        public bool IsUpdateRequired => _scenario == "update-required";
 
         public Task<RoutesView> GetRoutesAsync(CancellationToken ct)
         {
@@ -110,14 +126,17 @@ namespace PrintWork.Desktop.Services
             {
                 RouteView route = _routes.FirstOrDefault(r => r.EndpointId == endpointId) ?? throw new BridgeException(404, "not_found");
                 string status = StatusOf(endpointId);
+                bool cert = status is RouteStatus.PendingLanCert or RouteStatus.LanCertMismatch;
                 return Task.FromResult(new ProbeOutcome
                 {
                     Status = status == RouteStatus.Online ? "ready" : status,
                     Origin = route.Origin,
-                    Fingerprint = status == RouteStatus.PendingLanCert ? MockFingerprint : null,
-                    Subject = status == RouteStatus.PendingLanCert ? "CN=10.0.0.10" : null,
-                    Issuer = status == RouteStatus.PendingLanCert ? "CN=10.0.0.10" : null,
-                    NotAfter = status == RouteStatus.PendingLanCert ? "2027-12-31T23:59:59Z" : null,
+                    Fingerprint = cert ? MockFingerprint : null,
+                    PreviousFingerprint = status == RouteStatus.LanCertMismatch ? MockPinnedFingerprint : null,
+                    Subject = cert ? "CN=ds923.adver-tt.local" : null,
+                    Issuer = cert ? "CN=ADVER-TT-CA, DC=adver-tt, DC=local" : null,
+                    NotBefore = cert ? "2026-01-05T00:00:00Z" : null,
+                    NotAfter = cert ? "2027-12-31T23:59:59Z" : null,
                     DeploymentId = status == RouteStatus.PendingDeploymentConfirm ? MockDeployment : null,
                 });
             }
@@ -223,14 +242,13 @@ namespace PrintWork.Desktop.Services
             return GetSettings();
         }
 
-        public UpdateStatusView GetUpdateStatus() => new()
+        public UpdateStatusView GetUpdateStatus()
         {
-            State = "up_to_date",
-            CurrentVersion = _version,
-            LatestVersion = _version,
-            MinSupportedVersion = _version,
-            CanExit = true,
-        };
+            lock (_lock)
+            {
+                return Copy(_update);
+            }
+        }
 
         public Task<UpdateStatusView> CheckForUpdateAsync(CancellationToken ct)
         {
@@ -239,7 +257,59 @@ namespace PrintWork.Desktop.Services
             return Task.FromResult(status);
         }
 
-        public UpdateStatusView StartUpdate() => GetUpdateStatus();
+        /// <summary>Walks preparing to 100 % and ends in failed: QA sees progress, error and retry without touching files.</summary>
+        public UpdateStatusView StartUpdate()
+        {
+            lock (_lock)
+            {
+                if (!_update.CanRetry || _update.State == "preparing")
+                {
+                    return Copy(_update);
+                }
+                _update.State = "preparing";
+                _update.ProgressPercent = 0;
+                _update.ErrorKey = null;
+                _update.CanRetry = false;
+            }
+            _ = Task.Run(async () =>
+            {
+                for (int percent = 20; percent <= 100; percent += 20)
+                {
+                    await Task.Delay(400).ConfigureAwait(false);
+                    Publish(v => v.ProgressPercent = percent);
+                }
+                Publish(v =>
+                {
+                    v.State = "failed";
+                    v.ErrorKey = LocalizationKeys.UpdateHandoffFailed;
+                    v.CanRetry = true;
+                });
+            });
+            return GetUpdateStatus();
+        }
+
+        private void Publish(Action<UpdateStatusView> change)
+        {
+            UpdateStatusView copy;
+            lock (_lock)
+            {
+                change(_update);
+                copy = Copy(_update);
+            }
+            UpdateStatusChanged?.Invoke(copy);
+        }
+
+        private static UpdateStatusView Copy(UpdateStatusView v) => new()
+        {
+            State = v.State,
+            CurrentVersion = v.CurrentVersion,
+            LatestVersion = v.LatestVersion,
+            MinSupportedVersion = v.MinSupportedVersion,
+            ProgressPercent = v.ProgressPercent,
+            ErrorKey = v.ErrorKey,
+            CanRetry = v.CanRetry,
+            CanExit = v.CanExit,
+        };
 
         public void RequestExit()
         {
@@ -247,6 +317,7 @@ namespace PrintWork.Desktop.Services
 
         private string StatusOf(string endpointId) => endpointId switch
         {
+            "lan-office" when _scenario == "cert-mismatch" => RouteStatus.LanCertMismatch,
             "lan-office" when !_certConfirmed => RouteStatus.PendingLanCert,
             "lan-office" when !_deploymentConfirmed => RouteStatus.PendingDeploymentConfirm,
             "lan-office" or "public-tunnel" => RouteStatus.Online,

@@ -8,12 +8,13 @@ import { createUpdateView, softUpdateFromHello } from "./views/update-view.js";
 const API = {
   routes: "/local/api/routes", // GET -> {revision, routes}; PUT {expected_revision, routes}
   login: "/local/api/auth/login", // POST {endpoint_id, step: probe | confirm_lan_cert | confirm_deployment | credentials}
-  resume: "/local/api/auth/resume", // POST, remembered DPAPI session
+  resume: "/local/api/auth/resume", // POST, remembered DPAPI session -> {status: authenticated | unauthenticated}
+  settings: "/local/api/settings", // GET / PUT {workshop_unc_root, office_dropzone_unc_root, office_sanxuat_unc_root, theme_mode}
   updateStatus: "/local/api/update/status", // GET
   updateCheck: "/local/api/update/check", // POST
   updateStart: "/local/api/update/start", // POST
   updateExit: "/local/api/update/exit", // POST
-  lifecycleStream: "/local/api/lifecycle/stream", // SSE, ?window_id=&document_id=
+  lifecycleStream: "/local/api/lifecycle/stream", // SSE, ?window=&document=
   lifecycleClose: "/local/api/lifecycle/close" // POST on pagehide
 };
 
@@ -78,12 +79,13 @@ const ui = {
   routeThumb: $("routeScrollThumb"), formMsg: $("formMsg"), submit: $("submitBtn"),
   settingsBody: $("settingsBody"), settingsThumb: $("settingsScrollThumb"), epList: $("epList"), addEpBtn: $("addEpBtn"), epForm: $("epForm"),
   epName: $("epNameInput"), epUrl: $("epUrlInput"), epErr: $("epFormErr"), epCancel: $("epFormCancel"), epSave: $("epFormSave"),
-  settingsMsg: $("settingsMsg"), saveSettings: $("saveSettingsBtn"), modal: $("pwModal"), modalCard: $("pwModalCard")
+  settingsMsg: $("settingsMsg"), saveSettings: $("saveSettingsBtn"), modal: $("pwModal"), modalCard: $("pwModalCard"),
+  unc: { workshop_unc_root: $("uncWorkshopInput"), office_dropzone_unc_root: $("uncDropzoneInput"), office_sanxuat_unc_root: $("uncSanXuatInput") }
 };
 
 const state = {
   view: "login", theme: "auto", routes: [], revision: null, selectedId: null, probing: false, busy: false,
-  authenticated: false, draft: [], editingIndex: -1,
+  authenticated: false, draft: [], editingIndex: -1, settings: null,
   update: null, updateRequired: false, userStartedUpdate: false, currentVersion: null, softVersion: null
 };
 
@@ -107,6 +109,25 @@ function setTheme(choice) {
   });
   const resolved = choice === "auto" ? (darkQuery && darkQuery.matches ? "dark" : "light") : choice;
   document.documentElement.setAttribute("data-theme", resolved);
+}
+
+async function loadSettings() {
+  const res = await call("GET", API.settings);
+  if (!res.ok || typeof res.data.theme_mode !== "string") return;
+  state.settings = res.data;
+  setTheme(res.data.theme_mode);
+}
+
+async function putSettings(next) {
+  const res = await call("PUT", API.settings, next);
+  if (res.ok && typeof res.data.theme_mode === "string") state.settings = res.data;
+  return res;
+}
+
+function chooseTheme(choice) {
+  setTheme(choice);
+  // Theme is shared with the WPF windows through LocalConfigStore; keep the UNC roots as Core returned them.
+  if (state.settings && state.settings.theme_mode !== choice) putSettings(Object.assign({}, state.settings, { theme_mode: choice }));
 }
 
 // ---------- views ----------
@@ -147,7 +168,7 @@ const hasLatency = (r) => typeof r.latency_ms === "number" && KIND[r.status] !==
 function hostOf(origin) {
   try { return new URL(origin).hostname; } catch (e) { return String(origin || ""); }
 }
-const visibleRoutes = () => state.routes.filter((r) => r.visible !== false);
+const visibleRoutes = () => state.routes.filter((r) => !r.hidden);
 const selectedRoute = () => visibleRoutes().find((r) => r.endpoint_id === state.selectedId) || null;
 
 function routeTitle(r) {
@@ -349,14 +370,14 @@ function openModal(cfg) {
 function confirmOffer(d) {
   const cert = d.certificate || {};
   const lan = d.status === "pending_lan_cert";
-  const validity = cert.not_before || cert.not_after ? formatDate(cert.not_before) + " - " + formatDate(cert.not_after) : "";
+  const validity = validityOf(cert);
   return openModal({
     tone: "warn",
     title: t(lan ? "Cert_Title" : "Deploy_Title"),
     text: t(lan ? "Cert_IntroFormat" : "Deploy_IntroFormat", hostOf(d.origin)),
     rows: lan
       ? [[t("Cert_Server"), d.origin, true], [t("Cert_Subject"), cert.subject], [t("Cert_Issuer"), cert.issuer],
-        [t("Cert_Validity"), validity], [t("Cert_Fingerprint"), formatFingerprint(cert.sha256), true]]
+        [t("Cert_Validity"), validity], [t("Cert_Fingerprint"), formatFingerprint(cert.fingerprint), true]]
       : [[t("Cert_Server"), d.origin, true], [t("Deploy_Id"), d.deployment_id || d.observed_deployment_id, true]],
     expiresMs: Number(d.expires_in_ms) || 0,
     cancelValue: false,
@@ -364,13 +385,19 @@ function confirmOffer(d) {
   });
 }
 
+function validityOf(cert) {
+  return cert.not_before || cert.not_after ? formatDate(cert.not_before) + " - " + formatDate(cert.not_after) : "";
+}
+
 function showCertMismatch(d) {
+  const cert = d.certificate || {};
   return openModal({
     tone: "danger",
     title: t("Cert_MismatchTitle"),
     text: t("Cert_MismatchIntro"),
-    rows: [[t("Cert_Server"), d.origin, true], [t("Cert_PinnedFingerprint"), formatFingerprint(d.pinned_sha256), true],
-      [t("Cert_ObservedFingerprint"), formatFingerprint(d.observed_sha256), true]],
+    rows: [[t("Cert_Server"), d.origin, true], [t("Cert_Subject"), cert.subject], [t("Cert_Issuer"), cert.issuer],
+      [t("Cert_Validity"), validityOf(cert)], [t("Cert_PinnedFingerprint"), formatFingerprint(cert.previous_fingerprint), true],
+      [t("Cert_ObservedFingerprint"), formatFingerprint(cert.fingerprint), true]],
     cancelValue: false,
     buttons: [{ label: t("Btn_Close"), value: false }]
   });
@@ -508,8 +535,16 @@ function closeEpForm() {
   renderSettingsList();
 }
 
+function fillUncInputs() {
+  Object.keys(ui.unc).forEach((k) => {
+    ui.unc[k].value = state.settings ? state.settings[k] || "" : "";
+    ui.unc[k].classList.remove("is-invalid");
+  });
+}
+
 function openSettings() {
   state.draft = state.routes.map((r) => ({ endpoint_id: r.endpoint_id, label: r.label, origin: r.origin, locked: !!r.locked }));
+  fillUncInputs();
   state.editingIndex = -1;
   clearEpError();
   setSettingsMsg("", "");
@@ -658,19 +693,33 @@ function saveEpForm() {
   closeEpForm();
 }
 
+// Client-side hint only; Core checks the UNC form again on PUT /local/api/settings.
+const UNC_ROOT = /^\\\\[^\\/:*?"<>|\s]+\\[^\\/:*?"<>|]+(\\[^\\/:*?"<>|]+)*\\?$/;
+
 async function saveSettings() {
   if (!state.draft.length) return;
+  const unc = {};
+  let bad = null;
+  Object.keys(ui.unc).forEach((k) => {
+    unc[k] = ui.unc[k].value.trim();
+    const invalid = !UNC_ROOT.test(unc[k]) || unc[k].indexOf("..") >= 0;
+    ui.unc[k].classList.toggle("is-invalid", invalid);
+    if (invalid && !bad) bad = ui.unc[k];
+  });
+  if (bad) { setSettingsMsg("error", t("Settings_UncInvalid")); bad.focus(); return; }
   ui.saveSettings.disabled = true;
   const res = await call("PUT", API.routes, {
     expected_revision: state.revision,
     routes: state.draft.map((r) => ({ endpoint_id: r.endpoint_id, label: r.label, origin: r.origin }))
   });
+  const saved = res.ok ? await putSettings(Object.assign(unc, { theme_mode: state.theme })) : null;
   ui.saveSettings.disabled = false;
-  if (res.ok) {
+  if (res.ok && saved && saved.ok) {
     closeSettings();
     await loadRoutes();
     return;
   }
+  if (saved && !saved.ok) { await loadRoutes(); setSettingsMsg("error", errorText(saved)); return; }
   if (res.data.error_code === "stale_routes" && await loadRoutes()) {
     openSettings();
     setSettingsMsg("warn", t("Settings_StaleRoutes"));
@@ -742,7 +791,7 @@ function parseJson(text) {
 }
 
 function openLifecycle() {
-  const q = "?window_id=" + encodeURIComponent(WINDOW_ID) + "&document_id=" + encodeURIComponent(DOCUMENT_ID);
+  const q = "?window=" + encodeURIComponent(WINDOW_ID) + "&document=" + encodeURIComponent(DOCUMENT_ID);
   const es = new EventSource(API.lifecycleStream + q);
   es.addEventListener("local.update_status", (e) => applyUpdateStatus(parseJson(e.data)));
   es.addEventListener("server.hello", (e) => {
@@ -760,7 +809,7 @@ function openLifecycle() {
 
 // ---------- wiring ----------
 function bind() {
-  document.querySelectorAll(".theme-seg [data-theme-choice]").forEach((b) => b.addEventListener("click", () => setTheme(b.getAttribute("data-theme-choice"))));
+  document.querySelectorAll(".theme-seg [data-theme-choice]").forEach((b) => b.addEventListener("click", () => chooseTheme(b.getAttribute("data-theme-choice"))));
   if (darkQuery) darkQuery.addEventListener("change", () => { if (state.theme === "auto") setTheme("auto"); });
   ui.settingsBtn.addEventListener("click", () => (state.view === "settings" ? closeSettings() : openSettings()));
   document.addEventListener("keydown", (e) => {
@@ -795,6 +844,7 @@ function bind() {
   ui.epSave.addEventListener("click", saveEpForm);
   ui.epName.addEventListener("input", clearEpError);
   ui.epUrl.addEventListener("input", clearEpError);
+  Object.keys(ui.unc).forEach((k) => ui.unc[k].addEventListener("input", () => ui.unc[k].classList.remove("is-invalid")));
   ui.epName.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.preventDefault(); closeEpForm(); return; }
     if (e.key === "Enter") { e.preventDefault(); if (ui.epUrl.value.trim()) saveEpForm(); else ui.epUrl.focus(); }
@@ -821,6 +871,7 @@ async function init() {
   openLifecycle();
   await refreshUpdateStatus();
   if (state.updateRequired) return;
+  await loadSettings();
   const resumed = await call("POST", API.resume);
   if (resumed.status === 426) { await refreshUpdateStatus(); return; }
   if (resumed.ok && resumed.data.status === "authenticated") await onAuthenticated();

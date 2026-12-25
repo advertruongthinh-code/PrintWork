@@ -205,7 +205,13 @@ namespace PrintWork.Desktop
         private void StartQaMock()
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            StartWebHost(new QaMockBackend(AppVersionInfo.GetCurrentVersion()));
+            if (_options.QaScenario is string scenario && Array.IndexOf(QaMockBackend.Scenarios, scenario) < 0)
+            {
+                _configStore?.LogError("Unknown --qa-scenario: " + scenario);
+                Shutdown(2);
+                return;
+            }
+            StartWebHost(new QaMockBackend(AppVersionInfo.GetCurrentVersion(), _options.QaScenario));
             if (_webHost is not null && _options.Headless)
             {
                 // Exactly one JSON line on the redirected stdout of the test harness; never printed for a real session.

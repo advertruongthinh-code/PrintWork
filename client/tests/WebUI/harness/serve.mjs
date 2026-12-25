@@ -1,6 +1,7 @@
 // Test-only mock of the Desktop loopback host for Web UI QA screenshots. Not shipped.
 // Usage: node client/tests/WebUI/harness/serve.mjs [port]  then open http://127.0.0.1:<port>/ui/<scenario>/
-// Scenarios: mockup, lan-ok, lan-confirm, soft-update, update-required, update-progress.
+// Scenarios: mockup, lan-ok, lan-confirm, cert-mismatch, soft-update, update-required, update-progress.
+// Same wire shapes as NativeBridgeController; the dictionary is read from the real Strings.resx.
 import http from "node:http";
 import { readFileSync, existsSync } from "node:fs";
 import { join, extname, normalize, dirname } from "node:path";
@@ -10,7 +11,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..", "..");
 const webui = join(repo, "client", "src", "PrintWork.Desktop", "WebUI");
 const mockups = join(repo, "docs", "designs", "mockups");
-const dict = readFileSync(join(here, "i18n-mock.json"), "utf8");
+const resx = readFileSync(join(repo, "client", "src", "PrintWork.Desktop", "Resources", "Strings.resx"), "utf8");
+const XML_ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'" };
+const dict = JSON.stringify(Object.fromEntries(Array.from(
+  resx.matchAll(/<data name="([^"]+)"[^>]*>\s*<value>([\s\S]*?)<\/value>/g),
+  (m) => [m[1], m[2].replace(/&(amp|lt|gt|quot|apos);/g, (e) => XML_ENTITIES[e])])));
 const baseRoutes = JSON.parse(readFileSync(join(here, "routes-mock.json"), "utf8"));
 const port = Number(process.argv[2] || 4917);
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
@@ -19,15 +24,19 @@ const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=u
 let scenario = "lan-ok";
 let routes = [];
 let revision = 1;
-const CERT = { subject: "CN=ds923.adver-tt.local", issuer: "CN=ADVER-TT-CA, DC=adver-tt, DC=local", not_before: "2026-01-05T00:00:00Z", not_after: "2027-01-05T00:00:00Z", sha256: "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07" };
+let settings = null;
+const CERT = { subject: "CN=ds923.adver-tt.local", issuer: "CN=ADVER-TT-CA, DC=adver-tt, DC=local", not_before: "2026-01-05T00:00:00Z", not_after: "2027-01-05T00:00:00Z", fingerprint: "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07", previous_fingerprint: null };
+const PINNED = "9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6";
 
 function resetScenario(name) {
   scenario = name;
   routes = baseRoutes.map((r) => Object.assign({}, r));
   // "mockup" reproduces the mockup's four sample rows exactly, for pixel comparison only.
   if (name === "mockup") routes = routes.slice(0, 4).map((r) => Object.assign(r, { locked: false }));
-  if (name === "lan-confirm") Object.assign(routes[0], { status: "pending_lan_cert", latency_ms: 21 });
+  if (name === "lan-confirm") Object.assign(routes[0], { status: "pending_lan_cert", latency_ms: null });
+  if (name === "cert-mismatch") Object.assign(routes[0], { status: "lan_cert_mismatch", latency_ms: null });
   revision = 1;
+  settings = { workshop_unc_root: "\\\\192.168.1.10\\SanXuat", office_dropzone_unc_root: "\\\\10.0.0.10\\XuatFile", office_sanxuat_unc_root: "\\\\10.0.0.10\\SanXuat", theme_mode: "light" };
 }
 
 function updateStatus() {
@@ -56,7 +65,14 @@ async function api(req, res, path) {
   if (path === "/local/api/update/status") return send(res, 200, updateStatus());
   if (path === "/local/api/update/start") return send(res, 200, Object.assign(updateStatus(), { state: "preparing", progress_percent: 42, can_exit: false }));
   if (path === "/local/api/update/check" || path === "/local/api/update/exit") return send(res, 200, updateStatus());
-  if (path === "/local/api/auth/resume") return send(res, 401, { error_code: "session_expired", message: "" });
+  if (path === "/local/api/auth/resume") return send(res, 200, { status: "unauthenticated" });
+  if (path === "/local/api/settings" && req.method === "GET") return send(res, 200, settings);
+  if (path === "/local/api/settings" && req.method === "PUT") {
+    const body = await readBody(req);
+    if (!["light", "dark", "auto"].includes(body.theme_mode)) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
+    settings = body;
+    return send(res, 200, settings);
+  }
   if (path === "/local/api/routes" && req.method === "GET") return send(res, 200, { revision: "r" + revision, routes });
   if (path === "/local/api/routes" && req.method === "PUT") {
     const body = await readBody(req);
@@ -70,12 +86,13 @@ async function api(req, res, path) {
     const route = routes.find((r) => r.endpoint_id === body.endpoint_id);
     if (!route) return send(res, 404, { error_code: "not_found", message: "" });
     if (body.step === "probe") {
-      if (route.status === "pending_lan_cert") return send(res, 200, { status: "pending_lan_cert", offer_id: "offer-cert", expires_in_ms: 30000, origin: route.origin, certificate: CERT });
-      return send(res, 200, { status: "ready", offer_id: "offer-ready", expires_in_ms: 30000 });
+      if (route.status === "pending_lan_cert") return send(res, 200, { status: "pending_lan_cert", origin: route.origin, certificate: CERT, offer_id: "offer-cert", expires_in_ms: 30000 });
+      if (route.status === "lan_cert_mismatch") return send(res, 200, { status: "lan_cert_mismatch", origin: route.origin, certificate: Object.assign({}, CERT, { previous_fingerprint: PINNED }) });
+      return send(res, 200, { status: "ready", origin: route.origin, offer_id: "offer-ready", expires_in_ms: 30000 });
     }
     if (body.step === "confirm_lan_cert") {
       if (body.accept) Object.assign(route, { status: "online" });
-      return send(res, 200, body.accept ? { status: "ready", offer_id: "offer-ready" } : { status: "cancelled" });
+      return send(res, 200, body.accept ? { status: "ready", origin: route.origin, offer_id: "offer-ready", expires_in_ms: 30000 } : { status: "cancelled" });
     }
     if (body.step === "credentials") {
       if (body.password === "wrong") return send(res, 401, { error_code: "ad_invalid_credentials", message: "Err_ad_invalid_credentials" });

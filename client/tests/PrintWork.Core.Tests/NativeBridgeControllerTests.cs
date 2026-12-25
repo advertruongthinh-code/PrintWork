@@ -30,7 +30,13 @@ namespace PrintWork.Core.Tests
             JsonElement probe = await LoginStepAsync(new { step = "probe", endpoint_id = "lan-office" }, 200);
             Assert.Equal("pending_lan_cert", probe.GetProperty("status").GetString());
             Assert.Equal(30000, probe.GetProperty("expires_in_ms").GetInt64());
-            Assert.Equal(64, probe.GetProperty("certificate").GetProperty("fingerprint").GetString()!.Length);
+            JsonElement cert = probe.GetProperty("certificate");
+            Assert.Equal(64, cert.GetProperty("fingerprint").GetString()!.Length);
+            foreach (string field in new[] { "subject", "issuer", "not_before", "not_after" })
+            {
+                Assert.False(string.IsNullOrEmpty(cert.GetProperty(field).GetString()), field);
+            }
+            Assert.Equal(JsonValueKind.Null, cert.GetProperty("previous_fingerprint").ValueKind);
 
             JsonElement deployment = await LoginStepAsync(new
             {
@@ -218,6 +224,21 @@ namespace PrintWork.Core.Tests
             Assert.Equal(UiSurface.Wpf, plain.Surface);
             Assert.True(HostWindowManager.IsWin7(new Version(6, 1, 7601)));
             Assert.False(HostWindowManager.IsWin7(new Version(6, 2, 9200)));
+        }
+
+        [Fact]
+        public async Task Changed_lan_certificate_shows_both_fingerprints_and_offers_nothing_to_confirm()
+        {
+            var bridge = new NativeBridgeController(new QaMockBackend("1.0.0", "cert-mismatch"), (_, _) => true, () => _now);
+            LocalResponse response = await bridge.HandleAsync(Request("POST", "/local/api/auth/login",
+                new { step = "probe", endpoint_id = "lan-office" }, Document), CancellationToken.None);
+            JsonElement probe = JsonDocument.Parse(response.Body).RootElement;
+            Assert.Equal("lan_cert_mismatch", probe.GetProperty("status").GetString());
+            JsonElement cert = probe.GetProperty("certificate");
+            Assert.Equal(64, cert.GetProperty("fingerprint").GetString()!.Length);
+            Assert.Equal(64, cert.GetProperty("previous_fingerprint").GetString()!.Length);
+            Assert.NotEqual(cert.GetProperty("fingerprint").GetString(), cert.GetProperty("previous_fingerprint").GetString());
+            Assert.False(probe.TryGetProperty("offer_id", out _));
         }
 
         private async Task<string> ReadyOfferAsync()
