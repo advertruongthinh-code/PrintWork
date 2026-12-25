@@ -298,13 +298,27 @@ namespace PrintWork.Desktop.Services
 
         private async Task OnStreamReadyAsync(ActorInfo actor, ServerEventMessage ev, CancellationToken ct)
         {
+            string session = _session;
             await _api.GetMeAsync(ct).ConfigureAwait(false);
             ReloadTables();
             RefreshDropzone();
-            OfficeDuplicateBatchResult replay = await _duplicates.ReplayPendingAsync(actor.Username, ct).ConfigureAwait(false);
-            if (replay.AnyResolved || replay.AnyUncertain)
+            var replay = new OfficeDuplicateBatchResult();
+            try
             {
-                PushRefresh("duplicates", Interlocked.Increment(ref _generation));
+                replay = await _duplicates.ReplayPendingAsync(actor.Username, ct).ConfigureAwait(false);
+            }
+            catch (DuplicatePendingUnreadableException ex)
+            {
+                replay.LastError = ex;
+            }
+            if (CurrentActor() is null || _session != session)
+            {
+                // Another account signed in while the replay ran: neither these rows nor the alerts below are its business.
+                return;
+            }
+            if (replay.AnyResolved || replay.LastError is not null)
+            {
+                Push?.Invoke("duplicates", new { succeeded = replay.Succeeded, failed = replay.Failed, last_error = ErrorCodeOf(replay.LastError) });
             }
             // On an error the service keeps its mark and the next stream_ready retries.
             AlertCatchUpResult caught = await _alerts.OnStreamReadyAsync(actor.Username, ev.AlertThroughEventId, ct).ConfigureAwait(false);
@@ -753,9 +767,17 @@ namespace PrintWork.Desktop.Services
                 failed = result.Failed,
                 batches = PendingBatches(result.Batches),
                 auth_required = result.AuthRequired,
-                last_error_code = result.LastError is null ? null : (result.LastError as ApiException)?.ErrorCode ?? "server_unreachable",
+                last_error_code = ErrorCodeOf(result.LastError),
             });
         }
+
+        private static string? ErrorCodeOf(Exception? error) => error switch
+        {
+            null => null,
+            ApiException api => api.ErrorCode,
+            DuplicatePendingUnreadableException => "duplicate_pending_unreadable",
+            _ => "server_unreachable",
+        };
 
         // The stored payload bytes stay in Core.
         private static List<object> PendingBatches(IEnumerable<DuplicatePendingBatch> batches) => batches.Select(b => (object)new

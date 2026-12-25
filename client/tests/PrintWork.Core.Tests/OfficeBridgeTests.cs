@@ -394,7 +394,48 @@ namespace PrintWork.Core.Tests
             Assert.Equal(0, (await SendAsync("GET", "orders/batch/duplicate/pending", null, 200)).GetProperty("batches").GetArrayLength());
             List<string> bodies = _http.Bodies("POST /api/orders/batch/duplicate");
             Assert.Equal(bodies[2], bodies[3]);
-            Assert.Contains(_pushed, p => p.Name == "local.refresh" && p.Data.GetProperty("scope").GetString() == "duplicates");
+            JsonElement outcome = Assert.Single(_pushed, p => p.Name == "duplicates").Data;
+            Assert.Equal(new[] { "failed", "last_error", "succeeded" }, Names(outcome));
+            Assert.Equal(items[0].id, outcome.GetProperty("succeeded")[0].GetProperty("source_id").GetInt64());
+            Assert.Equal(JsonValueKind.Null, outcome.GetProperty("last_error").ValueKind);
+        }
+
+        [Theory]
+        [InlineData("refused", "validation_failed")]
+        [InlineData("unreadable", "duplicate_pending_unreadable")]
+        [InlineData("account switched", null)]
+        public async Task A_replay_tells_the_page_why_a_batch_ended_but_never_the_next_account(string change, string? expected)
+        {
+            JsonElement row = await FirstRowAsync("done");
+            HttpStatusCode reply = HttpStatusCode.ServiceUnavailable;
+            _http.Override = r =>
+            {
+                if (!r.RequestUri.AbsolutePath.EndsWith("/batch/duplicate", StringComparison.Ordinal))
+                {
+                    return null;
+                }
+                if (change == "account switched" && reply != HttpStatusCode.ServiceUnavailable)
+                {
+                    SignIn("coordinator", session: 2);
+                }
+                return StubHttpHandler.JsonResponse(reply, "{\"error_code\":\"validation_failed\",\"message\":\"x\"}");
+            };
+            await SendAsync("POST", "orders/batch/duplicate", new { items = new[] { new { id = Id(row), expected_revision = Revision(row) } } }, 200);
+            reply = (HttpStatusCode)422;
+            if (change == "unreadable")
+            {
+                File.WriteAllBytes(_store.GetDuplicatePendingPath(Deployment, "ha.lt"), new byte[] { 1 });
+                File.WriteAllBytes(_store.GetDuplicatePendingPath(Deployment, "ha.lt") + ".bak", new byte[] { 1 });
+            }
+            await _bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready", AlertThroughEventId = 1 });
+            List<JsonElement> told = _pushed.Where(p => p.Name == "duplicates").Select(p => p.Data).ToList();
+            if (expected is null)
+            {
+                Assert.Empty(told);
+                Assert.DoesNotContain(_pushed, p => p.Name == "local.refresh" && p.Data.GetProperty("scope").GetString() == "duplicates");
+                return;
+            }
+            Assert.Equal(expected, Assert.Single(told).GetProperty("last_error").GetString());
         }
 
         [Fact]
