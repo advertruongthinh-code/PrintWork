@@ -302,7 +302,7 @@ P1  Kiểm tra (không đổi dữ liệu nghiệp vụ): LAN, SSH, host key, ch
                           mỗi SID trong bảng phân giải được trong AD hiện tại (SID mồ côi bị liệt kê kèm
                           display_name_snapshot, chặn nếu không còn manager nào phân giải được);
                           báo trước nếu lần nâng cấp này thu hồi mọi phiên; gói server phải khai max_schema_version = 8
-                          hoặc 9 (đường nâng được nhận: 7 -> 8, 8 -> 8, 7 -> 9, 8 -> 9, 9 -> 9; lược đồ 9 mới kiểm trên NAS giả);
+                          hoặc 9 (đường nâng được nhận: 7 -> 8, 8 -> 8, 7 -> 9, 8 -> 9, 9 -> 9; lược đồ 9 chưa chạy trên NAS thật);
                           tài khoản canary phải là manager
 P2  Khóa triển khai    : tạo lockfile trên DS923+ (máy, người dùng, giờ, hạn dùng); còn hạn thì dừng
 P3  Sao lưu            : sqlite3 .backup; .env + compose + release-manifest.json + role-mapping.json chép vào
@@ -362,17 +362,19 @@ P10 Kiểm DS918+, nâng ngưỡng, mở khóa: DS918+ chỉ đọc (SMB/ACL San
 *   Mọi giai đoạn lỗi đều gỡ khóa triển khai sau khi lưu trạng thái cuối; khóa mồ côi chỉ do tiến trình bị chết và được gỡ theo bảng trên.
 *   Không có quay lui tự động sau P6 (thay quy tắc cũ "quay lui tự động ở P7", theo mốc M0b của [Client v2](printwork-client-v2-webui.md)). Nút quay lui thủ công chỉ quay về phiên bản trước đã sao lưu, và bị chặn khi còn lượt chưa kết thúc hoặc khi lược đồ DB đã cao hơn lược đồ lúc sao lưu. Bản cũ không mở được DB v9: sửa tiến, hoặc khôi phục bản sao lưu đã kiểm chứng khi chủ dự án chấp thuận. Khôi phục SQLite do chủ dự án quyết định thủ công, khi nghi ngờ migration hoặc dữ liệu hỏng. Migration `0006` chỉ thêm cột nên quay lui image cũ không cần khôi phục SQLite; image cũ phải mở được SQLite có `user_version = 6` (kiểm ở E2E-4).
 
-**Đóng lượt chưa kết thúc.** Khi `deploy-state/` còn một nhật ký lượt chưa đóng, Deployer chặn Upgrade, Rollback và Khôi phục, hiện cảnh báo mỗi lần mở. Server không trả lời thì cảnh báo nói trước hết là PrintWork đang dừng. Nút `Xử lý lượt triển khai dở` ở tab `Dữ liệu` lấy khóa triển khai, kiểm lại hiện trạng rồi mới hỏi. Mỗi hiện trạng có đúng một cách đóng, nên không lượt nào bị kẹt. Không xác nhận thì không đổi gì. Xác nhận chỉ có hiệu lực với đúng danh sách quyền đang hiện: tệp ánh xạ đổi sau đó thì phải xem lại. Khi đóng, nhật ký ghi người xử lý (tài khoản NAS, máy, người dùng Windows), cách xử lý và revision quyền đã chấp nhận.
+**Đóng lượt chưa kết thúc.** Khi `deploy-state/` còn một nhật ký lượt chưa đóng, Deployer chặn Upgrade, Rollback và Khôi phục, hiện cảnh báo mỗi lần mở. Server không trả lời thì cảnh báo nói trước hết là PrintWork đang dừng. Nút `Xử lý lượt triển khai dở` ở tab `Dữ liệu` lấy khóa triển khai, kiểm lại hiện trạng rồi mới hỏi. Mỗi hiện trạng có một cách đóng, nên không lượt nào bị kẹt. Không xác nhận thì không đổi gì. Mỗi câu hỏi chờ 2 phút. Xác nhận chỉ có hiệu lực với đúng hiện trạng đang hiện: tệp ánh xạ đổi sau đó thì phải xem lại; bản mới hoặc bản cũ đã chạy lại thì Deployer không dừng nó, vì nó có thể đã nhận lệnh mới. Khi đóng, nhật ký ghi người xử lý (tài khoản NAS, máy, người dùng Windows), cách xử lý và revision quyền đã chấp nhận.
 
 | Hiện trạng | Cách đóng |
 | --- | --- |
 | Bản cũ và database của nó còn nguyên, chưa ghi `start_requested` | đặt lại cấu hình P3 nếu bản lưu còn tốt, chạy lại bản cũ nếu lúc đầu bản cũ đang chạy; quyền hiện tại được giữ |
-| Bản mới đang chạy, health đạt | giữ bản mới chạy. Đăng nhập thử lại nếu P7 chưa đạt và có tài khoản thử, nếu không thì nói rõ là chưa thử lại. Sau khi đóng, nhắc triển khai lại vì P8 đến P10 bị bỏ qua và máy trạm chưa nhận bản mới |
-| Bản mới không hoạt động, bản sao lưu và cấu hình P3 còn tốt | quay về bản cũ: sao lưu database hiện tại, đặt lại database và cấu hình P3, thu hồi mọi phiên, giữ `role-mapping.json` hiện tại, chạy bản cũ. Báo trước là lệnh tạo sau thời điểm sao lưu sẽ mất. Bị ngắt giữa chừng thì làm lại được |
-| Bản mới không hoạt động và không còn đường về bản cũ, hoặc cài mới đã có database | dừng PrintWork, giữ dữ liệu, đóng lượt để triển khai một phiên bản đã sửa |
-| Cài mới chưa có database | gỡ container của chính lượt đó, đóng lượt. Deployer cho kết nối tới NAS này khi lượt đó còn mở |
+| Bản mới đang chạy, health đạt | giữ bản mới chạy. Đăng nhập thử lại nếu P7 chưa đạt và có tài khoản thử, nếu không thì nói rõ là chưa thử lại. Chỉ riêng đăng nhập lỗi (ví dụ máy chủ miền AD không trả lời) không phải bản mới hỏng: giữ bản mới vẫn là lựa chọn đầu, quay về bản cũ được hỏi riêng khi chủ dự án bấm Hủy. Sau khi đóng, nhắc triển khai lại vì P8 đến P10 bị bỏ qua và máy trạm chưa nhận bản mới |
+| Bản mới không hoạt động; bản sao lưu (đúng SHA-256 trong nhật ký lượt), cấu hình P3 và hai image cũ (server, thumbs) còn đủ | quay về bản cũ: sao lưu database hiện tại, đặt lại database và cấu hình P3, thu hồi mọi phiên, giữ `role-mapping.json` hiện tại, chạy bản cũ. Báo trước là lệnh tạo sau thời điểm sao lưu sẽ mất. Bị ngắt giữa chừng thì làm lại được |
+| Bản mới không hoạt động và không còn đường về bản cũ, bản cũ đã được thử mà không trả lời, hoặc cài mới đã có database | dừng PrintWork, giữ dữ liệu, đóng lượt để triển khai một phiên bản đã sửa |
+| Cài mới chưa có database và lượt đó không có bản sao lưu | gỡ container và `role-mapping.json` do chính lượt đó tạo (tệp đã được sửa sau đó thì giữ), đóng lượt. Deployer cho kết nối tới NAS này khi lượt đó còn mở |
 
-*   Quyền server đang nạp (`hash_prefix` của health) khác tệp trên NAS thì không cho đóng, báo rõ và để server chạy tiếp. Khởi động lại `printwork-server` để nạp tệp rồi xử lý lại.
+*   Quyền server đang nạp (`hash_prefix` của health) khác tệp trên NAS thì không cho đóng, báo rõ cả trong cảnh báo và để server chạy tiếp. Khởi động lại `printwork-server` để nạp tệp rồi xử lý lại. Tệp bị hỏng hoặc mất thì không được khởi động lại trước khi sửa tệp, vì server sẽ không cho ai đăng nhập. Upgrade cũng không dừng server khi tệp ánh xạ hỏng.
+*   Server cũ đang dừng chỉ bị giữ lại khi có người đổi vai trò; chỉ sửa nhãn thì vẫn được chạy lại. Khi bị giữ lại, cảnh báo nói quyền đã bị sửa trong lúc dừng.
+*   Nhật ký lượt không đọc được nội dung được xử lý như mất nhật ký: sau khi chủ dự án xác nhận, tệp đó được đổi tên thành `<tên>.unreadable-<giờ UTC>`. Lỗi đọc qua SSH không bao giờ được coi là nhật ký hỏng.
 *   Mất kết nối trong lúc kiểm không bao giờ được hiểu là bản mới hỏng.
 
 ### 5b. Sao lưu database có phiên bản, xóa và khôi phục
