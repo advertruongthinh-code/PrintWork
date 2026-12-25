@@ -19,12 +19,12 @@ Khác với guard ps1 cũ (`.agents/hooks/pre-tool-guard.ps1`, đã xóa ở car
 
 | Nơi | Hook | Đăng ký ở |
 | --- | --- | --- |
-| Claude Code | HK1-HK3, HK11, HK16, HK21-HK23, PW1-PW5 | `.claude/settings.json`: `PreToolUse` matcher `Bash|PowerShell|Read|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit|Agent|Task|Workflow|Skill|mcp__.*`, lệnh `node "$CLAUDE_PROJECT_DIR/scripts/tooling/pre-tool-guard.mjs"` (15 giây, chặn bằng exit 2); `SessionStart`, `Stop`, `StopFailure`, `statusLine` gọi `handoff-hook.ps1` |
-| Codex | HK1-HK3, HK16, HK21-HK23, PW1-PW5 | `.codex/hooks.json`: `PreToolUse` (`pre-tool-guard.mjs --provider codex`, 15 giây, trả JSON `decision: block`; đọc `cmd`, lệnh dạng mảng argv, `write_stdin`, tệp trong `apply_patch`, `spawn_agent`); `SessionStart`, `Interrupt`, `Stop` gọi `handoff-hook.ps1`. Chạy khi owner đã trust hook trong Codex |
-| Antigravity | HK1-HK3, HK21-HK23, PW1-PW5; HK16 khi payload có transcript | `.agents/hooks.json`: `printwork-safety-guard` `PreToolUse` (`node ../scripts/tooling/pre-tool-guard.mjs`, 15 giây, trả JSON `decision`); `printwork-handoff` `SessionStart`, `Stop` |
+| Claude Code | HK1-HK3, HK11, HK16, HK21-HK23, PW1-PW5 | `.claude/settings.json`: `PreToolUse` matcher `Bash|PowerShell|Monitor|Read|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit|Agent|Task|Workflow|Skill|mcp__.*`, lệnh `node "$CLAUDE_PROJECT_DIR/scripts/tooling/pre-tool-guard.mjs" --require-config` (15 giây, chặn bằng exit 2); `SessionStart`, `Stop`, `StopFailure`, `statusLine` gọi `handoff-hook.ps1` |
+| Codex | HK1-HK3, HK16, HK21-HK23, PW1-PW5 | `.codex/hooks.json`: `PreToolUse` (`pre-tool-guard.mjs --provider codex --require-config`, 15 giây, trả JSON `decision: block`; đọc `cmd`, lệnh dạng mảng argv, `write_stdin`, tệp trong `apply_patch`, `spawn_agent`); `SessionStart`, `Interrupt`, `Stop` gọi `handoff-hook.ps1`. Chạy khi owner đã trust hook trong Codex |
+| Antigravity | HK1-HK3, HK21-HK23, PW1-PW5; HK16 khi payload có transcript | `.agents/hooks.json`: `printwork-safety-guard` `PreToolUse` (`node ../scripts/tooling/pre-tool-guard.mjs --require-config`, 15 giây, trả JSON `decision`); `printwork-handoff` `SessionStart`, `Stop` |
 | Git trên PC | pre-push | `.githooks/pre-push` |
 
-Dòng của owner (`duyệt gắn hold`, `duyệt gọi CLI`, `duyệt SSH root`, `tắt ponytail`, `dùng ultracode`, `đổi repo sang ...`) được đọc từ 16 MB cuối transcript Claude Code và rollout Codex (`event_msg` `user_message`); đoạn dán (`<pasted_content>`) không tính. Guard chưa đọc transcript Antigravity, nên trên Antigravity các luật mở bằng dòng owner vẫn chặn.
+Dòng của owner (`duyệt gắn hold`, `duyệt gọi CLI`, `duyệt SSH root`, `tắt ponytail`, `dùng ultracode`, `đổi repo sang ...`) được đọc từ 16 MB cuối transcript Claude Code và rollout Codex (`event_msg` `user_message`); đoạn dán (`<pasted_content>`), lời nhắc của app và nội dung artifact, trang đang mở không tính. Guard chưa đọc transcript Antigravity, nên trên Antigravity các luật mở bằng dòng owner vẫn chặn.
 
 ## HK1: không đọc secret, không in token
 
@@ -39,10 +39,10 @@ Tầng: hook agent. Đọc tên tệp trong lệnh và đường dẫn của too
 | `Blocked HK1 secret: a search over a home, credential or root folder can print secret files` | Grep, Glob ở thư mục home, thư mục đăng nhập, gốc ổ | Tìm trong thư mục project |
 | `Blocked HK1 token: the command prints the GitHub token or a stored credential` | `gh auth token`, `gh auth status -t`/`--show-token`, `git credential fill`/`get`, `printenv GH_TOKEN`, `$GH_TOKEN` | `gh auth status` không cờ |
 | `Blocked HK1 guard: the command or path is longer than the guard checks in time` | Lệnh và đường dẫn quá 65.536 ký tự, hoặc tham số lồng quá 50 tầng | Ghi nội dung dài ra tệp, truyền đường dẫn |
-| `Blocked HK1 guard: scripts/tooling/guard-config.json does not parse or is missing` | `guard-config.json` không phải object JSON, hoặc vắng khi tệp nối hook truyền `--require-config` (cả 3 tệp nối của PrintWork đều truyền): mọi tool bị chặn, trừ lần sửa chính tệp đó bằng tool ghi hoặc `apply_patch` | Sửa tệp thành object JSON |
-| `Blocked HK1 guard: a shell command writes or deletes the guard, its config, hook wiring or .githooks` | Lệnh shell (`rm`, `cp`/`mv` vào, `sed -i`, chuyển hướng `>`, `Set-Content`, `Remove-Item`...) ghi hoặc xóa `scripts/tooling/pre-tool-guard.mjs`, `guard-config.json`, `scripts/tooling/hooks/`, `.githooks/`, `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json` | Sửa bằng tool Write/Edit (qua HK23); khôi phục bằng `git checkout -- <tệp>` vẫn được |
+| `Blocked HK1 guard: scripts/tooling/guard-config.json is broken, missing or turns rules off` | `guard-config.json` không phải object JSON. Tệp nối hook truyền `--require-config` (cả 3 tệp nối của PrintWork đều truyền) thì vắng tệp, thiếu `modules.pwRules: true`, `modules.hold: true` hoặc `heavy` cũng tính là hỏng. Mọi tool bị chặn, trừ lần sửa chính tệp đó | `git checkout -- scripts/tooling/guard-config.json` hoặc `git restore scripts/tooling/guard-config.json` (đúng nguyên lệnh, không kèm lệnh khác), hoặc ghi lại tệp bằng tool Write, `apply_patch` |
+| `Blocked HK1 guard: this writes or deletes the guard, its config, hook wiring, .githooks or a used hold approval` | Lệnh shell ghi, xóa, di chuyển `scripts/tooling/pre-tool-guard.mjs`, `guard-config.json`, `scripts/tooling/hooks/`, `.githooks/`, `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json`, `.git/agent-guard/` (lời duyệt `hold` đã dùng), hoặc xóa thư mục chứa chúng (`rm -rf scripts`, `mv .claude x`); tính cả lệnh bọc (`bash -c`, `env`, `xargs`), lệnh sau `cd`, glob, `git rm`, `git mv`. Đích lấy từ biến hoặc pipe thì chặn khi cùng lệnh có nhắc tệp được bảo vệ. Riêng `.git/agent-guard/` chặn cả tool ghi | Sửa bằng tool Write/Edit (qua HK23); ghi đích bằng đường dẫn thường. Đọc, `git add`, `git checkout -- <tệp>` vẫn được. Cần `chmod +x` cho hook mới: `git update-index --chmod=+x <tệp>` |
 
-Guard là lớp phụ, không phải sandbox: chuyển hướng shell (`<.env`), glob (`.en?`), chuỗi ghép, code trong `node -e`/`python -c` không bị thấy.
+Guard là lớp phụ, không phải sandbox: chuyển hướng shell (`<.env`), glob (`.en?`), chuỗi ghép, code trong `node -e`/`python -c`, lệnh nằm trong tệp script không bị thấy. Với tệp guard còn không thấy: giải nén đè (`tar -C`), `git apply`, `git checkout <commit>`/`git switch` sang bản cũ chưa có guard, `.claude/settings.local.json` (`disableAllHooks`). Mất hẳn `pre-tool-guard.mjs` thì host cho mọi tool chạy, nên mới chặn từ bước xóa.
 
 ## HK2: không phá lịch sử Git, không tắt Git hook
 
@@ -69,10 +69,10 @@ Tầng: hook agent; `pr-auto-merge.yml` là nơi merge duy nhất. Matcher `mcp_
 | --- | --- | --- |
 | `Blocked HK3 merge: only the owner and pr-auto-merge.yml merge PRs` (chữ gốc của lõi: `Blocked HK3 merge: only the owner and merge-gate merge PRs`) | `gh pr merge` (mọi cờ), `gh api` ghi `pulls/<n>/merge` hoặc `merges`, GraphQL `mergePullRequest`, `mergeBranch`, tool MCP merge | Để `pr-auto-merge.yml` merge khi CI xanh và không có `hold` |
 | `Blocked HK3 merge: auto-merge merges without pr-auto-merge.yml` | GraphQL `enablePullRequestAutoMerge`, `allow_auto_merge=true`, `gh repo edit --enable-auto-merge`, tool bật auto-merge | Không bật; tắt thì được |
-| `Blocked HK3 merge: pushing main skips the PR and pr-auto-merge.yml` | Push có đích `main` (gồm `HEAD`, `@` hoặc không refspec khi đang ở `main`), `--all`, refspec có `*` hoặc `:`; `gh api` ghi ref, nội dung hoặc tên nhánh `main`, `default_branch=` | Push nhánh riêng, mở PR |
+| `Blocked HK3 merge: pushing main skips the PR and pr-auto-merge.yml` | Push có đích `main` (gồm `HEAD`, `@` hoặc không refspec khi đang ở `main`), `--all`, refspec có `*` hoặc `:`; `gh api` ghi ref, nội dung hoặc tên nhánh `main`, `default_branch=`; `gh repo edit --default-branch` | Push nhánh riêng, mở PR |
 | `Blocked HK3 merge: only the owner changes the repository visibility` | `gh repo edit --visibility`, `gh api` ghi `visibility=`/`private=` | Owner đổi trên GitHub, hoặc tin mới nhất của owner có `đổi repo sang public`/`private` (`hooks/visibility.mjs`) |
 | `Blocked HK3 merge: only merge-gate and Owner gate write the owner-gate status` | `gh api` ghi `statuses/<sha>` với `context=owner-gate` (luật của lõi TTw) | Không ghi |
-| `Blocked HK3 hold: only the owner adds the hold label` | `gh pr/issue edit --add-label`, `gh pr/issue create --label`/`-l`, `gh api .../issues/<n>/labels` có `hold` (ADR #150). Không chặn đọc nhãn hay `--remove-label` | Nêu PR/issue và lý do; chạy sau khi tin mới nhất của owner có dòng riêng `duyệt gắn hold`. Mỗi tin cho một lệnh, lời duyệt chỉ bị dùng khi lệnh đi qua |
+| `Blocked HK3 hold: only the owner adds the hold label` | Xét sau cùng, nên lời duyệt `hold` không che luật khác. `gh pr/issue edit --add-label`, `gh pr/issue create --label`/`-l`, `gh api .../issues/<n>/labels` có `hold` (ADR #150). Không chặn đọc nhãn hay `--remove-label` | Nêu PR/issue và lý do; chạy sau khi tin mới nhất của owner có dòng riêng `duyệt gắn hold`. Mỗi tin cho một lệnh, lời duyệt chỉ bị dùng khi lệnh đi qua |
 
 ## HK11: ultracode chỉ khi owner yêu cầu, không sửa transcript
 
@@ -82,7 +82,7 @@ Tầng: hook agent. Tool `Workflow` qua khi tin gần nhất của owner có c�
 | --- | --- | --- |
 | `Blocked HK11 ultracode: the owner's latest message does not say "dùng ultracode"` | Gọi `Workflow` khi tin owner gần nhất không có cụm | Làm không dùng `Workflow`, hoặc xin owner gõ cụm đó |
 | `Blocked HK11 ultracode: the hook could not read the owner's latest message` | Không đọc được transcript hoặc module lỗi | Như trên |
-| `Blocked HK11 transcript: session transcripts are written by Claude Code only` | Ghi vào `~/.claude/projects/**/*.jsonl`, `.codex/sessions/`, thư mục `.system_generated/` của Antigravity hoặc `transcript_path` của phiên | Không sửa transcript; đọc thì được |
+| `Blocked HK11 transcript: session transcripts are written by Claude Code only` | Ghi vào `~/.claude/projects/**/*.jsonl`, `.codex/sessions/`, thư mục `.system_generated/` của Antigravity hoặc `transcript_path` của phiên; lệnh vừa nhắc các thư mục đó (trừ `memory/`, `tool-results/`) vừa có dấu `>` hoặc chữ ghi tệp, kể cả Python, Node | Không sửa transcript; đọc bằng lệnh không có `>` (`2>/dev/null`, `2>$null`, `2>&1` thì được) |
 
 ## HK16: ponytail khi sửa code
 
@@ -93,7 +93,7 @@ Tầng: hook agent. `hooks/ponytail-ultra.mjs` (ADR #156): lần ghi đầu tiê
 | `Blocked HK16 ponytail: read the ponytail skill before the first code edit` | Sửa tệp không phải `*.md` khi chưa đọc skill từ lần nén cuối | Đọc đúng tệp lời chặn ghi, áp dụng mức `ultra`, rồi sửa lại |
 | `PONYTAIL MODE ACTIVE — level:` | Dòng đầu bộ quy tắc ponytail mà module sinh ra (không chặn) | Làm theo ponytail `ultra` |
 
-Lệnh shell ghi tệp (`>`, `Set-Content`) không qua cổng này. Không chạy trên GitHub Actions.
+Lệnh shell ghi tệp (`>`, `Set-Content`) không qua cổng này.
 
 ## HK21: subagent không chạy Fable, Astra, Carbon
 
@@ -105,7 +105,7 @@ Tầng: hook agent. Subagent không được chạy model có tên chứa `fable
 
 ## HK22: gọi CLI agent khác cần owner duyệt
 
-Tầng: hook agent. Lệnh shell khởi động agent khác ở vị trí lệnh: `codex exec`/`codex e`, `claude -p`/`--print`, `gemini`, `agy` (cả qua `npx`/`npm exec`); chỉ xem thông tin (`--help`, `--version`) thì được. Qua khi owner đã gõ dòng riêng `duyệt gọi CLI`; hết hiệu lực khi owner gõ `dừng gọi CLI`, `tắt gọi CLI`, `hủy gọi CLI` hoặc `không duyệt gọi CLI`. Luật chạy sau mọi luật khác, nên lệnh đã duyệt vẫn bị HK1-HK3, HK21 chặn.
+Tầng: hook agent. Lệnh shell khởi động agent khác ở vị trí lệnh: `codex exec`/`codex e`, `claude -p`/`--print`, `gemini`, `agy` (cả qua `npx`/`npm exec`, gồm gói `@anthropic-ai/claude-code`); chỉ xem thông tin (`--help`, `--version`) thì được. Qua khi owner đã gõ dòng riêng `duyệt gọi CLI`; hết hiệu lực khi owner gõ `dừng gọi CLI`, `tắt gọi CLI`, `hủy gọi CLI` hoặc `không duyệt gọi CLI`. Luật chạy sau mọi luật khác, nên lệnh đã duyệt vẫn bị HK1-HK3, HK21 chặn.
 
 | Lời chặn (đoạn đầu) | Chặn gì | Làm thế nào cho đúng |
 | --- | --- | --- |
@@ -167,7 +167,7 @@ Tầng: hook agent.
 | Hook | Lỗi thì |
 | --- | --- |
 | Guard (HK1-HK3, HK21, HK22) | Lỗi bên trong guard: cho qua kèm nhắc `Reminder hook error: a session hook failed and let the call through` (mã HK1), ghi `.tmp/hooks/hook-errors.log`. Payload không đọc được: cho qua. Quá 15 giây hoặc `node` không chạy: host cho tool chạy |
-| `guard-config.json` | Hỏng, hoặc vắng khi nối hook có `--require-config` (PrintWork): chặn mọi tool trừ lần sửa chính tệp đó. Vắng mà không có cờ (TTw): guard chạy như TTw |
+| `guard-config.json` | Hỏng, hoặc vắng hay thiếu luật riêng khi nối hook có `--require-config` (PrintWork): chặn mọi tool trừ lần sửa hoặc khôi phục chính tệp đó. Vắng mà không có cờ (TTw): guard chạy như TTw |
 | PW1-PW5 | Module lỗi: cho qua kèm cùng lời nhắc với mã `PW`. Git lỗi trong PW1: cho qua |
 | HK3 `hold`, HK3 visibility, HK22, PW2 | Transcript vắng hoặc không đọc được: giữ chặn |
 | HK11 | Chặn |
