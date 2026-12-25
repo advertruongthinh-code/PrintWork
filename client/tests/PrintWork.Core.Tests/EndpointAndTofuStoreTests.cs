@@ -112,7 +112,7 @@ namespace PrintWork.Core.Tests
             string? observed = null;
 
             Assert.False(CertificatePinValidator.ValidateCertificate(endpoint, original, null, store,
-                (_, digest) => observed = digest));
+                (_, offer) => observed = offer.CertSha256));
             Assert.Equal(CertificatePinValidator.ComputeCertificateSha256Hex(original), observed);
             Assert.False(store.TryGetTofuPin(CertificatePinValidator.GetPinKey(endpoint.Origin), out _));
 
