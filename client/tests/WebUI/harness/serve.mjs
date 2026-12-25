@@ -10,6 +10,7 @@ import { join, extname, normalize, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { PRINTER_MATERIALS, PRINTER_WIDTH_MM, writeOrder, writeBatch } from "./order-writes.mjs";
+import { projectOrders } from "../../../src/PrintWork.Desktop/WebUI/js/gh-filter-engine.js";
 import { projectOrder, generateOffice2000, detailFor, OFFICE_PRINTERS, OFFICE_MATERIALS, OFFICE_POST } from "./office-data.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -21,9 +22,15 @@ const XML_ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&
 const dict = JSON.stringify(Object.fromEntries(Array.from(
   resx.matchAll(/<data name="([^"]+)"[^>]*>\s*<value>([\s\S]*?)<\/value>/g),
   (m) => [m[1], m[2].replace(/&(amp|lt|gt|quot|apos);/g, (e) => XML_ENTITIES[e])])));
-const fixturePath = join(repo, "client", "tests", "fixtures", "gh-filter-orders-fixture.json");
+// A missing or broken fixture stops the harness, so no screenshot is taken of a page without its data.
+const fixturePath = process.env.PW_QA_FIXTURE || join(repo, "client", "tests", "fixtures", "gh-filter-orders-fixture.json");
+if (!existsSync(fixturePath)) throw new Error("QA fixture is missing: " + fixturePath);
 const fixtureBytes = readFileSync(fixturePath);
-const fixture = JSON.parse(fixtureBytes.toString("utf8"));
+let fixture;
+try { fixture = JSON.parse(fixtureBytes.toString("utf8")); } catch (e) { throw new Error("QA fixture is broken: " + e.message); }
+if (fixture.schema_version !== 1 || !/^\d{4}-\d{2}-\d{2}$/.test(fixture.todayIso) || !["orders", "actors"].every((k) => Array.isArray(fixture[k]) && fixture[k].length)) {
+  throw new Error("QA fixture is broken: schema_version, todayIso, orders or actors");
+}
 const office2000 = generateOffice2000();
 const baseRoutes = JSON.parse(readFileSync(join(here, "routes-mock.json"), "utf8"));
 const port = Number(process.argv[2] || 4917);
@@ -95,7 +102,12 @@ function resetOffice(dataset, actorId, theme) {
 // WebOrderListResponse for a set of source orders (Core caps at 2,000 unique IDs; load_id only when complete).
 function listResponse(orders, all) {
   const truncated = orders.length > 2000;
-  const rows = orders.slice(0, 2000).map((o) => projectOrder(o, office.actor.role === "manager"));
+  const rows = orders.slice(0, 2000).map((o) => {
+    if (office.dataset !== "fixture") return projectOrder(o, office.actor.role === "manager");
+    const row = Object.assign(projectOrders([o], fixture.catalogs)[0], { file_version: o.file_version, file_generation: null, path_source_type: o.path_source_type });
+    if (office.actor.role !== "manager") delete row.zone;
+    return row;
+  });
   return { load_id: truncated ? null : (all ? "orders-" : "order-statistics-") + office.generation, generation: office.generation, complete: !truncated, truncated, unsynced: false, rows };
 }
 const push = (event, data) => streams.forEach((s) => s.write("event: " + event + "\ndata: " + JSON.stringify(data || {}) + "\n\n"));
@@ -283,6 +295,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (off) {
     resetOffice(off[1], off[2], url.searchParams.get("theme"));
+    if (/^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("today") || "")) office.today = url.searchParams.get("today");
     const html = readFileSync(join(webui, "app.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="fedcba9876543210fedcba9876543210">\n<meta name="pw-today" content="' + office.today + '">');
     return send(res, 200, html, MIME[".html"]);
   }

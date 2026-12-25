@@ -422,8 +422,9 @@ export function initInspector(app) {
     let minutes = ms === null ? 1020 : minutesOf(ms);
     const commit = () => choose(id, set(atVn(iso, minutes)));
     const days = [0, 1, 2, 3, 4].map((n) => addDays(opts.from, n));
-    if (ms !== null && days.indexOf(iso) < 0) days.unshift(iso);
-    const times = ms === null || TIMES.indexOf(minutes) >= 0 ? TIMES : [minutes].concat(TIMES);
+    if (ms !== null && days.indexOf(iso) < 0) days.push(iso);
+    days.sort();
+    const times = ms === null || TIMES.indexOf(minutes) >= 0 ? TIMES : [minutes].concat(TIMES).sort((a, b) => a - b);
     const grid = el("div", "pw-moment-grid");
     const c1 = el("div");
     c1.appendChild(popTitle(t("Office_DueDate")));
@@ -808,9 +809,9 @@ export function initInspector(app) {
     if (!draft) return;
     const s = $("rpSaveBtn");
     if (s) {
-      const on = dirtyKeys().length > 0;
+      const on = dirtyKeys().length > 0 && !conflict;
       s.classList.toggle("btn-primary", on);
-      s.disabled = !on || saving || Boolean(conflict);
+      s.disabled = !on || saving;
     }
     if ($("rpAreaReadout")) $("rpAreaReadout").textContent = areaText();
     const p = problems();

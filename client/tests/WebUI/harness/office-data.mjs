@@ -185,7 +185,7 @@ export function detailFor(o) {
       received_date: o.received_date || null, expected_delivery_at: o.expected_delivery_at || null,
       printer_id: idOf(OFFICE_PRINTERS, o.printer_name), material_id: idOf(OFFICE_MATERIALS, o.material_name),
       printer_name: o.printer_name || null, material_name: o.material_name || null,
-      width_mm: o.width_mm || null, height_mm: o.length_mm || null, dim_unit: "mm", quantity: o.quantity || null,
+      width_mm: o.width_mm || null, height_mm: o.length_mm || o.height_mm || null, dim_unit: "mm", quantity: o.quantity || null,
       area_mm2: o.area_mm2 || null, notes: o.note || null, file_version: o.file_version || 0,
       file_rel_path: versions.length ? versions[versions.length - 1].file_rel_path : o.file_rel_path || null,
       dropzone_rel_path: versions.length || o.file_rel_path ? null : o.dropzone_rel_path || "2026-12/" + (o.order_code || o.code) + ".tif",
