@@ -87,7 +87,11 @@ namespace PrintWork.Deployer.Remote.Tests
 
         public bool Running { get; set; }
 
-        public string? LoadedMapping { get; private set; }
+        /// <summary>The rights the server works with; null when it could not load any.</summary>
+        public string? LoadedMapping { get; set; }
+
+        /// <summary>What the server says about its own database.</summary>
+        public bool DbOk { get; set; } = true;
 
         public DateTime Clock { get; set; } = new DateTime(2026, 12, 25, 13, 0, 0, DateTimeKind.Utc);
 
@@ -556,7 +560,7 @@ namespace PrintWork.Deployer.Remote.Tests
             switch (path)
             {
                 case "/api/health":
-                    body = "{\"db_ok\":true,\"manifest_ok\":true,\"role_mapping\":{\"loaded\":" + (mapping is null ? "false" : "true") + ",\"entries\":" + count
+                    body = "{\"db_ok\":" + (DbOk ? "true" : "false") + ",\"manifest_ok\":true,\"role_mapping\":{\"loaded\":" + (mapping is null ? "false" : "true") + ",\"entries\":" + count
                         + ",\"hash_prefix\":\"" + (hash.Length > 0 ? hash.Substring(0, 8) : string.Empty) + "\"},\"deployment_id\":\"" + Db.Id + "\",\"server_version\":\"" + Container + "\"}";
                     break;
                 case "/api/auth/login" when LoginError is not null:

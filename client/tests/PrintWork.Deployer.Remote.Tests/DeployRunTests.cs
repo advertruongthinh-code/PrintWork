@@ -674,6 +674,70 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.StartsWith("new-version-kept;login=ok;rights=", w.Nas.Journals().Single().Resolution, StringComparison.Ordinal);
         }
 
+        [Theory]
+        [InlineData("db_ok")]
+        [InlineData("role_mapping.loaded")]
+        public async Task A_new_version_that_answers_but_reports_a_problem_is_not_offered_as_working_and_not_kept(string problem)
+        {
+            World w = NewWorld();
+            w.Nas.LoginError = "ad_unavailable";
+            await w.DeployAsync();
+            w.Nas.LoginError = null;
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal(RunResolution.KeepNewVersion, seen.Way);
+
+            // It gets worse between the look and the confirmation: the confirmation looks again.
+            w.Nas.DbOk = problem != "db_ok";
+            w.Nas.LoadedMapping = problem == "db_ok" ? w.Nas.LoadedMapping : null;
+            Assert.Equal(DeployerErrorCode.HealthCheckFailed, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen))).Code);
+            Assert.NotNull(w.Unfinished());
+            Assert.Equal(RunResolution.ReturnToPrevious, (await w.InspectAsync()).Way);
+        }
+
+        [Fact]
+        public async Task The_deploy_lock_is_renewed_right_before_every_step_that_stops_replaces_or_starts_something()
+        {
+            async Task<string> Steps(World w)
+            {
+                w.Restart();
+                RunInspection seen = await w.InspectAsync();
+                var steps = new List<string>();
+                w.Nas.Intercept = (index, after) =>
+                {
+                    IReadOnlyList<string> args = w.Nas.Commands[index].Args;
+                    string? step = args.FirstOrDefault() is "stop" or "restart" ? args[0] : args.Contains("up") ? "up"
+                        : args.Any(a => a.Contains("mv -f -- \"$1\" \"$2\"")) ? "replace" : null;
+                    if (!after && step is not null)
+                    {
+                        steps.Add(step);
+                    }
+                };
+                await w.Recovery().ResolveAsync(w.Unfinished()!, seen, "owner@pc", _ =>
+                {
+                    steps.Add("renew");
+                    return Task.CompletedTask;
+                }, CancellationToken.None);
+                return string.Join(" ", steps);
+            }
+
+            World broken = BrokenWorld();
+            await broken.DeployAsync();
+            Assert.Equal("renew stop renew replace renew up renew", await Steps(broken));
+
+            World stopped = NewWorld();
+            bool dead = false;
+            stopped.Nas.Intercept = (index, after) =>
+            {
+                dead |= after && stopped.Nas.Commands[index].Args.FirstOrDefault() == "load";
+                if (dead)
+                {
+                    throw new DeployerException(DeployerErrorCode.ConnectionFailed, "gone");
+                }
+            };
+            await stopped.DeployAsync();
+            Assert.Equal("renew restart renew", await Steps(stopped));
+        }
+
         [Fact]
         public async Task A_canary_that_lost_its_rights_says_nothing_against_the_new_version()
         {

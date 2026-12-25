@@ -864,6 +864,25 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Fact]
+        public async Task A_lock_that_is_lost_while_the_config_is_put_back_never_starts_the_old_server()
+        {
+            var s = new Scenario();
+            string other = new DeployLock("pc2", "other", 5, s.Now.AddMinutes(1), s.Now.AddMinutes(31)).ToJson();
+            s.Ops.OnCall = name =>
+            {
+                if (name == "RestoreConfigAsync")
+                {
+                    s.Nas.Files[LockPath] = other;
+                }
+            };
+            s.Ops.Fail["WriteConfigAsync"] = Boom();
+            DeployResult r = await s.Run(Req());
+            Assert.Equal(DeployOutcome.LockLost, r.Outcome);
+            Assert.Equal("RestoreConfigAsync", s.Ops.Calls.Last());
+            Assert.Equal(other, s.Nas.Files[LockPath]);
+        }
+
+        [Fact]
         public async Task A_rights_mismatch_at_p7_lists_who_changed_and_says_the_server_keeps_running()
         {
             var s = new Scenario();
