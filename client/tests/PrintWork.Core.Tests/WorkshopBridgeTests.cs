@@ -315,6 +315,20 @@ namespace PrintWork.Core.Tests
             Assert.Equal("forbidden_role", await f.ErrorAsync("GET", "workshop/board", null, 403));
         }
 
+        [Fact]
+        public void A_session_that_ends_while_its_workshop_opens_leaves_no_scope_behind()
+        {
+            using var f = new BridgeFixture();
+            f.Native.WatchedRoot = _ =>
+            {
+                f.ClearLogin();
+                return f.Folder.Path;
+            };
+            f.SignIn("op-1");
+            Assert.Null(f.Workshop.Outbox);
+            Assert.False(f.Bridge.HasSession);
+        }
+
         // ---- leaving, hiding, revocation, 426 ------------------------------------------------------------------------
 
         private static async Task<JsonElement> QueueOneAsync(BridgeFixture f)

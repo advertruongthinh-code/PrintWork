@@ -80,20 +80,27 @@ namespace PrintWork.Desktop.Services
             {
                 return;
             }
+            string session = _session;
             OrdersCacheSnapshot saved = _store.LoadOrdersCache(deployment, actor.Username);
             lock (_scopeLock)
             {
                 _workshop.AttachScope(deployment, sessionId, actor.Username, _native.WatchedRoot(_store.LoadConfig().WorkshopUncRoot));
                 lock (_lock)
                 {
-                    _workshopSession = _session;
-                    _workshopDeployment = deployment;
-                    _workshopUser = actor.Username;
-                    _legacyOutbox = _store.HasLegacyOfflineOutbox(actor.Username);
-                    _boardRows = saved.Items ?? new List<OrderListItemResponse>();
-                    _details = saved.CachedOrderDetails ?? new Dictionary<long, OrderDetailResponse>();
-                    _offline = _waitingRoute = false;
+                    if (_session.Length != 0 && _session == session)
+                    {
+                        _workshopSession = session;
+                        _workshopDeployment = deployment;
+                        _workshopUser = actor.Username;
+                        _legacyOutbox = _store.HasLegacyOfflineOutbox(actor.Username);
+                        _boardRows = saved.Items ?? new List<OrderListItemResponse>();
+                        _details = saved.CachedOrderDetails ?? new Dictionary<long, OrderDetailResponse>();
+                        _offline = _waitingRoute = false;
+                        return;
+                    }
                 }
+                // Revoked while the files were read: the end of the session found nothing to close yet.
+                _workshop.DetachScope();
             }
         }
 
