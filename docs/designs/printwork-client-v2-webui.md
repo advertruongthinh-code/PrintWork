@@ -607,10 +607,10 @@ Lát 0 là việc mức Nặng theo `AGENTS.md` §4: lập kế hoạch rủi ro
 | Tách bản Server không đăng ký PUT để phát hành trước Deployer | mục 3, mốc M0b | Đã duyệt 2026-12-25: không tách 0a/0b; xong Deployer M0b trước khi đẩy bản có PUT lên NAS | Mốc M0b |
 | Môi trường bản sao cô lập cho kiểm thử Deployer | phụ lục Lát 0 | chưa có | Mốc M0b |
 | Chạy Chrome 109 thật trên máy CI tự quản lý | mục 6, mục 7 | chưa có | Không chặn CI hiện tại |
-| Ngưỡng hiệu năng, số mẫu, cách tính phân vị, số lượt đo lại | Verification Plan | 16 ms, 30 mẫu, P95 | Đóng Lát 2 |
-| Kịch bản `--qa-scenario=office-2000` | mục 9 | đề xuất | Đo hiệu năng Lát 2 |
+| Ngưỡng hiệu năng, số mẫu, cách tính phân vị, số lượt đo lại | Verification Plan | Đã duyệt 2026-12-25: P95 ≤ 16 ms trên 30 mẫu, đo lại tối đa 2 lượt; vẫn vượt thì mở issue hiệu năng riêng, không chặn đóng Lát 2 | Không chặn |
+| Kịch bản `--qa-scenario=office-2000` | mục 9 | Đã duyệt 2026-12-25: 2.000 lệnh giả tất định từ hạt giống cố định, trải 12 tháng, đủ trạng thái, máy in, vật liệu | Không chặn |
 | Số dòng mỗi lô nhân bản | mục 13 | 50, khớp `MAX_ORDER_BATCH_ITEMS` | Không chặn |
-| Cửa sổ gộp và trần tần suất nạp lại toàn tập | mục 12 | chưa có | Lát 2 |
+| Cửa sổ gộp và trần tần suất nạp lại toàn tập | mục 12 | Đã duyệt 2026-12-25: gộp sự kiện trong 500 ms, nạp lại toàn tập tối đa 1 lần mỗi 5 giây; cập nhật từng dòng vẫn hiện ngay | Không chặn |
 | Chu kỳ dò dự phòng thư mục máy in | mục 12 | chưa có | 3a |
 | Chỉ báo đối soát theo bản chốt mới nhất thay cho hành vi WPF | mục 15 | theo bản chốt mới nhất | So WPF và Web ở 3a |
 | Hợp đồng giao lệnh ba mốc | mục 12 | issue riêng | Mốc M3a |
