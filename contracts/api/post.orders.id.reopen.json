@@ -1,0 +1,85 @@
+{
+  "endpoint": "POST /api/orders/{id}/reopen",
+  "response": {
+    "events": [
+      {
+        "actor_display_name": "string",
+        "actor_username": "string",
+        "after_json": "string",
+        "before_json|null": "string",
+        "created_at": "integer",
+        "event_type": "string",
+        "id": "integer",
+        "network_zone?": "string",
+        "order_id": "integer",
+        "reason_code|null": "string",
+        "reason_text|null": "string"
+      }
+    ],
+    "file_generation?": "string",
+    "file_versions": [
+      {
+        "file_name": "string",
+        "file_rel_path": "string",
+        "id": "integer",
+        "network_zone?": "string",
+        "order_id": "integer",
+        "path_source_type": "string",
+        "published_at": "integer",
+        "published_by_display_name": "string",
+        "thumb_key": "string",
+        "version_no": "integer"
+      }
+    ],
+    "nas_status": {
+      "ds918": "string",
+      "ds918_checked_at|null": "integer",
+      "ds923": "string"
+    },
+    "order": {
+      "area_mm2": "integer",
+      "area_unit": "string",
+      "assignee_display_name": "string",
+      "assignee_username": "string",
+      "code": "string",
+      "created_at": "integer",
+      "customer_name": "string",
+      "deleted_at|null": "null",
+      "dim_unit": "string",
+      "done_at": "integer",
+      "dropzone_rel_path|null": "null",
+      "expected_delivery_at|null": "integer",
+      "file_published_at": "integer",
+      "file_rel_path": "string",
+      "file_version": "integer",
+      "height_mm": "integer",
+      "id": "integer",
+      "last_network_zone?": "string",
+      "material_id": "integer",
+      "material_name": "string",
+      "notes|null": "string",
+      "path_source_type": "string",
+      "pending_dropzone_cleanup_path|null": "null",
+      "performer_display_name": "string",
+      "performer_username": "string",
+      "post_process_ids": [
+        "integer"
+      ],
+      "printer_code": "string",
+      "printer_id": "integer",
+      "printer_name": "string",
+      "published_at": "integer",
+      "quantity": "integer",
+      "received_date": "string",
+      "revision": "integer",
+      "seen_at|null": "null",
+      "status": "string",
+      "thumb_key": "string",
+      "updated_at": "integer",
+      "width_mm": "integer"
+    },
+    "post_process_ids": [
+      "integer"
+    ]
+  }
+}

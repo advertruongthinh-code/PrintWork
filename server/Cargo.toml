@@ -3,6 +3,7 @@ name = "printwork-server"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+autotests = false
 
 [lints]
 workspace = true

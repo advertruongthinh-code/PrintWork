@@ -1,0 +1,8 @@
+{
+  "event": "stream_ready",
+  "response": {
+    "alert_through_event_id": "integer",
+    "deployment_id": "string",
+    "type": "string"
+  }
+}
