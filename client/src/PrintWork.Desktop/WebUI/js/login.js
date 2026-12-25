@@ -581,12 +581,12 @@ function closeSettings() {
   syncSubmitState();
 }
 
-function miniButton(action, iconName, labelKey, extraClass, disabled) {
+function miniButton(action, iconName, label, extraClass, disabled) {
   const b = el("button", "btn-mini-icon" + (extraClass ? " " + extraClass : ""));
   b.type = "button";
   b.setAttribute("data-action", action);
-  b.title = t(labelKey);
-  b.setAttribute("aria-label", t(labelKey));
+  b.title = label;
+  b.setAttribute("aria-label", label);
   b.disabled = disabled;
   b.appendChild(icon(iconName));
   return b;
@@ -602,9 +602,16 @@ function renderSettingsList() {
     const meta = el("div", "ep-meta");
     meta.append(el("div", "ep-name", r.label), el("div", "ep-url mono", r.origin));
     const actions = el("div", "ep-actions");
-    const lockedKey = r.locked ? "Settings_Locked" : null;
-    const edit = miniButton("edit", "square-pen", lockedKey || "Settings_EditServer", "", r.locked);
-    const del = miniButton("delete", "trash-2", lockedKey || "Settings_DeleteServer", "danger", r.locked || state.draft.length <= 1);
+    const edit = miniButton("edit", "square-pen", t(r.locked ? "Settings_Locked" : "Settings_EditServer"), "", r.locked);
+    const del = miniButton("delete", "trash-2", t(r.locked ? "Settings_Locked" : "Settings_DeleteServer"), "danger", r.locked || state.draft.length <= 1);
+    // Keyboard and single-click way to do what dragging the card does; like dragging, off while a card is being edited.
+    const up = miniButton("up", "chevron-down", t("Settings_MoveUpFormat", r.label), "", editingInPlace || idx === 0);
+    const down = miniButton("down", "chevron-down", t("Settings_MoveDownFormat", r.label), "", editingInPlace || idx === state.draft.length - 1);
+    [[up, idx - 1, "up"], [down, idx + 1, "down"]].forEach(([button, target, action]) => button.addEventListener("click", () => {
+      state.draft.splice(target, 0, state.draft.splice(idx, 1)[0]);
+      renderSettingsList();
+      focusCard(target, action);
+    }));
     edit.addEventListener("click", () => {
       state.editingIndex = idx;
       ui.epName.value = r.label;
@@ -622,7 +629,7 @@ function renderSettingsList() {
       renderSettingsList();
       focusCard(Math.min(idx, state.draft.length - 1), "delete");
     });
-    actions.append(edit, del);
+    actions.append(up, down, edit, del);
     card.append(meta, actions);
     card.addEventListener("pointerdown", (ev) => {
       if (state.editingIndex >= 0 || ev.button !== 0 || ev.target.closest(".ep-actions")) return;

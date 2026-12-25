@@ -828,6 +828,8 @@
   <data name="Route_Offline" xml:space="preserve"><value>Ngoại tuyến</value></data>
   <data name="Settings_ServerName" xml:space="preserve"><value>Tên máy chủ</value></data>
   <data name="Settings_ServerAddress" xml:space="preserve"><value>Địa chỉ máy chủ</value></data>
+  <data name="Settings_MoveUpFormat" xml:space="preserve"><value>Chuyển {0} lên trên</value></data>
+  <data name="Settings_MoveDownFormat" xml:space="preserve"><value>Chuyển {0} xuống dưới</value></data>
   <data name="Settings_EditServer" xml:space="preserve"><value>Sửa máy chủ</value></data>
   <data name="Settings_DeleteServer" xml:space="preserve"><value>Xóa máy chủ</value></data>
   <data name="Settings_Locked" xml:space="preserve"><value>Máy chủ do quản trị viên cấu hình</value></data>

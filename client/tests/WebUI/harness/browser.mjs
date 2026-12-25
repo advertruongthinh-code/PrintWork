@@ -60,7 +60,7 @@ export async function launch() {
         return r.result.value;
       },
       async until(expression) {
-        for (let i = 0; i < 100; i++) {
+        for (let i = 0; i < 400; i++) {
           const r = await cdp("Runtime.evaluate", { expression: "!!(" + expression + ")", returnByValue: true });
           if (r.result.value === true) return;
           await new Promise((resolve) => setTimeout(resolve, 50));

@@ -687,6 +687,8 @@ namespace PrintWork.Core.Contracts
         public const string RouteOffline = "Route_Offline";
         public const string SettingsServerName = "Settings_ServerName";
         public const string SettingsServerAddress = "Settings_ServerAddress";
+        public const string SettingsMoveUpFormat = "Settings_MoveUpFormat";
+        public const string SettingsMoveDownFormat = "Settings_MoveDownFormat";
         public const string SettingsEditServer = "Settings_EditServer";
         public const string SettingsDeleteServer = "Settings_DeleteServer";
         public const string SettingsLocked = "Settings_Locked";

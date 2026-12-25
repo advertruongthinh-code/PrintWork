@@ -480,12 +480,19 @@ body.pw-login { overflow: hidden; display: flex; flex-direction: column; }
 .ep-name { font-size: 12.5px; font-weight: 550; color: var(--ink-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ep-url { font-size: 11px; color: var(--ink-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 .ep-actions { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
+/* 200 % zoom: the four buttons go below, or the server name would be cut to a few letters */
+@media (max-width: 320px) {
+  .ep-card { flex-wrap: wrap; }
+  .ep-meta { flex-basis: 100%; }
+  .ep-actions { margin-left: auto; }
+}
 .btn-mini-icon {
   width: 26px; height: 26px; padding: 0; border: none; border-radius: 8px; background: transparent; color: var(--ink-secondary);
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
   transition: background-color 120ms var(--ease-snap), color 120ms var(--ease-snap), box-shadow 120ms var(--ease-snap);
 }
 .btn-mini-icon svg { width: 14px; height: 14px; display: block; }
+.btn-mini-icon[data-action="up"] svg { transform: rotate(180deg); }
 .btn-mini-icon:hover:not(:disabled) { background: var(--fill-ghost-hover); color: var(--ink-primary); }
 .btn-mini-icon:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 .btn-mini-icon:disabled { opacity: 0.35; cursor: not-allowed; }

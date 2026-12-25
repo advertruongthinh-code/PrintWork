@@ -20,7 +20,7 @@ test("Esc closes only the innermost layer of Settings and keeps the drafts", asy
   const page = await openSettings();
   await click(page, ".ep-card:nth-child(4) .danger");
   for (const field of ["#epNameInput", "#epUrlInput", "#epFormSave"]) {
-    await click(page, ".ep-card:nth-child(2) .btn-mini-icon:not(.danger)");
+    await click(page, '.ep-card:nth-child(2) [data-action="edit"]');
     await page.run((s) => document.querySelector(s).focus(), field);
     await page.key("Escape");
     assert.equal(await shown(page, "epForm"), false, field);
@@ -62,10 +62,14 @@ test("focus stays on the server cards after save, cancel and delete", async () =
   await page.key("Escape");
   assert.equal(await focused(page), "addEpBtn");
 
-  await click(page, '.ep-card:nth-child(3) [data-action="delete"]'); // the next card is locked: nothing on it can take focus
-  assert.equal(await focused(page), "addEpBtn");
-  await click(page, '.ep-card:nth-child(1) [data-action="delete"]');
-  assert.equal(await focused(page), "addEpBtn");
+  await click(page, '.ep-card:nth-child(5) [data-action="edit"]');
+  await page.key("Escape");
+  const name = (await focused(page)).slice("edit:".length);
+  await click(page, '.ep-card:nth-child(1) [data-action="delete"]'); // the next card is locked: its first usable button takes focus
+  assert.equal(await focused(page), "down:" + await page.run(() => document.querySelector(".ep-name").textContent));
+  await click(page, '.ep-card:nth-child(4) [data-action="edit"]');
+  await page.key("Escape");
+  assert.equal(await focused(page), "edit:" + name);
   await page.close();
 });
 
@@ -148,6 +152,50 @@ test("servers can be added, edited and deleted, then saved together", async () =
   assert.equal(rows[0], "May moi may-moi.local");
   assert.equal(rows[2], "VPN 2 100.88.10.10");
   assert.equal(rows.some((r) => r.includes("pw-bak")), false);
+  await page.close();
+});
+
+test("the move buttons reorder servers from the keyboard, keep focus and are saved", async () => {
+  const page = await openSettings();
+  const names = () => page.run(() => Array.from(document.querySelectorAll(".ep-name"), (n) => n.textContent));
+  const [first, second, ...rest] = await names();
+  const state = (action, n) => page.run((a, i) => {
+    const b = document.querySelector(".ep-card:nth-child(" + i + ') [data-action="' + a + '"]');
+    return [b.disabled, b.getAttribute("aria-label")];
+  }, action, n);
+  assert.equal((await state("up", 1))[0], true);
+  assert.equal((await state("down", 5))[0], true);
+  const [disabled, label] = await state("down", 1);
+  assert.equal(disabled, false);
+  assert.ok(label.includes(first), label);
+
+  await page.run(() => document.querySelector('.ep-card:nth-child(2) [data-action="down"]').focus());
+  await page.key("Enter");
+  assert.deepEqual(await names(), [first, rest[0], second, ...rest.slice(1)]);
+  assert.equal(await focused(page), "down:" + second);
+  await page.key(" ");
+  await page.key("Enter");
+  assert.deepEqual(await names(), [first, ...rest, second]);
+  assert.equal(await focused(page), "up:" + second); // at the end "down" is disabled, focus stays on the card
+  const rows = await savedRoutes(page);
+  assert.ok(rows[rows.length - 1].startsWith(second), rows.join());
+  await page.close();
+});
+
+test("dragging a server card still reorders", async () => {
+  const page = await openSettings();
+  const order = await page.run(async () => {
+    const card = document.querySelector(".ep-card"), r = card.getBoundingClientRect();
+    const fire = (type, y) => (type === "pointerdown" ? card : window).dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX: r.left + 20, clientY: y }));
+    fire("pointerdown", r.top + 10);
+    fire("pointermove", r.top + 20);
+    fire("pointermove", r.top + 10 + r.height + 30);
+    fire("pointerup", r.top + 10 + r.height + 30);
+    const moved = card.querySelector(".ep-name").textContent;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return Array.from(document.querySelectorAll(".ep-name"), (n) => n.textContent).indexOf(moved);
+  });
+  assert.equal(order, 1);
   await page.close();
 });
 
