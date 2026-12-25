@@ -8,6 +8,30 @@ using System.Text;
 
 namespace PrintWork.Core.Services
 {
+    /// <summary>A LAN certificate seen during a handshake that was not trusted; shown to the user before TOFU.</summary>
+    public sealed class ObservedLanCertificate
+    {
+        internal ObservedLanCertificate(X509Certificate2 leaf, string certSha256, string? pinnedSha256)
+        {
+            CertSha256 = certSha256;
+            Subject = leaf.Subject;
+            Issuer = leaf.Issuer;
+            NotBeforeUtc = leaf.NotBefore.ToUniversalTime();
+            NotAfterUtc = leaf.NotAfter.ToUniversalTime();
+            PinnedSha256 = pinnedSha256;
+        }
+
+        public string CertSha256 { get; }
+        public string Subject { get; }
+        public string Issuer { get; }
+        public DateTime NotBeforeUtc { get; }
+        public DateTime NotAfterUtc { get; }
+
+        /// <summary>Previously pinned digest when the certificate changed (lan_cert_mismatch); null for a first-time offer.</summary>
+        public string? PinnedSha256 { get; }
+        public bool IsMismatch => PinnedSha256 is not null;
+    }
+
     public static class CertificatePinValidator
     {
         private const string ServerAuth = "1.3.6.1.5.5.7.3.1";
@@ -67,7 +91,7 @@ namespace PrintWork.Core.Services
         }
 
         public static bool ValidateCertificate(TrustedEndpoint endpoint, X509Certificate? cert, X509Chain? offeredChain,
-            LocalConfigStore? pinStore = null, Action<TrustedEndpoint, string>? observeLanCertificate = null,
+            LocalConfigStore? pinStore = null, Action<TrustedEndpoint, ObservedLanCertificate>? observeLanCertificate = null,
             Action<TrustedEndpoint>? observeUntrustedRoot = null)
         {
             if (cert is null)
@@ -109,16 +133,19 @@ namespace PrintWork.Core.Services
                 string digest = ComputeCertificateSha256Hex(leaf);
                 if (pinStore?.TryGetTofuPin(GetPinKey(endpoint.Origin), out TofuPinEntry? pin) == true && pin is not null)
                 {
-                    return FixedTimeAsciiEquals(pin.CertSha256, digest);
+                    if (FixedTimeAsciiEquals(pin.CertSha256, digest))
+                    {
+                        return true;
+                    }
+                    observeLanCertificate?.Invoke(endpoint, new ObservedLanCertificate(leaf, digest, pin.CertSha256));
+                    return false;
                 }
                 if (HasTrustedPublicChain(leaf, offeredChain, checkRevocation: false, out _))
                 {
                     return true;
                 }
-                if (leaf.SubjectName.RawData.SequenceEqual(leaf.IssuerName.RawData))
-                {
-                    observeLanCertificate?.Invoke(endpoint, digest);
-                }
+                // Self-signed and internal-CA (Synology/AD) LAN certificates both go to the TOFU offer.
+                observeLanCertificate?.Invoke(endpoint, new ObservedLanCertificate(leaf, digest, null));
                 return false;
             }
             catch (CryptographicException)

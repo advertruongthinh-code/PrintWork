@@ -46,7 +46,7 @@ namespace PrintWork.Core.Services
         private readonly HttpClient _http;
         private const string DeploymentHeader = "X-PrintWork-Deployment-Id";
         private readonly ITrustedEndpointCatalog _catalog;
-        private readonly ConcurrentDictionary<TrustedEndpoint, string> _pendingLanCertificates = new();
+        private readonly ConcurrentDictionary<TrustedEndpoint, ObservedLanCertificate> _pendingLanCertificates = new();
         private readonly ConcurrentDictionary<TrustedEndpoint, byte> _untrustedRoots = new();
         private readonly bool _fixtureTransport;
         private readonly HttpMessageHandler? _handler;
@@ -208,21 +208,33 @@ namespace PrintWork.Core.Services
             return CertificatePinValidator.ValidateCertificate(endpoint, cert, chain,
                 _catalog is ConfiguredEndpointCatalog ? _configStore : null,
                 _catalog is ConfiguredEndpointCatalog
-                    ? (target, digest) => _pendingLanCertificates.TryAdd(target, digest)
-                    : (Action<TrustedEndpoint, string>?)null,
+                    ? (target, observed) => _pendingLanCertificates[target] = observed
+                    : (Action<TrustedEndpoint, ObservedLanCertificate>?)null,
                 target => _untrustedRoots.TryAdd(target, 0));
         }
 
         public bool HasUntrustedPublicRoot(TrustedEndpoint endpoint) => _untrustedRoots.ContainsKey(endpoint);
 
         public string? GetPendingLanCertificate(TrustedEndpoint endpoint) =>
-            _pendingLanCertificates.TryGetValue(endpoint, out string digest) ? digest : null;
+            GetPendingLanCertificateDetails(endpoint)?.CertSha256;
+
+        /// <summary>First-time TOFU offer with subject, issuer and validity; null when none or when the pin changed.</summary>
+        public ObservedLanCertificate? GetPendingLanCertificateDetails(TrustedEndpoint endpoint) =>
+            _pendingLanCertificates.TryGetValue(endpoint, out ObservedLanCertificate observed) && !observed.IsMismatch
+                ? observed
+                : null;
+
+        /// <summary>Certificate that differs from the stored TOFU pin (lan_cert_mismatch); never confirmable.</summary>
+        public ObservedLanCertificate? GetLanCertificateMismatch(TrustedEndpoint endpoint) =>
+            _pendingLanCertificates.TryGetValue(endpoint, out ObservedLanCertificate observed) && observed.IsMismatch
+                ? observed
+                : null;
 
         public bool ConfirmLanCertificate(TrustedEndpoint endpoint, string digest)
         {
             if (!endpoint.IsLanRoute || !Routes.Endpoints.Contains(endpoint) ||
-                !_pendingLanCertificates.TryGetValue(endpoint, out string offered) ||
-                !string.Equals(offered, digest, StringComparison.Ordinal))
+                GetPendingLanCertificateDetails(endpoint) is not { } offered ||
+                !string.Equals(offered.CertSha256, digest, StringComparison.Ordinal))
             {
                 return false;
             }

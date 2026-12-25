@@ -36,6 +36,7 @@ namespace PrintWork.Core.ViewModels
         private readonly Dictionary<long, List<long>> _printerMatrix = new();
         private Dictionary<long, string> _postProcessNames = new();
         private List<OfflineOutboxItem> _outbox = new();
+        private OfflineOutboxService? _outboxService;
         private Dictionary<long, OrderDetailResponse> _cachedDetails = new();
         private ActorInfo _currentActor = new();
         private OrderRowItem? _selectedOrder;
@@ -235,6 +236,8 @@ namespace PrintWork.Core.ViewModels
             };
         }
         public bool HasLegacyOutbox => _hasLegacyOutbox;
+        public bool IsOutboxLocked => _outboxService?.IsLocked == true;
+        public OfflineOutboxService? OutboxService => _outboxService;
         private bool HasCurrentSession => !_sessionId.HasValue ||
             (_apiClient.SessionId == _sessionId && _apiClient.SessionDeploymentId == _deploymentId);
 
@@ -446,9 +449,11 @@ namespace PrintWork.Core.ViewModels
             SetActor(actor);
             _hasLegacyOutbox = _configStore.HasLegacyOfflineOutbox(actor.Username);
             OnPropertyChanged(nameof(HasLegacyOutbox));
-            _outbox = _deploymentId is Guid deploymentId
-                ? _configStore.LoadOfflineOutbox(deploymentId, actor.Username)
-                : new List<OfflineOutboxItem>();
+            _outboxService = _deploymentId is Guid deploymentId
+                ? new OfflineOutboxService(_configStore, deploymentId, actor.Username)
+                : null;
+            _outbox = _outboxService?.Snapshot() ?? new List<OfflineOutboxItem>();
+            OnPropertyChanged(nameof(IsOutboxLocked));
             OrdersCacheSnapshot cachedOrders = LoadOrdersCache();
             _cachedDetails = cachedOrders.CachedOrderDetails ?? new Dictionary<long, OrderDetailResponse>();
             NotifyOutboxProperties();
@@ -864,7 +869,7 @@ namespace PrintWork.Core.ViewModels
         public void DismissSelectedConflict()
         {
             long? orderId = Detail.OrderId ?? SelectedOrder?.Id;
-            if (!orderId.HasValue || _deploymentId is not Guid deploymentId || string.IsNullOrWhiteSpace(_currentActor.Username))
+            if (!orderId.HasValue || _outboxService is not { IsLocked: false } outbox)
             {
                 return;
             }
@@ -874,7 +879,7 @@ namespace PrintWork.Core.ViewModels
             if (removed > 0)
             {
                 _urgentAlertOrderIds.Remove(orderId.Value);
-                _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, _outbox);
+                outbox.Commit(_outbox);
                 ReapplyOutboxOverlays();
                 NotifyOutboxProperties();
                 StatusMessage = string.Empty;
@@ -969,9 +974,9 @@ namespace PrintWork.Core.ViewModels
             long confirmedAtMs,
             BatchActionReport report)
         {
-            if (_deploymentId is Guid deploymentId && !string.IsNullOrWhiteSpace(_currentActor.Username))
+            if (_outboxService is { IsLocked: false } outbox && !string.IsNullOrWhiteSpace(_currentActor.Username))
             {
-                var nextOutbox = new List<OfflineOutboxItem>(_outbox);
+                var nextOutbox = new List<OfflineOutboxItem>();
                 foreach (StagedOrderSnapshot s in chunk)
                 {
                     nextOutbox.Add(new OfflineOutboxItem
@@ -988,12 +993,12 @@ namespace PrintWork.Core.ViewModels
                         SyncState = OfflineOutboxItem.SyncStatePending,
                     });
                 }
-                _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, nextOutbox);
+                outbox.TryEnqueue(nextOutbox);
                 foreach (StagedOrderSnapshot s in chunk)
                 {
                     _stagedSelections.Remove(s.OrderId);
                 }
-                _outbox = nextOutbox;
+                _outbox = outbox.Snapshot();
                 ReapplyOutboxOverlays();
                 NotifyOutboxProperties();
                 StatusMessage = _loc.Get(LocalizationKeys.MsgOfflineCompleteQueued);
@@ -1015,9 +1020,14 @@ namespace PrintWork.Core.ViewModels
                 StatusMessage = _loc.Get(LocalizationKeys.MsgManualFileGenerationUnavailable);
                 return false;
             }
-            if (_deploymentId is not Guid deploymentId || string.IsNullOrWhiteSpace(_currentActor.Username))
+            if (_outboxService is not { } outbox || string.IsNullOrWhiteSpace(_currentActor.Username))
             {
                 StatusMessage = _loc.Get(LocalizationKeys.OfflineDeploymentRequired);
+                return false;
+            }
+            if (outbox.IsLocked)
+            {
+                StatusMessage = _loc.Get(LocalizationKeys.ErrorKey("offline_outbox_locked"));
                 return false;
             }
 
@@ -1037,9 +1047,8 @@ namespace PrintWork.Core.ViewModels
                 SyncState = OfflineOutboxItem.SyncStatePending,
                 LastError = null,
             };
-            var pending = new List<OfflineOutboxItem>(_outbox) { item };
-            _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, pending);
-            _outbox = pending;
+            outbox.TryEnqueue(new[] { item });
+            _outbox = outbox.Snapshot();
             ReapplyOutboxOverlays();
             StatusMessage = _loc.Get(LocalizationKeys.MsgOfflineCompleteQueued);
             return true;
@@ -1047,16 +1056,14 @@ namespace PrintWork.Core.ViewModels
 
         private async Task FlushOutboxPassAsync(CancellationToken ct)
         {
-            if (_deploymentMismatch || !HasCurrentSession || _deploymentId is not Guid deploymentId ||
+            // A revoked or locked queue never sends just because the connection came back.
+            if (_deploymentMismatch || !HasCurrentSession || _outboxService is not { CanSend: true } outbox ||
                 string.IsNullOrWhiteSpace(_currentActor.Username))
             {
                 return;
             }
 
-            List<OfflineOutboxItem> pending = _outbox
-                .Where(o => string.Equals(o.SyncState, OfflineOutboxItem.SyncStatePending, StringComparison.Ordinal))
-                .OrderBy(o => o.QueuedAtMs)
-                .ToList();
+            List<OfflineOutboxItem> pending = outbox.PendingInOrder();
             if (pending.Count == 0)
             {
                 return;
@@ -1072,53 +1079,28 @@ namespace PrintWork.Core.ViewModels
                 {
                     break;
                 }
-                List<OfflineOutboxItem> chunk = pending.GetRange(offset, Math.Min(50, pending.Count - offset));
+                List<OfflineOutboxItem> chunk = pending.GetRange(
+                    offset, Math.Min(OfflineOutboxService.BatchSize, pending.Count - offset));
                 try
                 {
-                    var req = new BatchCompleteItemsRequest
-                    {
-                        Items = chunk.Select(item => new BatchCompleteItem
-                        {
-                            Id = item.OrderId,
-                            ExpectedRevision = item.ExpectedRevision,
-                            ExpectedFileVersion = item.ExpectedFileVersion,
-                            ExpectedFileGeneration = item.ExpectedFileGeneration,
-                            ClientOpId = item.ClientOpId,
-                            ClientCompletedAtMs = item.ClientCompletedAtMs,
-                        }).ToList(),
-                    };
-                    BatchOrderResponse resp = await _apiClient.BatchCompleteOrdersAsync(req, ct);
+                    BatchOrderResponse resp = await _apiClient.BatchCompleteOrdersAsync(
+                        OfflineOutboxService.BuildRequest(chunk), ct);
                     IsOfflineMode = false;
 
-                    foreach (BatchOrderSucceeded ok in resp.Succeeded)
+                    OutboxApplyResult applied = outbox.ApplyResponse(chunk, resp, fail =>
+                        string.IsNullOrWhiteSpace(fail.Message) ? _loc.Get(LocalizationKeys.ErrorKey(fail.ErrorCode)) : fail.Message);
+                    _outbox = outbox.Snapshot();
+                    foreach (long id in applied.SyncedOrderIds)
                     {
-                        _outbox.RemoveAll(o => o.OrderId == ok.Id &&
-                            (string.IsNullOrWhiteSpace(ok.ClientOpId) || string.Equals(o.ClientOpId, ok.ClientOpId, StringComparison.Ordinal)));
-                        _urgentAlertOrderIds.Remove(ok.Id);
+                        _urgentAlertOrderIds.Remove(id);
                         synced++;
                     }
-                    foreach (BatchOrderFailed fail in resp.Failed)
+                    foreach (OfflineOutboxItem item in applied.Conflicts)
                     {
-                        OfflineOutboxItem? item = chunk.FirstOrDefault(o =>
-                            o.OrderId == fail.Id &&
-                            (string.IsNullOrWhiteSpace(fail.ClientOpId) || string.Equals(o.ClientOpId, fail.ClientOpId, StringComparison.Ordinal)));
-                        if (item is null)
-                        {
-                            continue;
-                        }
-                        if (fail.StatusCode == 400 || fail.StatusCode == 409 || fail.StatusCode == 403 ||
-                            fail.StatusCode == 404 || fail.StatusCode == 422)
-                        {
-                            item.SyncState = OfflineOutboxItem.SyncStateConflict;
-                            item.LastError = string.IsNullOrWhiteSpace(fail.Message)
-                                ? _loc.Get(LocalizationKeys.ErrorKey(fail.ErrorCode))
-                                : fail.Message;
-                            _urgentAlertOrderIds.Add(item.OrderId);
-                            conflicts++;
-                            UrgentAlertArrived?.Invoke(this, _loc.Get(LocalizationKeys.AlertKindKey("offline_conflict")));
-                        }
+                        _urgentAlertOrderIds.Add(item.OrderId);
+                        conflicts++;
+                        UrgentAlertArrived?.Invoke(this, _loc.Get(LocalizationKeys.AlertKindKey("offline_conflict")));
                     }
-                    _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, _outbox);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -1132,13 +1114,14 @@ namespace PrintWork.Core.ViewModels
                         item.RetryCount++;
                         item.LastError = msg;
                     }
-                    _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, _outbox);
+                    outbox.Commit(_outbox);
                     IsOfflineMode = true;
                     hitTransient = true;
                     break;
                 }
                 catch (ApiException apiEx) when (apiEx.StatusCode == HttpStatusCode.Unauthorized)
                 {
+                    outbox.Suspend();
                     StatusMessage = ViewModelHelpers.TranslateException(apiEx, _loc);
                     break;
                 }

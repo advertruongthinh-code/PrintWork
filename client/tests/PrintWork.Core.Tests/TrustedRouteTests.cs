@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
@@ -385,6 +387,130 @@ namespace PrintWork.Core.Tests
             Assert.False(vm.CanSubmit);
             vm.ReloadConnectionConfig();
             Assert.True(vm.CanSubmit);
+        }
+
+        [Fact]
+        public void InternalCaLanCertificateIsOfferedForTofuWithSubjectAndIssuer()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            TrustedEndpoint endpoint = CreateOfficeLanEndpoint(store);
+            using RSA caKey = RSA.Create(2048);
+            using X509Certificate2 ca = CreateInternalCa(caKey);
+            using X509Certificate2 leaf = CreateLanLeaf("10.0.0.10", ca, caKey);
+            ObservedLanCertificate? observed = null;
+
+            Assert.False(CertificatePinValidator.ValidateCertificate(endpoint, leaf, null, store, (_, offer) => observed = offer));
+
+            Assert.NotNull(observed);
+            Assert.False(observed!.IsMismatch);
+            Assert.Equal("CN=nas-office-fixture", observed.Subject);
+            Assert.Equal("CN=fixture-internal-ca", observed.Issuer);
+            Assert.Equal(CertificatePinValidator.ComputeCertificateSha256Hex(leaf), observed.CertSha256);
+            Assert.True(observed.NotAfterUtc > DateTime.UtcNow);
+            Assert.False(store.TryGetTofuPin(CertificatePinValidator.GetPinKey(endpoint.Origin), out _));
+        }
+
+        [Fact]
+        public void ChangedLanCertificateReportsMismatchWithOldAndNewDigestAndStaysBlocked()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            TrustedEndpoint endpoint = CreateOfficeLanEndpoint(store);
+            using RSA caKey = RSA.Create(2048);
+            using X509Certificate2 ca = CreateInternalCa(caKey);
+            using X509Certificate2 original = CreateLanLeaf("10.0.0.10", ca, caKey);
+            using X509Certificate2 replacement = CreateLanLeaf("10.0.0.10", ca, caKey);
+            string pinned = CertificatePinValidator.ComputeCertificateSha256Hex(original);
+            store.SaveTofuPin(CertificatePinValidator.GetPinKey(endpoint.Origin), pinned);
+            ObservedLanCertificate? observed = null;
+
+            Assert.True(CertificatePinValidator.ValidateCertificate(endpoint, original, null, store));
+            Assert.False(CertificatePinValidator.ValidateCertificate(endpoint, replacement, null, store, (_, offer) => observed = offer));
+
+            Assert.True(observed!.IsMismatch);
+            Assert.Equal(pinned, observed.PinnedSha256);
+            Assert.Equal(CertificatePinValidator.ComputeCertificateSha256Hex(replacement), observed.CertSha256);
+        }
+
+        [Fact]
+        public void ApiClientOffersOnlyFirstTimeLanCertificateAndRefusesToOverrideMismatch()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var catalog = new ConfiguredEndpointCatalog(
+                TrustedEndpointCatalog.Parse("{\"catalog_version\":1,\"endpoints\":[]}"), store);
+            using var api = new ApiClient(store, "1.0.0", endpointCatalog: catalog);
+            TrustedEndpoint endpoint = Assert.Single(catalog.Endpoints, e => e.Origin.Host == "10.0.0.10");
+            using RSA caKey = RSA.Create(2048);
+            using X509Certificate2 ca = CreateInternalCa(caKey);
+            using X509Certificate2 first = CreateLanLeaf("10.0.0.10", ca, caKey);
+            using X509Certificate2 second = CreateLanLeaf("10.0.0.10", ca, caKey);
+
+            Assert.False(api.ValidateRouteCertificate(endpoint, first, null));
+            ObservedLanCertificate offer = Assert.IsType<ObservedLanCertificate>(api.GetPendingLanCertificateDetails(endpoint));
+            Assert.Equal("CN=fixture-internal-ca", offer.Issuer);
+            Assert.False(api.ConfirmLanCertificate(endpoint, CertificatePinValidator.ComputeCertificateSha256Hex(second)));
+            Assert.True(api.ConfirmLanCertificate(endpoint, offer.CertSha256));
+            Assert.True(api.ValidateRouteCertificate(endpoint, first, null));
+
+            Assert.False(api.ValidateRouteCertificate(endpoint, second, null));
+            Assert.Null(api.GetPendingLanCertificate(endpoint));
+            ObservedLanCertificate mismatch = Assert.IsType<ObservedLanCertificate>(api.GetLanCertificateMismatch(endpoint));
+            Assert.Equal(offer.CertSha256, mismatch.PinnedSha256);
+            Assert.False(api.ConfirmLanCertificate(endpoint, mismatch.CertSha256));
+        }
+
+        [Theory]
+        [InlineData("00000000-0000-0000-0000-000000000000")]
+        [InlineData("11111111-1111-1111-1111-111111111111")]
+        [InlineData(null)]
+        public async Task HealthWithEmptyOrInvalidDeploymentIdReportsNoMeasurement(string? deployment)
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var handler = new StubHttpHandler((_, _) => StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                deployment is null ? "{\"status\":\"ok\"}" : "{\"deployment_id\":\"" + deployment + "\"}"));
+            using var api = new ApiClient(store, "1.0.0", handler, CreateCatalog());
+
+            ActiveEndpointState state = await api.RefreshRoutesAsync();
+
+            EndpointProbeResult probe = Assert.Single(state.Probes);
+            Assert.Null(probe.RoundtripMs);
+            Assert.Null(probe.ObservedDeploymentId);
+            Assert.Null(state.ActiveDataEndpoint);
+        }
+
+        private static TrustedEndpoint CreateOfficeLanEndpoint(LocalConfigStore store)
+        {
+            store.SaveUserEndpoints(new[] { new UserEndpointEntry { Id = "lan-office", BaseUrl = "10.0.0.10" } });
+            var catalog = new ConfiguredEndpointCatalog(
+                TrustedEndpointCatalog.Parse("{\"catalog_version\":1,\"endpoints\":[]}"), store);
+            return Assert.Single(catalog.Endpoints);
+        }
+
+        private static X509Certificate2 CreateInternalCa(RSA key)
+        {
+            var request = new CertificateRequest("CN=fixture-internal-ca", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+            return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-2), DateTimeOffset.UtcNow.AddDays(30));
+        }
+
+        private static X509Certificate2 CreateLanLeaf(string ip, X509Certificate2 ca, RSA caKey)
+        {
+            using RSA key = RSA.Create(2048);
+            var request = new CertificateRequest("CN=nas-office-fixture", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            var san = new SubjectAlternativeNameBuilder();
+            san.AddIpAddress(IPAddress.Parse(ip));
+            request.CertificateExtensions.Add(san.Build());
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+                new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, critical: false));
+            byte[] serial = Guid.NewGuid().ToByteArray();
+            serial[0] &= 0x7f;
+            using X509Certificate2 signed = request.Create(ca.SubjectName, X509SignatureGenerator.CreateForRSA(caKey, RSASignaturePadding.Pkcs1),
+                DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(10), serial);
+            return new X509Certificate2(signed.RawData);
         }
 
         private static HttpResponseMessage Health(string deployment) =>

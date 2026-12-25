@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace PrintWork.Core.Services
 {
@@ -67,6 +68,8 @@ namespace PrintWork.Core.Services
         public string DeviceId { get; set; } = LocalConfigStore.SanitizeDeviceId(Environment.MachineName);
         public string WorkshopUncRoot { get; set; } = @"\\192.168.1.10\SanXuat";
         public string OfficeDropzoneUncRoot { get; set; } = @"\\10.0.0.10\XuatFile";
+        public string OfficeSanXuatUncRoot { get; set; } = DefaultOfficeSanXuatUncRoot;
+        public const string DefaultOfficeSanXuatUncRoot = @"\\10.0.0.10\SanXuat";
         public string EventsTransport { get; set; } = "auto";
         public string SelectedEndpointId { get; set; } = string.Empty;
         public int ConfigSchemaVersion { get; set; }
@@ -82,6 +85,7 @@ namespace PrintWork.Core.Services
                 DeviceId = DeviceId,
                 WorkshopUncRoot = WorkshopUncRoot,
                 OfficeDropzoneUncRoot = OfficeDropzoneUncRoot,
+                OfficeSanXuatUncRoot = OfficeSanXuatUncRoot,
                 EventsTransport = EventsTransport,
                 SelectedEndpointId = SelectedEndpointId,
                 ConfigSchemaVersion = ConfigSchemaVersion,
@@ -150,6 +154,69 @@ namespace PrintWork.Core.Services
 
         [JsonPropertyName("kanban_sort_direction")]
         public string KanbanSortDirection { get; set; } = SortDescending;
+    }
+
+    /// <summary>
+    /// Immutable layout scope handed to one window. Deferred saves keep this scope; once the session generation
+    /// moves on, the window closes or a reset happens after the save was scheduled, the save is dropped.
+    /// </summary>
+    public sealed class UiLayoutScope
+    {
+        private readonly LocalConfigStore _store;
+        private int _closed;
+        private int _resetCount;
+
+        internal UiLayoutScope(LocalConfigStore store, Guid deploymentId, string canonicalUsername, long sessionGeneration,
+            long windowTurn, string prefsPath)
+        {
+            _store = store;
+            DeploymentId = deploymentId;
+            CanonicalUsername = canonicalUsername;
+            SessionGeneration = sessionGeneration;
+            WindowTurn = windowTurn;
+            PrefsPath = prefsPath;
+        }
+
+        public Guid DeploymentId { get; }
+        public string CanonicalUsername { get; }
+        public long SessionGeneration { get; }
+        public long WindowTurn { get; }
+        public string PrefsPath { get; }
+
+        /// <summary>Token for a deferred save; pass it back to <see cref="TrySave(UiPreferences, int)"/>.</summary>
+        public int ResetCount => Volatile.Read(ref _resetCount);
+        public bool IsCurrent => Volatile.Read(ref _closed) == 0 && _store.UiLayoutSessionGeneration == SessionGeneration;
+
+        public UiPreferences Load() => _store.LoadScopedUiPreferences(PrefsPath);
+
+        public bool TrySave(UiPreferences prefs) => TrySave(prefs, ResetCount);
+
+        public bool TrySave(UiPreferences prefs, int observedResetCount)
+            => _store.TrySaveScopedUiPreferences(this, prefs, () => IsCurrent && ResetCount == observedResetCount);
+
+        public UiPreferences? UpdateColumnPreferences(Action<UiPreferences> mutate)
+        {
+            UiPreferences prefs = Load();
+            mutate(prefs);
+            prefs.ColumnLayoutSchemaVersion = 3;
+            return TrySave(prefs) ? prefs : null;
+        }
+
+        /// <summary>Restores layout defaults but keeps theme and display units; cancels saves scheduled before it.</summary>
+        public UiPreferences? ResetLayoutToDefaults()
+        {
+            UiPreferences current = Load();
+            var defaults = new UiPreferences
+            {
+                ThemeMode = current.ThemeMode,
+                DisplayDimUnit = current.DisplayDimUnit,
+                DisplayAreaUnit = current.DisplayAreaUnit,
+            };
+            int token = Interlocked.Increment(ref _resetCount);
+            return TrySave(defaults, token) ? defaults : null;
+        }
+
+        public void Close() => Interlocked.Exchange(ref _closed, 1);
     }
 
     public sealed class UserEndpointEntry
@@ -238,6 +305,8 @@ namespace PrintWork.Core.Services
                 ? Username
                 : $"{DisplayName} ({Username})";
     }
+
+    public enum DurableLoadStatus { Loaded, Missing, RecoveredFromBackup, Unreadable }
 
     public sealed class LocalConfigStore
     {
@@ -362,6 +431,10 @@ namespace PrintWork.Core.Services
                     {
                         cfg.OfficeDropzoneUncRoot = @"\\10.0.0.10\XuatFile";
                     }
+                    if (string.IsNullOrWhiteSpace(cfg.OfficeSanXuatUncRoot))
+                    {
+                        cfg.OfficeSanXuatUncRoot = ClientConfig.DefaultOfficeSanXuatUncRoot;
+                    }
                     bool upgraded = cfg.ConfigSchemaVersion < 1;
                     if (upgraded)
                     {
@@ -444,6 +517,57 @@ namespace PrintWork.Core.Services
                 prefs.RecentPerformers = prefs.RecentPerformers.GetRange(0, 30);
             }
             WriteJson(UiPrefsPath, prefs);
+        }
+
+        private long _uiLayoutSessionGeneration;
+
+        /// <summary>Called by the host on every login, logout or account switch; older layout scopes stop writing.</summary>
+        public long BeginUiLayoutSession() => Interlocked.Increment(ref _uiLayoutSessionGeneration);
+
+        public long UiLayoutSessionGeneration => Interlocked.Read(ref _uiLayoutSessionGeneration);
+
+        public string GetUiPrefsPath(Guid deploymentId, string username)
+            => Path.Combine(BaseDirectory, $"ui_prefs_{ComputeScopeHash(deploymentId, username)}.json");
+
+        /// <summary>
+        /// Layout store bound to one deployment, canonical account, session generation and window turn.
+        /// The first scope for an account imports the legacy shared <c>ui_prefs.json</c> once.
+        /// </summary>
+        public UiLayoutScope CreateUiLayoutScope(Guid deploymentId, string username, long sessionGeneration, long windowTurn)
+        {
+            string path = GetUiPrefsPath(deploymentId, username);
+            lock (_fileLock)
+            {
+                if (!File.Exists(path) && File.Exists(UiPrefsPath))
+                {
+                    UiPreferences legacy = LoadJsonOrDefault<UiPreferences>(UiPrefsPath);
+                    NormalizeUiPreferences(legacy);
+                    WriteJson(path, legacy);
+                }
+            }
+            return new UiLayoutScope(this, deploymentId, username.Trim().ToLowerInvariant(), sessionGeneration, windowTurn, path);
+        }
+
+        internal UiPreferences LoadScopedUiPreferences(string path)
+        {
+            UiPreferences prefs = LoadJsonOrDefault<UiPreferences>(path);
+            NormalizeUiPreferences(prefs);
+            return prefs;
+        }
+
+        internal bool TrySaveScopedUiPreferences(UiLayoutScope scope, UiPreferences prefs, Func<bool> stillOwned)
+        {
+            NormalizeUiPreferences(prefs);
+            lock (_fileLock)
+            {
+                // Re-check control right before the replace; a stale window or account never overwrites.
+                if (!stillOwned())
+                {
+                    return false;
+                }
+                WriteJson(scope.PrefsPath, prefs);
+                return true;
+            }
         }
 
         public UiPreferences UpdateColumnPreferences(Action<UiPreferences> mutate)
@@ -1302,7 +1426,10 @@ namespace PrintWork.Core.Services
             => LoadJsonOrDefault<List<OfflineOutboxItem>>(GetOfflineOutboxPath(username));
 
         public void SaveOfflineOutbox(Guid deploymentId, string username, List<OfflineOutboxItem> items)
-            => WriteJson(GetOfflineOutboxPath(deploymentId, username), items);
+            => WriteBytesDurable(GetOfflineOutboxPath(deploymentId, username), JsonSerializer.SerializeToUtf8Bytes(items, JsonOptions));
+
+        internal static List<OfflineOutboxItem>? DecodeOfflineOutbox(byte[] raw)
+            => raw.Length == 0 ? null : JsonSerializer.Deserialize<List<OfflineOutboxItem>>(raw, JsonOptions);
 
         public List<OfflineOutboxItem> LoadOfflineOutbox(Guid deploymentId, string username)
             => LoadJsonOrDefault<List<OfflineOutboxItem>>(GetOfflineOutboxPath(deploymentId, username));
@@ -1347,9 +1474,69 @@ namespace PrintWork.Core.Services
             }
         }
 
+        /// <summary>
+        /// Write-through temp file, flushed to disk, then <see cref="File.Replace(string, string, string)"/>
+        /// keeping the previous good copy as <c>&lt;path&gt;.bak</c>.
+        /// </summary>
+        public void WriteBytesDurable(string path, byte[] data)
+        {
+            lock (_fileLock)
+            {
+                WriteBytesAtomicFlushedNoLock(path, data);
+            }
+        }
+
+        /// <summary>
+        /// Reads a durable file. A file that is empty or fails <paramref name="accept"/> is renamed to
+        /// <c>&lt;path&gt;.corrupt-&lt;utc&gt;</c> and the <c>.bak</c> copy is tried; contents are never logged.
+        /// </summary>
+        public DurableLoadStatus ReadBytesDurable(string path, Func<byte[], bool> accept)
+        {
+            string backup = path + ".bak";
+            lock (_fileLock)
+            {
+                if (!File.Exists(path) && !File.Exists(backup))
+                {
+                    return DurableLoadStatus.Missing;
+                }
+                if (File.Exists(path))
+                {
+                    if (TryAcceptNoLock(path, accept))
+                    {
+                        return DurableLoadStatus.Loaded;
+                    }
+                    string quarantine = $"{path}.corrupt-{DateTime.UtcNow:yyyyMMdd'T'HHmmssfff'Z'}";
+                    File.Move(path, quarantine);
+                    LogWarning($"Unreadable local file moved aside: {Path.GetFileName(quarantine)}");
+                }
+                if (File.Exists(backup) && TryAcceptNoLock(backup, accept))
+                {
+                    WriteBytesAtomicFlushedNoLock(path, File.ReadAllBytes(backup));
+                    LogWarning($"Local file restored from backup: {Path.GetFileName(path)}");
+                    return DurableLoadStatus.RecoveredFromBackup;
+                }
+                LogWarning($"Local file and backup are unreadable: {Path.GetFileName(path)}");
+                return DurableLoadStatus.Unreadable;
+            }
+        }
+
+        private static bool TryAcceptNoLock(string path, Func<byte[], bool> accept)
+        {
+            try
+            {
+                byte[] raw = File.ReadAllBytes(path);
+                return raw.Length != 0 && accept(raw);
+            }
+            catch (Exception ex) when (ex is IOException || ex is JsonException || ex is CryptographicException ||
+                ex is UnauthorizedAccessException || ex is NotSupportedException || ex is ArgumentException)
+            {
+                return false;
+            }
+        }
+
         private void WriteBytesAtomicFlushedNoLock(string path, byte[] data)
         {
-            Directory.CreateDirectory(BaseDirectory);
+            Directory.CreateDirectory(Path.GetDirectoryName(path) ?? BaseDirectory);
             string tmpPath = $"{path}.tmp.{Guid.NewGuid():N}";
             using (var fs = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
             {
@@ -1360,7 +1547,7 @@ namespace PrintWork.Core.Services
             {
                 if (File.Exists(path))
                 {
-                    File.Replace(tmpPath, path, null);
+                    File.Replace(tmpPath, path, path + ".bak");
                 }
                 else
                 {
