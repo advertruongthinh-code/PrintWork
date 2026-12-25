@@ -1,0 +1,118 @@
+// Test-only mock of the Desktop loopback host for Web UI QA screenshots. Not shipped.
+// Usage: node client/tests/WebUI/harness/serve.mjs [port]  then open http://127.0.0.1:<port>/ui/<scenario>/
+// Scenarios: mockup, lan-ok, lan-confirm, soft-update, update-required, update-progress.
+import http from "node:http";
+import { readFileSync, existsSync } from "node:fs";
+import { join, extname, normalize, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = join(here, "..", "..", "..", "..");
+const webui = join(repo, "client", "src", "PrintWork.Desktop", "WebUI");
+const mockups = join(repo, "docs", "designs", "mockups");
+const dict = readFileSync(join(here, "i18n-mock.json"), "utf8");
+const baseRoutes = JSON.parse(readFileSync(join(here, "routes-mock.json"), "utf8"));
+const port = Number(process.argv[2] || 4917);
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
+const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8" };
+
+let scenario = "lan-ok";
+let routes = [];
+let revision = 1;
+const CERT = { subject: "CN=ds923.adver-tt.local", issuer: "CN=ADVER-TT-CA, DC=adver-tt, DC=local", not_before: "2026-01-05T00:00:00Z", not_after: "2027-01-05T00:00:00Z", sha256: "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07" };
+
+function resetScenario(name) {
+  scenario = name;
+  routes = baseRoutes.map((r) => Object.assign({}, r));
+  // "mockup" reproduces the mockup's four sample rows exactly, for pixel comparison only.
+  if (name === "mockup") routes = routes.slice(0, 4).map((r) => Object.assign(r, { locked: false }));
+  if (name === "lan-confirm") Object.assign(routes[0], { status: "pending_lan_cert", latency_ms: 21 });
+  revision = 1;
+}
+
+function updateStatus() {
+  const base = { current_version: "0.8.0", latest_version: "0.9.2", min_supported_version: "0.7.0", progress_percent: 0, error_key: null, can_retry: false, can_exit: true };
+  if (scenario === "soft-update") return Object.assign(base, { state: "optional_available" });
+  if (scenario === "update-required") return Object.assign(base, { state: "required", min_supported_version: "0.9.0", can_retry: true });
+  if (scenario === "update-progress") return Object.assign(base, { state: "preparing", min_supported_version: "0.9.0", progress_percent: 42, can_exit: false });
+  return Object.assign(base, { state: "up_to_date", latest_version: "0.8.0" });
+}
+
+function send(res, status, body, type) {
+  res.writeHead(status, { "Content-Type": type || "application/json; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff" });
+  res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let s = "";
+    req.on("data", (c) => { s += c; });
+    req.on("end", () => { try { resolve(s ? JSON.parse(s) : {}); } catch (e) { resolve({}); } });
+  });
+}
+
+async function api(req, res, path) {
+  if (req.headers["x-printwork-local-token"] !== "qa-csrf") return send(res, 403, { error_code: "local_origin_rejected", message: "" });
+  if (path === "/local/api/update/status") return send(res, 200, updateStatus());
+  if (path === "/local/api/update/start") return send(res, 200, Object.assign(updateStatus(), { state: "preparing", progress_percent: 42, can_exit: false }));
+  if (path === "/local/api/update/check" || path === "/local/api/update/exit") return send(res, 200, updateStatus());
+  if (path === "/local/api/auth/resume") return send(res, 401, { error_code: "session_expired", message: "" });
+  if (path === "/local/api/routes" && req.method === "GET") return send(res, 200, { revision: "r" + revision, routes });
+  if (path === "/local/api/routes" && req.method === "PUT") {
+    const body = await readBody(req);
+    if (body.expected_revision !== "r" + revision) return send(res, 409, { error_code: "stale_routes", message: "" });
+    routes = body.routes.map((r) => Object.assign({ locked: false, status: "online", latency_ms: 30 }, routes.find((x) => x.endpoint_id === r.endpoint_id) || {}, r));
+    revision++;
+    return send(res, 200, { revision: "r" + revision, routes });
+  }
+  if (path === "/local/api/auth/login") {
+    const body = await readBody(req);
+    const route = routes.find((r) => r.endpoint_id === body.endpoint_id);
+    if (!route) return send(res, 404, { error_code: "not_found", message: "" });
+    if (body.step === "probe") {
+      if (route.status === "pending_lan_cert") return send(res, 200, { status: "pending_lan_cert", offer_id: "offer-cert", expires_in_ms: 30000, origin: route.origin, certificate: CERT });
+      return send(res, 200, { status: "ready", offer_id: "offer-ready", expires_in_ms: 30000 });
+    }
+    if (body.step === "confirm_lan_cert") {
+      if (body.accept) Object.assign(route, { status: "online" });
+      return send(res, 200, body.accept ? { status: "ready", offer_id: "offer-ready" } : { status: "cancelled" });
+    }
+    if (body.step === "credentials") {
+      if (body.password === "wrong") return send(res, 401, { error_code: "ad_invalid_credentials", message: "Err_ad_invalid_credentials" });
+      return send(res, 200, { status: "authenticated", user: { username: body.username, display_name: body.username, role: "coordinator" }, deployment_id: "0b1e7f7a-6a3d-4c55-9a51-2f8f0c3d9e11" });
+    }
+    return send(res, 400, { error_code: "validation_failed", message: "" });
+  }
+  if (path === "/local/api/lifecycle/close") return send(res, 204, "");
+  return send(res, 404, { error_code: "not_found", message: "" });
+}
+
+http.createServer(async (req, res) => {
+  const url = new URL(req.url, "http://127.0.0.1");
+  const path = url.pathname;
+  if (path === "/local/i18n.js") return send(res, 200, "export const I18N = " + dict + ";\n", MIME[".js"]);
+  if (path === "/local/api/lifecycle/stream") {
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
+    res.write(": open\n\n");
+    if (scenario === "soft-update") res.write("event: server.hello\ndata: " + JSON.stringify({ latest_version: "0.9.2", min_supported_version: "0.7.0" }) + "\n\n");
+    const hb = setInterval(() => res.write(": hb\n\n"), 15000);
+    req.on("close", () => clearInterval(hb));
+    return;
+  }
+  if (path.startsWith("/local/api/")) return api(req, res, path);
+  const ui = /^\/ui\/([a-z-]+)\/$/.exec(path);
+  if (ui) {
+    resetScenario(ui[1]);
+    const html = readFileSync(join(webui, "login.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="fedcba9876543210fedcba9876543210">');
+    return send(res, 200, html, MIME[".html"]);
+  }
+  if (path.startsWith("/mockups/")) {
+    const file = normalize(join(mockups, path.slice("/mockups/".length)));
+    if (!file.startsWith(mockups) || !existsSync(file)) return send(res, 404, "", "text/plain");
+    res.writeHead(200, { "Content-Type": MIME[extname(file)] || "application/octet-stream" });
+    return res.end(readFileSync(file));
+  }
+  const file = normalize(join(webui, path));
+  if (!file.startsWith(webui) || !MIME[extname(file)] || !existsSync(file)) return send(res, 404, "", "text/plain");
+  return send(res, 200, readFileSync(file), MIME[extname(file)]);
+}).listen(port, "127.0.0.1", () => console.log("http://127.0.0.1:" + port + "/ui/lan-ok/"));

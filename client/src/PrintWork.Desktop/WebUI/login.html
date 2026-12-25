@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title data-i18n="App_Title"></title>
+<link rel="stylesheet" href="/css/printwork-shared-ui.css">
+<script type="module" src="/js/login.js"></script>
+</head>
+<body class="pw-login">
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-wordmark" aria-label="PrintWork"><span class="bw-print">Print</span><span class="bw-work">Work</span></div>
+      <span class="brand-sub" data-i18n="Login_BrandSub"></span>
+    </div>
+    <div class="topbar-right">
+      <button type="button" class="update-pill hidden" id="updatePill" data-icon="circle-arrow-up"><span data-i18n="Update_AvailablePill"></span></button>
+      <button type="button" class="btn-icon" id="settingsBtn" aria-expanded="false" aria-controls="settingsView" data-icon="sliders-vertical" data-i18n-title="Login_ServerSettings" data-i18n-aria-label="Login_ServerSettings"></button>
+      <div class="theme-seg seg-group" role="group" data-i18n-aria-label="Theme_Group">
+        <button type="button" class="seg-btn icon-only" data-theme-choice="light" data-icon="sun" data-i18n-title="Theme_Light" data-i18n-aria-label="Theme_LightAria"></button>
+        <button type="button" class="seg-btn icon-only" data-theme-choice="dark" data-icon="moon" data-i18n-title="Theme_Dark" data-i18n-aria-label="Theme_DarkAria"></button>
+        <button type="button" class="seg-btn icon-only" data-theme-choice="auto" data-icon="monitor" data-i18n-title="Theme_System" data-i18n-aria-label="Theme_System"></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell-body">
+    <div class="view view-login" id="loginView">
+      <form id="loginForm" class="login-form" autocomplete="off" novalidate>
+        <div class="field">
+          <label for="usernameInput" data-i18n="Login_Account"></label>
+          <input id="usernameInput" class="input-ctrl" type="text" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="passwordInput" data-i18n="Login_Password"></label>
+          <div class="pw-wrap">
+            <input id="passwordInput" class="input-ctrl" type="password" autocomplete="off">
+            <button type="button" class="pw-toggle" id="pwToggle" aria-pressed="false" data-icon="eye" data-i18n-title="Login_ShowPassword" data-i18n-aria-label="Login_ShowPassword"></button>
+          </div>
+        </div>
+        <label class="remember-row">
+          <input type="checkbox" id="rememberChk" checked>
+          <span data-i18n="Login_Remember"></span>
+        </label>
+        <div class="routes-head">
+          <span class="routes-head-label" id="routesLabel" data-i18n="Login_Servers"></span>
+          <button type="button" class="btn-icon-outline" id="probeBtn" data-icon="rotate-cw" data-i18n-title="Login_ProbeAgain" data-i18n-aria-label="Login_ProbeAgain"></button>
+        </div>
+        <div class="route-list-shell" id="routeListShell">
+          <div class="route-list" id="routeList" role="listbox" data-i18n-aria-label="Login_ServerList"></div>
+          <div class="route-scroll-track" aria-hidden="true"><div class="route-scroll-thumb hidden" id="routeScrollThumb"></div></div>
+        </div>
+        <div class="form-err" id="formMsg" role="alert" aria-live="polite"></div>
+        <button type="submit" class="btn btn-primary btn-block" id="submitBtn" data-i18n="Login_Submit"></button>
+      </form>
+    </div>
+
+    <div class="view view-settings hidden" id="settingsView">
+      <div class="sub-head">
+        <span class="sub-title" data-i18n="Login_ServerSettings"></span>
+        <button type="button" class="btn-icon-outline" id="addEpBtn" data-icon="plus" data-i18n-title="Settings_EndpointAdd" data-i18n-aria-label="Settings_EndpointAdd"></button>
+      </div>
+      <div class="settings-body" id="settingsBody">
+        <div class="ep-form hidden" id="epForm">
+          <div class="ep-form-fields">
+            <input type="text" id="epNameInput" class="ep-form-input" spellcheck="false" autocomplete="off" data-i18n-placeholder="Settings_ServerName" data-i18n-aria-label="Settings_ServerName">
+            <input type="text" id="epUrlInput" class="ep-form-input mono" spellcheck="false" autocomplete="off" data-i18n-placeholder="Settings_ServerAddress" data-i18n-aria-label="Settings_ServerAddress">
+            <div class="ep-form-err hidden" id="epFormErr" role="alert" aria-live="polite"></div>
+          </div>
+          <div class="ep-actions">
+            <button type="button" class="btn-mini-icon" id="epFormCancel" data-icon="x" data-i18n-title="Btn_Cancel" data-i18n-aria-label="Btn_Cancel"></button>
+            <button type="button" class="btn-mini-icon confirm" id="epFormSave" data-icon="check" data-i18n-title="Btn_Save" data-i18n-aria-label="Btn_Save"></button>
+          </div>
+        </div>
+        <div class="ep-list" id="epList"></div>
+      </div>
+      <div class="route-scroll-track settings-track" aria-hidden="true"><div class="route-scroll-thumb hidden" id="settingsScrollThumb"></div></div>
+      <div class="settings-footer">
+        <div class="form-err" id="settingsMsg" role="alert" aria-live="polite"></div>
+        <button type="button" class="btn btn-primary" id="saveSettingsBtn" data-i18n="Settings_SaveSettings"></button>
+      </div>
+    </div>
+
+    <section class="view view-update hidden" id="updateView"></section>
+  </main>
+
+  <div class="pw-modal-backdrop hidden" id="pwModal" role="dialog" aria-modal="true" aria-labelledby="pwModalTitle">
+    <div class="pw-modal-card" id="pwModalCard"></div>
+  </div>
+</body>
+</html>
