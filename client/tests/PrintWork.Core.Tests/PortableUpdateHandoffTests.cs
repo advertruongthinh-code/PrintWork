@@ -106,12 +106,58 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public async Task Replacer_without_a_journal_stops_before_any_lock_or_copy()
+        public async Task Child_flow_over_real_pipes_holds_the_update_lock_on_one_thread_through_the_swap()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "pw-child-" + Guid.NewGuid().ToString("N"));
+            var journal = new PortableSwapJournal { RunId = RunId, TargetDir = dir, Nonce = Nonce };
+            using var toChild = new AnonymousPipeServerStream(PipeDirection.Out);
+            using var fromChild = new AnonymousPipeServerStream(PipeDirection.In);
+            Assert.True(StartupOptions.TryParse(new[] { "--apply-portable-update", "--run-id", RunId,
+                "--pipe-in", toChild.GetClientHandleAsString(), "--pipe-out", fromChild.GetClientHandleAsString() }, out StartupOptions options, out _));
+            bool heldDuringSwap = false;
+            int code = -1;
+            Exception? error = null;
+            // The replacer's main thread: the pipe reads complete on pool threads, the lock must still be released here.
+            var child = new Thread(() =>
+            {
+                try
+                {
+                    code = PortableUpdateHandoff.RunLocked(options, journal, 4242, ChildStart, () => true, (_, _) =>
+                    {
+                        heldDuringSwap = Task.Run(() => PortableUpdateHandoff.IsUpdateLockHeld(dir)).Result;
+                        return PortableSwapPhase.Done;
+                    });
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                }
+            });
+            child.Start();
+            using (var reader = new StreamReader(fromChild, new UTF8Encoding(false), false, 1024, leaveOpen: true))
+            using (var writer = new StreamWriter(toChild, new UTF8Encoding(false), 1024, leaveOpen: true) { AutoFlush = true, NewLine = "\n" })
+            {
+                Assert.Equal(HandoffOutcome.Committed,
+                    await PortableUpdateHandoff.ParentExchangeAsync(reader, writer, RunId, Nonce, 4242, ChildStart, Short));
+                child.Join();
+            }
+            // The child closed its handles; the server copies are the same OS handles and must not be closed twice.
+            toChild.ClientSafePipeHandle.SetHandleAsInvalid();
+            fromChild.ClientSafePipeHandle.SetHandleAsInvalid();
+
+            Assert.Null(error);
+            Assert.Equal(PortableUpdateHandoff.ExitOk, code);
+            Assert.True(heldDuringSwap);
+            Assert.False(PortableUpdateHandoff.IsUpdateLockHeld(dir));
+        }
+
+        [Fact]
+        public void Replacer_without_a_journal_stops_before_any_lock_or_copy()
         {
             Assert.True(StartupOptions.TryParse(new[] { "--apply-portable-update", "--run-id", RunId, "--pipe-in", "1", "--pipe-out", "2" },
                 out StartupOptions options, out _));
             bool swapped = false;
-            int code = await PortableUpdateHandoff.RunChildAsync(options, (_, _) => null, (_, _) =>
+            int code = PortableUpdateHandoff.RunChild(options, (_, _) => null, (_, _) =>
             {
                 swapped = true;
                 return PortableSwapPhase.Done;
@@ -125,6 +171,7 @@ namespace PrintWork.Core.Tests
         public void Launcher_and_core_start_current_then_previous_and_ignore_unsafe_names()
         {
             string root = Path.Combine(Path.GetTempPath(), "pw-launch-" + Guid.NewGuid().ToString("N"));
+            string data = root + "-data";
             try
             {
                 Directory.CreateDirectory(Path.Combine(root, "app-1.4.0"));
@@ -132,30 +179,72 @@ namespace PrintWork.Core.Tests
                 Directory.CreateDirectory(Path.Combine(root, "app-1.5.0"));
                 File.WriteAllText(Path.Combine(root, "app-1.5.0", LauncherTarget.DesktopExe), string.Empty);
 
-                Assert.Null(LauncherTarget.Resolve(root));
+                Assert.Null(LauncherTarget.Resolve(root, data));
                 // The pointer Core PortableSwapService writes; launcher and Core must pick the same folder from it.
                 WritePointer(root, Encoding.UTF8.GetString(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
                     new PortableLayout.CurrentPointer { Current = "app-1.5.0", Previous = "app-1.4.0" })));
-                Assert.Equal(Path.Combine(root, "app-1.5.0", LauncherTarget.DesktopExe), LauncherTarget.Resolve(root));
+                Assert.Equal(Path.Combine(root, "app-1.5.0", LauncherTarget.DesktopExe), LauncherTarget.Resolve(root, data));
                 Assert.Equal(Path.Combine(root, "app-1.5.0"), PortableLayout.ResolveAppDirectory(root));
 
                 File.Delete(Path.Combine(root, "app-1.5.0", LauncherTarget.DesktopExe));
-                Assert.Equal(Path.Combine(root, "app-1.4.0", LauncherTarget.DesktopExe), LauncherTarget.Resolve(root));
+                Assert.Equal(Path.Combine(root, "app-1.4.0", LauncherTarget.DesktopExe), LauncherTarget.Resolve(root, data));
                 Assert.Equal(Path.Combine(root, "app-1.4.0"), PortableLayout.ResolveAppDirectory(root));
                 Assert.Equal(PortableLayout.CurrentFileName, LauncherTarget.PointerFile);
                 Assert.Equal(PortableLayout.AppExeName, LauncherTarget.DesktopExe);
 
                 WritePointer(root, "{\"format_version\":1,\"current\":\"..\\\\app-1.4.0\",\"previous\":\"C:\\\\Windows\"}");
-                Assert.Null(LauncherTarget.Resolve(root));
+                Assert.Null(LauncherTarget.Resolve(root, data));
                 WritePointer(root, "{\"format_version\":2,\"current\":\"app-1.4.0\"}");
-                Assert.Null(LauncherTarget.Resolve(root));
+                Assert.Null(LauncherTarget.Resolve(root, data));
                 WritePointer(root, "not json");
-                Assert.Null(LauncherTarget.Resolve(root));
+                Assert.Null(LauncherTarget.Resolve(root, data));
             }
             finally
             {
                 Directory.Delete(root, recursive: true);
             }
+        }
+
+        [Fact]
+        public void Launcher_reads_the_backup_pointer_then_a_flat_desktop_then_the_recovery_copy_of_this_folder()
+        {
+            using var tmp = new TempDirScope();
+            string root = Path.Combine(tmp.Path, "PrintWork");
+            string data = Path.Combine(tmp.Path, "data");
+            Directory.CreateDirectory(Path.Combine(root, "app-1.5.0-rc.1"));
+            File.WriteAllText(Path.Combine(root, "app-1.5.0-rc.1", LauncherTarget.DesktopExe), string.Empty);
+            WritePointer(root, "{ broken");
+            File.WriteAllText(Path.Combine(root, LauncherTarget.PointerFile + ".bak"),
+                "{\"format_version\":1,\"current\":\"app-1.5.0-rc.1\",\"previous\":null}");
+            Assert.Equal(Path.Combine(root, "app-1.5.0-rc.1", LauncherTarget.DesktopExe), LauncherTarget.Resolve(root, data));
+            Assert.Equal(Path.Combine(root, "app-1.5.0-rc.1"), PortableLayout.ResolveAppDirectory(root));
+
+            Directory.Delete(Path.Combine(root, "app-1.5.0-rc.1"), recursive: true);
+            Assert.Null(LauncherTarget.Resolve(root, data));
+            string run = Path.Combine(data, "updates", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(run, "recovery"));
+            File.WriteAllText(Path.Combine(run, "recovery", LauncherTarget.DesktopExe), string.Empty);
+            File.WriteAllText(Path.Combine(run, "journal.json"), System.Text.Json.JsonSerializer.Serialize(new PortableSwapJournal { TargetDir = root }));
+            Assert.Equal(Path.Combine(run, "recovery", LauncherTarget.DesktopExe), LauncherTarget.Resolve(root, data));
+            Assert.Null(LauncherTarget.Resolve(root + "-other", data));
+
+            File.WriteAllText(Path.Combine(root, LauncherTarget.DesktopExe), string.Empty);
+            Assert.Equal(Path.Combine(root, LauncherTarget.DesktopExe), LauncherTarget.Resolve(root, data));
+        }
+
+        [Theory]
+        [InlineData("app-1.4.0", true)]
+        [InlineData("app-0.9.12-rc.3", true)]
+        [InlineData("app-1.4.0+build.7", true)]
+        [InlineData("app-data", false)]
+        [InlineData("app-1.4", false)]
+        [InlineData("app-..", false)]
+        [InlineData("app-1.4.0\\x", false)]
+        public void Launcher_and_core_accept_the_same_version_folder_names(string name, bool accepted)
+        {
+            Assert.Equal(PortableLayout.AppDirPattern, LauncherTarget.AppFolderPattern);
+            Assert.Equal(accepted, PortableLayout.IsAppDirName(name));
+            Assert.Equal(accepted, System.Text.RegularExpressions.Regex.IsMatch(name, LauncherTarget.AppFolderPattern));
         }
 
         [Theory]

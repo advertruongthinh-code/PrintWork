@@ -16,5 +16,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PrintWork.Core.Tests" />
+    <InternalsVisibleTo Include="PrintWork.Desktop" />
   </ItemGroup>
 </Project>

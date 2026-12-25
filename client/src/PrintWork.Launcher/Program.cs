@@ -12,7 +12,7 @@ namespace PrintWork.Launcher
         private static int Main(string[] args)
         {
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            string? exe = LauncherTarget.Resolve(baseDir);
+            string? exe = LauncherTarget.Resolve(baseDir, LauncherTarget.DataDirectory());
             if (exe is null)
             {
                 var strings = new ResourceManager("PrintWork.Launcher.Strings", typeof(Program).Assembly);
