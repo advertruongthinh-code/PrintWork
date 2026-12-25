@@ -31,3 +31,69 @@ test("Esc closes only the innermost layer of Settings and keeps the drafts", asy
   assert.equal(await shown(page, "settingsView"), false);
   await page.close();
 });
+
+// "action:server name" of the focused card button, else the element id.
+const focused = (page) => page.run(() => {
+  const a = document.activeElement;
+  const card = a.closest(".ep-card");
+  return card ? a.getAttribute("data-action") + ":" + card.querySelector(".ep-name").textContent : a.id || a.tagName;
+});
+const aria = (page, id) => page.run((i) => {
+  const n = document.getElementById(i);
+  const d = n.getAttribute("aria-describedby");
+  return [n.getAttribute("aria-invalid"), d, d ? document.getElementById(d).textContent.length > 0 : false];
+}, id);
+
+test("focus stays on the server cards after save, cancel and delete", async () => {
+  const page = await openSettings();
+  await click(page, "#addEpBtn");
+  await page.type("May moi");
+  await page.key("Enter");
+  await page.type("may-moi.local");
+  await page.key("Enter");
+  assert.equal(await focused(page), "edit:May moi");
+
+  await page.key("Enter");
+  assert.equal(await focused(page), "epNameInput");
+  await click(page, "#epFormCancel");
+  assert.equal(await focused(page), "edit:May moi");
+
+  await click(page, "#addEpBtn");
+  await page.key("Escape");
+  assert.equal(await focused(page), "addEpBtn");
+
+  await click(page, '.ep-card:nth-child(3) [data-action="delete"]'); // the next card is locked: nothing on it can take focus
+  assert.equal(await focused(page), "addEpBtn");
+  await click(page, '.ep-card:nth-child(1) [data-action="delete"]');
+  assert.equal(await focused(page), "addEpBtn");
+  await page.close();
+});
+
+test("bad address and SMB fields point to their message until they change", async () => {
+  const page = await openSettings();
+  await click(page, "#addEpBtn");
+  await page.run(() => document.getElementById("epUrlInput").focus());
+  await page.type("http://bad");
+  await page.key("Enter");
+  assert.deepEqual(await aria(page, "epUrlInput"), ["true", "epFormErr", true]);
+  await page.type("x");
+  assert.deepEqual(await aria(page, "epUrlInput"), [null, null, false]);
+  await page.key("Escape");
+
+  await page.run(() => { const n = document.getElementById("uncSanXuatInput"); n.focus(); n.select(); });
+  await page.type("C:/SanXuat");
+  await click(page, "#saveSettingsBtn");
+  assert.deepEqual(await aria(page, "uncSanXuatInput"), ["true", "settingsMsg", true]);
+  assert.equal(await focused(page), "uncSanXuatInput");
+  await page.type("x");
+  assert.deepEqual(await aria(page, "uncSanXuatInput"), [null, null, false]);
+  await page.close();
+});
+
+test("starting an update keeps focus inside the update view", async () => {
+  const page = await browser.open("update-required", { ready: "document.activeElement.classList.contains('btn-primary')" });
+  await page.key("Enter");
+  await page.until("document.querySelector('.upd-progress:not(.hidden)')");
+  assert.equal(await focused(page), "updTitle");
+  await page.close();
+});

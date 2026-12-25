@@ -66,6 +66,7 @@ export function createUpdateView(root, { t, onStart, onExit, onCheck }) {
   badge.appendChild(icon("circle-arrow-up"));
   const title = el("div", "upd-title");
   title.id = "updTitle";
+  title.tabIndex = -1;
   head.append(badge, title);
   const text = el("p", "upd-text");
   const kv = el("dl", "kv-list");
@@ -103,7 +104,12 @@ export function createUpdateView(root, { t, onStart, onExit, onCheck }) {
     kv.appendChild(r);
   }
 
+  function focus() {
+    (!primaryBtn.disabled ? primaryBtn : !exitBtn.disabled ? exitBtn : title).focus();
+  }
+
   function render(status, required) {
+    const focused = root.contains(document.activeElement) ? document.activeElement : null;
     current = status;
     const state = status.state;
     title.textContent = t(required ? "Update_GateTitle" : "Update_AvailableTitle");
@@ -130,7 +136,9 @@ export function createUpdateView(root, { t, onStart, onExit, onCheck }) {
     primaryBtn.textContent = t(failed ? "Update_Retry" : "Login_UpdateNow");
     primaryBtn.disabled = BUSY_STATES.includes(state) || (failed && status.can_retry !== true);
     exitBtn.disabled = status.can_exit !== true;
+    // A focused button that turns disabled would drop focus to the page body.
+    if (focused && (focused === title || focused.disabled)) focus();
   }
 
-  return { render, focus: () => (primaryBtn.disabled ? exitBtn : primaryBtn).focus() };
+  return { render, focus };
 }
