@@ -249,37 +249,18 @@ namespace PrintWork.Deployer.Remote.Nas
             && HasRows(await QueryBackupAsync(false, image, backupName, PendingIntentSql, ct).ConfigureAwait(false));
 
         /// <summary>
-        /// Checks a finished backup without changing it: bytes and schema against its descriptor, soundness and DEPLOYMENT_ID in the file
-        /// itself. Returns the SHA-256 that a copy of it must have.
-        /// </summary>
-        public async Task<string> VerifyBackupAsync(string image, string backupName, string deploymentId, int schemaVersion, CancellationToken ct)
-        {
-            string? json = await _shell.ReadTextAsync(_layout.BackupDir + "/" + BackupCatalog.DescriptorNameFor(backupName), 32 * 1024, ct).ConfigureAwait(false);
-            BackupDescriptor descriptor = BackupDescriptor.Parse(json);
-            async Task<string> Query(string sql) => (await QueryBackupAsync(false, image, backupName, sql, ct).ConfigureAwait(false)).Trim();
-            if (descriptor.SchemaVersion != schemaVersion
-                || !string.Equals(await _shell.Sha256Async(_layout.BackupFile(backupName), ct).ConfigureAwait(false), descriptor.Sha256, StringComparison.OrdinalIgnoreCase)
-                || await Query("PRAGMA integrity_check;").ConfigureAwait(false) != "ok"
-                || await Query("SELECT deployment_id FROM deployment_identity WHERE id = 1;").ConfigureAwait(false) != deploymentId)
-            {
-                throw new DeployerException(DeployerErrorCode.BackupInvalid, "the backup is damaged or belongs to another deployment");
-            }
-
-            return descriptor.Sha256;
-        }
-
-        /// <summary>
         /// Copies a backup next to the database as <paramref name="stage"/> and makes it ready to replace it: sessions of the past must not
-        /// come back to life. The database itself is not touched.
+        /// come back to life. The database itself is not touched. Returns the SHA-256 of the finished copy: a server that still runs could write
+        /// to it, so the caller compares once more after the stop.
         /// </summary>
-        public async Task StageBackupAsync(string image, string backupName, string sha256, string stage, string deploymentId, int schemaVersion, CancellationToken ct)
+        public async Task<string> StageBackupAsync(string image, string backupName, string sha256, string stage, string deploymentId, int schemaVersion, CancellationToken ct)
         {
-            if (!await _shell.CopyAsync(_layout.BackupFile(backupName), stage, "0600", _uid, _gid, ct).ConfigureAwait(false)
-                || !string.Equals(await _shell.Sha256Async(stage, ct).ConfigureAwait(false), sha256, StringComparison.OrdinalIgnoreCase))
+            if (!await _shell.CopyAsync(_layout.BackupFile(backupName), stage, "0600", _uid, _gid, ct).ConfigureAwait(false))
             {
-                throw new DeployerException(DeployerErrorCode.BackupInvalid, "staged backup hash mismatch");
+                throw new DeployerException(DeployerErrorCode.BackupInvalid, "the backup is missing");
             }
 
+            await _shell.RequireSha256Async(stage, sha256, ct).ConfigureAwait(false);
             string path = "/data" + stage.Substring(_layout.DataDir.Length);
             var mounts = new[] { new DockerMount(_layout.DataDir, "/data", false) };
             async Task<string> Query(string sql) =>
@@ -297,6 +278,8 @@ namespace PrintWork.Deployer.Remote.Nas
             {
                 throw new DeployerException(DeployerErrorCode.BackupInvalid, "restored database did not pass integrity_check");
             }
+
+            return await _shell.Sha256Async(stage, ct).ConfigureAwait(false);
         }
 
         private static bool HasRows(string counted)

@@ -507,9 +507,9 @@ namespace PrintWork.Deployer.Remote.Nas
         }
 
         // Everything the way back needs, checked before the server is stopped.
-        private async Task<string> CheckWayBackAsync(DeploymentJournalRecord run, CancellationToken ct)
+        private async Task CheckWayBackAsync(DeploymentJournalRecord run, CancellationToken ct)
         {
-            if (run.PreviousVersion is null || run.BackupId is null || run.SnapshotFolder is null || run.DeploymentId is null || run.SourceSchemaVersion is null)
+            if (run.PreviousVersion is null || run.BackupId is null || run.BackupSha256 is null || run.SnapshotFolder is null || run.DeploymentId is null || run.SourceSchemaVersion is null)
             {
                 throw new DeployerException(DeployerErrorCode.BackupInvalid, "this run made no backup of a previous version");
             }
@@ -520,25 +520,25 @@ namespace PrintWork.Deployer.Remote.Nas
             }
 
             await _snapshots.OpenAsync(run.SnapshotFolder, ct).ConfigureAwait(false);
-            return await _backup.VerifyBackupAsync(DeployOperations.ServerImage(run.PreviousVersion), run.BackupId, run.DeploymentId,
-                run.SourceSchemaVersion.Value, ct).ConfigureAwait(false);
+            await _shell.RequireSha256Async(_layout.BackupFile(run.BackupId), run.BackupSha256, ct).ConfigureAwait(false);
         }
 
         // Every step can be repeated: a return that was cut off is offered again and starts over. Returns where the replaced database is kept.
         private async Task<string> ReturnAsync(DeploymentJournalRecord run, RunInspection seen, Func<CancellationToken, Task> keepAlive, CancellationToken ct)
         {
-            string sha256 = await CheckWayBackAsync(run, ct).ConfigureAwait(false);
+            await CheckWayBackAsync(run, ct).ConfigureAwait(false);
             string image = DeployOperations.ServerImage(run.PreviousVersion!);
             string stage = _layout.DataDir + "/.restore-" + run.RunId + ".sqlite";
 
             // The copy is made ready while the server may still run, so a bad backup stops here and nothing was touched.
-            await _backup.StageBackupAsync(image, run.BackupId!, sha256, stage, run.DeploymentId!, run.SourceSchemaVersion!.Value, ct).ConfigureAwait(false);
+            string staged = await _backup.StageBackupAsync(image, run.BackupId!, run.BackupSha256!, stage, run.DeploymentId!, run.SourceSchemaVersion!.Value, ct).ConfigureAwait(false);
             await keepAlive(ct).ConfigureAwait(false);
             await RequireStillDownAsync(run, seen, ct).ConfigureAwait(false);
             await StopServerAsync(ct).ConfigureAwait(false);
             string kept = await KeepCurrentDatabaseAsync(run, image, ct).ConfigureAwait(false);
 
             await keepAlive(ct).ConfigureAwait(false);
+            await _shell.RequireSha256Async(stage, staged, ct).ConfigureAwait(false);
             await _shell.RemoveFileAsync(_layout.DatabaseFile + "-wal", ct).ConfigureAwait(false);
             await _shell.RemoveFileAsync(_layout.DatabaseFile + "-shm", ct).ConfigureAwait(false);
             await _shell.ReplaceDatabaseFromStageAsync(stage, ct).ConfigureAwait(false);

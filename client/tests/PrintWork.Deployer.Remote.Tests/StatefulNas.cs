@@ -87,6 +87,9 @@ namespace PrintWork.Deployer.Remote.Tests
 
         public bool Running { get; set; }
 
+        /// <summary>The compose project the server container belongs to.</summary>
+        public string Project { get; set; } = Home;
+
         /// <summary>The rights the server works with; null when it could not load any.</summary>
         public string? LoadedMapping { get; set; }
 
@@ -417,7 +420,7 @@ namespace PrintWork.Deployer.Remote.Tests
                         : format.Contains("State.Running") ? FakeSshSession.Ok(Running ? "true\n" : "false\n")
                         : format.Contains("Config.Image") ? FakeSshSession.Ok("printwork-server:" + Container + "\n")
                         : format.Contains(".Mounts") ? FakeSshSession.Ok(Home + "/data\n")
-                        : FakeSshSession.Ok(ServerId + "|" + Home + "\n");
+                        : FakeSshSession.Ok(ServerId + "|" + Project + "\n");
                 case "image":
                     return FakeSshSession.Exit(Images.Contains(a.Last()) ? 0 : 1);
                 case "load":
@@ -438,6 +441,7 @@ namespace PrintWork.Deployer.Remote.Tests
                     Container = null;
                     Running = false;
                     return FakeSshSession.Ok();
+                case "start":
                 case "restart":
                     if (Container is null)
                     {

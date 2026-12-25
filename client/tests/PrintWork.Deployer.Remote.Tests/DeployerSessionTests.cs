@@ -164,6 +164,62 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
+        public async Task A_restore_never_installs_a_prepared_copy_that_changed_before_the_server_was_down()
+        {
+            AllowRestore();
+            using (DeployerSession session = Open())
+            {
+                await ConnectAsync(session);
+                await DeployAsync(session);
+            }
+
+            using DeployerSession next = Open();
+            await ConnectAsync(next);
+            await PrepareAsync(next);
+            await next.Data.BackUpNowCommand.ExecuteAsync(null);
+            BackupEntry backup = next.Data.Backups.Single(b => b.Name.Contains("-s8-"));
+            _nas.Intercept = (index, after) =>
+            {
+                if (!after && _nas.Commands[index].Args.FirstOrDefault() == "stop")
+                {
+                    string stage = _nas.Nodes.Keys.Single(k => k.Contains("/data/.restore-"));
+                    _nas.Put(stage, _nas.Text(stage)!.Replace("order-1", "order-x"));
+                }
+            };
+            await Task.Delay(TimeSpan.FromSeconds(1.1));
+            _answer = true;
+            await next.RestoreBackupAsync(backup);
+            Assert.Equal(Resources.LocExtension.Status(nameof(DeployerErrorCode.BackupInvalid)), next.DataFeedback);
+            Assert.Equal("order-1", _nas.Db.Orders);
+            Assert.True(_nas.Running);
+        }
+
+        [Fact]
+        public async Task A_way_back_uses_the_installed_account_and_never_touches_a_container_of_another_project()
+        {
+            _nas.OnStart = version => _nas.Running = version != "1.1.0";
+            using DeployerSession session = Open();
+            await ConnectAsync(session);
+            await DeployAsync(session);
+
+            // Edited on the Advanced tab, never installed.
+            session.Advanced.Settings.PrintworkUid = 9999;
+            _nas.Project = "/volume1/other";
+            string left = _nas.Fingerprint();
+            _answer = true;
+            await session.ResolveRunAsync();
+            Assert.Empty(_asked);
+            Assert.Equal(Resources.LocExtension.Status(nameof(DeployerErrorCode.ConfigInvalid)), session.DataFeedback);
+            Assert.Equal(left, _nas.Fingerprint());
+
+            _nas.Project = StatefulNas.Home;
+            await Task.Delay(TimeSpan.FromSeconds(1.1));
+            await session.ResolveRunAsync();
+            Assert.True(_nas.Running && _nas.Container == "1.0.0", session.DataFeedback);
+            Assert.Equal((1026, 1026, 1026), (_nas.Nodes[StatefulNas.Env].Uid, _nas.Nodes[StatefulNas.Compose].Uid, _nas.Nodes[StatefulNas.Database].Uid));
+        }
+
+        [Fact]
         public async Task A_first_install_that_left_a_container_but_no_database_can_be_connected_to_and_closed()
         {
             foreach (string path in new[] { StatefulNas.Env, StatefulNas.Compose, StatefulNas.Production, StatefulNas.Mapping, StatefulNas.Database })

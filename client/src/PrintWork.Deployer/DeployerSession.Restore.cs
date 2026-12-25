@@ -113,7 +113,7 @@ namespace PrintWork.Deployer
                 {
                     await RequireOrdinaryPathAsync(ssh, layout.DataDir, "-d", token);
                     await RequireOrdinaryPathAsync(ssh, layout.DatabaseFile, "-f", token);
-                    await backups.StageBackupAsync(image, entry.Name, entry.Descriptor.Sha256, stage, restoredId, entry.Descriptor.SchemaVersion, token);
+                    string staged = await backups.StageBackupAsync(image, entry.Name, entry.Descriptor.Sha256, stage, restoredId, entry.Descriptor.SchemaVersion, token);
                     if (initiallyRunning)
                     {
                         await RunTextAsync(ssh, new RemoteCommand(_caps.DockerPath, new[] { "stop", serverId! }, elevate: _caps.ElevateDocker), token);
@@ -130,6 +130,7 @@ namespace PrintWork.Deployer
                     }
 
                     await lease.RenewAsync(token);
+                    await shell.RequireSha256Async(stage, staged, token);
                     changed = true;
                     await RemoveDatabaseSidecarsAsync(ssh, shell, layout.DatabaseFile, token);
                     await shell.ReplaceDatabaseFromStageAsync(stage, token);

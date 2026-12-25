@@ -45,7 +45,8 @@ namespace PrintWork.Deployer.Remote.Nas
             string? resolvedBy = null,
             string? resolution = null,
             string? failure = null,
-            bool roleMappingCreated = false)
+            bool roleMappingCreated = false,
+            string? backupSha256 = null)
         {
             RunId = ValidateRunId(runId);
             Mode = mode == "Upgrade" || mode == "Bootstrap"
@@ -75,6 +76,7 @@ namespace PrintWork.Deployer.Remote.Nas
             Resolution = resolution;
             Failure = failure;
             RoleMappingCreated = roleMappingCreated;
+            BackupSha256 = backupSha256 is null ? null : ValidateHex64(backupSha256, "backup_sha256");
 
             ValidateConsistency();
         }
@@ -106,6 +108,9 @@ namespace PrintWork.Deployer.Remote.Nas
         public bool? InitiallyRunning { get; }
 
         public string? BackupId { get; }
+
+        /// <summary>The bytes P3 checked. The backup folder belongs to the account the server runs as, this journal to root.</summary>
+        public string? BackupSha256 { get; }
 
         public string? SnapshotFolder { get; }
 
@@ -155,7 +160,8 @@ namespace PrintWork.Deployer.Remote.Nas
             DateTime? utcNow = null,
             string? previousVersion = null,
             string? failure = null,
-            bool roleMappingCreated = false)
+            bool roleMappingCreated = false,
+            string? backupSha256 = null)
         {
             bool nextStartRequested = StartRequested || (startRequested ?? false);
             return new DeploymentJournalRecord(
@@ -178,7 +184,8 @@ namespace PrintWork.Deployer.Remote.Nas
                 roleMappingEntries ?? RoleMappingEntries,
                 Time(utcNow ?? DateTime.UtcNow),
                 failure: failure ?? Failure,
-                roleMappingCreated: RoleMappingCreated || roleMappingCreated);
+                roleMappingCreated: RoleMappingCreated || roleMappingCreated,
+                backupSha256: backupSha256 ?? BackupSha256);
         }
 
         /// <summary>The terminal record after a person closed this run. The completed phase and start_requested stay as evidence.</summary>
@@ -186,7 +193,7 @@ namespace PrintWork.Deployer.Remote.Nas
             new DeploymentJournalRecord(
                 RunId, Mode, DeploymentId, PreviousVersion, TargetVersion, PackageChecksum, "Resolved", CompletedPhase, StartRequested,
                 SourceSchemaVersion, TargetSchemaVersion, InitiallyRunning, BackupId, SnapshotFolder, RoleMappingRevision, RoleMappingHash,
-                RoleMappingEntries, Time(utcNow), actor, resolution, Failure, RoleMappingCreated);
+                RoleMappingEntries, Time(utcNow), actor, resolution, Failure, RoleMappingCreated, BackupSha256);
 
         private static string Time(DateTime utc) =>
             utc.ToUniversalTime().ToString(ConfigGenerator.RoleMappingTimeFormat, CultureInfo.InvariantCulture);
@@ -211,6 +218,7 @@ namespace PrintWork.Deployer.Remote.Nas
                 WriteOptionalInt(w, "target_schema_version", TargetSchemaVersion);
                 WriteOptionalBool(w, "initially_running", InitiallyRunning);
                 WriteOptionalString(w, "backup_id", BackupId);
+                WriteOptionalString(w, "backup_sha256", BackupSha256);
                 WriteOptionalString(w, "snapshot_folder", SnapshotFolder);
                 WriteOptionalString(w, "role_mapping_revision", RoleMappingRevision);
                 WriteOptionalString(w, "role_mapping_hash", RoleMappingHash);
@@ -281,7 +289,8 @@ namespace PrintWork.Deployer.Remote.Nas
                     OptionalString(root, "resolved_by"),
                     OptionalString(root, "resolution"),
                     OptionalString(root, "failure"),
-                    OptionalBool(root, "role_mapping_created") == true);
+                    OptionalBool(root, "role_mapping_created") == true,
+                    OptionalString(root, "backup_sha256"));
             }
         }
 

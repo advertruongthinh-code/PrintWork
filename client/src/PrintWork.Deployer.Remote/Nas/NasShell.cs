@@ -392,6 +392,15 @@ chown ""$2:$3"" ""$stage"" && chmod 0600 ""$stage"" &&
             return first;
         }
 
+        /// <summary>Throws unless the file has exactly these bytes.</summary>
+        public async Task RequireSha256Async(string path, string sha256, CancellationToken ct)
+        {
+            if (!string.Equals(await Sha256Async(path, ct).ConfigureAwait(false), sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new DeployerException(DeployerErrorCode.BackupInvalid, "the file is not the one that was checked before");
+            }
+        }
+
         public async Task<long> SizeAsync(string path, CancellationToken ct)
         {
             CommandResult r = await ShAsync("wc -c < \"$1\"", new[] { Inside(path) }, ct).ConfigureAwait(false);

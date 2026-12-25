@@ -628,7 +628,7 @@ namespace PrintWork.Deployer.Remote.Tests
 
         [Theory]
         [InlineData("backup")]
-        [InlineData("descriptor")]
+        [InlineData("backup with a matching descriptor")]
         [InlineData("configuration")]
         [InlineData("server image")]
         [InlineData("thumbs image")]
@@ -644,8 +644,11 @@ namespace PrintWork.Deployer.Remote.Tests
                 case "backup":
                     w.Nas.Put(backup, w.Nas.Text(backup)!.Replace("order-1", "order-x"), "0640");
                     break;
-                case "descriptor":
-                    w.Nas.Nodes.Remove(backup + ".json");
+                case "backup with a matching descriptor":
+                    // The server's account can write both files. What P3 made is known only from the journal, which is root's.
+                    string was = StatefulNas.Sha(w.Nas.Nodes[backup].Bytes);
+                    w.Nas.Put(backup, w.Nas.Text(backup)!.Replace("order-1", "order-x"), "0640");
+                    w.Nas.Put(backup + ".json", w.Nas.Text(backup + ".json")!.Replace(was, StatefulNas.Sha(w.Nas.Nodes[backup].Bytes)), "0640");
                     break;
                 case "configuration":
                     w.Nas.Put(StatefulNas.State + "/" + run.SnapshotFolder + "/docker-compose.yml", "tampered", "0600", 0);
@@ -708,6 +711,31 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Null(w.Unfinished());
             w.Nas.OnStart = null;
             Assert.True((await w.DeployAsync()).Succeeded);
+        }
+
+        [Fact]
+        public async Task A_prepared_copy_that_changes_before_the_server_is_down_never_becomes_the_database()
+        {
+            World w = BrokenWorld();
+            await w.DeployAsync();
+            w.Restart();
+            RunInspection seen = await w.InspectAsync();
+            string wal = StatefulNas.Database + "-wal";
+            w.Nas.Put(wal, "orders not written back yet", "0640");
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (!after && w.Nas.Commands[index].Args.FirstOrDefault() == "stop")
+                {
+                    string stage = w.Nas.Nodes.Keys.Single(k => k.Contains("/data/.restore-"));
+                    w.Nas.Put(stage, w.Nas.Text(stage)!.Replace("order-1", "order-x"));
+                }
+            };
+            Assert.Equal(DeployerErrorCode.BackupInvalid, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen))).Code);
+            Assert.Equal("order-1,order-2", w.Nas.Db.Orders);
+            Assert.NotNull(w.Nas.Text(wal));
+            w.Restart();
+            await w.ResolveAsync(await w.InspectAsync());
+            Assert.Equal("order-1", w.Nas.Db.Orders);
         }
 
         [Fact]

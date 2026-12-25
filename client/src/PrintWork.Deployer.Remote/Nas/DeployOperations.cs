@@ -53,6 +53,7 @@ namespace PrintWork.Deployer.Remote.Nas
         private bool _stopProven;
         private string? _previousVersion;
         private string? _rightsAtStop;
+        private string? _backupSha256;
         private DeploymentJournalRecord? _journalRecord;
 
         public DeploySnapshot? LastSnapshot { get; private set; }
@@ -167,7 +168,8 @@ namespace PrintWork.Deployer.Remote.Nas
                 roleMappingRevision: snapshot?.RoleMappingRevision ?? request.ExpectedRoleMappingRevision,
                 roleMappingHash: snapshot?.RoleMappingHash ?? request.ExpectedRoleMappingHash,
                 roleMappingEntries: snapshot?.RoleMappingEntries ?? request.ExpectedRoleMappingEntries,
-                utcNow: _utcNow());
+                utcNow: _utcNow(),
+                backupSha256: _backupSha256);
 
             if (completed)
             {
@@ -265,6 +267,7 @@ namespace PrintWork.Deployer.Remote.Nas
             }
 
             _deploymentId = verified.DeploymentId;
+            _backupSha256 = verified.Sha256;
             LastSnapshot = snapshot;
             return LastSnapshot;
         }

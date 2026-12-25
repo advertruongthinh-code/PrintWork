@@ -86,7 +86,9 @@ namespace PrintWork.Deployer
                     return;
                 }
 
-                RunRecovery recovery = MakeRecovery(ssh, layout, run);
+                // As it is on the NAS now, under the lock: the containers are ours, and files go back to the account that is installed.
+                await RequireOwnedStackAsync(ssh, layout, await ReadModeAsync(ssh, layout, token), token);
+                RunRecovery recovery = MakeRecovery(ssh, layout, run, await ReadInstalledOwnerAsync(ssh, layout, token));
                 RunInspection seen = await recovery.InspectAsync(run, Roles.Canary, token);
                 if (seen.RightsNotLoaded)
                 {
@@ -128,14 +130,23 @@ namespace PrintWork.Deployer
         private async Task<DeploymentJournalRecord?> FindUnfinishedRunAsync(ISshSession ssh, NasLayout layout, CancellationToken ct) =>
             (await new DeploymentJournal(new NasShell(ssh, layout, _caps), layout).FindIncompleteJournalsAsync(ct)).FirstOrDefault();
 
-        private RunRecovery MakeRecovery(ISshSession ssh, NasLayout layout, DeploymentJournalRecord run)
+        private RunRecovery MakeRecovery(ISshSession ssh, NasLayout layout, DeploymentJournalRecord run, EnvSettings env) =>
+            new RunRecovery(ssh, new SshRemoteFileSystem(ssh), MakeProbe(ssh, run, env), _caps, layout,
+                new DeployOperationsOptions { Env = env, CreatedBy = _nasUser ?? "deployer", Delay = PollDelay });
+
+        // The fields of the Advanced tab can be edited without being installed. They only count while nothing is installed yet.
+        private async Task<EnvSettings> ReadInstalledOwnerAsync(ISshSession ssh, NasLayout layout, CancellationToken ct)
         {
-            return new RunRecovery(ssh, new SshRemoteFileSystem(ssh), MakeProbe(ssh, run), _caps, layout,
-                new DeployOperationsOptions { Env = Advanced.Settings.Clone(), CreatedBy = _nasUser ?? "deployer", Delay = PollDelay });
+            Dictionary<string, string> installed = await ReadTargetEnvAsync(ssh, layout, ct);
+            EnvSettings env = Advanced.Settings.Clone();
+            env.PrintworkUid = ParseId(installed.TryGetValue("PRINTWORK_UID", out string? uid) ? uid : null, env.PrintworkUid);
+            env.PrintworkGid = ParseId(installed.TryGetValue("PRINTWORK_GID", out string? gid) ? gid : null, env.PrintworkGid);
+            env.PublicListenAddr = installed.TryGetValue("PUBLIC_LISTEN_ADDR", out string? listen) ? listen : env.PublicListenAddr;
+            return env;
         }
 
-        private RunProbe MakeProbe(ISshSession ssh, DeploymentJournalRecord run) =>
-            new RunProbe(ssh, _probeHttp, OfficeProbeAddress(Advanced.Settings), null, null, run.DeploymentId,
+        private RunProbe MakeProbe(ISshSession ssh, DeploymentJournalRecord run, EnvSettings env) =>
+            new RunProbe(ssh, _probeHttp, OfficeProbeAddress(env), null, null, run.DeploymentId,
                 run.StartRequested ? run.TargetVersion : run.PreviousVersion ?? run.TargetVersion);
 
         // null: nobody can work with it.
@@ -143,7 +154,7 @@ namespace PrintWork.Deployer
         {
             try
             {
-                HealthSnapshot health = await MakeProbe(ssh, run).GetHealthAsync(NetworkZone.OfficeLan, ct);
+                HealthSnapshot health = await MakeProbe(ssh, run, Advanced.Settings).GetHealthAsync(NetworkZone.OfficeLan, ct);
                 return health.DbOk ? health : null;
             }
             catch (DeployerException)
@@ -249,7 +260,7 @@ namespace PrintWork.Deployer
             string text = LocExtension.Format(serving is null ? "PendingRunDown" : "PendingRun", run.TargetVersion, nas);
             try
             {
-                text += await DescribeRightsStateAsync(MakeRecovery(ssh, layout, run), run, serving, ct);
+                text += await DescribeRightsStateAsync(MakeRecovery(ssh, layout, run, Advanced.Settings), run, serving, ct);
             }
             catch (DeployerException)
             {
