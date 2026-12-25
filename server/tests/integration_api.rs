@@ -18,7 +18,9 @@ use tempfile::TempDir;
 use tower::ServiceExt;
 
 use printwork_server::auth::{AdAuthenticator, AdUser, LoginRateLimiter};
-use printwork_server::db::Db;
+use printwork_server::db::{
+    Db, RoleMappingChangePhase, RoleMappingRecoveryOutcome, recover_role_mapping_change,
+};
 use printwork_server::domain::{
     NasState, NetworkZone, RoleCode, now_ms, vn_date_from_ms, vn_year_month_from_ms,
 };
@@ -26,10 +28,13 @@ use printwork_server::error::ErrorCode;
 use printwork_server::events::{AlertKind, EventHub, ServerEventType, should_deliver};
 use printwork_server::files::{
     FileService, LocalTestFileBackend, run_old_version_recycle_pass, run_pending_dropzone_cleanup,
-    run_retention_recycle_pass,
+    run_pending_recycle_pass, run_retention_recycle_pass,
 };
 use printwork_server::nas_probe::{NasProbeState, ProbeDirFuture, WorkshopProbeClient};
-use printwork_server::role_mapping::{RoleMapping, RoleMappingStore, Sid};
+use printwork_server::role_mapping::test_hooks::{FaultyRoleMappingFs, FsOp, HookPoint, TestHooks};
+use printwork_server::role_mapping::{
+    RoleMapping, RoleMappingFs, RoleMappingStore, SharedRoleMappingStore, Sid, StdRoleMappingFs,
+};
 use printwork_server::routes::{AppState, build_router};
 
 fn must<T, E: std::fmt::Display>(res: Result<T, E>, ctx: &str) -> T {
@@ -70,7 +75,7 @@ fn user_sid(username: &str) -> String {
     format!("S-1-5-21-1-2-3-{}", 3000 + n)
 }
 
-fn mapping_from_pairs(pairs: &[(&str, &str, &str)]) -> Arc<RoleMappingStore> {
+fn mapping_json_from_pairs(pairs: &[(&str, &str, &str)]) -> String {
     let entries: Vec<String> = pairs
         .iter()
         .map(|(sid, kind, role)| {
@@ -82,15 +87,28 @@ fn mapping_from_pairs(pairs: &[(&str, &str, &str)]) -> Arc<RoleMappingStore> {
         entries.join(",")
     );
     let mapping = must(RoleMapping::from_json_str(&json), "role mapping json");
-    Arc::new(RoleMappingStore::from_mapping(mapping))
+    must(mapping.to_pretty_json(), "pretty role mapping json")
 }
 
-fn standard_role_mapping() -> Arc<RoleMappingStore> {
-    mapping_from_pairs(&[
+fn mapping_from_pairs(pairs: &[(&str, &str, &str)]) -> SharedRoleMappingStore {
+    let pretty = mapping_json_from_pairs(pairs);
+    let store = must(
+        RoleMappingStore::from_bytes(pretty.as_bytes()),
+        "role mapping bytes",
+    );
+    SharedRoleMappingStore::new(store)
+}
+
+fn standard_role_mapping_pairs() -> &'static [(&'static str, &'static str, &'static str)] {
+    &[
         (SID_MANAGER_GROUP, "group", "manager"),
         (SID_COORDINATOR_GROUP, "group", "coordinator"),
         (SID_OPERATOR_GROUP, "group", "operator"),
-    ])
+    ]
+}
+
+fn standard_role_mapping() -> SharedRoleMappingStore {
+    mapping_from_pairs(standard_role_mapping_pairs())
 }
 
 struct MockAdAuth {
@@ -241,6 +259,7 @@ struct TestHarness {
     sanxuat_dir: PathBuf,
     updates_dir: PathBuf,
     tmp_dir: PathBuf,
+    role_mapping_path: PathBuf,
     db: Db,
     backend: Arc<LocalTestFileBackend>,
     files: Arc<FileService>,
@@ -473,10 +492,17 @@ impl TestHarness {
         let sanxuat_dir = root.path().join("SanXuat");
         let updates_dir = root.path().join("updates");
         let tmp_dir = root.path().join("data_tmp");
+        let role_mapping_path = root.path().join("role-mapping.json");
         must(std::fs::create_dir_all(&dropzone_dir), "mkdir dropzone");
         must(std::fs::create_dir_all(&sanxuat_dir), "mkdir sanxuat");
         must(std::fs::create_dir_all(&updates_dir), "mkdir updates");
         must(std::fs::create_dir_all(&tmp_dir), "mkdir tmp");
+        let initial_mapping_json = mapping_json_from_pairs(standard_role_mapping_pairs());
+        must(
+            std::fs::write(&role_mapping_path, initial_mapping_json.as_bytes()),
+            "write role-mapping.json",
+        );
+        let role_mapping = SharedRoleMappingStore::new(RoleMappingStore::load(&role_mapping_path));
 
         let deployment_id = uuid::Uuid::new_v4();
         let db = must(
@@ -513,7 +539,11 @@ impl TestHarness {
             deployment_id,
             ad_ldap_configured: false,
             ad_realm: "FIXTURE.LOCAL".to_string(),
-            role_mapping: standard_role_mapping(),
+            role_mapping,
+            role_mapping_path: role_mapping_path.clone(),
+            role_mapping_fs: Arc::new(StdRoleMappingFs),
+            role_mapping_write_lock: Arc::new(tokio::sync::Mutex::new(())),
+            test_hooks: None,
             trusted_proxy_ips: Arc::new(vec![
                 IpAddr::V4(Ipv4Addr::LOCALHOST),
                 IpAddr::V4(Ipv4Addr::new(100, 111, 97, 82)),
@@ -527,6 +557,7 @@ impl TestHarness {
             sanxuat_dir,
             updates_dir,
             tmp_dir,
+            role_mapping_path,
             db,
             backend,
             files,
@@ -578,7 +609,34 @@ impl TestHarness {
         (status, val)
     }
 
+    fn seed_db_session_id(&self) -> i64 {
+        let hash = must(self.state.role_mapping.current(), "rm snap")
+            .hash()
+            .unwrap_or("seed-hash")
+            .to_string();
+        let tok = format!("seed-tok-{}", uuid::Uuid::new_v4().simple());
+        let s = must(
+            self.db.create_session(
+                &tok,
+                "boss",
+                "Boss Manager",
+                RoleCode::Manager,
+                "seed-dev",
+                NetworkZone::OfficeLan,
+                &hash,
+                Some(&format!(
+                    r#"["{}","{}"]"#,
+                    user_sid("boss"),
+                    SID_MANAGER_GROUP
+                )),
+            ),
+            "seed db session",
+        );
+        s.id
+    }
+
     fn seed_catalogs(&self) -> (i64, i64, i64, i64) {
+        let sid = self.seed_db_session_id();
         let p1 = must(
             self.db.create_printer(
                 "TAIMES",
@@ -586,7 +644,7 @@ impl TestHarness {
                 3200,
                 1,
                 "boss",
-                0,
+                sid,
                 NetworkZone::OfficeLan,
             ),
             "p1",
@@ -598,19 +656,19 @@ impl TestHarness {
                 1600,
                 2,
                 "boss",
-                0,
+                sid,
                 NetworkZone::OfficeLan,
             ),
             "p2",
         );
         let m1 = must(
             self.db
-                .create_material("Hiflex 3.2m", 1, "boss", 0, NetworkZone::OfficeLan),
+                .create_material("Hiflex 3.2m", 1, "boss", sid, NetworkZone::OfficeLan),
             "m1",
         );
         let m2 = must(
             self.db
-                .create_material("PP Backlit", 2, "boss", 0, NetworkZone::OfficeLan),
+                .create_material("PP Backlit", 2, "boss", sid, NetworkZone::OfficeLan),
             "m2",
         );
         must(
@@ -618,14 +676,14 @@ impl TestHarness {
                 p1.id,
                 &[m1.id, m2.id],
                 "boss",
-                0,
+                sid,
                 NetworkZone::OfficeLan,
             ),
             "pm1",
         );
         must(
             self.db
-                .set_printer_materials(p2.id, &[m2.id], "boss", 0, NetworkZone::OfficeLan),
+                .set_printer_materials(p2.id, &[m2.id], "boss", sid, NetworkZone::OfficeLan),
             "pm2",
         );
         (p1.id, p2.id, m1.id, m2.id)
@@ -3237,6 +3295,7 @@ async fn wave2_post_process_ids_embedded_and_delete_draft_v0() {
     let coord = h.login("coord1").await;
     let in01 = h.login("in01").await;
 
+    let seed_sid = h.seed_db_session_id();
     let printer = must(
         h.db.create_printer(
             "TAIMES",
@@ -3244,13 +3303,13 @@ async fn wave2_post_process_ids_embedded_and_delete_draft_v0() {
             3200,
             1,
             "boss",
-            0,
+            seed_sid,
             NetworkZone::OfficeLan,
         ),
         "create printer",
     );
     let material = must(
-        h.db.create_material("Hiflex 3.2m", 1, "boss", 0, NetworkZone::OfficeLan),
+        h.db.create_material("Hiflex 3.2m", 1, "boss", seed_sid, NetworkZone::OfficeLan),
         "create material",
     );
     must(
@@ -3258,7 +3317,7 @@ async fn wave2_post_process_ids_embedded_and_delete_draft_v0() {
             printer.id,
             &[material.id],
             "boss",
-            0,
+            seed_sid,
             NetworkZone::OfficeLan,
         ),
         "link printer material",
@@ -3593,6 +3652,14 @@ async fn wave3_thumbnails_routes_cache_eviction_and_batch_100_limit() {
     let nas_probe = Arc::new(NasProbeState::new());
     let events = EventHub::new();
 
+    let role_mapping_path = root.path().join("role-mapping.json");
+    must(
+        std::fs::write(
+            &role_mapping_path,
+            mapping_json_from_pairs(standard_role_mapping_pairs()),
+        ),
+        "write thumb role-mapping.json",
+    );
     let state = AppState {
         db: db.clone(),
         files: files.clone(),
@@ -3611,7 +3678,11 @@ async fn wave3_thumbnails_routes_cache_eviction_and_batch_100_limit() {
         ad_ldap_configured: false,
         ad_realm: "FIXTURE.LOCAL".to_string(),
         trusted_proxy_ips: Arc::new(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]),
-        role_mapping: standard_role_mapping(),
+        role_mapping: SharedRoleMappingStore::new(RoleMappingStore::load(&role_mapping_path)),
+        role_mapping_path: role_mapping_path.clone(),
+        role_mapping_fs: Arc::new(StdRoleMappingFs),
+        role_mapping_write_lock: Arc::new(tokio::sync::Mutex::new(())),
+        test_hooks: None,
     };
     let router = build_router(state.clone(), NetworkZone::WorkshopLan, None);
 
@@ -3621,6 +3692,7 @@ async fn wave3_thumbnails_routes_cache_eviction_and_batch_100_limit() {
         sanxuat_dir: sanxuat_dir.clone(),
         updates_dir,
         tmp_dir,
+        role_mapping_path,
         db,
         backend,
         files,
@@ -3886,12 +3958,19 @@ async fn wave3_thumbnails_routes_cache_eviction_and_batch_100_limit() {
 async fn wave5_deployment_identity_batch_apis_and_alert_catchup() {
     let h = TestHarness::new(0);
     let (p1, p2, m1, m2) = h.seed_catalogs();
+    let seed_sid = h.seed_db_session_id();
     let pp1 = must(
-        h.db.create_post_process("Can mang", 1, "boss", 0, NetworkZone::OfficeLan),
+        h.db.create_post_process("Can mang", 1, "boss", seed_sid, NetworkZone::OfficeLan),
         "pp1",
     );
     let pp2 = must(
-        h.db.create_post_process("Cat thanh pham", 2, "boss", 0, NetworkZone::OfficeLan),
+        h.db.create_post_process(
+            "Cat thanh pham",
+            2,
+            "boss",
+            seed_sid,
+            NetworkZone::OfficeLan,
+        ),
         "pp2",
     );
     let boss = h.login("boss").await;
@@ -4742,7 +4821,7 @@ async fn send(
 fn router_with(
     h: &TestHarness,
     zone: NetworkZone,
-    store: Arc<RoleMappingStore>,
+    store: SharedRoleMappingStore,
     ad: Option<MockAdAuth>,
 ) -> Router {
     let mut state = h.state.clone();
@@ -4847,7 +4926,7 @@ async fn login_rejected_when_mapping_file_missing_but_health_ok() {
     let router = router_with(
         &h,
         NetworkZone::WorkshopLan,
-        Arc::new(RoleMappingStore::empty()),
+        SharedRoleMappingStore::new(RoleMappingStore::empty()),
         None,
     );
     let (status, val) = login_via(&router, "boss", "secret").await;
@@ -4917,7 +4996,7 @@ async fn session_with_null_hash_revoked_once() {
 
 #[tokio::test]
 async fn role_mapping_store_resolve_returns_role_and_hash_together() {
-    let store = standard_role_mapping();
+    let store = must(standard_role_mapping().current(), "snapshot");
     let sids = vec![must(Sid::parse(SID_COORDINATOR_GROUP), "sid")];
     let resolved = must(store.resolve(&sids), "resolve");
     assert_eq!(resolved.role, RoleCode::Coordinator);
@@ -4934,7 +5013,11 @@ async fn admin_sessions_list_hides_role_mapping_hash() {
     assert_eq!(status, StatusCode::OK);
     let items = must_some(val["items"].as_array(), "items");
     assert!(!items.is_empty());
-    assert!(items.iter().all(|s| s.get("role_mapping_hash").is_none()));
+    assert!(
+        items
+            .iter()
+            .all(|s| s.get("role_mapping_hash").is_none() && s.get("ad_sids_json").is_none())
+    );
 }
 
 #[tokio::test]
@@ -4982,7 +5065,7 @@ async fn session_revoked_when_mapping_not_loaded_even_with_null_hash() {
     let unloaded = router_with(
         &h,
         NetworkZone::WorkshopLan,
-        Arc::new(RoleMappingStore::empty()),
+        SharedRoleMappingStore::new(RoleMappingStore::empty()),
         None,
     );
     let (status, val) = send(&unloaded, "GET", "/api/auth/me", Some(&token), None).await;
@@ -5346,7 +5429,7 @@ async fn s1_validate_reason_single_and_batch_hardening() {
 async fn s1_catalog_delete_archive_restore_and_report_snapshot_drift() {
     let h = TestHarness::new(0);
     let boss = h.login("boss").await;
-    let coord = h.login("coord1").await;
+    let operator = h.login("in01").await;
     let mut rx = h.events.subscribe();
 
     let (_, pr) = h
@@ -5405,12 +5488,12 @@ async fn s1_catalog_delete_archive_restore_and_report_snapshot_drift() {
     assert_eq!(status, StatusCode::CREATED);
     let used_id2 = must_some(pp_used2["id"].as_i64(), "used pp id 2");
 
-    // Non-manager cannot delete catalog
+    // Operator cannot delete catalog (coordinator can since Lat 0, spec 6.1)
     let (status, _) = h
         .call_json(
             "DELETE",
             &format!("/api/catalogs/post-processes/{unused_id}"),
-            Some(&coord),
+            Some(&operator),
             None,
         )
         .await;
@@ -5804,4 +5887,1613 @@ async fn lat2_retention_empty_dirs_done_at_and_server_xlsx() {
         );
     }
     assert!(printwork_server::db::Db::open(&future_db).is_err());
+}
+
+async fn send_with_dep(
+    router: &Router,
+    method: &str,
+    uri: &str,
+    token: Option<&str>,
+    deployment_id: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("X-PrintWork-Client-Version", "1.0.0")
+        .header("X-PrintWork-Device-Id", "PC-TEST-01");
+    if let Some(tok) = token {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {tok}"));
+    }
+    if let Some(dep) = deployment_id {
+        builder = builder.header("X-PrintWork-Deployment-Id", dep);
+    }
+    let payload = match body {
+        Some(value) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(value.to_string())
+        }
+        None => Body::empty(),
+    };
+    let mut req = must(builder.body(payload), "build request");
+    req.extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 50000))));
+    let resp = must(router.clone().oneshot(req).await, "oneshot");
+    let status = resp.status();
+    let bytes = must(resp.into_body().collect().await, "collect").to_bytes();
+    let value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        must(serde_json::from_slice(&bytes), "parse json")
+    };
+    (status, value)
+}
+
+fn new_office_harness_with_hooks(
+    hooks: Option<Arc<TestHooks>>,
+    fs_ops: Option<Arc<dyn RoleMappingFs>>,
+    initial_pairs: &[(&str, &str, &str)],
+) -> (TestHarness, Router) {
+    let mut h = TestHarness::new(0);
+    let json = mapping_json_from_pairs(initial_pairs);
+    must(
+        std::fs::write(&h.role_mapping_path, json.as_bytes()),
+        "write initial mapping",
+    );
+    let fs_impl: Arc<dyn RoleMappingFs> = fs_ops.unwrap_or_else(|| Arc::new(StdRoleMappingFs));
+    let store = RoleMappingStore::load_with_fs(&h.role_mapping_path, fs_impl.as_ref());
+    must(h.state.role_mapping.replace(store), "replace initial store");
+    h.state.role_mapping_fs = fs_impl;
+    if let Some(ref th) = hooks {
+        let hooked_backend = Arc::new(
+            LocalTestFileBackend::new(h.dropzone_dir.clone(), h.sanxuat_dir.clone())
+                .with_test_hooks(Arc::clone(th)),
+        );
+        let hooked_files = Arc::new(FileService::new(
+            hooked_backend.clone(),
+            h.dropzone_dir.clone(),
+            0,
+        ));
+        h.backend = hooked_backend;
+        h.files = hooked_files.clone();
+        h.state.files = hooked_files;
+        h.state.test_hooks = Some(Arc::clone(th));
+    }
+    let office = build_router(h.state.clone(), NetworkZone::OfficeLan, None);
+    (h, office)
+}
+
+#[tokio::test]
+async fn lat0_catalog_rbac_coordinator_crud_and_operator_forbidden() {
+    let (h, office) = new_office_harness_with_hooks(None, None, standard_role_mapping_pairs());
+    let workshop = build_router(h.state.clone(), NetworkZone::WorkshopLan, None);
+    let coord = must_some(
+        login_via(&office, "coord1", "secret").await.1["token"].as_str(),
+        "coord token",
+    )
+    .to_string();
+    let op = must_some(
+        login_via(&workshop, "in01", "secret").await.1["token"].as_str(),
+        "op token",
+    )
+    .to_string();
+    let mut rx = h.events.subscribe();
+
+    // Coordinator can CRUD printers, materials, post-processes, and printer_materials.
+    let (st_p, printer) = send(
+        &office,
+        "POST",
+        "/api/catalogs/printers",
+        Some(&coord),
+        Some(json!({ "code": "MIMAKI", "name": "Mimaki JV300", "max_width_mm": 1600, "sort_order": 1 })),
+    )
+    .await;
+    assert_eq!(st_p, StatusCode::CREATED, "{printer}");
+    let pid = must_some(printer["id"].as_i64(), "pid");
+    let p_tok = must_some(printer["read_token"].as_str(), "p_tok").to_string();
+    let ev = must(rx.try_recv(), "catalog.updated on create printer");
+    assert_eq!(ev.event_type, ServerEventType::CatalogUpdated);
+
+    let (st_m, mat) = send(
+        &office,
+        "POST",
+        "/api/catalogs/materials",
+        Some(&coord),
+        Some(json!({ "name": "Decal PVC", "sort_order": 1 })),
+    )
+    .await;
+    assert_eq!(st_m, StatusCode::CREATED, "{mat}");
+    let mid = must_some(mat["id"].as_i64(), "mid");
+
+    let (st_pp, pp) = send(
+        &office,
+        "POST",
+        "/api/catalogs/post-processes",
+        Some(&coord),
+        Some(json!({ "name": "Can bong", "sort_order": 1 })),
+    )
+    .await;
+    assert_eq!(st_pp, StatusCode::CREATED, "{pp}");
+    let pp_id = must_some(pp["id"].as_i64(), "pp_id");
+    let pp_tok = must_some(pp["read_token"].as_str(), "pp_tok").to_string();
+
+    let (st_pm_get, pm_snap) = send(
+        &office,
+        "GET",
+        &format!("/api/catalogs/printers/{pid}/materials"),
+        Some(&coord),
+        None,
+    )
+    .await;
+    assert_eq!(st_pm_get, StatusCode::OK);
+    let pm_tok = must_some(pm_snap["read_token"].as_str(), "pm_tok").to_string();
+
+    let (st_pm_put, pm_updated) = send(
+        &office,
+        "PUT",
+        &format!("/api/catalogs/printers/{pid}/materials"),
+        Some(&coord),
+        Some(json!({ "material_ids": [mid], "expected_token": pm_tok })),
+    )
+    .await;
+    assert_eq!(st_pm_put, StatusCode::OK, "{pm_updated}");
+    assert_eq!(pm_updated["material_ids"], json!([mid]));
+
+    let (st_p_patch, p_patched) = send(
+        &office,
+        "PATCH",
+        &format!("/api/catalogs/printers/{pid}"),
+        Some(&coord),
+        Some(json!({ "name": "Mimaki JV300 Plus", "expected_token": p_tok })),
+    )
+    .await;
+    // Linking a material changed the printer read_token -> 409 revision_conflict until reloaded!
+    assert_eq!(st_p_patch, StatusCode::CONFLICT, "{p_patched}");
+    assert_eq!(p_patched["error_code"], "revision_conflict");
+
+    let (_, pp_patched) = send(
+        &office,
+        "PATCH",
+        &format!("/api/catalogs/post-processes/{pp_id}"),
+        Some(&coord),
+        Some(json!({ "name": "Can bong 2", "expected_token": pp_tok })),
+    )
+    .await;
+    let pp_tok2 = must_some(pp_patched["read_token"].as_str(), "pp_tok2").to_string();
+    let (st_pp_del, del_res) = send(
+        &office,
+        "DELETE",
+        &format!(
+            "/api/catalogs/post-processes/{pp_id}?expected_token={pp_tok2}&expected_action=hard_deleted"
+        ),
+        Some(&coord),
+        None,
+    )
+    .await;
+    assert_eq!(st_pp_del, StatusCode::OK, "{del_res}");
+    assert_eq!(del_res["action"], "hard_deleted");
+
+    // Operator can read catalogs, gets 403 forbidden_role on every catalog write and role-mapping.
+    assert_eq!(
+        send(&workshop, "GET", "/api/catalogs/printers", Some(&op), None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(
+            &workshop,
+            "GET",
+            &format!("/api/catalogs/printers/{pid}/materials"),
+            Some(&op),
+            None,
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    for (method, uri, body) in [
+        (
+            "POST",
+            "/api/catalogs/materials".to_string(),
+            Some(json!({ "name": "Forbidden Mat" })),
+        ),
+        (
+            "PATCH",
+            format!("/api/catalogs/materials/{mid}"),
+            Some(json!({ "name": "Nope", "expected_token": "x" })),
+        ),
+        (
+            "DELETE",
+            format!("/api/catalogs/materials/{mid}?expected_token=x&expected_action=archived"),
+            None,
+        ),
+        (
+            "PUT",
+            format!("/api/catalogs/printers/{pid}/materials"),
+            Some(json!({ "material_ids": [], "expected_token": "x" })),
+        ),
+        ("GET", "/api/admin/role-mapping".to_string(), None),
+        (
+            "PUT",
+            "/api/admin/role-mapping".to_string(),
+            Some(json!({ "schema_version": 1, "expected_revision": "x", "entries": [] })),
+        ),
+    ] {
+        let (st, val) = send(&workshop, method, &uri, Some(&op), body).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{method} {uri}: {val}");
+        assert_eq!(val["error_code"], "forbidden_role");
+    }
+
+    // Coordinator remains forbidden on manager-only system & role-mapping routes.
+    for (method, uri, body) in [
+        ("GET", "/api/admin/settings", None),
+        (
+            "PUT",
+            "/api/admin/settings",
+            Some(json!({ "file_retention_days": 10 })),
+        ),
+        ("GET", "/api/admin/sessions", None),
+        ("GET", "/api/admin/diagnostics", None),
+        ("GET", "/api/admin/role-mapping", None),
+        (
+            "PUT",
+            "/api/admin/role-mapping",
+            Some(json!({ "schema_version": 1, "expected_revision": "x", "entries": [] })),
+        ),
+    ] {
+        let (st, val) = send(&office, method, uri, Some(&coord), body).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{method} {uri}: {val}");
+        assert_eq!(val["error_code"], "forbidden_role");
+    }
+}
+
+#[tokio::test]
+async fn lat0_role_mapping_zone_restriction_and_validation_rules() {
+    let initial = [
+        (SID_MANAGER_GROUP, "group", "manager"),
+        (SID_COORDINATOR_GROUP, "group", "coordinator"),
+        (SID_OPERATOR_GROUP, "group", "operator"),
+        // Existing broad SID loaded at startup (must be preserved on label-only PUT).
+        ("S-1-5-11", "group", "operator"),
+    ];
+    let (h, office) = new_office_harness_with_hooks(None, None, &initial);
+    let workshop = build_router(h.state.clone(), NetworkZone::WorkshopLan, None);
+    let tunnel = build_router(h.state.clone(), NetworkZone::ExternalInternet, None);
+    let dep = h.deployment_id.to_string();
+
+    let boss = must_some(
+        login_via(&office, "boss", "secret").await.1["token"].as_str(),
+        "boss token",
+    )
+    .to_string();
+
+    // GET & PUT restricted to office_lan only.
+    for (zone_name, router) in [("workshop", &workshop), ("external", &tunnel)] {
+        let (st_g, val_g) = send(router, "GET", "/api/admin/role-mapping", Some(&boss), None).await;
+        assert_eq!(st_g, StatusCode::FORBIDDEN, "{zone_name} GET: {val_g}");
+        assert_eq!(val_g["error_code"], "network_zone_forbidden");
+
+        let (st_p, val_p) = send_with_dep(
+            router,
+            "PUT",
+            "/api/admin/role-mapping",
+            Some(&boss),
+            Some(&dep),
+            Some(json!({ "schema_version": 1, "expected_revision": "abc", "entries": [] })),
+        )
+        .await;
+        assert_eq!(st_p, StatusCode::FORBIDDEN, "{zone_name} PUT: {val_p}");
+        assert_eq!(val_p["error_code"], "network_zone_forbidden");
+    }
+
+    // GET on office_lan succeeds and exposes no session SIDs.
+    let (st_get, rm) = send(&office, "GET", "/api/admin/role-mapping", Some(&boss), None).await;
+    assert_eq!(st_get, StatusCode::OK, "{rm}");
+    assert_eq!(rm["schema_version"], 1);
+    let rev0 = must_some(rm["revision"].as_str(), "rev0").to_string();
+    let hash0 = must_some(rm["hash"].as_str(), "hash0").to_string();
+    assert!(!rm.to_string().contains(&user_sid("boss")));
+
+    // Missing or wrong deployment header rejected.
+    let (st_no_dep, val_no_dep) = send_with_dep(
+        &office,
+        "PUT",
+        "/api/admin/role-mapping",
+        Some(&boss),
+        None,
+        Some(json!({ "schema_version": 1, "expected_revision": rev0, "entries": rm["entries"] })),
+    )
+    .await;
+    assert_eq!(st_no_dep, StatusCode::BAD_REQUEST, "{val_no_dep}");
+    assert_eq!(val_no_dep["error_code"], "validation_failed");
+
+    let (st_bad_dep, val_bad_dep) = send_with_dep(
+        &office,
+        "PUT",
+        "/api/admin/role-mapping",
+        Some(&boss),
+        Some(&uuid::Uuid::new_v4().to_string()),
+        Some(json!({ "schema_version": 1, "expected_revision": rev0, "entries": rm["entries"] })),
+    )
+    .await;
+    assert_eq!(st_bad_dep, StatusCode::CONFLICT, "{val_bad_dep}");
+    assert_eq!(val_bad_dep["error_code"], "deployment_mismatch");
+
+    // Adding any new broad SID is blocked with 400 validation_failed.
+    for broad_sid in [
+        "S-1-1-0",
+        "S-1-5-32-545",
+        "S-1-5-21-1-2-3-513",
+        "S-1-5-21-1-2-3-514",
+    ] {
+        let (st, val) = send_with_dep(
+            &office,
+            "PUT",
+            "/api/admin/role-mapping",
+            Some(&boss),
+            Some(&dep),
+            Some(json!({
+                "schema_version": 1,
+                "expected_revision": rev0,
+                "entries": [
+                    { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "manager", "display_name_snapshot": null },
+                    { "sid": broad_sid, "kind": "group", "role": "operator", "display_name_snapshot": "Broad" }
+                ]
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "broad {broad_sid}: {val}");
+        assert_eq!(val["error_code"], "validation_failed");
+    }
+
+    // Changing the role of an existing broad SID (S-1-5-11 operator -> coordinator) is blocked with 400.
+    let (st_broad_role, val_broad_role) = send_with_dep(
+        &office,
+        "PUT",
+        "/api/admin/role-mapping",
+        Some(&boss),
+        Some(&dep),
+        Some(json!({
+            "schema_version": 1,
+            "expected_revision": rev0,
+            "entries": [
+                { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "manager", "display_name_snapshot": null },
+                { "sid": "S-1-5-11", "kind": "group", "role": "coordinator", "display_name_snapshot": "Auth Users" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(st_broad_role, StatusCode::BAD_REQUEST, "{val_broad_role}");
+    assert_eq!(val_broad_role["error_code"], "validation_failed");
+
+    // Control characters and labels > 128 Unicode scalars rejected with 400.
+    let over_128 = "\u{00e9}".repeat(129);
+    for bad_label in ["line1\nline2", "has\0nul", over_128.as_str()] {
+        let (st, val) = send_with_dep(
+            &office,
+            "PUT",
+            "/api/admin/role-mapping",
+            Some(&boss),
+            Some(&dep),
+            Some(json!({
+                "schema_version": 1,
+                "expected_revision": rev0,
+                "entries": [
+                    { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "manager", "display_name_snapshot": bad_label }
+                ]
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{val}");
+        assert_eq!(val["error_code"], "validation_failed");
+    }
+
+    // Missing manager and self-lockout rejected with 400.
+    for (case, entries) in [
+        (
+            "no_manager",
+            json!([
+                { "sid": SID_COORDINATOR_GROUP, "kind": "group", "role": "coordinator", "display_name_snapshot": null }
+            ]),
+        ),
+        (
+            "self_removed",
+            json!([
+                { "sid": "S-1-5-21-9-9-9-9999", "kind": "group", "role": "manager", "display_name_snapshot": "Other Mgr" }
+            ]),
+        ),
+        (
+            "self_demoted",
+            json!([
+                { "sid": "S-1-5-21-9-9-9-9999", "kind": "group", "role": "manager", "display_name_snapshot": "Other Mgr" },
+                { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "coordinator", "display_name_snapshot": null }
+            ]),
+        ),
+        (
+            "self_conflict",
+            json!([
+                { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "manager", "display_name_snapshot": null },
+                { "sid": user_sid("boss"), "kind": "user", "role": "operator", "display_name_snapshot": null }
+            ]),
+        ),
+    ] {
+        let (st, val) = send_with_dep(
+            &office,
+            "PUT",
+            "/api/admin/role-mapping",
+            Some(&boss),
+            Some(&dep),
+            Some(json!({
+                "schema_version": 1,
+                "expected_revision": rev0,
+                "entries": entries
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{case}: {val}");
+        assert_eq!(val["error_code"], "validation_failed");
+    }
+
+    // Label-only PUT keeping existing broad SID (S-1-5-11 as operator) with 128 multi-byte scalars succeeds!
+    let exact_128 = "\u{00e9}".repeat(128);
+    let (st_ok, put_ok) = send_with_dep(
+        &office,
+        "PUT",
+        "/api/admin/role-mapping",
+        Some(&boss),
+        Some(&dep),
+        Some(json!({
+            "schema_version": 1,
+            "expected_revision": rev0,
+            "entries": [
+                { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "manager", "display_name_snapshot": exact_128 },
+                { "sid": SID_COORDINATOR_GROUP, "kind": "group", "role": "coordinator", "display_name_snapshot": "Office Team" },
+                { "sid": SID_OPERATOR_GROUP, "kind": "group", "role": "operator", "display_name_snapshot": null },
+                { "sid": "S-1-5-11", "kind": "group", "role": "operator", "display_name_snapshot": "Legacy Broad Label" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(st_ok, StatusCode::OK, "{put_ok}");
+    assert_eq!(put_ok["hash"], hash0);
+    assert_ne!(put_ok["revision"], rev0);
+    assert_eq!(put_ok["reauth_required"], false);
+    assert_eq!(put_ok["sessions_revoked"], 0);
+}
+
+#[tokio::test]
+async fn lat0_role_mapping_label_vs_perm_change_and_precedence() {
+    let (h, office) = new_office_harness_with_hooks(None, None, standard_role_mapping_pairs());
+    let dep = h.deployment_id.to_string();
+
+    let boss1 = must_some(
+        login_via(&office, "boss", "secret").await.1["token"].as_str(),
+        "boss1",
+    )
+    .to_string();
+    let boss2 = must_some(
+        login_via(&office, "boss", "secret").await.1["token"].as_str(),
+        "boss2",
+    )
+    .to_string();
+    let coord = must_some(
+        login_via(&office, "coord1", "secret").await.1["token"].as_str(),
+        "coord",
+    )
+    .to_string();
+
+    let (_, rm0) = send(
+        &office,
+        "GET",
+        "/api/admin/role-mapping",
+        Some(&boss1),
+        None,
+    )
+    .await;
+    let rev0 = must_some(rm0["revision"].as_str(), "rev0").to_string();
+    let hash0 = must_some(rm0["hash"].as_str(), "hash0").to_string();
+
+    // Two managers read the same revision and edit labels -> first succeeds, second gets 409.
+    let (st1, res1) = send_with_dep(
+        &office,
+        "PUT",
+        "/api/admin/role-mapping",
+        Some(&boss1),
+        Some(&dep),
+        Some(json!({
+            "schema_version": 1,
+            "expected_revision": rev0,
+            "entries": [
+                { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "manager", "display_name_snapshot": "First Label" },
+                { "sid": SID_COORDINATOR_GROUP, "kind": "group", "role": "coordinator", "display_name_snapshot": null },
+                { "sid": SID_OPERATOR_GROUP, "kind": "group", "role": "operator", "display_name_snapshot": null }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(st1, StatusCode::OK, "{res1}");
+    assert_eq!(res1["reauth_required"], false);
+    assert_eq!(res1["sessions_revoked"], 0);
+    assert_eq!(res1["hash"], hash0);
+    let rev1 = must_some(res1["revision"].as_str(), "rev1").to_string();
+    assert_ne!(rev1, rev0);
+
+    let (st2, res2) = send_with_dep(
+        &office,
+        "PUT",
+        "/api/admin/role-mapping",
+        Some(&boss2),
+        Some(&dep),
+        Some(json!({
+            "schema_version": 1,
+            "expected_revision": rev0,
+            "entries": [
+                { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "manager", "display_name_snapshot": "Second Label" },
+                { "sid": SID_COORDINATOR_GROUP, "kind": "group", "role": "coordinator", "display_name_snapshot": null },
+                { "sid": SID_OPERATOR_GROUP, "kind": "group", "role": "operator", "display_name_snapshot": null }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(st2, StatusCode::CONFLICT, "{res2}");
+    assert_eq!(res2["error_code"], "revision_conflict");
+    // Verify First Label was preserved and sessions remain alive.
+    let (_, rm_after_conflict) = send(
+        &office,
+        "GET",
+        "/api/admin/role-mapping",
+        Some(&boss2),
+        None,
+    )
+    .await;
+    assert_eq!(rm_after_conflict["revision"], rev1);
+    assert_eq!(
+        send(&office, "GET", "/api/auth/me", Some(&coord), None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+
+    // Precedence: stale revision beats missing ad_sids_json (409 revision_conflict without revoking).
+    let legacy_tok = "legacy-v7-mgr-token";
+    let legacy_hash = printwork_server::auth::sha256_hex(legacy_tok.as_bytes());
+    let legacy_sess = must(
+        h.db.create_session(
+            &legacy_hash,
+            "boss",
+            "Boss Legacy",
+            RoleCode::Manager,
+            "PC-TEST-01",
+            NetworkZone::OfficeLan,
+            &hash0,
+            None, // SQL NULL ad_sids_json from v7
+        ),
+        "create legacy session",
+    );
+
+    let (st_stale_legacy, val_stale_legacy) = send_with_dep(
+        &office,
+        "PUT",
+        "/api/admin/role-mapping",
+        Some(legacy_tok),
+        Some(&dep),
+        Some(json!({
+            "schema_version": 1,
+            "expected_revision": "stale-rev",
+            "entries": rm_after_conflict["entries"]
+        })),
+    )
+    .await;
+    assert_eq!(st_stale_legacy, StatusCode::CONFLICT, "{val_stale_legacy}");
+    assert_eq!(val_stale_legacy["error_code"], "revision_conflict");
+    let legacy_still_active = must_some(
+        must(h.db.get_session_by_id(legacy_sess.id), "read legacy"),
+        "legacy row",
+    );
+    assert!(legacy_still_active.revoked_at.is_none());
+
+    // With current revision, NULL / corrupt / empty ad_sids_json revokes session and returns 401 session_revoked
+    // even on label-only PUT (and before 400 validation!).
+    for (case_name, bad_sids) in [
+        ("null_v7", None),
+        ("corrupt_json", Some("{not-json")),
+        ("empty_array", Some("[]")),
+    ] {
+        let tok = format!("bad-sids-tok-{case_name}");
+        let th = printwork_server::auth::sha256_hex(tok.as_bytes());
+        let sess = must(
+            h.db.create_session(
+                &th,
+                "boss",
+                "Boss Bad",
+                RoleCode::Manager,
+                "PC-TEST-01",
+                NetworkZone::OfficeLan,
+                &hash0,
+                bad_sids,
+            ),
+            "create bad-sids session",
+        );
+        let (st, val) = send_with_dep(
+            &office,
+            "PUT",
+            "/api/admin/role-mapping",
+            Some(&tok),
+            Some(&dep),
+            Some(json!({
+                "schema_version": 1,
+                "expected_revision": rev1,
+                // Even invalid entries must yield 401 session_revoked before 400!
+                "entries": []
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED, "{case_name}: {val}");
+        assert_eq!(val["error_code"], "session_revoked");
+        let after = must_some(must(h.db.get_session_by_id(sess.id), "read"), "row");
+        assert!(after.revoked_at.is_some());
+        assert_eq!(after.ad_sids_json, None);
+    }
+
+    // Precedence: disk-vs-RAM drift -> 409 role_mapping_drift, beats stale revision, keeps serving RAM.
+    let original_disk_bytes = must(std::fs::read(&h.role_mapping_path), "read original disk");
+    let drifted = mapping_json_from_pairs(&[(SID_MANAGER_GROUP, "group", "manager")]);
+    must(
+        std::fs::write(&h.role_mapping_path, drifted.as_bytes()),
+        "simulate external disk edit",
+    );
+    let (st_drift, val_drift) = send_with_dep(
+        &office,
+        "PUT",
+        "/api/admin/role-mapping",
+        Some(&boss1),
+        Some(&dep),
+        Some(json!({
+            "schema_version": 1,
+            "expected_revision": "even-stale-rev",
+            "entries": rm_after_conflict["entries"]
+        })),
+    )
+    .await;
+    assert_eq!(st_drift, StatusCode::CONFLICT, "{val_drift}");
+    assert_eq!(val_drift["error_code"], "role_mapping_drift");
+    // Disk untouched and server keeps serving RAM snapshot.
+    assert_eq!(
+        must(std::fs::read(&h.role_mapping_path), "read drifted disk"),
+        drifted.as_bytes()
+    );
+    let (st_me, _) = send(&office, "GET", "/api/auth/me", Some(&coord), None).await;
+    assert_eq!(st_me, StatusCode::OK);
+    let (_, rm_still_ram) = send(
+        &office,
+        "GET",
+        "/api/admin/role-mapping",
+        Some(&boss1),
+        None,
+    )
+    .await;
+    assert_eq!(rm_still_ram["revision"], rev1);
+
+    // Restore matching disk bytes, then perform a permission-changing PUT -> revokes ALL active sessions!
+    must(
+        std::fs::write(&h.role_mapping_path, &original_disk_bytes),
+        "restore disk bytes",
+    );
+    let mut sse_rx = h.events.subscribe();
+    let (st_perm, res_perm) = send_with_dep(
+        &office,
+        "PUT",
+        "/api/admin/role-mapping",
+        Some(&boss1),
+        Some(&dep),
+        Some(json!({
+            "schema_version": 1,
+            "expected_revision": rev1,
+            "entries": [
+                { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "manager", "display_name_snapshot": "Managers" },
+                { "sid": SID_COORDINATOR_GROUP, "kind": "group", "role": "coordinator", "display_name_snapshot": null },
+                { "sid": SID_OPERATOR_GROUP, "kind": "group", "role": "operator", "display_name_snapshot": null },
+                { "sid": "S-1-5-21-1-2-3-7777", "kind": "user", "role": "coordinator", "display_name_snapshot": "Extra Coord" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(st_perm, StatusCode::OK, "{res_perm}");
+    assert_eq!(res_perm["reauth_required"], true);
+    let revoked_count = must_some(res_perm["sessions_revoked"].as_u64(), "sessions_revoked");
+    assert!(
+        revoked_count >= 3,
+        "expected boss1, boss2, coord revoked; got {revoked_count}"
+    );
+    assert_ne!(res_perm["hash"], hash0);
+
+    // SessionRevoked events emitted on hub and all old tokens rejected with 401 session_revoked.
+    let mut revoked_events = 0usize;
+    while let Ok(ev) = sse_rx.try_recv() {
+        if ev.event_type == ServerEventType::SessionRevoked {
+            revoked_events += 1;
+        }
+    }
+    assert_eq!(revoked_events, revoked_count as usize);
+
+    for old_tok in [&boss1, &boss2, &coord] {
+        let (st, val) = send(&office, "GET", "/api/auth/me", Some(old_tok), None).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED, "{val}");
+        assert_eq!(val["error_code"], "session_revoked");
+    }
+    // Every revoked session had ad_sids_json cleared to NULL.
+    let all_sessions = must(h.db.list_sessions(), "list sessions");
+    assert!(
+        all_sessions
+            .iter()
+            .all(|s| s.revoked_at.is_some() && s.ad_sids_json.is_none())
+    );
+
+    // Role mapping history recorded both label-only and permission-changing commits.
+    let history = must(h.db.list_role_mapping_history(), "history");
+    assert_eq!(history.len(), 2);
+}
+
+#[tokio::test]
+async fn lat0_role_mapping_crash_and_fault_recovery_matrix() {
+    // 1. Test hard crash at every hook point and double-restart recovery.
+    let crash_points = [
+        (HookPoint::BeforeIntentWrite, false, false),
+        (HookPoint::AfterIntentWrite, true, false),
+        (HookPoint::BeforeRename, true, false),
+        (HookPoint::AfterRename, true, false),
+        (HookPoint::AfterDirSync, true, false),
+        (HookPoint::BeforeCommit, true, false),
+        (HookPoint::AfterCommit, true, true),
+        (HookPoint::AfterRamPublish, true, true),
+        (HookPoint::BeforeCleanup, true, true),
+    ];
+
+    for (point, expect_intent_before_restart, expect_committed) in crash_points {
+        let hooks = TestHooks::new();
+        let (h, office) = new_office_harness_with_hooks(
+            Some(Arc::clone(&hooks)),
+            None,
+            standard_role_mapping_pairs(),
+        );
+        let dep = h.deployment_id.to_string();
+        let boss = must_some(
+            login_via(&office, "boss", "secret").await.1["token"].as_str(),
+            "boss",
+        )
+        .to_string();
+        let (_, rm0) = send(&office, "GET", "/api/admin/role-mapping", Some(&boss), None).await;
+        let rev0 = must_some(rm0["revision"].as_str(), "rev0").to_string();
+
+        hooks.crash_at(point);
+        let (st, _) = send_with_dep(
+            &office,
+            "PUT",
+            "/api/admin/role-mapping",
+            Some(&boss),
+            Some(&dep),
+            Some(json!({
+                "schema_version": 1,
+                "expected_revision": rev0,
+                "entries": [
+                    { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "manager", "display_name_snapshot": format!("Crash {point:?}") },
+                    { "sid": SID_COORDINATOR_GROUP, "kind": "group", "role": "coordinator", "display_name_snapshot": null },
+                    { "sid": SID_OPERATOR_GROUP, "kind": "group", "role": "operator", "display_name_snapshot": null }
+                ]
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR, "point {point:?}");
+
+        let pending = must(h.db.get_role_mapping_change(), "pending intent");
+        assert_eq!(
+            pending.is_some(),
+            expect_intent_before_restart,
+            "intent presence at {point:?}"
+        );
+        let expected_rev = if let Some(ref p) = pending {
+            if expect_committed {
+                assert_eq!(p.phase, RoleMappingChangePhase::Committed, "at {point:?}");
+                p.new_revision.clone()
+            } else {
+                assert_eq!(p.phase, RoleMappingChangePhase::Prepared, "at {point:?}");
+                p.old_revision.clone()
+            }
+        } else {
+            rev0.clone()
+        };
+
+        // Restart #1: recover_role_mapping_change resolves intent and publishes RAM.
+        let store_restarted = SharedRoleMappingStore::new(RoleMappingStore::empty());
+        let outcome1 = must(
+            recover_role_mapping_change(
+                &h.db,
+                &h.role_mapping_path,
+                &StdRoleMappingFs,
+                &store_restarted,
+            ),
+            "restart 1",
+        );
+        if expect_intent_before_restart {
+            assert_eq!(
+                outcome1,
+                if expect_committed {
+                    RoleMappingRecoveryOutcome::RolledForwardToNew
+                } else {
+                    RoleMappingRecoveryOutcome::RolledBackToOld
+                },
+                "outcome1 at {point:?}"
+            );
+        }
+        assert!(must(h.db.get_role_mapping_change(), "intent cleared").is_none());
+
+        // Restart #2: idempotent, no pending intent, RAM matches disk, no duplicate audit/history.
+        let outcome2 = must(
+            recover_role_mapping_change(
+                &h.db,
+                &h.role_mapping_path,
+                &StdRoleMappingFs,
+                &store_restarted,
+            ),
+            "restart 2",
+        );
+        assert_eq!(outcome2, RoleMappingRecoveryOutcome::NoPendingIntentLoaded);
+
+        let disk_bytes = must(
+            std::fs::read(&h.role_mapping_path),
+            "read disk after restart",
+        );
+        let disk_rev = printwork_server::auth::sha256_hex(&disk_bytes);
+        assert_eq!(disk_rev, expected_rev, "disk rev at {point:?}");
+        assert_eq!(
+            must(store_restarted.current(), "ram snap").revision(),
+            Some(expected_rev.as_str()),
+            "ram rev at {point:?}"
+        );
+
+        let audit_updates = must(h.db.list_admin_audit_logs(), "audit")
+            .into_iter()
+            .filter(|a| a.action_type == "update_role_mapping")
+            .count();
+        let history_count = must(h.db.list_role_mapping_history(), "history").len();
+        if expect_committed {
+            assert_eq!(audit_updates, 1, "audit count at {point:?}");
+            assert_eq!(history_count, 1, "history count at {point:?}");
+        } else {
+            assert_eq!(audit_updates, 0, "audit count at {point:?}");
+            assert_eq!(history_count, 0, "history count at {point:?}");
+        }
+    }
+
+    // 2. Stray temp files without DB intent must NEVER overwrite role-mapping.json.
+    {
+        let (h, _office) = new_office_harness_with_hooks(None, None, standard_role_mapping_pairs());
+        let orig_bytes = must(std::fs::read(&h.role_mapping_path), "orig");
+        let stray_new = h
+            ._root
+            .path()
+            .join("role-mapping.json.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.new");
+        let stray_old = h
+            ._root
+            .path()
+            .join("role-mapping.json.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.old");
+        let bogus = mapping_json_from_pairs(&[(SID_MANAGER_GROUP, "group", "manager")]);
+        must(std::fs::write(&stray_new, bogus.as_bytes()), "stray new");
+        must(std::fs::write(&stray_old, bogus.as_bytes()), "stray old");
+
+        let restarted = SharedRoleMappingStore::new(RoleMappingStore::empty());
+        let outcome = must(
+            recover_role_mapping_change(&h.db, &h.role_mapping_path, &StdRoleMappingFs, &restarted),
+            "stray recovery",
+        );
+        assert_eq!(outcome, RoleMappingRecoveryOutcome::NoPendingIntentLoaded);
+        assert_eq!(
+            must(std::fs::read(&h.role_mapping_path), "after"),
+            orig_bytes
+        );
+    }
+
+    // 3. FaultyRoleMappingFs rename failure triggers inline rollback to old_revision.
+    {
+        let faulty = FaultyRoleMappingFs::new();
+        let (h, office) = new_office_harness_with_hooks(
+            None,
+            Some(faulty.clone() as Arc<dyn RoleMappingFs>),
+            standard_role_mapping_pairs(),
+        );
+        let dep = h.deployment_id.to_string();
+        let boss = must_some(
+            login_via(&office, "boss", "secret").await.1["token"].as_str(),
+            "boss",
+        )
+        .to_string();
+        let (_, rm0) = send(&office, "GET", "/api/admin/role-mapping", Some(&boss), None).await;
+        let rev0 = must_some(rm0["revision"].as_str(), "rev0").to_string();
+
+        faulty.fail_next(FsOp::Rename, "simulated EIO on rename");
+        let (st, _) = send_with_dep(
+            &office,
+            "PUT",
+            "/api/admin/role-mapping",
+            Some(&boss),
+            Some(&dep),
+            Some(json!({
+                "schema_version": 1,
+                "expected_revision": rev0,
+                "entries": [
+                    { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "manager", "display_name_snapshot": "Should Rollback" }
+                ]
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(must(h.db.get_role_mapping_change(), "intent cleaned").is_none());
+        let (_, rm_after) =
+            send(&office, "GET", "/api/admin/role-mapping", Some(&boss), None).await;
+        assert_eq!(rm_after["revision"], rev0);
+    }
+
+    // 4. Unrecoverable recovery failure fails closed: health loaded=false, login 503, session 401.
+    {
+        let hooks = TestHooks::new();
+        let (h, office) = new_office_harness_with_hooks(
+            Some(Arc::clone(&hooks)),
+            None,
+            standard_role_mapping_pairs(),
+        );
+        let dep = h.deployment_id.to_string();
+        let boss = must_some(
+            login_via(&office, "boss", "secret").await.1["token"].as_str(),
+            "boss",
+        )
+        .to_string();
+        let (_, rm0) = send(&office, "GET", "/api/admin/role-mapping", Some(&boss), None).await;
+        let rev0 = must_some(rm0["revision"].as_str(), "rev0").to_string();
+
+        hooks.crash_at(HookPoint::AfterRename);
+        let (st, _) = send_with_dep(
+            &office,
+            "PUT",
+            "/api/admin/role-mapping",
+            Some(&boss),
+            Some(&dep),
+            Some(json!({
+                "schema_version": 1,
+                "expected_revision": rev0,
+                "entries": [
+                    { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "manager", "display_name_snapshot": "Corrupt Recovery" }
+                ]
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+
+        // Corrupt main file and delete backup so recovery cannot verify old_revision.
+        let intent = must_some(must(h.db.get_role_mapping_change(), "intent"), "intent");
+        let old_bak = must(
+            printwork_server::role_mapping::temp_old_path(
+                &h.role_mapping_path,
+                &intent.operation_id,
+            ),
+            "old_bak",
+        );
+        must(std::fs::remove_file(&old_bak), "remove backup");
+        must(
+            std::fs::write(&h.role_mapping_path, b"corrupt"),
+            "corrupt main",
+        );
+
+        let rec = recover_role_mapping_change(
+            &h.db,
+            &h.role_mapping_path,
+            &StdRoleMappingFs,
+            &h.state.role_mapping,
+        );
+        assert!(rec.is_err());
+
+        let (st_h, health) = send(&office, "GET", "/api/health", None, None).await;
+        assert_eq!(st_h, StatusCode::OK);
+        assert_eq!(health["role_mapping"]["loaded"], false);
+
+        let (st_login, val_login) = login_via(&office, "boss", "secret").await;
+        assert_eq!(st_login, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(val_login["error_code"], "ad_unavailable");
+
+        let (st_me, val_me) = send(&office, "GET", "/api/auth/me", Some(&boss), None).await;
+        assert_eq!(st_me, StatusCode::UNAUTHORIZED);
+        assert_eq!(val_me["error_code"], "session_revoked");
+    }
+}
+
+#[tokio::test]
+async fn lat0_after_auth_session_race_across_write_families() {
+    // Helper: pause a coordinator write at AfterAuthSession, run permission-changing PUT,
+    // release the paused write -> must return 401 session_revoked with zero side effects.
+    let cases = [
+        "batch_draft",
+        "manual_draft",
+        "dropzone_stage",
+        "catalog_create",
+        "settings_put",
+        "monthly_finalize",
+        "publish_dropzone",
+    ];
+
+    for case in cases {
+        let hooks = TestHooks::new();
+        let (h, office) = new_office_harness_with_hooks(
+            Some(Arc::clone(&hooks)),
+            None,
+            standard_role_mapping_pairs(),
+        );
+        let (p1, _p2, m1, _m2) = h.seed_catalogs();
+        let dep = h.deployment_id.to_string();
+
+        let boss = must_some(
+            login_via(&office, "boss", "secret").await.1["token"].as_str(),
+            "boss",
+        )
+        .to_string();
+        let coord = must_some(
+            login_via(&office, "coord1", "secret").await.1["token"].as_str(),
+            "coord",
+        )
+        .to_string();
+
+        // Prepare dropzone file and an unpublished draft if needed.
+        must(
+            std::fs::write(h.dropzone_dir.join("race.tif"), b"race-data"),
+            "write dz",
+        );
+        let draft_id_for_publish = if case == "publish_dropzone" {
+            let (st, created) = send(
+                &office,
+                "POST",
+                "/api/orders/batch-draft",
+                Some(&coord),
+                Some(json!({
+                    "dropzone_rel_paths": ["race.tif"],
+                    "common": {
+                        "customer_name": "Race Cust",
+                        "performer_username": "in01",
+                        "received_date": "2026-12-25",
+                        "printer_id": p1,
+                        "material_id": m1,
+                        "width_mm": 1000,
+                        "height_mm": 1000,
+                        "quantity": 1
+                    }
+                })),
+            )
+            .await;
+            assert_eq!(st, StatusCode::CREATED, "{created}");
+            Some(must_some(
+                created["items"][0]["order"]["id"].as_i64(),
+                "draft id",
+            ))
+        } else {
+            None
+        };
+
+        let (_, rm0) = send(&office, "GET", "/api/admin/role-mapping", Some(&boss), None).await;
+        let rev0 = must_some(rm0["revision"].as_str(), "rev0").to_string();
+
+        // Arm one-shot pause at AfterAuthSession for the target write request.
+        let gate = hooks.pause_at(HookPoint::AfterAuthSession);
+        let office_cl = office.clone();
+        let actor_tok = if case == "settings_put" {
+            boss.clone()
+        } else {
+            coord.clone()
+        };
+        let mut rx = h.events.subscribe();
+
+        let write_handle = tokio::spawn(async move {
+            match case {
+                "batch_draft" => {
+                    send(
+                        &office_cl,
+                        "POST",
+                        "/api/orders/batch-draft",
+                        Some(&actor_tok),
+                        Some(json!({ "dropzone_rel_paths": ["race.tif"], "common": {} })),
+                    )
+                    .await
+                }
+                "manual_draft" => {
+                    send(
+                        &office_cl,
+                        "POST",
+                        "/api/orders",
+                        Some(&actor_tok),
+                        Some(json!({ "customer_name": "Blocked Draft" })),
+                    )
+                    .await
+                }
+                "dropzone_stage" => {
+                    send(
+                        &office_cl,
+                        "POST",
+                        "/api/dropzone/files",
+                        Some(&actor_tok),
+                        Some(json!({ "rel_paths": ["race.tif"] })),
+                    )
+                    .await
+                }
+                "catalog_create" => {
+                    send(
+                        &office_cl,
+                        "POST",
+                        "/api/catalogs/post-processes",
+                        Some(&actor_tok),
+                        Some(json!({ "name": "Blocked PP" })),
+                    )
+                    .await
+                }
+                "settings_put" => {
+                    send(
+                        &office_cl,
+                        "PUT",
+                        "/api/admin/settings",
+                        Some(&actor_tok),
+                        Some(json!({ "file_retention_days": 3 })),
+                    )
+                    .await
+                }
+                "monthly_finalize" => {
+                    send(
+                        &office_cl,
+                        "POST",
+                        "/api/reports/monthly/2026-12/finalize",
+                        Some(&actor_tok),
+                        None,
+                    )
+                    .await
+                }
+                "publish_dropzone" => {
+                    let oid = must_some(draft_id_for_publish, "oid");
+                    send(
+                        &office_cl,
+                        "POST",
+                        &format!("/api/orders/{oid}/publish"),
+                        Some(&actor_tok),
+                        Some(json!({ "expected_revision": 1 })),
+                    )
+                    .await
+                }
+                _ => panic!("unknown case"),
+            }
+        });
+
+        gate.wait_reached().await;
+
+        // While the target write is paused right after AuthSession, run a permission-changing PUT.
+        let boss_put_tok = must_some(
+            login_via(&office, "boss", "secret").await.1["token"].as_str(),
+            "boss put",
+        )
+        .to_string();
+        let (st_put, val_put) = send_with_dep(
+            &office,
+            "PUT",
+            "/api/admin/role-mapping",
+            Some(&boss_put_tok),
+            Some(&dep),
+            Some(json!({
+                "schema_version": 1,
+                "expected_revision": rev0,
+                "entries": [
+                    { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "manager", "display_name_snapshot": "Mgr" },
+                    { "sid": SID_COORDINATOR_GROUP, "kind": "group", "role": "coordinator", "display_name_snapshot": null },
+                    { "sid": SID_OPERATOR_GROUP, "kind": "group", "role": "operator", "display_name_snapshot": null },
+                    { "sid": "S-1-5-21-1-2-3-8888", "kind": "user", "role": "operator", "display_name_snapshot": "Added" }
+                ]
+            })),
+        )
+        .await;
+        assert_eq!(st_put, StatusCode::OK, "PUT during {case}: {val_put}");
+        assert_eq!(val_put["reauth_required"], true);
+
+        // Drain the SessionRevoked events emitted by PUT.
+        while rx.try_recv().is_ok() {}
+
+        // Release paused write -> must fail inside BEGIN IMMEDIATE with 401 session_revoked!
+        gate.release();
+        let (st_w, val_w) = must(write_handle.await, "write task");
+        assert_eq!(st_w, StatusCode::UNAUTHORIZED, "{case}: {val_w}");
+        assert_eq!(val_w["error_code"], "session_revoked", "{case}");
+
+        // Zero business events emitted after release.
+        assert!(rx.try_recv().is_err(), "{case} emitted unexpected event");
+
+        // Verify zero side effects for each write family.
+        match case {
+            "batch_draft" | "manual_draft" => {
+                let list = must(
+                    h.db.list_orders(
+                        &printwork_server::domain::ActorScope::Manager("boss".to_string()),
+                        &Default::default(),
+                    ),
+                    "list orders",
+                );
+                assert!(list.items.is_empty(), "{case} should not create orders");
+            }
+            "dropzone_stage" => {
+                assert!(must(h.db.list_dropzone_items(), "dz").is_empty());
+            }
+            "catalog_create" => {
+                assert!(must(h.db.list_post_processes(), "pp").is_empty());
+            }
+            "settings_put" => {
+                assert_eq!(must(h.db.get_file_retention_days(), "ret"), 14);
+            }
+            "monthly_finalize" => {
+                let view = must(h.db.get_monthly_reports("2026-12"), "reports");
+                assert!(view.reports.is_empty());
+            }
+            "publish_dropzone" => {
+                let oid = must_some(draft_id_for_publish, "oid");
+                let detail = must(
+                    h.db.get_order_detail(
+                        oid,
+                        &printwork_server::domain::ActorScope::Manager("boss".to_string()),
+                    ),
+                    "detail",
+                );
+                assert!(detail.order.published_at.is_none());
+                assert!(
+                    !h.backend.recycled().is_empty(),
+                    "rolled back file must be recycled"
+                );
+                assert!(must(h.db.list_pending_recycle_paths(), "pending").is_empty());
+            }
+            _ => {}
+        }
+    }
+
+    // Label-only PUT during paused write MUST allow the paused write to succeed!
+    {
+        let hooks = TestHooks::new();
+        let (h, office) = new_office_harness_with_hooks(
+            Some(Arc::clone(&hooks)),
+            None,
+            standard_role_mapping_pairs(),
+        );
+        let dep = h.deployment_id.to_string();
+        let boss = must_some(
+            login_via(&office, "boss", "secret").await.1["token"].as_str(),
+            "boss",
+        )
+        .to_string();
+        let coord = must_some(
+            login_via(&office, "coord1", "secret").await.1["token"].as_str(),
+            "coord",
+        )
+        .to_string();
+        let (_, rm0) = send(&office, "GET", "/api/admin/role-mapping", Some(&boss), None).await;
+        let rev0 = must_some(rm0["revision"].as_str(), "rev0").to_string();
+
+        let gate = hooks.pause_at(HookPoint::AfterAuthSession);
+        let office_cl = office.clone();
+        let coord_cl = coord.clone();
+        let write_handle = tokio::spawn(async move {
+            send(
+                &office_cl,
+                "POST",
+                "/api/orders",
+                Some(&coord_cl),
+                Some(json!({ "customer_name": "Allowed After Label Put" })),
+            )
+            .await
+        });
+        gate.wait_reached().await;
+
+        let (st_put, val_put) = send_with_dep(
+            &office,
+            "PUT",
+            "/api/admin/role-mapping",
+            Some(&boss),
+            Some(&dep),
+            Some(json!({
+                "schema_version": 1,
+                "expected_revision": rev0,
+                "entries": [
+                    { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "manager", "display_name_snapshot": "Renamed Only" },
+                    { "sid": SID_COORDINATOR_GROUP, "kind": "group", "role": "coordinator", "display_name_snapshot": null },
+                    { "sid": SID_OPERATOR_GROUP, "kind": "group", "role": "operator", "display_name_snapshot": null }
+                ]
+            })),
+        )
+        .await;
+        assert_eq!(st_put, StatusCode::OK, "{val_put}");
+        assert_eq!(val_put["reauth_required"], false);
+
+        gate.release();
+        let (st_w, val_w) = must(write_handle.await, "write task");
+        assert_eq!(st_w, StatusCode::CREATED, "{val_w}");
+    }
+}
+
+#[tokio::test]
+async fn lat0_publish_intent_crash_ambiguous_rename_and_concurrent_cancel() {
+    // 1. Crash after rename before commit -> startup run_pending_recycle_pass recycles orphan.
+    {
+        let hooks = TestHooks::new();
+        let (h, office) = new_office_harness_with_hooks(
+            Some(Arc::clone(&hooks)),
+            None,
+            standard_role_mapping_pairs(),
+        );
+        let (p1, _p2, m1, _m2) = h.seed_catalogs();
+        let coord = must_some(
+            login_via(&office, "coord1", "secret").await.1["token"].as_str(),
+            "coord",
+        )
+        .to_string();
+        must(
+            std::fs::write(h.dropzone_dir.join("crashpub.tif"), b"pub-bytes"),
+            "dz",
+        );
+        let (_, batch) = send(
+            &office,
+            "POST",
+            "/api/orders/batch-draft",
+            Some(&coord),
+            Some(json!({
+                "dropzone_rel_paths": ["crashpub.tif"],
+                "common": {
+                    "customer_name": "Crash Pub",
+                    "performer_username": "in01",
+                    "received_date": "2026-12-25",
+                    "printer_id": p1,
+                    "material_id": m1,
+                    "width_mm": 1000,
+                    "height_mm": 1000,
+                    "quantity": 1
+                }
+            })),
+        )
+        .await;
+        let oid = must_some(batch["items"][0]["order"]["id"].as_i64(), "oid");
+
+        hooks.crash_at(HookPoint::BeforeCommit);
+        let (st, _) = send(
+            &office,
+            "POST",
+            &format!("/api/orders/{oid}/publish"),
+            Some(&coord),
+            Some(json!({ "expected_revision": 1 })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+
+        let pending = must(h.db.list_pending_recycle_paths(), "pending after crash");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].kind, "publish_intent");
+        assert_eq!(pending[0].hold_reason, None);
+        assert!(h.sanxuat_dir.join(&pending[0].file_rel_path).is_file());
+
+        // Startup cleanup pass moves orphan to #recycle and clears intent.
+        let recycled = must(
+            run_pending_recycle_pass(&h.db, &h.files, &h.sanxuat_dir).await,
+            "startup recycle pass",
+        );
+        assert_eq!(recycled, 1);
+        assert!(!h.sanxuat_dir.join(&pending[0].file_rel_path).exists());
+        assert!(must(h.db.list_pending_recycle_paths(), "pending empty").is_empty());
+    }
+
+    // 2. Ambiguous rename on replace_file keeps old file & version, holds publish_intent with
+    //    hold_reason, and EVERY cleanup pass skips it.
+    {
+        let hooks = TestHooks::new();
+        let (h, office) = new_office_harness_with_hooks(
+            Some(Arc::clone(&hooks)),
+            None,
+            standard_role_mapping_pairs(),
+        );
+        let (p1, _p2, m1, _m2) = h.seed_catalogs();
+        let coord = must_some(
+            login_via(&office, "coord1", "secret").await.1["token"].as_str(),
+            "coord",
+        )
+        .to_string();
+        must(
+            std::fs::write(h.dropzone_dir.join("v1.tif"), b"v1-bytes"),
+            "v1",
+        );
+        must(
+            std::fs::write(h.dropzone_dir.join("v2.tif"), b"v2-bytes"),
+            "v2",
+        );
+
+        let (_, batch) = send(
+            &office,
+            "POST",
+            "/api/orders/batch-draft",
+            Some(&coord),
+            Some(json!({
+                "dropzone_rel_paths": ["v1.tif"],
+                "common": {
+                    "customer_name": "Ambiguous Cust",
+                    "performer_username": "in01",
+                    "received_date": "2026-12-25",
+                    "printer_id": p1,
+                    "material_id": m1,
+                    "width_mm": 1000,
+                    "height_mm": 1000,
+                    "quantity": 1
+                }
+            })),
+        )
+        .await;
+        let oid = must_some(batch["items"][0]["order"]["id"].as_i64(), "oid");
+        let (st_pub, pub_detail) = send(
+            &office,
+            "POST",
+            &format!("/api/orders/{oid}/publish"),
+            Some(&coord),
+            Some(json!({ "expected_revision": 1 })),
+        )
+        .await;
+        assert_eq!(st_pub, StatusCode::OK, "{pub_detail}");
+        let v1_rel = must_some(pub_detail["order"]["file_rel_path"].as_str(), "v1_rel").to_string();
+        let rev_after_pub = must_some(pub_detail["order"]["revision"].as_i64(), "rev");
+
+        // Trigger ambiguous rename during replace-file.
+        h.backend.set_ambiguous_rename_next(true);
+        let (st_rep, _) = send(
+            &office,
+            "POST",
+            &format!("/api/orders/{oid}/replace-file"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev_after_pub,
+                "dropzone_rel_path": "v2.tif",
+                "reason_code": "customer_file_updated"
+            })),
+        )
+        .await;
+        assert_eq!(st_rep, StatusCode::INTERNAL_SERVER_ERROR);
+
+        // Old v1 file and order remain untouched; v2 publish_intent has hold_reason set.
+        let (_, still_v1) = send(
+            &office,
+            "GET",
+            &format!("/api/orders/{oid}"),
+            Some(&coord),
+            None,
+        )
+        .await;
+        assert_eq!(still_v1["order"]["file_version"], 1);
+        assert_eq!(still_v1["order"]["file_rel_path"], v1_rel);
+        assert!(h.sanxuat_dir.join(&v1_rel).is_file());
+
+        let held = must(h.db.list_pending_recycle_paths(), "held list");
+        assert_eq!(held.len(), 1);
+        assert!(
+            held[0]
+                .hold_reason
+                .as_deref()
+                .is_some_and(|r| r.contains("ambiguous_rename"))
+        );
+        let held_path = held[0].file_rel_path.clone();
+        assert!(h.sanxuat_dir.join(&held_path).is_file());
+
+        // Every cleanup pass must skip the held row and preserve the file.
+        assert_eq!(
+            must(
+                run_pending_recycle_pass(&h.db, &h.files, &h.sanxuat_dir).await,
+                "pending pass"
+            ),
+            0
+        );
+        assert_eq!(
+            must(
+                run_old_version_recycle_pass(&h.db, &h.files, &h.nas_probe, 0).await,
+                "old ver"
+            ),
+            0
+        );
+        assert_eq!(
+            must(
+                run_retention_recycle_pass(&h.db, &h.files).await,
+                "retention"
+            ),
+            0
+        );
+        assert!(h.sanxuat_dir.join(&held_path).is_file());
+        assert_eq!(
+            must(h.db.list_pending_recycle_paths(), "still held").len(),
+            1
+        );
+    }
+
+    // 3. Concurrent publish_order (paused at BeforeSmbRename) and cancel_order ->
+    //    no published order ever points to a file inside #recycle.
+    {
+        let hooks = TestHooks::new();
+        let (h, office) = new_office_harness_with_hooks(
+            Some(Arc::clone(&hooks)),
+            None,
+            standard_role_mapping_pairs(),
+        );
+        let (p1, _p2, m1, _m2) = h.seed_catalogs();
+        let coord = must_some(
+            login_via(&office, "coord1", "secret").await.1["token"].as_str(),
+            "coord",
+        )
+        .to_string();
+        must(
+            std::fs::write(h.dropzone_dir.join("conc.tif"), b"conc"),
+            "dz",
+        );
+        let (_, batch) = send(
+            &office,
+            "POST",
+            "/api/orders/batch-draft",
+            Some(&coord),
+            Some(json!({
+                "dropzone_rel_paths": ["conc.tif"],
+                "common": {
+                    "customer_name": "Concurrent Cancel",
+                    "performer_username": "in01",
+                    "received_date": "2026-12-25",
+                    "printer_id": p1,
+                    "material_id": m1,
+                    "width_mm": 1000,
+                    "height_mm": 1000,
+                    "quantity": 1
+                }
+            })),
+        )
+        .await;
+        let oid = must_some(batch["items"][0]["order"]["id"].as_i64(), "oid");
+
+        let gate = hooks.pause_at(HookPoint::BeforeSmbRename);
+        let office_pub = office.clone();
+        let coord_pub = coord.clone();
+        let pub_handle = tokio::spawn(async move {
+            send(
+                &office_pub,
+                "POST",
+                &format!("/api/orders/{oid}/publish"),
+                Some(&coord_pub),
+                Some(json!({ "expected_revision": 1 })),
+            )
+            .await
+        });
+
+        gate.wait_reached().await;
+
+        // While publish is paused holding transfer_lock before SMB rename, cancel the draft!
+        let (st_cancel, val_cancel) = send(
+            &office,
+            "POST",
+            &format!("/api/orders/{oid}/cancel"),
+            Some(&coord),
+            Some(json!({ "expected_revision": 1, "reason_code": "customer_cancelled" })),
+        )
+        .await;
+        assert_eq!(st_cancel, StatusCode::OK, "{val_cancel}");
+
+        // Release publish: rename completes, commit sees revision/status conflict, rolls back to #recycle!
+        gate.release();
+        let (st_pub, val_pub) = must(pub_handle.await, "publish task");
+        assert_eq!(st_pub, StatusCode::CONFLICT, "{val_pub}");
+        assert_eq!(val_pub["error_code"], "revision_conflict");
+
+        let (_, final_order) = send(
+            &office,
+            "GET",
+            &format!("/api/orders/{oid}"),
+            Some(&coord),
+            None,
+        )
+        .await;
+        assert_eq!(final_order["order"]["status"], "cancelled");
+        assert!(final_order["order"]["published_at"].is_null());
+        assert!(!h.backend.recycled().is_empty());
+    }
 }

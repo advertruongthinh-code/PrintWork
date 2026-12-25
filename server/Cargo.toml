@@ -7,6 +7,14 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = []
+test-hooks = []
+
+[[test]]
+name = "integration_api"
+required-features = ["test-hooks"]
+
 [dependencies]
 axum = { version = "0.8", features = ["json", "ws"] }
 base64 = "0.22"

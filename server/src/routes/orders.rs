@@ -668,112 +668,198 @@ pub async fn publish_order(
     Json(body): Json<PublishRequest>,
 ) -> Result<Json<OrderDetailResponse>, AppError> {
     auth.require_office()?;
-    let pre = state
-        .db
-        .validate_ready_for_publish(id, body.expected_revision)?;
+    let state_cl = state.clone();
+    let auth_cl = auth.clone();
+    let expected_revision = body.expected_revision;
+    let mut detail = tokio::spawn(async move {
+        let _guard = state_cl.files.transfer_lock.lock().await;
+        let pre = state_cl
+            .db
+            .validate_ready_for_publish(id, expected_revision)?;
+        let origin = MutationOrigin::new(auth_cl.id, auth_cl.network_zone);
 
-    let detail = match pre.path_source_type {
-        Some(PathSourceType::Dropzone) => {
-            let dz_rel = pre
-                .dropzone_rel_path
-                .clone()
-                .ok_or_else(|| AppError::validation("missing dropzone_rel_path on draft order"))?;
-            state.files.ensure_dropzone_ready(&dz_rel)?;
+        let detail = match pre.path_source_type {
+            Some(PathSourceType::Dropzone) => {
+                let dz_rel = pre.dropzone_rel_path.clone().ok_or_else(|| {
+                    AppError::validation("missing dropzone_rel_path on draft order")
+                })?;
+                state_cl.files.ensure_dropzone_ready(&dz_rel)?;
 
-            let _guard = state.files.transfer_lock.lock().await;
-            let date_vn = vn_date_from_ms(now_ms());
-            let orig_name = dz_rel.rsplit('/').next().unwrap_or(&dz_rel);
-            let target_rel = build_safe_rel_path(&date_vn, &pre.code, 1, orig_name)?;
+                let date_vn = vn_date_from_ms(now_ms());
+                let orig_name = dz_rel.rsplit('/').next().unwrap_or(&dz_rel);
+                let target_rel = build_safe_rel_path(&date_vn, &pre.code, 1, orig_name)?;
 
-            let db_for_intent = state.db.clone();
-            let target_rel_for_intent = target_rel.clone();
-            state
-                .files
-                .backend
-                .transfer_dropzone_with_intent(
-                    &dz_rel,
-                    &target_rel,
-                    Box::new(move |staging_ident| {
-                        db_for_intent.enqueue_pending_recycle(
-                            id,
-                            &target_rel_for_intent,
-                            "publish_intent",
-                            staging_ident.as_deref(),
-                        )?;
-                        Ok(())
-                    }),
-                )
-                .await?;
-            let source_identity = inspect_file_identity(&state.sanxuat_dir, &target_rel)
-                .ok()
-                .flatten();
+                let intent_id_slot = std::sync::Arc::new(std::sync::Mutex::new(None::<i64>));
+                let intent_id_capture = std::sync::Arc::clone(&intent_id_slot);
+                let db_for_intent = state_cl.db.clone();
+                let target_rel_for_intent = target_rel.clone();
+                if let Err(err) = state_cl
+                    .files
+                    .backend
+                    .transfer_dropzone_with_intent(
+                        &dz_rel,
+                        &target_rel,
+                        Box::new(move |staging_ident| {
+                            let row_id = db_for_intent.enqueue_pending_recycle(
+                                id,
+                                &target_rel_for_intent,
+                                "publish_intent",
+                                staging_ident.as_deref(),
+                            )?;
+                            if let Ok(mut slot) = intent_id_capture.lock() {
+                                *slot = Some(row_id);
+                            }
+                            Ok(())
+                        }),
+                    )
+                    .await
+                {
+                    let recorded_intent = intent_id_slot.lock().ok().and_then(|g| *g);
+                    handle_transfer_error(&state_cl, recorded_intent, &target_rel, &err);
+                    return Err(err);
+                }
 
-            match state.db.commit_publish_with_identity(
-                id,
-                body.expected_revision,
-                &auth.username,
-                &auth.display_name,
-                &target_rel,
-                Some(&dz_rel),
-                source_identity.as_deref(),
-                MutationOrigin::new(auth.id, auth.network_zone),
-            ) {
-                Ok(d) => d,
-                Err(err) => {
-                    if state
-                        .files
-                        .backend
-                        .move_sanxuat_to_recycle(&target_rel)
+                let recorded_intent = intent_id_slot.lock().ok().and_then(|g| *g);
+                let source_identity = inspect_file_identity(&state_cl.sanxuat_dir, &target_rel)
+                    .ok()
+                    .flatten();
+
+                #[cfg(feature = "test-hooks")]
+                if let Some(ref hooks) = state_cl.test_hooks
+                    && let Err((kind, err)) = hooks
+                        .hit(crate::role_mapping::test_hooks::HookPoint::BeforeCommit)
                         .await
-                        .is_err()
-                    {
-                        let _ = state.db.enqueue_pending_recycle(
+                {
+                    if kind == crate::role_mapping::test_hooks::HookFaultKind::Fail {
+                        rollback_uncommitted_publish(
+                            &state_cl,
                             id,
+                            recorded_intent,
                             &target_rel,
-                            "publish_intent",
                             source_identity.as_deref(),
-                        );
+                        )
+                        .await;
                     }
                     return Err(err);
                 }
-            }
-        }
-        Some(PathSourceType::Manual) => {
-            let manual_rel = pre
-                .file_rel_path
-                .clone()
-                .ok_or_else(|| AppError::validation("missing manual file_rel_path"))?;
-            state.db.commit_publish_with_identity(
-                id,
-                body.expected_revision,
-                &auth.username,
-                &auth.display_name,
-                &manual_rel,
-                None,
-                None,
-                MutationOrigin::new(auth.id, auth.network_zone),
-            )?
-        }
-        None => {
-            return Err(AppError::validation("order has no attached file"));
-        }
-    };
 
-    state.events.publish(ServerEvent {
-        event_type: ServerEventType::OrdersChanged,
-        order_id: Some(detail.order.id),
-        order_ids: None,
-        event_id: None,
-        target_username: detail.order.performer_username.clone(),
-        old_performer_username: None,
-        session_id: None,
-        file_version: Some(detail.order.file_version),
-        alert_kind: None,
-        network_zone: Some(auth.network_zone),
-    });
-    let mut detail = detail;
+                match state_cl.db.commit_publish_with_identity(
+                    id,
+                    expected_revision,
+                    &auth_cl.username,
+                    &auth_cl.display_name,
+                    &target_rel,
+                    Some(&dz_rel),
+                    source_identity.as_deref(),
+                    origin,
+                ) {
+                    Ok(d) => d,
+                    Err(err) => {
+                        rollback_uncommitted_publish(
+                            &state_cl,
+                            id,
+                            recorded_intent,
+                            &target_rel,
+                            source_identity.as_deref(),
+                        )
+                        .await;
+                        return Err(err);
+                    }
+                }
+            }
+            Some(PathSourceType::Manual) => {
+                let manual_rel = pre
+                    .file_rel_path
+                    .clone()
+                    .ok_or_else(|| AppError::validation("missing manual file_rel_path"))?;
+                state_cl.db.commit_publish_with_identity(
+                    id,
+                    expected_revision,
+                    &auth_cl.username,
+                    &auth_cl.display_name,
+                    &manual_rel,
+                    None,
+                    None,
+                    origin,
+                )?
+            }
+            None => {
+                return Err(AppError::validation("order has no attached file"));
+            }
+        };
+
+        state_cl.events.publish(ServerEvent {
+            event_type: ServerEventType::OrdersChanged,
+            order_id: Some(detail.order.id),
+            order_ids: None,
+            event_id: None,
+            target_username: detail.order.performer_username.clone(),
+            old_performer_username: None,
+            session_id: None,
+            file_version: Some(detail.order.file_version),
+            alert_kind: None,
+            network_zone: Some(auth_cl.network_zone),
+        });
+        Ok::<_, AppError>(detail)
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("publish task failed: {e}")))??;
+
     strip_detail_for_scope(&mut detail, &auth.scope);
     Ok(Json(attach_nas_status(&state, detail)))
+}
+
+fn handle_transfer_error(
+    state: &AppState,
+    intent_id: Option<i64>,
+    target_rel: &str,
+    err: &AppError,
+) {
+    let Some(iid) = intent_id else {
+        return;
+    };
+    let ambiguous = err.message.contains("ambiguous rename")
+        || inspect_file_identity(&state.sanxuat_dir, target_rel)
+            .map_or(true, |ident| ident.is_some());
+    if ambiguous {
+        let reason = format!("ambiguous_rename: {}", err.message);
+        let _ = state.db.set_pending_recycle_hold_reason(iid, &reason);
+        tracing::warn!(
+            pending_id = iid,
+            path = %target_rel,
+            error = %err,
+            "ambiguous SMB rename outcome; holding publish_intent for manager review"
+        );
+    } else {
+        let _ = state.db.delete_pending_recycle_path(iid);
+    }
+}
+
+async fn rollback_uncommitted_publish(
+    state: &AppState,
+    order_id: i64,
+    intent_id: Option<i64>,
+    target_rel: &str,
+    source_identity: Option<&str>,
+) {
+    if state
+        .files
+        .backend
+        .move_sanxuat_to_recycle(target_rel)
+        .await
+        .is_ok()
+    {
+        if let Some(iid) = intent_id {
+            let _ = state.db.delete_pending_recycle_path(iid);
+        }
+    } else if intent_id.is_none() {
+        let _ = state.db.enqueue_pending_recycle(
+            order_id,
+            target_rel,
+            "publish_intent",
+            source_identity,
+        );
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -791,88 +877,121 @@ pub async fn replace_file(
     Json(body): Json<ReplaceFileRequest>,
 ) -> Result<Json<OrderDetailResponse>, AppError> {
     auth.require_office()?;
-    let (pre, parsed_dz, rc, rt) = state.db.validate_ready_for_replace_file(
-        id,
-        body.expected_revision,
-        auth.role_code,
-        &body.dropzone_rel_path,
-        body.reason_code,
-        body.reason_text,
-    )?;
-    state.files.ensure_dropzone_ready(parsed_dz.as_str())?;
+    let state_cl = state.clone();
+    let auth_cl = auth.clone();
+    let mut detail = tokio::spawn(async move {
+        let _guard = state_cl.files.transfer_lock.lock().await;
+        let (pre, parsed_dz, rc, rt) = state_cl.db.validate_ready_for_replace_file(
+            id,
+            body.expected_revision,
+            auth_cl.role_code,
+            &body.dropzone_rel_path,
+            body.reason_code,
+            body.reason_text,
+        )?;
+        state_cl.files.ensure_dropzone_ready(parsed_dz.as_str())?;
 
-    let _guard = state.files.transfer_lock.lock().await;
-    let next_ver = pre.file_version + 1;
-    let date_vn = vn_date_from_ms(now_ms());
-    let target_rel = build_safe_rel_path(&date_vn, &pre.code, next_ver, parsed_dz.file_name())?;
+        let next_ver = pre.file_version + 1;
+        let date_vn = vn_date_from_ms(now_ms());
+        let target_rel = build_safe_rel_path(&date_vn, &pre.code, next_ver, parsed_dz.file_name())?;
 
-    let db_for_intent = state.db.clone();
-    let target_rel_for_intent = target_rel.clone();
-    state
-        .files
-        .backend
-        .transfer_dropzone_with_intent(
-            parsed_dz.as_str(),
-            &target_rel,
-            Box::new(move |staging_ident| {
-                db_for_intent.enqueue_pending_recycle(
-                    id,
-                    &target_rel_for_intent,
-                    "publish_intent",
-                    staging_ident.as_deref(),
-                )?;
-                Ok(())
-            }),
-        )
-        .await?;
-    let source_identity = inspect_file_identity(&state.sanxuat_dir, &target_rel)
-        .ok()
-        .flatten();
+        let intent_id_slot = std::sync::Arc::new(std::sync::Mutex::new(None::<i64>));
+        let intent_id_capture = std::sync::Arc::clone(&intent_id_slot);
+        let db_for_intent = state_cl.db.clone();
+        let target_rel_for_intent = target_rel.clone();
+        if let Err(err) = state_cl
+            .files
+            .backend
+            .transfer_dropzone_with_intent(
+                parsed_dz.as_str(),
+                &target_rel,
+                Box::new(move |staging_ident| {
+                    let row_id = db_for_intent.enqueue_pending_recycle(
+                        id,
+                        &target_rel_for_intent,
+                        "publish_intent",
+                        staging_ident.as_deref(),
+                    )?;
+                    if let Ok(mut slot) = intent_id_capture.lock() {
+                        *slot = Some(row_id);
+                    }
+                    Ok(())
+                }),
+            )
+            .await
+        {
+            let recorded_intent = intent_id_slot.lock().ok().and_then(|g| *g);
+            handle_transfer_error(&state_cl, recorded_intent, &target_rel, &err);
+            return Err(err);
+        }
 
-    let mut detail = match state.db.commit_replace_file_with_identity(
-        id,
-        body.expected_revision,
-        &auth.username,
-        &auth.display_name,
-        rc,
-        rt.as_deref(),
-        &target_rel,
-        parsed_dz.as_str(),
-        source_identity.as_deref(),
-        MutationOrigin::new(auth.id, auth.network_zone),
-    ) {
-        Ok(d) => d,
-        Err(err) => {
-            if state
-                .files
-                .backend
-                .move_sanxuat_to_recycle(&target_rel)
+        let recorded_intent = intent_id_slot.lock().ok().and_then(|g| *g);
+        let source_identity = inspect_file_identity(&state_cl.sanxuat_dir, &target_rel)
+            .ok()
+            .flatten();
+
+        #[cfg(feature = "test-hooks")]
+        if let Some(ref hooks) = state_cl.test_hooks
+            && let Err((kind, err)) = hooks
+                .hit(crate::role_mapping::test_hooks::HookPoint::BeforeCommit)
                 .await
-                .is_err()
-            {
-                let _ = state.db.enqueue_pending_recycle(
+        {
+            if kind == crate::role_mapping::test_hooks::HookFaultKind::Fail {
+                rollback_uncommitted_publish(
+                    &state_cl,
                     id,
+                    recorded_intent,
                     &target_rel,
-                    "publish_intent",
                     source_identity.as_deref(),
-                );
+                )
+                .await;
             }
             return Err(err);
         }
-    };
 
-    state.events.publish(ServerEvent {
-        event_type: ServerEventType::OrderUrgentAlert,
-        order_id: Some(detail.order.id),
-        order_ids: None,
-        event_id: detail.events.last().map(|e| e.id),
-        target_username: detail.order.performer_username.clone(),
-        old_performer_username: None,
-        session_id: None,
-        file_version: Some(detail.order.file_version),
-        alert_kind: Some(AlertKind::FileReplaced),
-        network_zone: Some(auth.network_zone),
-    });
+        let detail = match state_cl.db.commit_replace_file_with_identity(
+            id,
+            body.expected_revision,
+            &auth_cl.username,
+            &auth_cl.display_name,
+            rc,
+            rt.as_deref(),
+            &target_rel,
+            parsed_dz.as_str(),
+            source_identity.as_deref(),
+            MutationOrigin::new(auth_cl.id, auth_cl.network_zone),
+        ) {
+            Ok(d) => d,
+            Err(err) => {
+                rollback_uncommitted_publish(
+                    &state_cl,
+                    id,
+                    recorded_intent,
+                    &target_rel,
+                    source_identity.as_deref(),
+                )
+                .await;
+                return Err(err);
+            }
+        };
+
+        state_cl.events.publish(ServerEvent {
+            event_type: ServerEventType::OrderUrgentAlert,
+            order_id: Some(detail.order.id),
+            order_ids: None,
+            event_id: detail.events.last().map(|e| e.id),
+            target_username: detail.order.performer_username.clone(),
+            old_performer_username: None,
+            session_id: None,
+            file_version: Some(detail.order.file_version),
+            alert_kind: Some(AlertKind::FileReplaced),
+            network_zone: Some(auth_cl.network_zone),
+        });
+        Ok::<_, AppError>(detail)
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("replace-file task failed: {e}")))??;
+
     strip_detail_for_scope(&mut detail, &auth.scope);
     Ok(Json(attach_nas_status(&state, detail)))
 }
@@ -1405,28 +1524,57 @@ pub async fn batch_publish_orders(
                     let date_vn = vn_date_from_ms(now_ms());
                     let orig_name = dz_rel.rsplit('/').next().unwrap_or(&dz_rel);
                     let target_rel = build_safe_rel_path(&date_vn, &pre.code, 1, orig_name)?;
+                    let intent_id_slot = std::sync::Arc::new(std::sync::Mutex::new(None::<i64>));
+                    let intent_id_capture = std::sync::Arc::clone(&intent_id_slot);
                     let db_for_intent = state_cl.db.clone();
                     let target_rel_for_intent = target_rel.clone();
-                    state_cl
+                    if let Err(err) = state_cl
                         .files
                         .backend
                         .transfer_dropzone_with_intent(
                             &dz_rel,
                             &target_rel,
                             Box::new(move |staging_ident| {
-                                db_for_intent.enqueue_pending_recycle(
+                                let row_id = db_for_intent.enqueue_pending_recycle(
                                     item_id,
                                     &target_rel_for_intent,
                                     "publish_intent",
                                     staging_ident.as_deref(),
                                 )?;
+                                if let Ok(mut slot) = intent_id_capture.lock() {
+                                    *slot = Some(row_id);
+                                }
                                 Ok(())
                             }),
                         )
-                        .await?;
+                        .await
+                    {
+                        let recorded_intent = intent_id_slot.lock().ok().and_then(|g| *g);
+                        handle_transfer_error(&state_cl, recorded_intent, &target_rel, &err);
+                        return Err(err);
+                    }
+                    let recorded_intent = intent_id_slot.lock().ok().and_then(|g| *g);
                     let source_identity = inspect_file_identity(&state_cl.sanxuat_dir, &target_rel)
                         .ok()
                         .flatten();
+                    #[cfg(feature = "test-hooks")]
+                    if let Some(ref hooks) = state_cl.test_hooks
+                        && let Err((kind, err)) = hooks
+                            .hit(crate::role_mapping::test_hooks::HookPoint::BeforeCommit)
+                            .await
+                    {
+                        if kind == crate::role_mapping::test_hooks::HookFaultKind::Fail {
+                            rollback_uncommitted_publish(
+                                &state_cl,
+                                item_id,
+                                recorded_intent,
+                                &target_rel,
+                                source_identity.as_deref(),
+                            )
+                            .await;
+                        }
+                        return Err(err);
+                    }
                     match state_cl.db.commit_publish_with_identity(
                         item_id,
                         expected_rev,
@@ -1439,20 +1587,14 @@ pub async fn batch_publish_orders(
                     ) {
                         Ok(d) => Ok(Some(d)),
                         Err(err) => {
-                            if state_cl
-                                .files
-                                .backend
-                                .move_sanxuat_to_recycle(&target_rel)
-                                .await
-                                .is_err()
-                            {
-                                let _ = state_cl.db.enqueue_pending_recycle(
-                                    item_id,
-                                    &target_rel,
-                                    "publish_intent",
-                                    source_identity.as_deref(),
-                                );
-                            }
+                            rollback_uncommitted_publish(
+                                &state_cl,
+                                item_id,
+                                recorded_intent,
+                                &target_rel,
+                                source_identity.as_deref(),
+                            )
+                            .await;
                             Err(err)
                         }
                     }
