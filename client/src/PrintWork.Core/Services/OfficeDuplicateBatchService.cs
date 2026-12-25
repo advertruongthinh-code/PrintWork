@@ -245,7 +245,7 @@ namespace PrintWork.Core.Services
                     Update(deploymentId, username, batch.BatchOpId, b =>
                     {
                         b.RetryCount++;
-                        b.LastError = (ex as ApiException)?.ErrorCode ?? ex.GetType().Name;
+                        b.LastError = (ex as ApiException)?.ErrorCode ?? "server_unreachable"; // the page translates this code
                     });
                     result.LastError = ex;
                     return;

@@ -448,13 +448,14 @@ namespace PrintWork.Desktop.Services
         private WebOrderListResponse WebList(OrderTable table, OrderSnapshot snap)
         {
             WebOrderListResponse web = snap.ToWeb(Projector());
+            web.CatalogsUnavailable = !CatalogsFresh;
             web.LoadId = web.LoadId is null ? null : table.Id + "-" + web.LoadId;
             return web;
         }
 
         private async Task<OrderSnapshot> LoadTableAsync(OrderTable table, OrderSnapshotScope scope, CancellationToken ct)
         {
-            await EnsureCatalogsAsync(ct).ConfigureAwait(false);
+            await TryCatalogsAsync(ct).ConfigureAwait(false);
             lock (_lock)
             {
                 table.Wanted = scope;
@@ -751,12 +752,19 @@ namespace PrintWork.Desktop.Services
             }
         }
 
-        /// <summary>The server detail plus "row", the projected table row, so the page can replace one line without the list.</summary>
+        /// <summary>
+        /// The server detail plus "row", the projected table row, so the page can replace one line without the list. It may answer a
+        /// finished write, so nothing after the server's reply may turn it into an error.
+        /// </summary>
         private async Task<LocalResponse> DetailAsync(int status, OrderDetailResponse detail, CancellationToken ct)
         {
-            await EnsureCatalogsAsync(ct).ConfigureAwait(false);
+            bool catalogs = await TryCatalogsAsync(ct).ConfigureAwait(false);
             JsonObject json = JsonSerializer.SerializeToNode(detail, LocalResponse.JsonOptions)!.AsObject();
             json["row"] = JsonSerializer.SerializeToNode(ProjectRow(Projector(), OrderSnapshotStore.ToListItem(detail)), LocalResponse.JsonOptions);
+            if (!catalogs)
+            {
+                json["catalogs_unavailable"] = true;
+            }
             return LocalResponse.Json(status, json);
         }
 
@@ -1021,6 +1029,21 @@ namespace PrintWork.Desktop.Services
         private bool CatalogsFresh => Interlocked.Read(ref _catalogsReadFor) == Interlocked.Read(ref _catalogEpoch);
 
         private Task EnsureCatalogsAsync(CancellationToken ct) => CatalogsFresh ? Task.CompletedTask : ReadCatalogsAsync(force: false, ct);
+
+        /// <summary>False when the catalogs could not be read: rows then show the names known so far and carry catalogs_unavailable.</summary>
+        private async Task<bool> TryCatalogsAsync(CancellationToken ct)
+        {
+            try
+            {
+                await EnsureCatalogsAsync(ct).ConfigureAwait(false);
+                return true;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _store.LogWarning($"Catalogs not read: {ex.GetType().Name}");
+                return false;
+            }
+        }
 
         private async Task ReadCatalogsAsync(bool force, CancellationToken ct)
         {
