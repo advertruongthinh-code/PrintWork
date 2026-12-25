@@ -1,0 +1,12 @@
+{
+  "endpoint": "POST /api/catalogs/materials",
+  "response": {
+    "active": "boolean",
+    "created_at": "integer",
+    "delete_action": "string",
+    "id": "integer",
+    "name": "string",
+    "read_token": "string",
+    "sort_order": "integer"
+  }
+}
