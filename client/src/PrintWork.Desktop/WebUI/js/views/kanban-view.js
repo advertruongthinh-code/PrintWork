@@ -212,7 +212,6 @@ export function initKanban(app) {
       } else if (!outbox) {
         const done = button("btn btn-success-ghost", "done", r.id, "check", t("Btn_Complete"));
         done.setAttribute("aria-label", t("Btn_Complete") + ": " + r.code);
-        done.disabled = !canComplete(r);
         acts.appendChild(done);
       }
       body.appendChild(acts);
@@ -368,6 +367,8 @@ export function initKanban(app) {
   function renderSelection() {
     const on = picks();
     cards.forEach((c, id) => {
+      const done = c.node.querySelector('[data-act="done"]');
+      if (done) done.disabled = !canComplete(byId(id)) || (selected.size > 1 && selected.has(id)); // several picked: the bar below completes them
       if (c.node.classList.contains("selected") === on.has(id)) return;
       c.node.classList.toggle("selected", on.has(id));
       if (on.has(id)) c.node.setAttribute("aria-current", "true"); else c.node.removeAttribute("aria-current");
@@ -761,7 +762,7 @@ export function initKanban(app) {
   const menu = (btnId, make) => $(btnId).addEventListener("click", (e) => {
     const b = e.currentTarget;
     if (b.classList.contains("is-open")) { closePopover(); return; }
-    openMenu(b, make(), { label: b.dataset.tip, minWidth: b.offsetWidth, focus: ".active" });
+    openMenu(b, make(), { label: b.dataset.tip, focus: ".active" });
   });
   menu("kanbanGroupBtn", () => Object.keys(GROUPS).map((k) => radio(GROUPS[k][1](), prefs.group_by === k, () => { prefs.group_by = k; })));
   menu("kanbanSortBtn", () => Object.keys(SORTS).map((k) => radio(SORTS[k][1](), prefs.sort_by === k, () => { prefs.sort_by = k; prefs.sort_direction = k === "delivery_at" ? "asc" : "desc"; })));

@@ -120,6 +120,7 @@ test("completing without a drag: the card's button, the keyboard and the batch b
   await app.key(" ");
   await app.key("ArrowDown", { shift: true });
   await app.until(async () => /2/.test(await text("#kanbanBatchActions .orders-batch-count") || ""), "two picked");
+  assert.equal(await app.eval("document.querySelector('" + act(ids[1], "done") + "').disabled"), true); // the bar has the button now
   await app.click("#kanbanBulkDoneBtn");
   await confirmed();
   await inLane(ids[2], "done");
