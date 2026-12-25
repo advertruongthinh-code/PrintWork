@@ -62,14 +62,37 @@ export function isOwnerMessage(record, marked = false) {
 // A slash command the owner typed: his latest message, though it grants nothing.
 const isTypedCommand = (record) => record?.type === 'user' && !record.isMeta && (!record.origin || record.origin.kind === 'human')
   && (!record.turnOrigin || record.turnOrigin === 'human') && /^\s*<command-name>/.test(textOf(record));
-// Harness reminders the app adds inside the owner's own record are not his words.
-const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
+// Inside the owner's own record these are not his words: harness reminders, text he pasted, and what the app adds about an
+// artifact or a page he has open (others may have written it).
+const WRAP = /<(\/?)(system-reminder|pasted_content|artifact-view-context|browser_instruction|ide_\w+)\b([^>]{0,200})>?/g;
+// One pass: only text outside every wrapper is his. A wrapper ends at a closing tag with its own name and id, so a tag inside
+// a paste ends nothing; a closing tag too many means a paste closed early, and all text before it is dropped. An unclosed
+// wrapper drops the rest.
+const typedOnly = (text) => {
+  let open = '';
+  let depth = 0;
+  let from = 0;
+  let out = '';
+  for (const m of text.matchAll(WRAP)) {
+    const tag = `${m[2]} ${/\bid="([^"]*)"/.exec(m[3])?.[1] ?? ''}`;
+    if (!m[1]) {
+      if (!depth) {
+        out += text.slice(from, m.index);
+        open = tag;
+      }
+      if (tag === open) depth++;
+    } else if (!depth) out = '';
+    else if (tag !== open || --depth) continue;
+    if (m[1]) from = m.index + m[0].length;
+  }
+  return depth ? out : out + text.slice(from);
+};
 
 // The text of the owner's latest message ('' for a typed slash command), or null when the records hold none.
 export function latestOwnerMessage(records) {
   const marked = records.some((r) => r?.origin);
   for (let i = records.length - 1; i >= 0; i--) {
-    if (isOwnerMessage(records[i], marked)) return textOf(records[i]).replace(REMINDER, '');
+    if (isOwnerMessage(records[i], marked)) return typedOnly(textOf(records[i]));
     if (isTypedCommand(records[i])) return '';
   }
   return null;
@@ -78,13 +101,11 @@ export function latestOwnerMessage(records) {
 // The owner's latest message in a transcript file; null when none is found. Throws when the file is unreadable.
 export const ownerMessageIn = (file) => fromTail(file, (records) => latestOwnerMessage(records) ?? undefined) ?? null;
 
-// Text the owner pasted is not typed by him.
-const PASTED = /<pasted_content[^>]*>[\s\S]*?<\/pasted_content[^>]*>/g;
 // The text of a message the owner typed, or null: a Claude Code owner record, or a Codex event_msg user_message (only
 // typed input; shape read from a real rollout, 2026-12-20). Antigravity transcripts are not read (docs/hooks.md).
 const ownerText = (record, marked) => (record?.type === 'event_msg' && record.payload?.type === 'user_message'
-  ? (typeof record.payload.message === 'string' ? record.payload.message : null)
-  : isOwnerMessage(record, marked) ? textOf(record).replace(REMINDER, '') : null);
+  ? (typeof record.payload.message === 'string' ? typedOnly(record.payload.message) : null)
+  : isOwnerMessage(record, marked) ? typedOnly(textOf(record)) : null);
 // Of `lines` (lowercase), the latest one the owner typed as a whole line (any case, spaces around ignored), or null: an
 // owner switch that holds until he types another (HK16 "tắt ponytail", HK22 "duyệt gọi CLI"). Throws when unreadable.
 export const ownerLineIn = (file, lines) => fromTail(file, (records) => {
@@ -92,7 +113,7 @@ export const ownerLineIn = (file, lines) => fromTail(file, (records) => {
   for (let i = records.length - 1; i >= 0; i--) {
     const said = ownerText(records[i], marked);
     if (said === null) continue;
-    const typed = said.replace(PASTED, '').split('\n').map((l) => l.trim().normalize('NFC').toLowerCase());
+    const typed = said.split('\n').map((l) => l.trim().normalize('NFC').toLowerCase());
     const found = typed.filter((l) => lines.includes(l)).at(-1);
     if (found) return found;
   }
