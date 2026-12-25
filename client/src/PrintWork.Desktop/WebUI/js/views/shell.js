@@ -366,7 +366,7 @@ function openAccountMenu(btn, app) {
   };
   const logout = async () => {
     closePopover();
-    if (app.views.inspector.dirty() && !(await requestConfirm({ message: t("Office_LogoutDirty"), danger: true }))) return;
+    if ((app.views.inspector.dirty() || app.views.orders.unsaved()) && !(await requestConfirm({ message: t("Office_LogoutDirty"), danger: true }))) return;
     await flushLayout();
     const res = await call("POST", API.logout);
     if (res.ok) endSession(); else showToast(errorText(res));

@@ -204,9 +204,13 @@ export function createRowEditor(ctx) {
 
   // ---------- Save ----------
   // Closes the form at once; a refused or failed save opens it again with the same input.
+  let saving = 0;
   async function commit() {
     if (!cur) return;
-    const s = close();
+    saving++;
+    try { await save(close()); } finally { saving--; }
+  }
+  async function save(s) {
     const changed = changedKeys(KEYS, s.base, s.form);
     if (!changed.length) return;
     const bad = Object.entries(problems(s.published, s.base, s.form))[0];
@@ -238,11 +242,11 @@ export function createRowEditor(ctx) {
       rebase(s, d, left);
     });
     if (left.length < changed.length) ctx.onSaved(s.id);
-    if (res) failed(s, left, reason, res, left.length < changed.length);
+    if (res) await failed(s, left, reason, res, left.length < changed.length);
     else showToast(t("Office_Saved", s.code));
   }
-  function failed(s, changed, reason, res, partly) {
-    if (res.status === 409 && res.data.error_code === "revision_conflict") { conflict(s, changed, reason); return; }
+  async function failed(s, changed, reason, res, partly) {
+    if (res.status === 409 && res.data.error_code === "revision_conflict") { await conflict(s, changed, reason); return; }
     const why = partly ? t("Office_EditPartial", s.code, errorText(res)) : errorText(res);
     showToast(why);
     if (res.status === 403 || res.status === 404 || isStale(res)) ctx.onStale(s.id);
@@ -327,6 +331,8 @@ export function createRowEditor(ctx) {
 
   return {
     start, commit, cancel,
+    // Input that would be lost with the page: typed in the open row, on its way to the server, or waiting in a line above the table.
+    unsaved: () => saving > 0 || Boolean(cur && !same(cur.form, cur.base)) || Boolean(document.querySelector('[data-notice^="unsaved-"]')),
     canEdit: (row) => store.user.role !== "operator" && (row.status === "draft" || row.status === "sync" || row.status === "ready")
   };
 }

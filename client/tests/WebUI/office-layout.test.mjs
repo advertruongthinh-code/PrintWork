@@ -59,3 +59,25 @@ test("sidebar, detail panel and tray come back at the size they were left, and r
   await app.eval("(document.querySelectorAll('#sharedPopover .gh-menu-item')[0].click(), true)");
   await app.until(async () => JSON.stringify(await sizes()) === JSON.stringify(defaults), "defaults");
 });
+
+test("signing out also asks while a row is being edited or an unsaved row waits", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  const logout = async () => { await app.eval("(document.getElementById('roleBtn').click(), document.querySelectorAll('#sharedPopover .gh-menu-item')[1].click(), true)"); };
+  const asked = () => app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden') && document.getElementById('pwConfirmModal').contains(document.activeElement)"), "question");
+  const ids = await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).slice(0, 14).map((tr) => Number(tr.dataset.id))");
+  const row = (await app.orders()).rows.find((r) => ["draft", "sync", "ready"].includes(r.status) && ["Roland VG3", "HP Latex 365"].includes(r.printer) && ids.includes(r.id));
+  await app.dblclick('#ordersTbody tr[data-id="' + row.id + '"] td[data-col-key="customer"]');
+  await app.until(() => app.eval("document.activeElement.dataset.editField === 'customer'"), "row open");
+  await app.type("dang go");
+  await logout(); // by keyboard: nothing was clicked outside the row
+  await asked();
+  await app.key("Escape");
+  // A save that failed leaves the input behind as a line.
+  await app.eval("import('/js/core/notice-bar.js').then((m) => m.setNotice('unsaved-1', { text: 'x' }))");
+  await app.eval("(document.querySelector('tr.row-editing input').focus(), true)");
+  await app.key("Escape");
+  await logout();
+  await asked();
+  await app.key("Escape");
+  assert.equal((await app.control({})).writes.some((w) => w.path.endsWith("/auth/logout")), false);
+});
