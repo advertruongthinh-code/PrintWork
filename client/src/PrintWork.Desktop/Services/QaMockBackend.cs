@@ -4,6 +4,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
+using PrintWork.Core.ViewModels;
+using PrintWork.Desktop.Resources;
 
 namespace PrintWork.Desktop.Services
 {
@@ -84,7 +86,7 @@ namespace PrintWork.Desktop.Services
                     view.Routes.Add(new RouteView
                     {
                         EndpointId = r.EndpointId,
-                        Label = r.Label,
+                        Label = LoginViewModel.LocalizeEndpointLabel(r.EndpointId, r.Label, DesktopLocalizationProvider.Instance),
                         Origin = r.Origin,
                         Hidden = r.Hidden,
                         Status = status,

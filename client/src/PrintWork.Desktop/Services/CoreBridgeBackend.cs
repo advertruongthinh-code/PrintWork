@@ -8,6 +8,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
+using PrintWork.Core.ViewModels;
+using PrintWork.Desktop.Resources;
 
 namespace PrintWork.Desktop.Services
 {
@@ -79,7 +81,7 @@ namespace PrintWork.Desktop.Services
                 view.Routes.Add(new RouteView
                 {
                     EndpointId = endpoint.Id,
-                    Label = endpoint.Label,
+                    Label = LoginViewModel.LocalizeEndpointLabel(endpoint.Id, endpoint.Label, DesktopLocalizationProvider.Instance),
                     Origin = endpoint.Origin.GetLeftPart(UriPartial.Authority),
                     Locked = user.All(u => u.Id != endpoint.Id),
                     // The workshop route stays out of the office login list until it answers.
@@ -121,10 +123,15 @@ namespace PrintWork.Desktop.Services
                     bool sameOrigin = old is not null &&
                         LocalConfigStore.TryNormalizeEndpointOrigin(old.BaseUrl, out string oldOrigin) &&
                         string.Equals(oldOrigin, origin, StringComparison.OrdinalIgnoreCase);
+                    string label = edit.Label.Trim();
+                    if (old is not null && label == LoginViewModel.LocalizeEndpointLabel(old.Id, old.Label, DesktopLocalizationProvider.Instance))
+                    {
+                        label = old.Label; // the page sent back the displayed name: not a rename
+                    }
                     next.Add(new UserEndpointEntry
                     {
                         Id = edit.EndpointId,
-                        Label = edit.Label.Trim(),
+                        Label = label,
                         BaseUrl = origin,
                         Kind = sameOrigin ? old!.Kind : (LocalConfigStore.IsPrivateOrLocalHost(new Uri(origin).Host) ? "lan" : "tunnel"),
                         IsDefault = sameOrigin && old!.IsDefault,

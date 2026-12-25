@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -63,6 +64,31 @@ namespace PrintWork.Core.Tests
             settings.WorkshopUncRoot = @"\\unknown.adver-tt.local\SanXuat";
             Assert.Equal("validation_failed", Assert.Throws<BridgeException>(() => backend.PutSettings(settings)).Code);
             Assert.NotEqual(settings.WorkshopUncRoot, store.LoadConfig().WorkshopUncRoot);
+        }
+
+        [Fact]
+        public async Task Built_in_server_names_are_shown_with_accents_and_saved_back_unchanged()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var catalog = new ConfiguredEndpointCatalog(TrustedEndpointCatalog.Parse("{\"catalog_version\":1,\"endpoints\":[]}"), store);
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((_, _) => new HttpResponseMessage(HttpStatusCode.NotFound)), catalog);
+            var backend = new CoreBridgeBackend(api, store, new UpdateService(api, store), () => null, () => { }, () => new string[0]);
+            string[] stored = store.LoadUserEndpoints().Select(e => e.Label).ToArray();
+
+            RoutesView shown = await backend.GetRoutesAsync(CancellationToken.None);
+            string office = PrintWork.Desktop.Resources.DesktopLocalizationProvider.Instance.Get(LocalizationKeys.SettingsEndpointOffice) + " (10.0.0.10)";
+            Assert.Equal(office, shown.Routes.Single(r => r.EndpointId == "lan-office").Label);
+            Assert.DoesNotContain(shown.Routes, r => stored.Contains(r.Label));
+
+            List<RouteEdit> edits = shown.Routes.Select(r => new RouteEdit { EndpointId = r.EndpointId, Label = r.Label, Origin = r.Origin }).ToList();
+            shown = await backend.PutRoutesAsync(shown.Revision, edits, CancellationToken.None);
+            Assert.Equal(stored, store.LoadUserEndpoints().Select(e => e.Label));
+
+            edits[0].Label = "NAS moi";
+            shown = await backend.PutRoutesAsync(shown.Revision, edits, CancellationToken.None);
+            Assert.Equal("NAS moi", store.LoadUserEndpoints()[0].Label);
+            Assert.Equal("NAS moi", shown.Routes[0].Label);
         }
 
         [Fact]
