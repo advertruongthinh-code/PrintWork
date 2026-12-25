@@ -1,5 +1,5 @@
 // Lines between the toolbar and the view for states the user must not miss: lost links, partial data, alerts, unsaved input.
-import { $, el } from "./store.js";
+import { $, el, t } from "./store.js";
 
 // One line per key; null takes it away. o: {text, detail, tab ("orders" or "calendar", default both), danger, actions: [[label, onClick], ...]}
 export function setNotice(key, o) {
@@ -26,4 +26,10 @@ export function setNotice(key, o) {
     line.appendChild(b);
   });
   if (old) old.replaceWith(line); else host.appendChild(line);
+}
+
+// A set that was cut off or is out of step with the server must not pass for all of it. set: {complete, truncated}
+export function partialNotice(tab, set, reload) {
+  const text = tab === "calendar" ? t(set.truncated ? "Office_CalendarTruncated" : "Office_CalendarUnsynced") : t(set.truncated ? "Office_DataTruncated" : "Office_DataUnsynced");
+  setNotice(tab + "-partial", set.complete ? null : { tab, text, actions: [[t("Office_Reload"), reload]] });
 }

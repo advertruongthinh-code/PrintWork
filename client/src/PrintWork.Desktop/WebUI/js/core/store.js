@@ -180,7 +180,6 @@ export const store = {
   todayIso: readMeta("pw-today") || isoFromMs(Date.now()), // pw-today: fixed day for the QA harness only
   rows: [], // WebOrderRow[] of the current load (Core WebOrderListResponse.rows)
   snapshotGeneration: null,
-  unsynced: false,
   loadId: null,
   complete: false,
   truncated: false,
@@ -236,7 +235,6 @@ export async function loadOrders(scope, custom) {
   store.loadId = res.data.load_id || null;
   store.complete = res.data.complete === true;
   store.truncated = res.data.truncated === true;
-  store.unsynced = res.data.unsynced === true;
   store.emit("rows", { full: true });
   return res;
 }

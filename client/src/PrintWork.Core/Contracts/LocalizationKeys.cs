@@ -985,6 +985,12 @@ namespace PrintWork.Core.Contracts
         public const string OfficeCalendarLoadFailed = "Office_CalendarLoadFailed";
         public const string OfficeLoadFailed = "Office_LoadFailed";
         public const string OfficeLoadKept = "Office_LoadKept";
+        public const string OfficeCalendarTruncated = "Office_CalendarTruncated";
+        public const string OfficeCalendarUnsynced = "Office_CalendarUnsynced";
+        public const string OfficeDataTruncated = "Office_DataTruncated";
+        public const string OfficeDataUnsynced = "Office_DataUnsynced";
+        public const string OfficeIncomplete = "Office_Incomplete";
+        public const string OfficeReload = "Office_Reload";
         public const string SettingsUncInvalid = "Settings_UncInvalid";
 
         public static string NetworkZoneKey(string? zone) => zone switch

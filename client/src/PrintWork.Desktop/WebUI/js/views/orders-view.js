@@ -2,7 +2,7 @@
 import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, loadOrders, scopeBounds, fmtDate, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, STATUS_META } from "../core/store.js";
 import { createTable } from "../core/table-controller.js";
 import { openPopover, closePopover, popoverOpen, popItem, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
-import { setNotice } from "../core/notice-bar.js";
+import { setNotice, partialNotice } from "../core/notice-bar.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import { ORDER_FILTER_FIELDS, compile, serialize } from "../gh-filter-engine.js";
 import { createBatchBar } from "./orders-batch.js";
@@ -740,6 +740,7 @@ export function initOrders(app) {
   }
   store.on("rows", () => {
     loadError = "";
+    partialNotice("orders", store, reload);
     applyFilter(true);
     warmFilter();
     if (!fitted && store.rows.length && wrap.offsetParent !== null) {

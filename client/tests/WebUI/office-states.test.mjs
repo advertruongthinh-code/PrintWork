@@ -52,3 +52,28 @@ test("stale_view is read again once, then reported", async () => {
   await shows("orders-load");
   assert.equal((await app.control({ faults: {} })).loads.length, before + 4);
 });
+
+test("a set cut off at 2,000 orders or out of step says so above the table and the calendar", async () => {
+  await app.open({ rows: 2001 });
+  await shows("orders-partial");
+  const cut = await notice("orders-partial");
+  assert.equal(await notice("calendar-partial"), null);
+  await app.click('[data-tab="calendar"]');
+  await shows("calendar-partial");
+  assert.equal(await notice("orders-partial"), null); // one bar: only the line of the open tab
+  assert.ok(await text("#calIncomplete"));
+  await app.open({ rows: 200 });
+  assert.equal(await notice("orders-partial"), null);
+  await app.control({ faults: { unsynced: true }, event: "local.refresh", data: { scope: "orders", generation: 50 } });
+  await shows("orders-partial");
+  assert.notEqual(await notice("orders-partial"), cut);
+  await app.click('[data-tab="calendar"]');
+  await shows("calendar-partial");
+  await app.control({ faults: {} });
+  await app.click('[data-notice="calendar-partial"] button');
+  await gone("calendar-partial");
+  assert.equal(await text("#calIncomplete"), null);
+  await app.click('[data-tab="orders"]');
+  await app.click('[data-notice="orders-partial"] button');
+  await gone("orders-partial");
+});
