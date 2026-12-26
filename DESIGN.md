@@ -364,7 +364,7 @@ Mục điều hướng hiện tại có nền chọn và chữ đậm hơn. Ba c
 
 ### Trạng thái và thẻ xưởng
 
-Huy hiệu chỉ đọc cao 20 px, chấm 6 px và nhãn nằm cùng một hàng. Thẻ xưởng có hạn giao ở đầu, thông số in ở thân và thao tác ở cuối; kiểu `Gọn` có khách hàng ở đầu, kiểu `Tiêu đề` chỉ còn dòng đầu đó. Chỉ kéo từ đầu thẻ để tránh kéo nhầm khi bấm mở tệp. Đánh dấu trễ hạn bằng chữ và màu cảnh báo.
+Huy hiệu chỉ đọc cao 20 px, chấm 6 px và nhãn nằm cùng một hàng. Thẻ xưởng có hạn giao ở đầu, thông số in ở thân và thao tác ở cuối; kiểu `Gọn` có khách hàng ở đầu, kiểu `Tiêu đề` chỉ còn dòng đầu đó. Chỉ kéo từ đầu thẻ để tránh kéo nhầm khi bấm mở tệp. Đánh dấu trễ hạn bằng chữ và màu cảnh báo; riêng thẻ xưởng chỉ dùng dòng đầu màu đỏ, còn tên đọc cho trình đọc màn hình nói `Quá hạn`.
 
 ### Trình đơn và xác nhận
 

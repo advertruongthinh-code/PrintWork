@@ -55,6 +55,13 @@ try {
     $("kanbanSortDirBtn").click();
     await frame();
     for (let i = 0; i < N; i++) { await settle(); await timed("kind", () => kind(i)); }
+    // A column scrolled down with a part of its cards drawn: the change draws the ones it will need.
+    for (let i = 0; i < N; i++) {
+      $("kanbanSortDirBtn").click();
+      for (let y = 500; y <= 3500; y += 500) { await frame(); body.scrollTop = y; }
+      await settle();
+      await timed("deep", () => kind(i));
+    }
     return out;
   })()`);
   const p95 = (a) => a.slice().sort((x, y) => x - y)[Math.ceil(0.95 * a.length) - 1];

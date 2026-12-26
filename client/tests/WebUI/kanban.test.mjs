@@ -858,6 +858,8 @@ test("a late card stays red in every kind, also while it is selected, in Light a
     const danger = await app.eval("(() => { const n = document.querySelector('" + card(id) + " .k-card-header'); const c = getComputedStyle(n).color; return c; })()");
     await tap(card(other) + " .k-card-lead");
     const red = await app.eval("getComputedStyle(document.querySelector('" + card(id) + " .k-card-header')).color");
+    assert.ok((await app.eval("document.querySelector('" + card(id) + "').getAttribute('aria-label')")).includes(await tr("Office_Overdue")), "said aloud");
+    assert.equal((await app.eval("document.querySelector('" + card(other) + "').getAttribute('aria-label')")).includes(await tr("Office_Overdue")), false);
     const blue = await app.eval("getComputedStyle(document.querySelector('" + card(other) + " .k-card-header')).color");
     assert.notEqual(red, blue);
     assert.equal(danger, red);
@@ -1013,6 +1015,89 @@ test("changing the whole board keeps the first card in view of each column, the 
   await app.until(() => app.eval("!document.querySelector('.is-far')"), "far cards are drawn again");
   // A column of headers is filled down to its end.
   assert.equal(await app.eval("(() => { const b = " + box("ready") + "; return b.scrollHeight > b.clientHeight; })()"), true);
+});
+
+// ---------- The first card in view while the whole board changes ----------
+const readyBox = "document.querySelector('[data-col=\"ready\"] .kanban-col-body')";
+const frames = (n) => app.eval("(async () => { for (let i = 0; i < " + n + "; i++) await new Promise((r) => requestAnimationFrame(r)); return true; })()");
+// Nothing moved for ten frames: the cards that came late are drawn and measured.
+const settled = () => app.until(() => app.eval("(async () => { const b = " + readyBox + ", now = () => b.scrollTop + ' ' + b.scrollHeight + ' ' + document.querySelectorAll('.is-far').length, was = now(); for (let i = 0; i < 10; i++) { await new Promise((r) => requestAnimationFrame(r)); if (now() !== was) return false; } return !document.querySelector('.is-far'); })()"), "settled");
+const wheel = async (px) => {
+  const at = await app.center('[data-col="ready"] .kanban-col-body');
+  for (let left = px; left > 0; left -= 500) { await app.page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: Math.min(500, left) }); await frames(3); }
+  await settled();
+};
+const firstInView = () => app.eval("(() => { const b = " + readyBox + ", top = b.getBoundingClientRect().top; return Number(Array.from(b.querySelectorAll('.k-card')).find((n) => n.getBoundingClientRect().bottom > top).dataset.oid); })()");
+// How far a card is out of the view of its column: 0 while some of it shows, below 0 above the view.
+const outBy = (id) => app.eval("(() => { const r = " + readyBox + ".getBoundingClientRect(), c = document.querySelector('" + card(id) + "').getBoundingClientRect(); return c.bottom <= r.top ? Math.round(c.bottom - r.top) - 1 : c.top >= r.bottom ? Math.round(c.top - r.bottom) + 1 : 0; })()");
+// Holds the frames of the page, so that something can happen between the click and the cards drawn later.
+const holdFrames = () => app.eval("(() => { const run = window.requestAnimationFrame; window.held = []; window.requestAnimationFrame = (f) => window.held.push(f); window.freeFrames = () => { window.requestAnimationFrame = run; window.held.forEach((f) => run(f)); }; return true; })()");
+const freeFrames = () => app.eval("(window.freeFrames(), true)");
+
+test("the first card in view stays in view at any depth, from every kind to every other", async () => {
+  await app.openBoard({ rows: 2000, cards: 500 });
+  await wide();
+  const lost = [];
+  for (const depth of [1500, 3500, 7000]) for (const from of KINDS) for (const to of KINDS.filter((k) => k !== from)) {
+    await app.click(kindBtn(from));
+    for (let i = 0; i < 2; i++) await app.click("#kanbanSortDirBtn"); // back to the top with one page drawn, as on opening
+    await settled();
+    await wheel(depth);
+    const id = await firstInView();
+    await app.click(kindBtn(to));
+    await settled();
+    const by = await outBy(id);
+    if (by) lost.push(from + " to " + to + " at " + depth + ": " + by + " px");
+  }
+  assert.deepEqual(lost, []);
+});
+
+test("what happens before the late cards are drawn: a new order, a changed first card, and the operator's own scroll wins", async () => {
+  await app.openBoard({ rows: 2000, cards: 500 });
+  await wide();
+  const board = (await app.board()).rows;
+  const spare = 2000 - 7; // a ready order of the generated set or not, made one below
+  assert.equal(board.some((r) => r.id === spare), false);
+  await wheel(7000);
+  const id = await firstInView();
+  await holdFrames();
+  await app.click(kindBtn("header"));
+  assert.ok(await app.eval("document.querySelectorAll('.is-far').length > 0"), "cards wait for their frame");
+  await app.control({ order: { id: spare, performer_username: "an.nv", status: "pending", published_at: 1, file_version: 1, file_state: "exists", updated_at: 4e12 } });
+  await app.control({ order: { id, customer_name: "Doi Ten" }, workshop: true });
+  await inLane(spare, "ready");
+  await app.until(async () => (await app.eval("document.querySelector('" + card(id) + " .k-card-name').textContent")) === "Doi Ten", "changed card");
+  await freeFrames();
+  await settled();
+  assert.equal(await outBy(id), 0);
+  assert.deepEqual(await kindsOnBoard(), ["header"]);
+  assert.equal((await cards("ready"))[0], spare);
+  await app.eval("(" + readyBox + ".scrollTop = 0, true)");
+  await settled();
+  assert.deepEqual(await partsOf(spare), ["k-card-name", "pin", "mode"]);
+  // The first card leaves the board meanwhile: the column stays where it is.
+  await wheel(1500);
+  const gone = await firstInView();
+  await holdFrames();
+  await app.click(kindBtn("compact"));
+  const there = await app.eval(readyBox + ".scrollTop");
+  await app.control({ order: { id: gone, performer_username: "binh.tq" }, workshop: true });
+  await app.until(async () => !(await cards("ready")).includes(gone), "gone");
+  await freeFrames();
+  await settled();
+  assert.ok(Math.abs((await app.eval(readyBox + ".scrollTop")) - there) < 400, "no jump");
+  // The wheel turns before the late frames.
+  await holdFrames();
+  await app.click(kindBtn("full"));
+  const from = await app.eval(readyBox + ".scrollTop");
+  const at = await app.center('[data-col="ready"] .kanban-col-body');
+  await app.page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: 1500 });
+  await app.until(async () => (await app.eval(readyBox + ".scrollTop")) > from + 1400, "wheel");
+  const own = await firstInView();
+  await freeFrames();
+  await settled();
+  assert.equal(await outBy(own), 0);
+  assert.ok((await app.eval(readyBox + ".scrollTop")) > from + 1000, "not taken back");
 });
 
 test("cards are dragged by their header in every kind", async () => {
