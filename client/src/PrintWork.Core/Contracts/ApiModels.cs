@@ -353,6 +353,9 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("release_notes")]
         public string ReleaseNotes { get; set; } = string.Empty;
+
+        /// <summary>The route that answered; the package comes from it and no other. Not part of the JSON.</summary>
+        internal Services.TrustedEndpoint? Endpoint { get; set; }
     }
 
     public sealed class LoginRequest

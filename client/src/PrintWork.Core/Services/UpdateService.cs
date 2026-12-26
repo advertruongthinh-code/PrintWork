@@ -23,6 +23,8 @@ namespace PrintWork.Core.Services
         public UpdateEvaluationStatus Status { get; set; }
         public string CurrentVersion { get; set; } = string.Empty;
         public ReleaseManifestResponse? Manifest { get; set; }
+        /// <summary>The manifest is unavailable because the server stopped answering.</summary>
+        public bool TimedOut { get; set; }
     }
 
     public sealed class PreparedPortableUpdate
@@ -208,6 +210,7 @@ namespace PrintWork.Core.Services
                 {
                     Status = UpdateEvaluationStatus.ManifestUnavailable,
                     CurrentVersion = _apiClient.ClientVersion,
+                    TimedOut = ex is TimeoutException,
                 };
             }
         }
@@ -346,7 +349,7 @@ namespace PrintWork.Core.Services
 
             try
             {
-                await _apiClient.DownloadUpdateToFileAsync(expectedUrl, partPath, progress, ct);
+                await _apiClient.DownloadUpdateToFileAsync(expectedUrl, partPath, progress, ct, manifest.Endpoint);
                 if (!VerifyPackageIntegrity(partPath, manifest.LatestVersion, manifest.Sha256, manifest.Signature))
                 {
                     TryDeleteFile(partPath);
@@ -375,6 +378,11 @@ namespace PrintWork.Core.Services
                 });
                 requestAppExit();
                 return (true, null);
+            }
+            catch (TimeoutException)
+            {
+                TryDeleteFile(partPath);
+                return (false, LocalizationKeys.UpdateTimeout);
             }
             catch
             {
@@ -421,7 +429,7 @@ namespace PrintWork.Core.Services
             string checkDir = Path.Combine(runDir, "check");
             try
             {
-                await _apiClient.DownloadUpdateToFileAsync($"/api/updates/{safeFileName}", packagePath + ".part", progress, ct);
+                await _apiClient.DownloadUpdateToFileAsync($"/api/updates/{safeFileName}", packagePath + ".part", progress, ct, manifest.Endpoint);
                 File.Move(packagePath + ".part", packagePath);
                 bool valid;
                 using (var pinned = new FileStream(packagePath, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -445,6 +453,11 @@ namespace PrintWork.Core.Services
                     return (null, LocalizationKeys.UpdateIntegrityFailed);
                 }
                 return (new PreparedPortableUpdate(journal, packagePath, recovery, manifest), null);
+            }
+            catch (TimeoutException)
+            {
+                TryDeleteDirectory(runDir);
+                return (null, LocalizationKeys.UpdateTimeout);
             }
             catch
             {

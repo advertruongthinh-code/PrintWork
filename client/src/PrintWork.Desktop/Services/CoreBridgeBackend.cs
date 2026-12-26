@@ -27,6 +27,8 @@ namespace PrintWork.Desktop.Services
         private UpdateStatusView _update;
         private ReleaseManifestResponse? _manifest;
         private bool _startWanted;
+        private string? _checkRoute; // of the check under way; null when Core picks
+        private string? _nextRoute; // chosen while a check of another route was under way
 
         public CoreBridgeBackend(ApiClient api, LocalConfigStore store, UpdateService updates,
             Func<RememberedSession?> currentSession, Action exitForInstaller, Func<IEnumerable<string>>? policyShareRoots = null, OfficeBridge? office = null)
@@ -46,6 +48,7 @@ namespace PrintWork.Desktop.Services
                 if (v.State is "idle" or "checking" or "up_to_date" or "optional_available" or "manifest_error")
                 {
                     v.State = "required";
+                    v.ErrorKey = null; // of an earlier check, not of this lock
                 }
             });
             // server.hello soft signal: only a reminder, it brings no manifest.
@@ -220,7 +223,7 @@ namespace PrintWork.Desktop.Services
                 ConfirmedCustomOrigin = _api.ConfirmedSessionOrigin,
             };
             Authenticated?.Invoke(session, remember);
-            _ = CheckForUpdateAsync(CancellationToken.None);
+            _ = CheckForUpdateAsync(CancellationToken.None, endpointId);
             return ToAuth(resp.Actor, resp.DeploymentId);
         }
 
@@ -306,45 +309,62 @@ namespace PrintWork.Desktop.Services
             {
                 if (_update.State is "checking" or "preparing" or "ready_to_handoff" or "handing_off")
                 {
+                    if (endpointId is not null)
+                    {
+                        _nextRoute = endpointId == _checkRoute ? null : endpointId;
+                    }
                     return Copy(_update);
                 }
                 _update.State = "checking";
+                _checkRoute = endpointId;
+                _nextRoute = null;
             }
             PublishUpdate();
-            UpdateEvaluationResult result;
-            try
+            for (; ; )
             {
-                result = await _updates.CheckForUpdatesAsync(ct, endpointId is null ? null : Find(endpointId));
-            }
-            catch (Exception ex)
-            {
-                _store.LogWarning($"Web update check failed: {ex.GetType().Name}");
-                result = new UpdateEvaluationResult { Status = UpdateEvaluationStatus.ManifestUnavailable, CurrentVersion = _api.ClientVersion };
-            }
-            lock (_updateLock)
-            {
-                _manifest = result.Manifest ?? _manifest;
-                // A later manifest error never lifts a 426 or below-minimum lock.
-                _update.State = _updates.IsMandatoryLocked ? "required" : result.Status switch
+                UpdateEvaluationResult result;
+                try
                 {
-                    UpdateEvaluationStatus.UpToDate => "up_to_date",
-                    UpdateEvaluationStatus.SoftUpdateAvailable => "optional_available",
-                    _ => "manifest_error",
-                };
-                _update.LatestVersion = _manifest?.LatestVersion;
-                _update.MinSupportedVersion = _manifest?.MinSupportedVersion;
-                _update.ErrorKey = result.Status == UpdateEvaluationStatus.ManifestUnavailable ? "Err_manifest_unavailable" : null;
-                _update.CanRetry = _manifest is not null && _update.State is "required" or "optional_available";
-                // A lock that this check brought opens the gate, and only a click there starts the update.
-                if (_startWanted && _updates.IsMandatoryLocked == locked &&
-                    result.Status is UpdateEvaluationStatus.SoftUpdateAvailable or UpdateEvaluationStatus.MandatoryUpdateRequired)
-                {
-                    start = result.Manifest;
-                    _update.State = "preparing";
-                    _update.ProgressPercent = 0;
-                    _update.CanRetry = false;
+                    result = await _updates.CheckForUpdatesAsync(ct, endpointId is null ? null : Find(endpointId));
                 }
-                _startWanted = false;
+                catch (Exception ex)
+                {
+                    _store.LogWarning($"Web update check failed: {ex.GetType().Name}");
+                    result = new UpdateEvaluationResult { Status = UpdateEvaluationStatus.ManifestUnavailable, CurrentVersion = _api.ClientVersion };
+                }
+                lock (_updateLock)
+                {
+                    if (_nextRoute is not null && _updates.IsMandatoryLocked == locked)
+                    {
+                        endpointId = _checkRoute = _nextRoute;
+                        _nextRoute = null;
+                        continue;
+                    }
+                    _manifest = result.Manifest ?? _manifest;
+                    // A later manifest error never lifts a 426 or below-minimum lock.
+                    _update.State = _updates.IsMandatoryLocked ? "required" : result.Status switch
+                    {
+                        UpdateEvaluationStatus.UpToDate => "up_to_date",
+                        UpdateEvaluationStatus.SoftUpdateAvailable => "optional_available",
+                        _ => "manifest_error",
+                    };
+                    _update.LatestVersion = _manifest?.LatestVersion;
+                    _update.MinSupportedVersion = _manifest?.MinSupportedVersion;
+                    _update.ErrorKey = result.Status != UpdateEvaluationStatus.ManifestUnavailable ? null
+                        : result.TimedOut ? LocalizationKeys.UpdateTimeout : "Err_manifest_unavailable";
+                    _update.CanRetry = _update.State is "required" or "optional_available";
+                    // A lock that this check brought opens the gate, and only a click there starts the update.
+                    if (_startWanted && _updates.IsMandatoryLocked == locked &&
+                        result.Status is UpdateEvaluationStatus.SoftUpdateAvailable or UpdateEvaluationStatus.MandatoryUpdateRequired)
+                    {
+                        start = result.Manifest;
+                        _update.State = "preparing";
+                        _update.ProgressPercent = 0;
+                        _update.CanRetry = false;
+                    }
+                    _startWanted = false;
+                }
+                break;
             }
             PublishUpdate();
             if (start is not null)

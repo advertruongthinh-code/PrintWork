@@ -450,9 +450,9 @@ namespace PrintWork.Core.Tests
             });
 
             using var api = new ApiClient(cfg, "0.7.0", handler, catalog);
-            _ = await api.GetVersionAsync();
+            ReleaseManifestResponse manifest = await api.GetVersionAsync();
             string dest = Path.Combine(tmp.Path, "pinned.zip");
-            await api.DownloadUpdateToFileAsync("/api/updates/PrintWork-Portable-0.8.0-x64.zip", dest);
+            await api.DownloadUpdateToFileAsync("/api/updates/PrintWork-Portable-0.8.0-x64.zip", dest, endpoint: manifest.Endpoint);
             Assert.Equal(zipBytes, File.ReadAllBytes(dest));
         }
 
