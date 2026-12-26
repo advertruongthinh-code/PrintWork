@@ -1918,6 +1918,147 @@ async fn cuj3_guards_manual_preservation_and_vn_recycle() {
 }
 
 #[tokio::test]
+async fn live_report_rows_carry_file_version_and_expected_delivery() {
+    let h = TestHarness::new(0);
+    let (p1, _p2, m1, _m2) = h.seed_catalogs();
+    let coord = h.login("coord1").await;
+    let conn = must(
+        rusqlite::Connection::open(h._root.path().join("printwork.db")),
+        "open printwork.db",
+    );
+    let frozen_rows = || -> Vec<Vec<rusqlite::types::Value>> {
+        let mut stmt = must(
+            conn.prepare("SELECT * FROM monthly_report_items ORDER BY report_id, order_id"),
+            "prepare snapshot rows",
+        );
+        let width = stmt.column_count();
+        let rows = must(
+            stmt.query_map([], |row| (0..width).map(|i| row.get(i)).collect()),
+            "query snapshot rows",
+        );
+        must(rows.collect(), "read snapshot rows")
+    };
+
+    for name in ["r1.tif", "r2.tif", "r1_v2.tif", "r1_v3.tif"] {
+        must(std::fs::write(h.dropzone_dir.join(name), name), "w");
+    }
+    let mut orders = Vec::new();
+    // Unix seconds, as in the orders payload.
+    for (file, delivery) in [("r1.tif", json!(1_795_300_000)), ("r2.tif", Value::Null)] {
+        let (_, batch) = h
+            .call_json(
+                "POST",
+                "/api/orders/batch-draft",
+                Some(&coord),
+                Some(json!({
+                    "dropzone_rel_paths": [file],
+                    "common": {
+                        "customer_name": "Live Columns",
+                        "performer_username": "in01",
+                        "received_date": "2026-11-22",
+                        "expected_delivery_at": delivery,
+                        "printer_id": p1,
+                        "material_id": m1,
+                        "width_mm": 2000,
+                        "height_mm": 3000,
+                        "quantity": 1
+                    }
+                })),
+            )
+            .await;
+        orders.push(batch["items"][0].clone());
+    }
+    let (o1, o2) = (
+        orders[0]["order"]["id"].clone(),
+        orders[1]["order"]["id"].clone(),
+    );
+    let mut done = Vec::new();
+    for (order, actions) in orders.iter().zip([
+        &["publish", "replace-file", "complete"][..],
+        &["publish", "complete"][..],
+    ]) {
+        let mut current = order.clone();
+        for action in actions {
+            current = report_order_action(&h, &coord, &current, action, "r1_v2.tif").await;
+        }
+        done.push(current);
+    }
+    let ym = vn_year_month_from_ms(must_some(done[0]["order"]["done_at"].as_i64(), "done_at"));
+    let report_uri = format!("/api/reports/monthly?year_month={ym}");
+    let live_row = |view: &Value, id: &Value| -> Value {
+        let rows = must_some(view["live_items"].as_array(), "live_items");
+        must_some(rows.iter().find(|r| r["order_id"] == *id), "live row").clone()
+    };
+
+    let (_, view) = h.call_json("GET", &report_uri, Some(&coord), None).await;
+    let row1 = live_row(&view, &o1);
+    assert_eq!(row1["file_version"], 2);
+    assert_eq!(row1["expected_delivery_at"], 1_795_300_000);
+    let row2 = live_row(&view, &o2);
+    assert_eq!(row2["file_version"], 1);
+    // Present and null, as in the orders payload, not absent.
+    assert_eq!(row2.get("expected_delivery_at"), Some(&Value::Null));
+    assert_eq!(
+        done[1]["order"].get("expected_delivery_at"),
+        Some(&Value::Null)
+    );
+
+    // A closed version stores neither value, so its rows do not carry the fields.
+    let (status, closed) = h
+        .call_json(
+            "POST",
+            &format!("/api/reports/monthly/{ym}/finalize"),
+            Some(&coord),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let closed_items = must_some(closed["items"].as_array(), "items");
+    assert_eq!(closed_items.len(), 2);
+    for item in closed_items {
+        assert_eq!(item.get("file_version"), None);
+        assert_eq!(item.get("expected_delivery_at"), None);
+    }
+
+    // The live row follows the order; the closed rows and totals stay as they were.
+    let frozen = frozen_rows();
+    assert_eq!(frozen.len(), 2);
+    let mut current = done[0].clone();
+    for action in ["reopen", "replace-file", "complete"] {
+        current = report_order_action(&h, &coord, &current, action, "r1_v3.tif").await;
+    }
+    let (_, view) = h.call_json("GET", &report_uri, Some(&coord), None).await;
+    assert_eq!(live_row(&view, &o1)["file_version"], 3);
+    assert_eq!(frozen_rows(), frozen);
+    for total in ["total_orders", "total_area_mm2"] {
+        assert_eq!(view["reports"][0][total], closed["report"][total]);
+    }
+}
+
+async fn report_order_action(
+    h: &TestHarness,
+    who: &str,
+    current: &Value,
+    action: &str,
+    new_file: &str,
+) -> Value {
+    let mut body = json!({ "expected_revision": current["order"]["revision"] });
+    match action {
+        "replace-file" => {
+            body["dropzone_rel_path"] = json!(new_file);
+            body["reason_code"] = json!("customer_file_updated");
+        }
+        "complete" => body["reason_code"] = json!("late_completion_cover"),
+        "reopen" => body["reason_code"] = json!("data_entry_correction"),
+        _ => {}
+    }
+    let uri = format!("/api/orders/{}/{action}", current["order"]["id"]);
+    let (status, res) = h.call_json("POST", &uri, Some(who), Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{action}: {res}");
+    res
+}
+
+#[tokio::test]
 async fn cuj4_reports_post_finalize_flags_and_xlsx_formula_protection() {
     let h = TestHarness::new(0);
     let (p1, _p2, m1, _m2) = h.seed_catalogs();
