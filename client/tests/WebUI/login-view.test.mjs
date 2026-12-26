@@ -85,6 +85,7 @@ test("bad address and SMB fields point to their message until they change", asyn
   assert.deepEqual(await aria(page, "epUrlInput"), [null, null, false]);
   await page.key("Escape");
 
+  await click(page, "#uncToggle");
   await page.run(() => { const n = document.getElementById("uncSanXuatInput"); n.focus(); n.select(); });
   await page.type("C:/SanXuat");
   await click(page, "#saveSettingsBtn");
@@ -92,6 +93,75 @@ test("bad address and SMB fields point to their message until they change", asyn
   assert.equal(await focused(page), "uncSanXuatInput");
   await page.type("x");
   assert.deepEqual(await aria(page, "uncSanXuatInput"), [null, null, false]);
+  await page.close();
+});
+
+// [is the section open, are its fields on screen, does the body scroll]
+const folders = (page) => page.run(() => {
+  const body = document.getElementById("settingsBody");
+  return [document.getElementById("uncToggle").getAttribute("aria-expanded"), document.getElementById("uncSanXuatInput").getClientRects().length > 0, body.scrollHeight > body.clientHeight];
+});
+const setRoot = (page, id, value) => page.run((i, v) => { const n = document.getElementById(i); n.value = v; n.dispatchEvent(new Event("input", { bubbles: true })); }, id, value);
+
+test("the network folders are folded each time Settings opens, and then nothing scrolls", async () => {
+  const page = await browser.open("mockup");
+  for (const step of ["first", "again"]) {
+    await click(page, "#settingsBtn");
+    assert.deepEqual(await folders(page), ["false", false, false], step);
+    assert.equal(await shown(page, "settingsScrollThumb"), false, step);
+    await page.run(() => document.getElementById("uncToggle").focus());
+    await page.key("Enter");
+    assert.deepEqual(await folders(page), ["true", true, true], step);
+    assert.equal(await shown(page, "settingsScrollThumb"), true, step);
+    assert.ok(await page.run(() => document.getElementById("uncWorkshopInput").getBoundingClientRect().bottom <= document.getElementById("settingsBody").getBoundingClientRect().bottom), "all three fields are in sight");
+    if (step === "again") {
+      await page.key(" ");
+      assert.deepEqual(await folders(page), ["false", false, false]);
+    }
+    await click(page, "#settingsBtn");
+  }
+  await page.close();
+});
+
+test("a folder typed and then folded away is still saved", async () => {
+  const page = await openSettings();
+  await click(page, "#uncToggle");
+  await setRoot(page, "uncDropzoneInput", "\\\\10.0.0.10\\XuatFile2");
+  await click(page, "#uncToggle");
+  await click(page, "#saveSettingsBtn");
+  await page.until("document.getElementById('settingsView').classList.contains('hidden')");
+  await click(page, "#settingsBtn"); // filled from the answer of the save
+  assert.equal(await page.run(() => document.getElementById("uncDropzoneInput").value), "\\\\10.0.0.10\\XuatFile2");
+  await page.close();
+});
+
+test("a folded folder that is wrong opens the section at its field", async () => {
+  const page = await openSettings();
+  await click(page, "#uncToggle");
+  await setRoot(page, "uncDropzoneInput", "C:/XuatFile");
+  await click(page, "#uncToggle");
+  await click(page, "#saveSettingsBtn");
+  assert.deepEqual((await folders(page)).slice(0, 2), ["true", true]);
+  assert.equal(await focused(page), "uncDropzoneInput");
+  assert.deepEqual(await aria(page, "uncDropzoneInput"), ["true", "settingsMsg", true]);
+
+  // Core refuses a host it does not know, without naming the field; the other changed folder is fine.
+  await setRoot(page, "uncWorkshopInput", "\\\\192.168.1.10\\SanXuat2");
+  await setRoot(page, "uncDropzoneInput", "\\\\may-la\\XuatFile");
+  await click(page, "#uncToggle");
+  await click(page, "#saveSettingsBtn");
+  await page.until("document.getElementById('uncToggle').getAttribute('aria-expanded') === 'true'");
+  assert.equal(await focused(page), "uncDropzoneInput");
+  assert.deepEqual(await aria(page, "uncDropzoneInput"), ["true", "settingsMsg", true]);
+  assert.deepEqual(await aria(page, "uncWorkshopInput"), [null, null, false]);
+  await page.close();
+});
+
+test("a stored folder that is already wrong opens the section with Settings", async () => {
+  const page = await browser.open("bad-folder");
+  await click(page, "#settingsBtn");
+  assert.deepEqual((await folders(page)).slice(0, 2), ["true", true]);
+  assert.equal(await focused(page), "uncSanXuatInput");
   await page.close();
 });
 
@@ -389,6 +459,7 @@ for (const theme of ["light", "dark"]) {
     await login.run(() => document.querySelectorAll(".route-right").forEach((n) => { n.className = "route-right num probing"; }));
     assert.deepEqual(await lowContrast(login, "#routeList"), []);
     await click(login, "#settingsBtn");
+    await click(login, "#uncToggle");
     await click(login, "#addEpBtn");
     assert.deepEqual(await lowContrast(login, "body"), []);
     await login.run(() => document.getElementById("epUrlInput").focus());

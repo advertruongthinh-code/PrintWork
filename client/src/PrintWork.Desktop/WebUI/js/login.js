@@ -87,6 +87,7 @@ const ui = {
   settingsBody: $("settingsBody"), settingsThumb: $("settingsScrollThumb"), epList: $("epList"), addEpBtn: $("addEpBtn"), epForm: $("epForm"),
   epName: $("epNameInput"), epUrl: $("epUrlInput"), epErr: $("epFormErr"), epCancel: $("epFormCancel"), epSave: $("epFormSave"),
   settingsMsg: $("settingsMsg"), saveSettings: $("saveSettingsBtn"), modal: $("pwModal"), modalCard: $("pwModalCard"),
+  uncToggle: $("uncToggle"), uncFields: $("uncFields"),
   unc: { workshop_unc_root: $("uncWorkshopInput"), office_dropzone_unc_root: $("uncDropzoneInput"), office_sanxuat_unc_root: $("uncSanXuatInput") }
 };
 
@@ -586,6 +587,43 @@ function fillUncInputs() {
   });
 }
 
+function showUncFields(open) {
+  ui.uncToggle.setAttribute("aria-expanded", String(open));
+  ui.uncFields.classList.toggle("hidden", !open);
+  if (open) ui.uncFields.scrollIntoView({ block: "nearest" }); // they open below the server list, out of sight
+  syncSettingsScrollbar();
+}
+
+// A problem in the folded section is never hidden: open it at the field.
+function showUncProblem(input, text) {
+  markUnc(input, true);
+  setSettingsMsg("error", text);
+  showUncFields(true);
+  input.focus();
+}
+
+// Client-side hint only; Core checks the UNC form again on PUT /local/api/settings.
+const UNC_ROOT = /^\\\\[^\\/:*?"<>|\s]+\\[^\\/:*?"<>|]+(\\[^\\/:*?"<>|]+)*\\?$/;
+
+function checkUnc() {
+  const bad = Object.values(ui.unc).filter((input) => {
+    const value = input.value.trim();
+    const invalid = !UNC_ROOT.test(value) || value.indexOf("..") >= 0;
+    markUnc(input, invalid);
+    return invalid;
+  });
+  if (bad.length) showUncProblem(bad[0], t("Settings_UncInvalid"));
+  return !bad.length;
+}
+
+// Core refuses all three roots with one code. It always takes the hosts already stored, so a new host is the likely cause.
+function refusedUnc() {
+  const stored = Object.keys(ui.unc).map((k) => (state.settings || {})[k] || "");
+  const host = (root) => root.trim().toLowerCase().split("\\")[2];
+  const changed = Object.keys(ui.unc).filter((k, i) => ui.unc[k].value.trim() !== stored[i]).map((k) => ui.unc[k]);
+  return changed.find((input) => !stored.some((root) => host(root) === host(input.value))) || changed[0];
+}
+
 function openSettings() {
   state.draft = state.routes.map((r) => ({ endpoint_id: r.endpoint_id, label: r.label, origin: r.origin, locked: !!r.locked }));
   state.draftRevision = state.revision; // a list that arrives later must make the save stale, not pass for this draft
@@ -596,6 +634,8 @@ function openSettings() {
   ui.epForm.classList.add("hidden");
   showView("settings");
   renderSettingsList();
+  showUncFields(false);
+  checkUnc();
 }
 
 function closeSettings() {
@@ -748,20 +788,10 @@ function saveEpForm() {
   closeEpForm();
 }
 
-// Client-side hint only; Core checks the UNC form again on PUT /local/api/settings.
-const UNC_ROOT = /^\\\\[^\\/:*?"<>|\s]+\\[^\\/:*?"<>|]+(\\[^\\/:*?"<>|]+)*\\?$/;
-
 async function saveSettings() {
-  if (!state.draft.length) return;
+  if (!state.draft.length || !checkUnc()) return;
   const unc = {};
-  let bad = null;
-  Object.keys(ui.unc).forEach((k) => {
-    unc[k] = ui.unc[k].value.trim();
-    const invalid = !UNC_ROOT.test(unc[k]) || unc[k].indexOf("..") >= 0;
-    markUnc(ui.unc[k], invalid);
-    if (invalid && !bad) bad = ui.unc[k];
-  });
-  if (bad) { setSettingsMsg("error", t("Settings_UncInvalid")); bad.focus(); return; }
+  Object.keys(ui.unc).forEach((k) => { unc[k] = ui.unc[k].value.trim(); });
   ui.saveSettings.disabled = true;
   const res = await call("PUT", API.routes, {
     expected_revision: state.draftRevision,
@@ -776,7 +806,13 @@ async function saveSettings() {
     await loadRoutes();
     return;
   }
-  if (saved && !saved.ok) { await loadRoutes(); setSettingsMsg("error", errorText(saved)); return; }
+  if (saved && !saved.ok) {
+    await loadRoutes();
+    const refused = saved.status === 400 && refusedUnc();
+    if (refused) showUncProblem(refused, errorText(saved));
+    else setSettingsMsg("error", errorText(saved));
+    return;
+  }
   if (res.data.error_code === "stale_routes" && await loadRoutes()) {
     openSettings();
     setSettingsMsg("warn", t("Settings_StaleRoutes"));
@@ -901,6 +937,7 @@ function bind() {
     ui.settingsBody.scrollTop = 0;
     ui.epName.focus();
   });
+  ui.uncToggle.addEventListener("click", () => showUncFields(ui.uncToggle.getAttribute("aria-expanded") !== "true"));
   ui.epCancel.addEventListener("click", closeEpForm);
   ui.epSave.addEventListener("click", saveEpForm);
   ui.epName.addEventListener("input", clearEpError);
