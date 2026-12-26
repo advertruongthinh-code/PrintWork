@@ -3,10 +3,15 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { openOffice } from "./office-page.mjs";
+import { lowContrast } from "./low-contrast.mjs";
 
 let app;
 before(async () => { app = await openOffice(); });
 after(async () => { if (app) await app.close(); });
+
+// Header labels and cell texts that end in an ellipsis or are clipped by their column.
+const clipped = (table) => app.eval("Array.from(document.querySelectorAll('" + table + " th .th-label, " + table + " tbody td, " + table + " tbody input, " + table + " tbody .pw-cell-pick-val')).filter((n) => n.getClientRects().length && !n.classList.contains('gh-fill-spacer') && n.scrollWidth > n.clientWidth + 1).map((n) => n.textContent || n.value || n.placeholder)");
+const lowText = (root) => app.eval("(" + lowContrast + ")(" + JSON.stringify(root) + ")");
 
 async function openReports(q) {
   await app.open(Object.assign({ actor: "mgr-1", rows: 40 }, q));
@@ -179,3 +184,162 @@ test("mid-session 403 permission loss clears report rows and shows notice", asyn
   await app.until(() => app.eval("Boolean(document.querySelector('[data-notice=\"reports-load\"]'))"), "403 notice");
   assert.equal(await app.eval("document.querySelectorAll('#repItemsTbody tr[data-row-idx]').length"), 0);
 });
+
+test("Reports reads as the approved mockup: month text, labels, status column, no locks, nothing cut off", async () => {
+  await openReports();
+  const r = await app.eval(`({
+    live: document.getElementById('repLiveLabel').textContent,
+    kpis: Array.from(document.querySelectorAll('#repKpiStrip .kpi-lbl')).map((n) => n.textContent),
+    cols: Array.from(document.querySelectorAll('#repItemsTableWrap th[data-col-key]')).map((n) => n.dataset.colKey),
+    badges: Array.from(document.querySelectorAll('#repItemsTableWrap tbody .badge')).map((n) => n.textContent.trim()),
+    locks: document.querySelectorAll('#repItemsTableWrap .col-ro-ico').length,
+    snap: Array.from(document.querySelectorAll('#repSnapThead .th-label')).map((n) => n.textContent),
+    corner: Boolean(document.querySelector('#repSnapThead .col-sel-all-btn')),
+    emptyTop: document.querySelector('#rpContent .pw-empty-state').getBoundingClientRect().top
+  })`);
+  assert.match(r.live, /th\u00e1ng 12\/2026/);
+  assert.doesNotMatch(r.live, /th\u00e1ng Th\u00e1ng/);
+  for (const k of ["\u0110\u01a1n ho\u00e0n th\u00e0nh", "T\u1ed5ng s\u1ea3n l\u01b0\u1ee3ng", "B\u1ea3n ch\u1ed1t m\u1edbi nh\u1ea5t", "\u0110\u1ed1i so\u00e1t"]) assert.ok(r.kpis.includes(k), k + " in " + r.kpis);
+  assert.ok(r.cols.includes("status"));
+  assert.equal(r.badges.length, 4);
+  assert.equal(new Set(r.badges).size, 1);
+  assert.equal(r.locks, 0);
+  assert.deepEqual(r.snap.slice(0, 4), ["Phi\u00ean b\u1ea3n", "Ng\u00e0y ch\u1ed1t", "Ng\u01b0\u1eddi ch\u1ed1t", "S\u1ed1 \u0111\u01a1n"]);
+  assert.equal(r.corner, true);
+  assert.ok(r.emptyTop < 150, "the empty text sits near the top: " + r.emptyTop);
+  assert.deepEqual(await clipped("#repSnapTable"), []);
+});
+
+test("the funnel of a snapshot column sorts and filters, and clears again", async () => {
+  await openReports();
+  const revs = () => app.eval("Array.from(document.querySelectorAll('#repSnapTbody tr[data-snap-id] td:first-child')).map((n) => n.textContent.trim())");
+  assert.deepEqual(await revs(), ["Rev 2", "Rev 1"]);
+  const funnel = '#repSnapThead th:first-child [data-cf-col]';
+  await app.click(funnel);
+  await app.click('#sharedPopover [data-cf="asc"]');
+  await app.click('#sharedPopover [data-cf="apply"]');
+  await app.until(async () => (await revs()).join() === "Rev 1,Rev 2", "ascending");
+  await app.click(funnel);
+  await app.click('#sharedPopover [data-cf="expr"]');
+  await app.type("*2*");
+  await app.click('#sharedPopover [data-cf="apply"]');
+  await app.until(async () => (await revs()).join() === "Rev 2", "filtered");
+  assert.equal(await app.eval("document.querySelector('" + funnel + "').classList.contains('active')"), true);
+  await app.click(funnel);
+  await app.click('#sharedPopover [data-cf="clear"]');
+  await app.until(async () => (await revs()).length === 2, "cleared");
+});
+
+const notice = (key) => app.eval("(document.querySelector('[data-notice=\"" + key + "\"]') || {}).textContent || ''");
+const posts = async () => (await app.control({})).writes.filter((w) => w.path.endsWith("/finalize")).length;
+const monthLoads = async () => (await app.control({})).loads.filter((p) => p.includes("/reports/monthly")).length;
+const refresh = (more) => app.control(Object.assign({ event: "local.refresh", data: { scope: "reports" } }, more));
+const kpi = (id) => app.eval("document.querySelector('[data-kpi-val=\"" + id + "\"]').textContent");
+const locked = () => app.eval("document.getElementById('repFinalizeBtn').disabled");
+const loadedMonth = () => app.eval("document.getElementById('repItemsTableWrap').dataset.loadedMonth || ''");
+async function finalize() {
+  await app.click("#repFinalizeBtn");
+  await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "finalize modal");
+  await app.click("#pwConfirmCard .btn-primary");
+}
+
+test("a month cannot be finalized twice while its first request runs, whatever reloads the page", async () => {
+  await openReports();
+  await app.control({ faults: { finalize: { delay_ms: 900 } } });
+  await finalize();
+  await app.until(async () => (await posts()) === 1, "request sent");
+  const before = await monthLoads();
+  await refresh();
+  await app.until(async () => (await monthLoads()) > before && (await loadedMonth()) === "2026-12", "reloaded during the request");
+  assert.equal(await kpi("kpiLatest"), "Rev 2");
+  assert.equal(await locked(), true);
+  await app.click("#repPrevBtn");
+  await app.until(async () => (await loadedMonth()) === "2026-11", "another month");
+  assert.equal(await locked(), false); // the lock is this month's only
+  await app.click("#repNextBtn");
+  await app.until(async () => (await kpi("kpiLatest")) === "Rev 3" && !(await locked()), "done");
+  assert.equal(await posts(), 1);
+});
+
+for (const saved of [true, false]) {
+  test("a dropped answer to a finalize is unknown until the list is read again; the server " + (saved ? "had" : "had not") + " written it", async () => {
+    await openReports();
+    const down = { status: 502, error_code: "server_unreachable" };
+    await app.control({ faults: { finalize: Object.assign({ saved }, down), reportsByMonth: { "2026-12": down } } });
+    await finalize();
+    await app.until(async () => (await notice("reports-finalize-2026-12")).includes("M\u1ea5t k\u1ebft n\u1ed1i"), "unknown notice");
+    await app.until(() => notice("reports-load"), "re-read failed");
+    assert.equal(await locked(), true);
+    await app.control({ faults: {} });
+    await refresh();
+    await app.until(async () => (await loadedMonth()) === "2026-12" && !(await locked()), "re-read");
+    assert.equal(await kpi("kpiLatest"), saved ? "Rev 3" : "Rev 2");
+    assert.equal((await notice("reports-finalize-2026-12")).includes("ch\u01b0a c\u00f3 b\u1ea3n ch\u1ed1t m\u1edbi"), !saved);
+    assert.equal(await posts(), 1);
+  });
+}
+
+test("order events during a month load bring one more load after it", async () => {
+  await openReports();
+  const before = await monthLoads();
+  await refresh({ faults: { reports: { delay_ms: 400 } } });
+  await app.until(async () => (await monthLoads()) === before + 1, "load runs");
+  await refresh();
+  await refresh();
+  await app.until(async () => (await monthLoads()) === before + 2, "one more load");
+  await app.until(async () => (await loadedMonth()) === "2026-12", "settled");
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(await monthLoads(), before + 2);
+});
+
+test("a month whose orders kept changing shows its rows, keeps export and finalize off, and settles on the next refresh", async () => {
+  await openReports();
+  await refresh({ faults: { reportsUnsettled: true } });
+  await app.until(async () => (await loadedMonth()) === "2026-12" && (await locked()), "unsettled");
+  assert.equal(await app.eval("document.querySelectorAll('#repItemsTbody tr[data-row-idx]').length"), 4);
+  await app.click("#repExportBtn");
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#sharedPopover .pop-item')).map((b) => b.disabled)"), [true, true, false]);
+  await app.key("Escape");
+  await refresh({ faults: {} });
+  await app.until(async () => !(await locked()), "settled");
+});
+
+test("a month that cannot be read does not stand under the figures of the month before, and is tried again on an event and a reconnect", async () => {
+  const down = { reports: { status: 502, error_code: "server_unreachable" } };
+  for (const again of [() => refresh({ faults: {} }), () => app.control({ faults: {}, drop_streams: true })]) {
+    await openReports();
+    await app.control({ faults: down });
+    await app.click("#repPrevBtn");
+    await app.until(() => notice("reports-load"), "load notice");
+    assert.equal(await app.eval("document.querySelectorAll('#repItemsTbody tr[data-row-idx], #repSnapTbody tr[data-snap-id]').length"), 0);
+    for (const id of ["kpiOrders", "kpiArea", "kpiLatest", "kpiReconcile"]) assert.equal(await kpi(id), "\u2014", id);
+    await again();
+    await app.until(async () => (await loadedMonth()) === "2026-11", "tried again");
+    assert.equal(await notice("reports-load"), "");
+  }
+});
+
+test("the panes of Reports and Catalog are saved in the shape the bridge takes and come back", async () => {
+  await openReports();
+  const saved = async () => (await fetch(app.base + "/local/api/ui-layout", { headers: { "X-PrintWork-Local-Token": "qa-csrf" } })).json();
+  await app.click("#repSplitDirBtn");
+  await app.until(async () => (await saved()).reports_layout.split_dir === "right", "reports saved");
+  assert.deepEqual(Object.keys((await saved()).reports_layout).sort(), ["snap_open", "snap_size", "split_dir"]);
+  await app.click('#mainNav .sb-nav-btn[data-tab="catalog"]');
+  await app.until(() => app.eval("Boolean(document.getElementById('catRowSplitter'))"), "catalog");
+  await app.eval("(document.getElementById('catRowSplitter').focus(), true)");
+  await app.key("Home");
+  await app.until(async () => (await saved()).catalog_layout.top_size === 20, "catalog saved");
+  assert.equal((await saved()).reports_layout.split_dir, "right");
+  await openReports({ keepLayout: 1 });
+  assert.equal(await app.eval("document.getElementById('repSplitWrap').dataset.splitDir"), "right");
+});
+
+for (const theme of ["light", "dark"]) {
+  test("all text of Reports reaches 4.5:1, " + theme, async () => {
+    await openReports({ theme });
+    assert.deepEqual(await lowText("#view-reports"), []);
+    assert.deepEqual(await lowText("#tb-reports"), []);
+    assert.deepEqual(await lowText("#rightPanel"), []);
+  });
+}

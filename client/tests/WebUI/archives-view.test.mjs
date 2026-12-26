@@ -4,10 +4,15 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { openOffice } from "./office-page.mjs";
+import { lowContrast } from "./low-contrast.mjs";
 
 let app;
 before(async () => { app = await openOffice(); });
 after(async () => { if (app) await app.close(); });
+
+// Header labels and cell texts that end in an ellipsis or are clipped by their column.
+const clipped = (table) => app.eval("Array.from(document.querySelectorAll('" + table + " th .th-label, " + table + " tbody td, " + table + " tbody input, " + table + " tbody .pw-cell-pick-val')).filter((n) => n.getClientRects().length && !n.classList.contains('gh-fill-spacer') && n.scrollWidth > n.clientWidth + 1).map((n) => n.textContent || n.value || n.placeholder)");
+const lowText = (root) => app.eval("(" + lowContrast + ")(" + JSON.stringify(root) + ")");
 
 async function openArchives(q) {
   await app.open(Object.assign({ actor: "coord-1", rows: 20 }, q));
@@ -43,6 +48,8 @@ test("two open mock archives with duplicate order ID 101 keep completely isolate
   assert.ok(detailA.includes("Kh\u00e1ch G\u00f3i A"));
   assert.ok(detailA.includes("from A"));
   assert.ok(!detailA.includes("from B"));
+  // An event reads as in the order inspector: its name in Vietnamese, the reason, who and when.
+  assert.match(await app.eval("document.querySelector('#archDetailBody .rp-hist-item').textContent"), /^T\u1ea1o nh\u00e1p \(from A\) \u00b7 L\u00ea Thu H\u00e0 \u00b7 \d\d\/\d\d\/\d{4}/);
 
   // Switch back to list tab and open arc-b.
   await app.click('#archTabsBar [data-arch-tab="list"]');
@@ -82,6 +89,29 @@ test("two open mock archives with duplicate order ID 101 keep completely isolate
   await app.until(() => app.eval("document.getElementById('archDetailFilterBox').dataset.resultCount === '2'"), "reopened arc-a fresh");
 });
 
+test("going from a package to another keeps what was picked in each", async () => {
+  await openArchives();
+  const pick = async (code) => {
+    const idx = await app.eval("Array.from(document.querySelectorAll('#archTbody tr[data-row-idx]')).findIndex((r) => r.textContent.includes('" + code + "'))");
+    await app.click('#archTbody tr[data-row-idx="' + idx + '"] td[data-col-key="customer"]');
+  };
+  const picked = () => app.eval("[document.getElementById('archDetailPane').dataset.archiveId || '', document.getElementById('archDetailPane').dataset.orderId || '', document.querySelectorAll('#archTbody tr.selected').length].join()");
+  await app.until(() => app.eval("Boolean(document.querySelector('#archListTbody tr[data-archive-id]'))"), "list");
+  await app.dblclick('#archListTbody tr[data-archive-id="arc-b"]');
+  await app.until(() => app.eval("document.querySelectorAll('#archTbody tr[data-row-idx]').length === 1"), "arc-b rows");
+  await pick("PW-101");
+  await app.until(async () => (await picked()) === "arc-b,101,1", "picked in B");
+  await app.click('#archTabsBar [data-arch-tab="list"]');
+  await app.dblclick('#archListTbody tr[data-archive-id="arc-a"]');
+  await app.until(() => app.eval("document.querySelectorAll('#archTbody tr[data-row-idx]').length === 2"), "arc-a rows");
+  assert.equal(await picked(), ",,0"); // both packages hold order 101
+  await pick("PW-102"); // only A holds it
+  await app.until(async () => (await picked()) === "arc-a,102,1", "picked in A");
+  await app.click('#archTabsBar [data-arch-tab="arc-b"]');
+  await app.until(() => app.eval("document.querySelectorAll('#archTbody tr[data-row-idx]').length === 1"), "back in B");
+  assert.equal(await picked(), "arc-b,101,1");
+});
+
 test("403 permission loss clears archives and shows notice", async () => {
   await app.open({ actor: "coord-1", rows: 20 });
   await app.control({ faults: { archivesPerm: 403 } });
@@ -89,3 +119,39 @@ test("403 permission loss clears archives and shows notice", async () => {
   await app.until(() => app.eval("Boolean(document.querySelector('[data-notice=\"archives-load\"]'))"), "archives 403 notice");
   assert.equal(await app.eval("document.getElementById('archTabsBar').classList.contains('hidden')"), true);
 });
+
+test("an open package follows the mockup: details beside the filter bar, hidden and shown by the pin button", async () => {
+  await openArchives();
+  await app.until(() => app.eval("document.querySelectorAll('#archListTbody tr[data-archive-id]').length === 2"), "2 archives listed");
+  assert.deepEqual(await clipped("#archListTable"), []);
+  assert.equal(await app.eval("document.getElementById('archInspectorToggle').getClientRects().length"), 0);
+  await app.dblclick('#archListTbody tr[data-archive-id="arc-a"]');
+  await app.until(() => app.eval("document.querySelectorAll('#archTbody tr[data-row-idx]').length === 2"), "arc-a rows");
+  const box = await app.eval("(() => { const p = document.getElementById('archDetailPane').getBoundingClientRect(), q = document.getElementById('archDetailQueryBar').getBoundingClientRect(); return { top: p.top - q.top, gap: p.left - q.right, w: p.width }; })()");
+  assert.deepEqual(box, { top: 0, gap: 0, w: 364 });
+  assert.equal(await app.eval("document.querySelectorAll('#archTable .col-ro-ico').length"), 0);
+  await app.click('#archTbody tr[data-row-idx="0"] td[data-col-key="customer"]');
+  await app.until(() => app.eval("document.querySelector('#archDetailTitle .badge') !== null"), "order header");
+  assert.match(await app.eval("document.getElementById('archDetailBody').textContent"), /4000 \u00d7 1500 mm \u00b7 SL 2/);
+  const shown = () => app.eval("document.getElementById('archDetailPane').getClientRects().length");
+  await app.click("#archInspectorToggle");
+  assert.equal(await shown(), 0);
+  await app.key(".", { ctrl: true });
+  assert.equal(await shown(), 1);
+});
+
+for (const theme of ["light", "dark"]) {
+  test("all text of Archives reaches 4.5:1, " + theme, async () => {
+    await openArchives({ theme });
+    await app.until(() => app.eval("document.querySelectorAll('#archListTbody tr[data-archive-id]').length === 2"), "2 archives listed");
+    assert.deepEqual(await lowText("#view-archives"), []);
+    await app.dblclick('#archListTbody tr[data-archive-id="arc-a"]');
+    await app.until(() => app.eval("document.querySelectorAll('#archTbody tr[data-row-idx]').length === 2"), "arc-a rows");
+    assert.deepEqual(await lowText("#view-archives"), []);
+    await app.click('#archTbody tr[data-row-idx="0"] td[data-col-key="customer"]');
+    await app.until(() => app.eval("document.querySelector('#archDetailTitle .badge') !== null"), "order header");
+    assert.deepEqual(await lowText("#view-archives"), []);
+    await openArchives({ theme, archives: "off" });
+    assert.deepEqual(await lowText("#view-archives"), []);
+  });
+}

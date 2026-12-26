@@ -3,11 +3,13 @@
 // - System Sessions (manager only): active sessions by zone, single/batch/all revoke
 // - AD Role Mapping (manager only, office_lan): >=1 manager guard, broad SID guard, zone-aware confirm, 409 conflict compare & drift handling
 import { $, t, el, ico, clear, call, errorText, store, fmtDateTime, loadCatalogs } from "../core/store.js";
-import { openPopover, closePopover, popoverOpen, popItem, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
+import { createSimpleTable } from "../core/simple-table.js";
+import { openPopover, closePopover, popoverOpen, popItem, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { setNotice } from "../core/notice-bar.js";
 import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
 import { norm } from "./orders-menus.js";
 import { zoneLabel } from "./orders-view.js";
+import { glyph } from "../core/popover-menu.js";
 
 const EP = {
   catalogCreate: (kind) => "/local/api/catalogs/" + kind,
@@ -50,7 +52,9 @@ export function permissionsChanged(saved, draft) {
 
 const roleText = (r) => t(ROLE_KEYS[r] || r);
 const kindText = (k) => t(k === "group" ? "Admin_AdKindGroup" : "Admin_AdKindUser");
-const isHardDelete = (a) => a === "hard_deleted" || a === "hard_delete" || a === "delete";
+const isHardDelete = (a) => a === "hard_deleted";
+const SAVE_AGE_MS = 15 * 60 * 1000; // ROLE_MAPPING_PUT_MAX_SESSION_AGE_MS of the server
+const isLive = (s) => !s.revoked_at && Number(s.expires_at) > Date.now();
 const delActionText = (a) => t(isHardDelete(a) ? "Admin_DeleteActionHard" : "Admin_DeleteActionArchive");
 
 function ensureDom() {
@@ -220,12 +224,7 @@ export function initCatalogAdmin(app) {
   let permLost = false;
   let splitRatio = 0.58;
 
-  // Catalog table filter/sort/selection state
-  const prFilters = {};
-  let prSort = null;
   const prSel = new Set();
-  const ppFilters = {};
-  let ppSort = null;
   const ppSel = new Set();
 
   // Sessions & AD Mapping state
@@ -234,6 +233,7 @@ export function initCatalogAdmin(app) {
   let activeByZone = { office_lan: 0, workshop_lan: 0, external_internet: 0 };
   let sessionsLoaded = false;
   let sesGen = 0;
+  let signedInAt = 0; // of this session, as the last read of the list said
 
   let adRevision = "";
   let adSaved = [];
@@ -247,8 +247,6 @@ export function initCatalogAdmin(app) {
   let adNewRole = "coordinator";
   let nextRowKey = 1;
 
-  const catFilters = {};
-  let catSort = null;
   const catSel = new Set();
 
   // Active 409 conflict comparison state: { title, rows: [[field, serverVal, mineVal]], onReapply, onDiscard }
@@ -270,10 +268,12 @@ export function initCatalogAdmin(app) {
 
   function handlePermError(res) {
     if (res.status !== 403) return false;
-    if (res.data && res.data.error_code === "network_zone_forbidden" && subTab === "ad_mapping") {
+    if (res.data && res.data.error_code === "network_zone_forbidden") { // only the AD routes ask for the office network
       adZoneBlocked = true;
-      setNotice("admin-zone", { tab: "catalog", danger: true, text: t("Admin_AdOfficeLanRequired") });
-      render();
+      if (subTab === "ad_mapping") {
+        setNotice("admin-zone", { tab: "catalog", danger: true, text: t("Admin_AdOfficeLanRequired") });
+        render();
+      }
       return true;
     }
     permLost = true;
@@ -282,9 +282,18 @@ export function initCatalogAdmin(app) {
     catSel.clear();
     conflictState = null;
     closePopover();
-    setNotice("admin-perm", { tab: "catalog", danger: true, text: t("Admin_CatalogPermLost") });
+    setNotice("admin-perm", { tab: "catalog", danger: true, text: t("Admin_CatalogPermLost"), actions: [[t("Office_Reload"), reload]] });
     render();
     return true;
+  }
+  function permBack() {
+    permLost = false;
+    setNotice("admin-perm", null);
+  }
+  async function readCatalogs() {
+    const res = await loadCatalogs();
+    if (res.ok) permBack();
+    render();
   }
 
   // ---------- 409 Conflict Comparison Panel ----------
@@ -343,80 +352,34 @@ export function initCatalogAdmin(app) {
     panel.appendChild(acts);
   }
 
-  // ---------- Shared Column Filter & Sort Popover ----------
-  function openSimpleColFilter(btn, label, allRows, key, filtersObj, sortRef, getVal, onRedraw) {
-    const vals = Array.from(new Set(allRows.map((r) => getVal(r, key)))).sort((a, b) => a.localeCompare(b, "vi"));
-    const cur = filtersObj[key] || null;
-    const curSort = sortRef.get();
-    const nodes = [
-      popTitle(label),
-      popItem(t("Office_SortAsc"), { active: curSort && curSort.key === key && curSort.dir === "asc", onClick: () => { sortRef.set({ key, dir: "asc" }); closePopover(); onRedraw(); } }),
-      popItem(t("Office_SortDesc"), { active: curSort && curSort.key === key && curSort.dir === "desc", onClick: () => { sortRef.set({ key, dir: "desc" }); closePopover(); onRedraw(); } }),
-      popSep()
-    ];
-    vals.forEach((v) => {
-      nodes.push(popItem(v || t("Filter_BlankItem"), {
-        active: cur === v,
-        onClick: () => {
-          if (cur === v) delete filtersObj[key];
-          else filtersObj[key] = v;
-          closePopover();
-          onRedraw();
-        }
-      }));
-    });
-    if (cur !== null || (curSort && curSort.key === key)) {
-      nodes.push(popSep(), popItem(t("Filter_Clear"), {
-        onClick: () => {
-          delete filtersObj[key];
-          if (curSort && curSort.key === key) sortRef.set(null);
-          closePopover();
-          onRedraw();
-        }
-      }));
-    }
-    openPopover(btn, nodes, { minWidth: 204, focus: true });
+  // ---------- Tables ----------
+  const prTable = createSimpleTable({ wrap: $("prTableWrap"), table: $("prTable"), redraw: () => renderPrintersPane() });
+  const ppTable = createSimpleTable({ wrap: $("ppTableWrap"), table: $("ppTable"), redraw: () => renderFinishesPane() });
+  const catTable = createSimpleTable({ wrap: $("catTableWrap"), table: $("catTable"), redraw: () => (subTab === "sessions" ? renderSessions() : renderAdMapping()) });
+  const stateText = (x) => t(x.active !== false ? "Admin_StateOn" : "Admin_StateOff");
+  function mutedCell(text) {
+    const td = el("td");
+    td.appendChild(el("span", "cell-muted", text));
+    return td;
   }
 
-  function filterAndSort(list, filtersObj, sortObj, getVal, numericKeys) {
-    let out = list.filter((r) => Object.keys(filtersObj).every((k) => getVal(r, k) === filtersObj[k]));
-    if (sortObj) {
-      const dir = sortObj.dir === "asc" ? 1 : -1;
-      const isNum = numericKeys && numericKeys.has(sortObj.key);
-      out = out.slice().sort((a, b) => {
-        const va = getVal(a, sortObj.key);
-        const vb = getVal(b, sortObj.key);
-        return (isNum ? Number(va) - Number(vb) : va.localeCompare(vb, "vi")) * dir;
-      });
-    }
-    return out;
+  // An action must not reach a row the column filters hide.
+  function keepShown(selSet, ids) {
+    const shown = new Set(ids);
+    selSet.forEach((id) => { if (!shown.has(id)) selSet.delete(id); });
   }
-
-  function renderSimpleThead(thead, cols, filtersObj, sortRef, allRows, getVal, onRedraw) {
-    clear(thead);
-    const tr = el("tr");
-    const curSort = sortRef.get();
-    cols.forEach((c) => {
-      const th = el("th", c.right ? "align-right" : "");
-      th.style.setProperty("width", c.width + "px");
-      const inner = el("div", "th-inner");
-      inner.appendChild(el("span", "th-label", c.label));
-      const fb = el("button", "col-filter-btn" + (filtersObj[c.key] || (curSort && curSort.key === c.key) ? " active" : ""));
-      fb.type = "button";
-      fb.dataset.popTrigger = "1";
-      fb.dataset.catFilterCol = c.key;
-      fb.setAttribute("aria-label", t("Filter_ColumnTitle", c.label));
-      fb.appendChild(ico("funnel", 12));
-      fb.addEventListener("click", (e) => {
-        e.stopPropagation();
-        openSimpleColFilter(fb, c.label, allRows, c.key, filtersObj, sortRef, getVal, onRedraw);
-      });
-      inner.appendChild(fb);
-      th.appendChild(inner);
-      tr.appendChild(th);
+  // A redraw (another user's save, a reconnect) must not take what stands half typed in the new-record row.
+  function keepTyped(ids, draw) {
+    const was = ids.map($).filter(Boolean).map((n) => ({ id: n.id, value: n.value, focus: n === document.activeElement, from: n.selectionStart, to: n.selectionEnd }));
+    draw();
+    was.forEach((w) => {
+      const n = $(w.id);
+      if (!n) return;
+      n.value = w.value;
+      if (!w.focus) return;
+      n.focus({ preventScroll: true });
+      if (w.from !== null) n.setSelectionRange(w.from, w.to); // null: a number field has no caret to read
     });
-    tr.appendChild(el("th", "gh-fill-col"));
-    thead.appendChild(tr);
   }
 
   function toggleRowSelect(selSet, id, e, onRedraw) {
@@ -433,26 +396,42 @@ export function initCatalogAdmin(app) {
   }
 
   // ---------- Printer-Material Compatibility Popover ----------
-  function openCompatPopover(anchor, printer) {
+  // kept: {base, token, draft, showInactive} of the popover a confirm dialog closed.
+  function openCompatPopover(anchor, printer, kept) {
     if (!printer) return;
     const editable = canEditCatalog();
-    let matEntry = matrixOf(printer.id);
-    let draftIds = new Set(matEntry.material_ids || []);
+    const start = matrixOf(printer.id);
+    // The token stays with the draft made from it, so a save over another user's change gets the 409 and its comparison.
+    let base = kept ? kept.base : new Set(start.material_ids);
+    let token = kept ? kept.token : start.read_token;
+    const draftIds = kept ? kept.draft : new Set(base);
     let searchQ = "";
-    let showInactive = false;
-    let dirty = false;
+    let showInactive = Boolean(kept && kept.showInactive);
+    let dirty = Array.from(draftIds).some((id) => !base.has(id)) || Array.from(base).some((id) => !draftIds.has(id));
     let editingMatId = null;
 
     const wrap = el("div", "pw-compat-pop");
 
+    // After this popover's own write: the ticks not saved yet move onto the materials the server has now.
+    function rebase() {
+      const now = matrixOf(printer.id);
+      const next = new Set(now.material_ids);
+      base.forEach((id) => { if (!draftIds.has(id)) next.delete(id); });
+      draftIds.forEach((id) => { if (!base.has(id) && materials().some((m) => m.id === id)) next.add(id); });
+      base = new Set(now.material_ids);
+      token = now.read_token;
+      draftIds.clear();
+      next.forEach((id) => draftIds.add(id));
+    }
+
     async function saveMatrix(forcedIds) {
       const matIds = Array.from(forcedIds || draftIds).sort((a, b) => a - b);
-      const token = matrixOf(printer.id).read_token;
       const res = await call("PUT", EP.printerMaterials(printer.id), { material_ids: matIds, expected_token: token });
       if (handlePermError(res)) return;
       if (res.status === 409) {
         await loadCatalogs();
         const latest = matrixOf(printer.id);
+        token = latest.read_token;
         const latestNames = materials().filter((m) => (latest.material_ids || []).indexOf(m.id) >= 0).map((m) => m.name).join(", ") || "\u2014";
         const mineNames = materials().filter((m) => matIds.indexOf(m.id) >= 0).map((m) => m.name).join(", ") || "\u2014";
         closePopover();
@@ -490,6 +469,7 @@ export function initCatalogAdmin(app) {
       }
       if (!res.ok) { showToast(errorText(res)); return; }
       await loadCatalogs();
+      rebase();
       showToast(t("Admin_MaterialUpdated", newName));
       editingMatId = null;
       draw();
@@ -498,21 +478,12 @@ export function initCatalogAdmin(app) {
 
     async function toggleMaterialActive(mat) {
       if (mat.active) {
-        const res = await call("DELETE", EP.catalogDelete("materials", mat.id, mat.read_token, mat.delete_action || "archived"));
-        if (handlePermError(res)) return;
-        if (res.status === 409) {
-          await loadCatalogs();
-          const fresh = materials().find((x) => x.id === mat.id);
-          closePopover();
-          showConflict({
-            title: t("Admin_CatalogConflict"),
-            rows: [[mat.name, fresh ? delActionText(fresh.delete_action) : "\u2014", delActionText(mat.delete_action)]],
-            onReapply: () => { if (fresh) toggleMaterialActive(fresh); },
-            onDiscard: () => renderPrintersPane()
-          });
-          return;
-        }
-        if (!res.ok) { showToast(errorText(res)); return; }
+        const done = await deleteCatalogItems("materials", [mat], new Set(), renderPrintersPane); // its dialog closes this popover
+        if (conflictState || permLost || subTab !== "catalogs") return;
+        if (done) rebase();
+        const at = document.querySelector('[data-pr-compat="' + printer.id + '"]');
+        if (at) openCompatPopover(at, printer, { base, token, draft: draftIds, showInactive });
+        return;
       } else {
         const res = await call("PATCH", EP.catalogItem("materials", mat.id), { expected_token: mat.read_token, active: true });
         if (handlePermError(res)) return;
@@ -531,6 +502,7 @@ export function initCatalogAdmin(app) {
         if (!res.ok) { showToast(errorText(res)); return; }
       }
       await loadCatalogs();
+      rebase();
       draw();
       renderPrintersPane();
     }
@@ -557,14 +529,14 @@ export function initCatalogAdmin(app) {
       });
       wrap.appendChild(search);
 
-      const incLbl = el("label", "cf-val-row");
+      const incLbl = el("label", "cf-val-row pw-compat-inactive");
       const incChk = el("input");
       incChk.type = "checkbox";
       incChk.id = "pcShowInactive";
       incChk.checked = showInactive;
       incChk.addEventListener("change", () => { showInactive = incChk.checked; draw(); });
       incLbl.appendChild(incChk);
-      incLbl.appendChild(el("span", null, t("Admin_ShowInactive")));
+      incLbl.appendChild(el("span", null, t("Admin_ShowRetired")));
       wrap.appendChild(incLbl);
 
       const qn = norm(searchQ);
@@ -613,7 +585,9 @@ export function initCatalogAdmin(app) {
             if ($("pcSaveBtn")) $("pcSaveBtn").disabled = false;
           });
           lbl.appendChild(cb);
-          lbl.appendChild(el("span", "pw-compat-name", m.name + (m.active === false ? t("Admin_ArchivedSuffix") : "")));
+          const name = el("span", "pw-compat-name", m.name);
+          if (m.active === false) name.appendChild(el("span", "pw-ink-secondary pw-badge-gap", t("Admin_RetiredSuffix")));
+          lbl.appendChild(name);
           r.appendChild(lbl);
           if (editable) {
             const acts = el("span", "pw-compat-acts");
@@ -621,7 +595,7 @@ export function initCatalogAdmin(app) {
             eb.type = "button";
             eb.dataset.pcEdit = String(m.id);
             eb.setAttribute("aria-label", t("Admin_Rename") + " " + m.name);
-            eb.appendChild(ico("square-pen", 12));
+            eb.appendChild(glyph("pencil", 12));
             eb.addEventListener("click", (e) => {
               e.stopPropagation();
               editingMatId = m.id;
@@ -648,9 +622,9 @@ export function initCatalogAdmin(app) {
         const addInp = el("input", "cf-input pw-grow");
         addInp.id = "pcNewMatName";
         addInp.type = "text";
-        addInp.placeholder = t("Admin_MaterialPlaceholder");
-        addInp.setAttribute("aria-label", t("Admin_MaterialPlaceholder"));
-        const addBtn = el("button", "btn pw-btn-26", t("Admin_AddItem"));
+        addInp.placeholder = t("Admin_NewMaterial");
+        addInp.setAttribute("aria-label", t("Admin_NewMaterial"));
+        const addBtn = el("button", "btn pw-compat-add-btn", t("Admin_AddMaterial"));
         addBtn.type = "button";
         addBtn.id = "pcAddMatBtn";
         const doAdd = async () => {
@@ -660,6 +634,7 @@ export function initCatalogAdmin(app) {
           if (handlePermError(res)) return;
           if (!res.ok) { showToast(errorText(res)); return; }
           await loadCatalogs();
+          rebase();
           if (res.data && res.data.id) draftIds.add(res.data.id);
           dirty = true;
           showToast(t("Admin_MaterialAdded", nm));
@@ -727,7 +702,7 @@ export function initCatalogAdmin(app) {
       const fresh = postProcesses().find((x) => x.id === pp.id);
       renderFinishesPane();
       const diffRows = [];
-      if (patch.name !== undefined) diffRows.push([t("Admin_PostProcessesShort"), fresh ? fresh.name : "\u2014", patch.name]);
+      if (patch.name !== undefined) diffRows.push([t("Admin_FinishName"), fresh ? fresh.name : "\u2014", patch.name]);
       if (patch.active !== undefined) diffRows.push([t("Admin_StatusCol"), fresh && fresh.active ? t("Admin_StateOn") : t("Admin_StateOff"), patch.active ? t("Admin_StateOn") : t("Admin_StateOff")]);
       showConflict({
         title: t("Admin_CatalogConflict"),
@@ -743,31 +718,31 @@ export function initCatalogAdmin(app) {
     showToast(t("Admin_PostProcessUpdated", (res.data && res.data.name) || pp.name));
   }
 
+  const itemsOf = (kind) => (kind === "printers" ? printers() : kind === "materials" ? materials() : postProcesses());
   async function deleteCatalogItems(kind, items, selSet, redraw) {
-    if (!items.length) return;
-    const anyHard = items.some((x) => isHardDelete(x.delete_action));
+    if (!items.length) return 0;
+    const hard = items.filter((x) => isHardDelete(x.delete_action)).map((x) => x.name);
     const msg = items.length === 1
-      ? t(anyHard ? "Admin_DeleteHardConfirm" : "Admin_DeleteArchiveConfirm")
-      : t("Office_BatchConfirm", t("Admin_DeleteOrArchive"), items.length);
+      ? items[0].name + ": " + t(hard.length ? "Admin_DeleteHardConfirm" : "Admin_DeleteArchiveConfirm")
+      : t("Admin_DeleteManyConfirm", items.length) + (hard.length ? " " + t("Admin_DeleteManyHard", hard.join(", ")) : "");
     const ok = await requestConfirm({ message: msg, danger: true });
-    if (!ok) return;
     let done = 0;
+    if (!ok) return done;
     for (const item of items) {
       const act = item.delete_action || "archived";
       const res = await call("DELETE", EP.catalogDelete(kind, item.id, item.read_token, act));
-      if (handlePermError(res)) return;
+      if (handlePermError(res)) return done;
       if (res.status === 409) {
         await loadCatalogs();
-        const list = kind === "printers" ? printers() : postProcesses();
-        const fresh = list.find((x) => x.id === item.id);
+        const fresh = itemsOf(kind).find((x) => x.id === item.id);
         redraw();
         showConflict({
-          title: t("Admin_CatalogConflict"),
+          title: fresh && fresh.delete_action !== act ? t("Admin_ConflictActionChanged", delActionText(act), delActionText(fresh.delete_action)) : t("Admin_CatalogConflict"),
           rows: [[item.name, fresh ? delActionText(fresh.delete_action) : "\u2014", delActionText(act)]],
           onReapply: () => { if (fresh) deleteCatalogItems(kind, [fresh], selSet, redraw); },
           onDiscard: () => redraw()
         });
-        return;
+        return done;
       }
       if (!res.ok) { showToast(errorText(res)); break; }
       done++;
@@ -776,6 +751,7 @@ export function initCatalogAdmin(app) {
     await loadCatalogs();
     redraw();
     if (done) showToast(t("Admin_BatchDone", done));
+    return done;
   }
 
   async function restoreCatalogItems(kind, items, selSet, redraw) {
@@ -785,8 +761,7 @@ export function initCatalogAdmin(app) {
       if (handlePermError(res)) return;
       if (res.status === 409) {
         await loadCatalogs();
-        const list = kind === "printers" ? printers() : postProcesses();
-        const fresh = list.find((x) => x.id === item.id);
+        const fresh = itemsOf(kind).find((x) => x.id === item.id);
         redraw();
         showConflict({
           title: t("Admin_CatalogConflict"),
@@ -806,26 +781,19 @@ export function initCatalogAdmin(app) {
   }
 
   // ---------- Render Printers & Finishes Panes ----------
-  function renderPrintersPane() {
+  const renderPrintersPane = () => keepTyped(["prNewCode", "prNewName", "prNewWidth"], drawPrinters);
+  function drawPrinters() {
     const editable = canEditCatalog();
     const cols = [
-      { key: "p_code", label: t("Admin_PrinterCode"), width: 120 },
-      { key: "p_name", label: t("Admin_PrinterName"), width: 200 },
-      { key: "p_width", label: t("Admin_PrinterMaxWidth"), width: 132, right: true },
-      { key: "p_status", label: t("Admin_StatusCol"), width: 118 },
-      { key: "p_mats", label: t("Admin_CompatibleMaterials"), width: 420 }
+      { key: "p_code", label: t("Admin_PrinterCodeCol"), width: 116, text: (p) => p.code || "" },
+      { key: "p_name", label: t("Admin_PrinterName"), width: 200, text: (p) => p.name || "" },
+      { key: "p_width", label: t("Admin_PrinterMaxWidth"), width: 132, right: true, text: (p) => String(p.max_width_mm || 0), sort: (p) => Number(p.max_width_mm) || 0 },
+      { key: "p_status", label: t("Admin_StatusCol"), width: 116, text: stateText },
+      { key: "p_mats", label: t("Admin_CompatibleMaterials"), width: 290, text: (p) => materialsForPrinter(p.id).map((m) => m.name).join(", ") }
     ];
     const all = printers();
-    const getVal = (p, k) => {
-      if (k === "p_code") return p.code || "";
-      if (k === "p_name") return p.name || "";
-      if (k === "p_width") return String(p.max_width_mm || 0);
-      if (k === "p_status") return p.active !== false ? t("Admin_StateOn") : t("Admin_StateOff");
-      return materialsForPrinter(p.id).map((m) => m.name).join(", ");
-    };
-    const sortRef = { get: () => prSort, set: (v) => { prSort = v; } };
-    renderSimpleThead($("prThead"), cols, prFilters, sortRef, all, getVal, renderPrintersPane);
-    const rows = filterAndSort(all, prFilters, prSort, getVal, new Set(["p_width"]));
+    const rows = prTable.rows(cols, all);
+    keepShown(prSel, rows.map((p) => p.id));
 
     const tbody = clear($("prTbody"));
     if (!rows.length) {
@@ -925,7 +893,7 @@ export function initCatalogAdmin(app) {
       inCode.id = "prNewCode";
       inCode.type = "text";
       inCode.placeholder = t("Admin_NewPrinterCode");
-      inCode.setAttribute("aria-label", t("Admin_PrinterCode"));
+      inCode.setAttribute("aria-label", t("Admin_PrinterCodeCol"));
       tdCode.appendChild(inCode);
 
       const tdName = el("td");
@@ -953,6 +921,7 @@ export function initCatalogAdmin(app) {
         const res = await call("POST", EP.catalogCreate("printers"), { code, name, max_width_mm: w, sort_order: all.length + 1 });
         if (handlePermError(res)) return;
         if (!res.ok) { showToast(errorText(res)); return; }
+        ["prNewCode", "prNewName", "prNewWidth"].forEach((id) => { if ($(id)) $(id).value = ""; });
         await loadCatalogs();
         renderPrintersPane();
         showToast(t("Admin_PrinterAdded", name));
@@ -962,11 +931,13 @@ export function initCatalogAdmin(app) {
       trNew.appendChild(tdCode);
       trNew.appendChild(tdName);
       trNew.appendChild(tdW);
-      trNew.appendChild(el("td", "cell-muted", t("Admin_StateOn")));
-      trNew.appendChild(el("td", "cell-muted", "\u2014"));
+      trNew.appendChild(mutedCell(t("Admin_StateOn")));
+      trNew.appendChild(mutedCell("\u2014"));
       trNew.appendChild(el("td", "gh-fill-spacer"));
       tbody.appendChild(trNew);
     }
+
+    prTable.done();
 
     const selList = all.filter((p) => prSel.has(p.id));
     $("prBatchBar").classList.toggle("hidden", !editable || !selList.length);
@@ -974,17 +945,16 @@ export function initCatalogAdmin(app) {
     if ($("prBatchRestoreBtn")) $("prBatchRestoreBtn").classList.toggle("hidden", !editable || !selList.some((p) => p.active === false));
   }
 
-  function renderFinishesPane() {
+  const renderFinishesPane = () => keepTyped(["ppNewName"], drawFinishes);
+  function drawFinishes() {
     const editable = canEditCatalog();
     const cols = [
-      { key: "f_name", label: t("Admin_PostProcessesShort"), width: 320 },
-      { key: "f_status", label: t("Admin_StatusCol"), width: 130 }
+      { key: "f_name", label: t("Admin_FinishName"), width: 320, text: (f) => f.name || "" },
+      { key: "f_status", label: t("Admin_StatusCol"), width: 130, text: stateText }
     ];
     const all = postProcesses();
-    const getVal = (f, k) => (k === "f_name" ? f.name || "" : (f.active !== false ? t("Admin_StateOn") : t("Admin_StateOff")));
-    const sortRef = { get: () => ppSort, set: (v) => { ppSort = v; } };
-    renderSimpleThead($("ppThead"), cols, ppFilters, sortRef, all, getVal, renderFinishesPane);
-    const rows = filterAndSort(all, ppFilters, ppSort, getVal);
+    const rows = ppTable.rows(cols, all);
+    keepShown(ppSel, rows.map((f) => f.id));
 
     const tbody = clear($("ppTbody"));
     if (!rows.length) {
@@ -1006,7 +976,7 @@ export function initCatalogAdmin(app) {
           inp.type = "text";
           inp.value = f.name || "";
           inp.dataset.ppEdit = String(f.id);
-          inp.setAttribute("aria-label", t("Admin_PostProcessesShort") + " " + f.name);
+          inp.setAttribute("aria-label", t("Admin_FinishName") + " " + f.name);
           inp.addEventListener("change", () => {
             const v = inp.value.trim();
             if (!v || v === f.name) { inp.value = f.name || ""; return; }
@@ -1037,7 +1007,7 @@ export function initCatalogAdmin(app) {
       inp.id = "ppNewName";
       inp.type = "text";
       inp.placeholder = t("Admin_NewPostProcess");
-      inp.setAttribute("aria-label", t("Admin_PostProcessesShort"));
+      inp.setAttribute("aria-label", t("Admin_FinishName"));
       inp.addEventListener("keydown", async (e) => {
         if (e.key !== "Enter") return;
         e.preventDefault();
@@ -1046,16 +1016,19 @@ export function initCatalogAdmin(app) {
         const res = await call("POST", EP.catalogCreate("post-processes"), { name: nm, sort_order: all.length + 1 });
         if (handlePermError(res)) return;
         if (!res.ok) { showToast(errorText(res)); return; }
+        if ($("ppNewName")) $("ppNewName").value = "";
         await loadCatalogs();
         renderFinishesPane();
         showToast(t("Admin_PostProcessAdded", nm));
       });
       tdName.appendChild(inp);
       trNew.appendChild(tdName);
-      trNew.appendChild(el("td", "cell-muted", t("Admin_StateOn")));
+      trNew.appendChild(mutedCell(t("Admin_StateOn")));
       trNew.appendChild(el("td", "gh-fill-spacer"));
       tbody.appendChild(trNew);
     }
+
+    ppTable.done();
 
     const selList = all.filter((f) => ppSel.has(f.id));
     $("ppBatchBar").classList.toggle("hidden", !editable || !selList.length);
@@ -1068,15 +1041,15 @@ export function initCatalogAdmin(app) {
     if (!isManager()) return;
     const gen = ++sesGen;
     const res = await call("GET", EP.sessions);
-    if (gen !== sesGen) return;
+    if (gen !== sesGen || subTab !== "sessions") return;
     if (handlePermError(res)) return;
     if (!res.ok) { showToast(errorText(res)); return; }
+    permBack();
     sessions = Array.isArray(res.data.items) ? res.data.items : [];
     currentSessionId = res.data.current_session_id !== undefined ? res.data.current_session_id : null;
     activeByZone = res.data.active_by_zone || { office_lan: 0, workshop_lan: 0, external_internet: 0 };
     sessionsLoaded = true;
-    catSel.forEach((id) => { if (!sessions.some((s) => s.id === id)) catSel.delete(id); });
-    if (subTab === "sessions") renderSessions();
+    renderSessions();
   }
 
   function renderSessions() {
@@ -1104,24 +1077,15 @@ export function initCatalogAdmin(app) {
     zb.appendChild(revAll);
 
     const cols = [
-      { key: "s0", label: t("Admin_SessionAccount"), width: 260 },
-      { key: "s1", label: t("Admin_SessionRole"), width: 145 },
-      { key: "s2", label: t("Admin_SessionDevice"), width: 145 },
-      { key: "s3", label: t("Col_CreatedNetworkZone"), width: 148 },
-      { key: "s4", label: t("Col_LastActivityNetworkZone"), width: 168 },
-      { key: "s5", label: t("Admin_SessionExpiresAt"), width: 160 }
+      { key: "s0", label: t("Admin_SessionAccount"), width: 185, text: (s) => (s.display_name || "") + " (" + (s.username || "") + ")" },
+      { key: "s1", label: t("Admin_SessionRole"), width: 145, text: (s) => roleText(s.role_code) },
+      { key: "s2", label: t("Admin_SessionDevice"), width: 145, text: (s) => s.device_id || "" },
+      { key: "s3", label: t("Col_CreatedNetworkZone"), width: 130, text: (s) => zoneLabel(s.created_network_zone) },
+      { key: "s4", label: t("Admin_SessionLastZone"), width: 130, text: (s) => zoneLabel(s.last_network_zone) },
+      { key: "s5", label: t("Admin_SessionExpiresAt"), width: 120, text: (s) => fmtDateTime(s.expires_at), sort: (s) => Number(s.expires_at) }
     ];
-    const getVal = (s, k) => {
-      if (k === "s0") return (s.display_name || "") + " (" + (s.username || "") + ")";
-      if (k === "s1") return roleText(s.role_code);
-      if (k === "s2") return s.device_id || "";
-      if (k === "s3") return zoneLabel(s.created_network_zone);
-      if (k === "s4") return zoneLabel(s.last_network_zone);
-      return fmtDateTime(s.expires_at);
-    };
-    const sortRef = { get: () => catSort, set: (v) => { catSort = v; } };
-    renderSimpleThead($("catThead"), cols, catFilters, sortRef, sessions, getVal, renderSessions);
-    const rows = filterAndSort(sessions, catFilters, catSort, getVal);
+    const rows = catTable.rows(cols, sessions.filter(isLive)); // the server lists ended ones too
+    keepShown(catSel, rows.map((s) => s.id));
 
     const tbody = clear($("catTbody"));
     if (!rows.length) {
@@ -1154,6 +1118,8 @@ export function initCatalogAdmin(app) {
       });
     }
 
+    catTable.done();
+
     const revocable = sessions.filter((s) => catSel.has(s.id) && s.id !== currentSessionId);
     $("catBatchBar").classList.toggle("hidden", !catSel.size);
     if ($("catBatchCount")) $("catBatchCount").textContent = catSel.size ? t("Batch_SelectedCountFormat", catSel.size) : "";
@@ -1183,24 +1149,35 @@ export function initCatalogAdmin(app) {
     }));
   }
 
+  function noteSession(res) {
+    if (!res.ok || !res.data) return;
+    activeByZone = res.data.active_by_zone || activeByZone;
+    const cur = (res.data.items || []).find((s) => s.id === res.data.current_session_id);
+    if (cur) signedInAt = Number(cur.created_at) || 0;
+  }
+  // shortcut: trusts the clock of this PC, compare with server time if a PC is ever minutes off
+  const tooOldToSave = () => signedInAt > 0 && Date.now() - signedInAt > SAVE_AGE_MS;
+  // The server ends such a session before it writes, and the draft would go with it.
+  function refuseOldSave() {
+    if (!tooOldToSave()) return false;
+    setNotice("admin-session-age", { tab: "catalog", danger: true, text: t("Admin_AdSessionTooOld") });
+    return true;
+  }
+
   async function loadRoleMapping(preserveDraft) {
     if (!isManager()) return;
     const gen = ++adGen;
     const [res, sesRes] = await Promise.all([call("GET", EP.roleMapping), call("GET", EP.sessions)]);
-    if (gen !== adGen) return;
+    if (gen !== adGen || subTab !== "ad_mapping") return;
     if (handlePermError(res)) return;
     if (!res.ok) { showToast(errorText(res)); return; }
+    permBack();
     adZoneBlocked = false;
     adDriftBlocked = false;
     setNotice("admin-zone", null);
     setNotice("admin-drift", null);
-    if (sesRes.ok && sesRes.data) {
-      activeByZone = sesRes.data.active_by_zone || activeByZone;
-      const curId = sesRes.data.current_session_id;
-      const cur = (sesRes.data.items || []).find((s) => s.id === curId);
-      const stale = Boolean(cur && cur.created_at && Date.now() - Number(cur.created_at) > 15 * 60 * 1000);
-      setNotice("admin-session-age", stale ? { tab: "catalog", text: t("Admin_AdSessionAgeWarn") } : null);
-    }
+    noteSession(sesRes);
+    setNotice("admin-session-age", tooOldToSave() ? { tab: "catalog", text: t("Admin_AdSessionAgeWarn") } : null);
     adRevision = res.data.revision || "";
     adSaved = hydrateEntries(res.data.entries || []);
     if (!preserveDraft) {
@@ -1208,7 +1185,7 @@ export function initCatalogAdmin(app) {
       adDirty = false;
     }
     adLoaded = true;
-    if (subTab === "ad_mapping") renderAdMapping();
+    renderAdMapping();
   }
 
   function validateAdDraft() {
@@ -1232,15 +1209,13 @@ export function initCatalogAdmin(app) {
     const err = validateAdDraft();
     if (err) { showToast(err); return; }
     const permDelta = permissionsChanged(adSaved, adDraft);
-    let confirmMsg = t("Admin_AdSaveConfirmLabelOnly");
-    if (permDelta) {
-      const sesRes = await call("GET", EP.sessions);
-      const zones = (sesRes.ok && sesRes.data && sesRes.data.active_by_zone) || activeByZone;
-      activeByZone = zones;
-      confirmMsg = t("Admin_AdSaveConfirmZones", zones.office_lan || 0, zones.workshop_lan || 0, zones.external_internet || 0);
-    }
-    const ok = await requestConfirm({ message: confirmMsg, danger: permDelta });
-    if (!ok) return;
+    noteSession(await call("GET", EP.sessions));
+    if (refuseOldSave()) return;
+    const ok = await requestConfirm({
+      message: permDelta ? t("Admin_AdSaveConfirmZones", activeByZone.office_lan || 0, activeByZone.workshop_lan || 0, activeByZone.external_internet || 0) : t("Admin_AdSaveConfirmLabelOnly"),
+      danger: permDelta
+    });
+    if (!ok || refuseOldSave()) return; // the dialog may have stood open past the limit
 
     const payload = { schema_version: 1, expected_revision: adRevision, entries: stripKeys(adDraft) };
     const res = await call("PUT", EP.roleMapping, payload);
@@ -1300,20 +1275,19 @@ export function initCatalogAdmin(app) {
     openPopover(anchor, nodes, { minWidth: Math.max(150, anchor.offsetWidth), focus: true });
   }
 
-  function renderAdMapping() {
+  const renderAdMapping = () => keepTyped(["adNewSid", "adNewDisplay"], drawAdMapping);
+  function drawAdMapping() {
     $("catZoneBar").classList.add("hidden");
     if (!isManager()) { renderManagerOnly(); return; }
     const disabled = adZoneBlocked || adDriftBlocked || permLost;
     const cols = [
-      { key: "a0", label: t("Admin_AdSidCol"), width: 255 },
-      { key: "a1", label: t("Admin_AdKindCol"), width: 122 },
-      { key: "a2", label: t("Admin_AdRoleCol"), width: 168 },
-      { key: "a3", label: t("Admin_AdDisplayCol"), width: 235 }
+      { key: "a0", label: t("Admin_AdSidCol"), width: 255, text: (m) => m.sid },
+      { key: "a1", label: t("Admin_AdKindCol"), width: 122, text: (m) => kindText(m.kind) },
+      { key: "a2", label: t("Admin_AdRoleCol"), width: 168, text: (m) => roleText(m.role) },
+      { key: "a3", label: t("Admin_AdDisplayCol"), width: 235, text: (m) => m.display_name_snapshot || "" }
     ];
-    const getVal = (m, k) => (k === "a0" ? m.sid : k === "a1" ? kindText(m.kind) : k === "a2" ? roleText(m.role) : m.display_name_snapshot || "");
-    const sortRef = { get: () => catSort, set: (v) => { catSort = v; } };
-    renderSimpleThead($("catThead"), cols, catFilters, sortRef, adDraft, getVal, renderAdMapping);
-    const rows = filterAndSort(adDraft, catFilters, catSort, getVal);
+    const rows = catTable.rows(cols, adDraft);
+    keepShown(catSel, rows.map((m) => m._k));
 
     const kindOpts = [{ value: "group", label: t("Admin_AdKindGroup") }, { value: "user", label: t("Admin_AdKindUser") }];
     const roleOpts = [{ value: "manager", label: t("Role_manager") }, { value: "coordinator", label: t("Role_coordinator") }, { value: "operator", label: t("Role_operator") }];
@@ -1336,6 +1310,7 @@ export function initCatalogAdmin(app) {
         const inSid = el("input", "inline-cell-input mono");
         inSid.type = "text";
         inSid.value = m.sid;
+        inSid.placeholder = "S-1-5-21-...";
         inSid.disabled = disabled;
         inSid.dataset.adEdit = m._k + ":sid";
         inSid.setAttribute("aria-label", t("Admin_AdSidCol"));
@@ -1409,6 +1384,7 @@ export function initCatalogAdmin(app) {
         const inDisp = el("input", "inline-cell-input");
         inDisp.type = "text";
         inDisp.value = m.display_name_snapshot || "";
+        inDisp.placeholder = "ADVER-TT\\...";
         inDisp.disabled = disabled;
         inDisp.dataset.adEdit = m._k + ":display";
         inDisp.setAttribute("aria-label", t("Admin_AdDisplayCol"));
@@ -1492,6 +1468,8 @@ export function initCatalogAdmin(app) {
         if (isBroadSid(sid)) { showToast(t("Admin_AdBroadSid", sid)); return; }
         if (!isValidDisplayName(disp)) { showToast(t("Admin_AdDisplayTooLong")); return; }
         adDraft.push({ _k: "ad" + (nextRowKey++), sid, kind: adNewKind, role: adNewRole, display_name_snapshot: disp });
+        inSid.value = "";
+        inDisp.value = "";
         adNewKind = "group";
         adNewRole = "coordinator";
         adDirty = true;
@@ -1508,6 +1486,7 @@ export function initCatalogAdmin(app) {
       tbody.appendChild(trNew);
     }
 
+    catTable.done();
     $("catBatchBar").classList.toggle("hidden", disabled || !catSel.size);
     if ($("catBatchCount")) $("catBatchCount").textContent = catSel.size ? t("Batch_SelectedCountFormat", catSel.size) : "";
     if ($("catBatchDelBtn")) {
@@ -1525,7 +1504,13 @@ export function initCatalogAdmin(app) {
     bar.classList.toggle("hidden", !show);
     clear(bar);
     if (!show) return;
-    bar.appendChild(el("span", "ad-save-hint", t("Admin_AdUnsavedHint")));
+    const hint = el("span", "ad-save-hint");
+    const file = "role-mapping.json";
+    t("Admin_AdUnsavedHint").split(file).forEach((part, i) => {
+      if (i) hint.appendChild(el("span", "mono", file));
+      hint.appendChild(document.createTextNode(part));
+    });
+    bar.appendChild(hint);
     const grp = el("div", "toolbar-group");
     const disc = el("button", "btn", t("Admin_AdDiscard"));
     disc.type = "button";
@@ -1546,7 +1531,7 @@ export function initCatalogAdmin(app) {
   }
 
   function renderManagerOnly() {
-    clear($("catThead"));
+    $("catThead").classList.add("hidden");
     const tb = clear($("catTbody"));
     const tr = el("tr", "pw-empty-row");
     const td = el("td", "pw-empty-cell", t("Admin_ManagerOnly"));
@@ -1586,9 +1571,14 @@ export function initCatalogAdmin(app) {
         const res = await call("POST", EP.batchRevoke, { session_ids: rev.map((s) => s.id) });
         if (handlePermError(res)) return;
         if (!res.ok) { showToast(errorText(res)); return; }
-        const n = (res.data && Array.isArray(res.data.succeeded)) ? res.data.succeeded.length : rev.length;
         catSel.clear();
-        showToast(t("Admin_SessionRevokedCount", n));
+        const failed = new Set(res.data.failed.map((f) => f.session_id));
+        const names = rev.filter((s) => failed.has(s.id)).map((s) => (s.display_name || s.username) + " (" + (s.device_id || "\u2014") + ")");
+        setNotice("admin-revoke", names.length ? {
+          tab: "catalog", danger: true, text: t("Admin_SessionRevokeFailed", names.length, names.join(", ")),
+          actions: [[t("Btn_Close"), () => setNotice("admin-revoke", null)]]
+        } : null);
+        showToast(t("Admin_SessionRevokedCount", res.data.succeeded.length));
       }
       loadSessions();
       return;
@@ -1673,12 +1663,11 @@ export function initCatalogAdmin(app) {
   function setSubTab(next) {
     subTab = next || "catalogs";
     catSel.clear();
-    Object.keys(catFilters).forEach((k) => delete catFilters[k]);
-    catSort = null;
     clearConflict();
-    if (subTab !== "ad_mapping") setNotice("admin-session-age", null);
+    if (subTab !== "ad_mapping") ["admin-session-age", "admin-zone", "admin-drift"].forEach((k) => setNotice(k, null));
+    if (subTab !== "sessions") setNotice("admin-revoke", null);
     if (subTab === "catalogs") {
-      if (!store.catalogs) loadCatalogs().then(render); else render();
+      if (!store.catalogs || permLost) readCatalogs(); else render();
     } else if (subTab === "sessions") {
       render();
       if (isManager()) loadSessions();
@@ -1686,6 +1675,11 @@ export function initCatalogAdmin(app) {
       render();
       if (isManager()) loadRoleMapping(adDirty);
     }
+  }
+
+  function reload() {
+    if (subTab === "catalogs") return readCatalogs();
+    return subTab === "sessions" ? loadSessions() : loadRoleMapping(adDirty);
   }
 
   function applyLayout(data) {
@@ -1697,11 +1691,11 @@ export function initCatalogAdmin(app) {
   }
 
   store.on("catalog.updated", () => {
-    if (subTab === "catalogs") loadCatalogs().then(render);
+    if (subTab === "catalogs") readCatalogs();
   });
   store.on("layout", applyLayout);
   store.on("reconnected", () => {
-    if (subTab === "catalogs") loadCatalogs().then(render);
+    if (subTab === "catalogs") readCatalogs();
     else if (subTab === "sessions" && sessionsLoaded) loadSessions();
     else if (subTab === "ad_mapping" && adLoaded) loadRoleMapping(adDirty);
   });
@@ -1725,21 +1719,13 @@ export function initCatalogAdmin(app) {
   return {
     render: (sub) => {
       if (sub) setSubTab(sub);
-      else if (!store.catalogs && subTab === "catalogs") loadCatalogs().then(render);
+      else if (!store.catalogs && subTab === "catalogs") readCatalogs();
       else if (subTab === "sessions" && !sessionsLoaded && isManager()) { render(); loadSessions(); }
       else if (subTab === "ad_mapping" && !adLoaded && isManager()) { render(); loadRoleMapping(adDirty); }
       else render();
     },
     setSubTab,
-    reload: async () => {
-      if (subTab === "catalogs") { await loadCatalogs(); render(); }
-      else if (subTab === "sessions") await loadSessions();
-      else if (subTab === "ad_mapping") await loadRoleMapping(adDirty);
-    },
-    onCatalogUpdated: async () => {
-      await loadCatalogs();
-      if (subTab === "catalogs") render();
-    },
+    reload,
     applyLayout,
     dirty: () => adDirty
   };

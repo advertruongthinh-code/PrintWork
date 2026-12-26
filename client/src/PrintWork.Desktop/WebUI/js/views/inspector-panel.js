@@ -39,6 +39,12 @@ const EVENT_LABEL = {
   cancelled: () => t("Event_cancelled"),
   soft_deleted: () => t("Event_soft_deleted")
 };
+// One order event in words; the archives show the same line.
+export function eventText(ev) {
+  const label = EVENT_LABEL[ev.event_type] ? EVENT_LABEL[ev.event_type]() : ev.event_type;
+  const reason = ev.reason_code ? " (" + (ev.reason_code === "custom" ? ev.reason_text || "" : REASON_LABEL[ev.reason_code] ? REASON_LABEL[ev.reason_code]() : ev.reason_code) + ")" : "";
+  return (label === "Event_" + ev.event_type ? ev.event_type : label) + reason + " \u00b7 " + (ev.actor_display_name || ev.actor_username || "") + " \u00b7 " + fmtDateTime(ev.created_at);
+}
 
 // ---------- Editable model ----------
 const { same, catalog, nameOf, positive } = fields;
@@ -217,7 +223,7 @@ export function initInspector(app) {
 
   function renderEmpty() {
     clear(head).appendChild(el("span", "rp-code pw-rp-muted", t("Panel_DetailTitle")));
-    clear(body).appendChild(el("div", "pw-empty-state", t("Office_InspectorEmpty")));
+    clear(body).appendChild(el("div", "pw-empty-state pw-empty-top", t("Office_InspectorEmpty")));
   }
 
   function renderMulti() {
@@ -585,11 +591,7 @@ export function initInspector(app) {
     const events = (detail.events || []).slice().sort((a, b2) => b2.created_at - a.created_at);
     b.appendChild(section("Office_HistVersions", versions, "Office_HistNoVersions", (v) => "v" + v.version_no + " \u00b7 " + (v.file_name || "") + " \u00b7 " + fmtDateTime(v.published_at)));
     b.appendChild(el("div", "rp-section-sep"));
-    b.appendChild(section("Office_HistEvents", events, "Office_HistNoEvents", (ev) => {
-      const label = EVENT_LABEL[ev.event_type] ? EVENT_LABEL[ev.event_type]() : ev.event_type;
-      const reason = ev.reason_code ? " (" + (ev.reason_code === "custom" ? ev.reason_text || "" : REASON_LABEL[ev.reason_code] ? REASON_LABEL[ev.reason_code]() : ev.reason_code) + ")" : "";
-      return (label === "Event_" + ev.event_type ? ev.event_type : label) + reason + " \u00b7 " + (ev.actor_display_name || ev.actor_username || "") + " \u00b7 " + fmtDateTime(ev.created_at);
-    }));
+    b.appendChild(section("Office_HistEvents", events, "Office_HistNoEvents", eventText));
     return b;
   }
 

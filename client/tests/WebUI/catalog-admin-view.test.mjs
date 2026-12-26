@@ -4,10 +4,15 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { openOffice } from "./office-page.mjs";
+import { lowContrast } from "./low-contrast.mjs";
 
 let app;
 before(async () => { app = await openOffice(); });
 after(async () => { if (app) await app.close(); });
+
+// Header labels and cell texts that end in an ellipsis or are clipped by their column.
+const clipped = (table) => app.eval("Array.from(document.querySelectorAll('" + table + " th .th-label, " + table + " tbody td, " + table + " tbody input, " + table + " tbody .pw-cell-pick-val')).filter((n) => n.getClientRects().length && !n.classList.contains('gh-fill-spacer') && n.scrollWidth > n.clientWidth + 1).map((n) => n.textContent || n.value || n.placeholder)");
+const lowText = (root) => app.eval("(" + lowContrast + ")(" + JSON.stringify(root) + ")");
 
 async function openCatalog(actor, sub) {
   await app.open({ actor, rows: 30 });
@@ -197,3 +202,204 @@ test("manager AD role mapping enforces >=1 manager, confirms with zone counts, h
   await app.until(() => app.eval("Boolean(document.querySelector('[data-notice=\"admin-zone\"]'))"), "zone notice");
   assert.equal(await app.eval("Boolean(document.getElementById('adNewSid'))"), false);
 });
+
+test("Catalog has no strip above it while the sidebar is open, and no cell or header is cut off", async () => {
+  await openCatalog("mgr-1", "catalogs");
+  assert.equal(await app.eval("document.getElementById('subbarHost').getClientRects().length"), 0);
+  assert.deepEqual(await clipped("#prTable"), []);
+  assert.deepEqual(await clipped("#ppTable"), []);
+  assert.equal(await app.eval("document.querySelectorAll('#prThead .col-sel-all-btn, #ppThead .col-sel-all-btn').length"), 2);
+  assert.equal(await app.eval("document.querySelector('#ppThead .th-label').textContent"), "T\u00ean gia c\u00f4ng");
+  await app.click('#mainNav .sb-sub-btn[data-sub="ad_mapping"]');
+  await app.until(() => app.eval("Boolean(document.querySelector('#catTbody tr[data-ad-key]'))"), "AD rows");
+  assert.deepEqual(await clipped("#catTable"), []);
+  await app.click('#mainNav .sb-sub-btn[data-sub="sessions"]');
+  await app.until(() => app.eval("Boolean(document.querySelector('#catTbody tr[data-ses-id]'))"), "session rows");
+  assert.deepEqual(await clipped("#catTable"), []);
+  await app.key("b", { ctrl: true }); // slim, then shut: the strip returns with the button that opens the sidebar
+  await app.key("b", { ctrl: true });
+  if (await app.eval("!document.getElementById('sbReopenBtn').classList.contains('hidden')")) {
+    assert.equal(await app.eval("document.getElementById('subbarHost').getClientRects().length"), 1);
+  }
+});
+
+test("AD mapping warns to sign in again once the session is older than 15 minutes", async () => {
+  await openCatalog("mgr-1", "ad_mapping");
+  await app.until(() => app.eval("Boolean(document.querySelector('#catTbody tr[data-ad-key]'))"), "AD rows");
+  assert.equal(await app.eval("Boolean(document.querySelector('[data-notice=\"admin-session-age\"]'))"), false);
+  await app.control({ sessionAgeMin: 16 });
+  await app.click('#mainNav .sb-sub-btn[data-sub="sessions"]');
+  await app.click('#mainNav .sb-sub-btn[data-sub="ad_mapping"]');
+  await app.until(() => app.eval("Boolean(document.querySelector('[data-notice=\"admin-session-age\"]'))"), "age notice");
+});
+
+const notice = (key) => app.eval("(document.querySelector('[data-notice=\"" + key + "\"]') || {}).textContent || ''");
+const sent = async (method, part) => (await app.control({})).writes.filter((w) => w.method === method && w.path.includes(part));
+const confirmText = () => app.until(() => app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden') ? '' : document.getElementById('pwConfirmMsg').textContent"), "confirm");
+const panel = () => app.eval("(() => { const p = document.getElementById('catConflictPanel'); return p.classList.contains('hidden') ? '' : p.textContent; })()");
+async function openCompat() {
+  await openCatalog("coord-1", "catalogs");
+  await app.click('#prTbody [data-pr-compat="1"]');
+  await app.until(() => app.eval("Boolean(document.getElementById('pcNewMatName'))"), "compat popover");
+  return app.eval("Array.from(document.querySelectorAll('[data-pc-chk]')).reduce((o, c) => { o[c.checked ? 'on' : 'off'].push(Number(c.dataset.pcChk)); return o; }, { on: [], off: [] })");
+}
+
+test("saving the materials of a printer another user changed meanwhile asks first", async () => {
+  const { on, off } = await openCompat();
+  await app.click('[data-pc-chk="' + off[0] + '"]');
+  await app.control({ mutateCatalog: { kind: "printer_materials", id: 1, material_ids: on.concat(off[1]) }, event: "catalog.updated" });
+  await app.until(() => app.eval("document.querySelectorAll('#prTbody tr[data-pr-id=\"1\"] .finish-chip').length === " + (on.length + 1)), "the change of the other user arrived");
+  await app.click("#pcSaveBtn");
+  await app.until(panel, "comparison");
+  assert.equal((await sent("PUT", "/materials")).length, 1);
+  await app.click("#catConflictReapplyBtn");
+  await app.until(async () => !(await panel()), "reapplied");
+  assert.deepEqual((await sent("PUT", "/materials"))[1].body.material_ids, on.concat(off[0]).sort((a, b) => a - b));
+});
+
+test("a material added in the popover keeps both the ticks not saved yet and the change of another user", async () => {
+  const { on, off } = await openCompat();
+  await app.click('[data-pc-chk="' + off[0] + '"]');
+  await app.control({ mutateCatalog: { kind: "printer_materials", id: 1, material_ids: on.concat(off[1]) } });
+  await app.click("#pcNewMatName");
+  await app.type("Decal 3M");
+  await app.click("#pcAddMatBtn");
+  await app.until(() => app.eval("document.getElementById('pcList').textContent.includes('Decal 3M')"), "material created");
+  await app.click("#pcSaveBtn");
+  const put = await app.until(async () => (await sent("PUT", "/materials"))[0], "saved");
+  assert.deepEqual(put.body.material_ids.slice(0, -1), on.concat(off[0], off[1]).sort((a, b) => a - b));
+  assert.equal(await panel(), "");
+});
+
+test("the minus of a material asks before it deletes, and the popover returns with its ticks", async () => {
+  const { off } = await openCompat();
+  const hard = await app.eval("Math.max(...Array.from(document.querySelectorAll('[data-pc-chk]')).map((c) => Number(c.dataset.pcChk)))");
+  const other = off.find((id) => id !== hard);
+  await app.click('[data-pc-chk="' + other + '"]');
+  for (const yes of [false, true]) {
+    await app.click('[data-pc-toggle="' + hard + '"]');
+    assert.match(await confirmText(), /X\u00f3a h\u1eb3n/);
+    assert.equal((await sent("DELETE", "/materials/")).length, 0);
+    await app.click(yes ? "#pwConfirmCard .btn-danger" : "#pwConfirmCard .btn:not(.btn-danger)");
+    await app.until(() => app.eval("Boolean(document.querySelector('#sharedPopover.open [data-pc-chk=\"" + other + "\"]')) && Boolean(document.querySelector('[data-pc-chk=\"" + hard + "\"]')) === " + !yes), "popover back");
+    assert.equal(await app.eval("document.querySelector('[data-pc-chk=\"" + other + "\"]').checked && !document.getElementById('pcSaveBtn').disabled"), true);
+  }
+  assert.equal((await sent("DELETE", "/materials/")).length, 1);
+});
+
+test("a delete whose action changed on the server names both actions", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await app.click('#prTbody tr[data-pr-id="4"] td:first-child');
+  await app.control({ mutateCatalog: { kind: "printers", id: 4, delete_action: "archived" } });
+  await app.click("#prBatchDelBtn");
+  await confirmText();
+  await app.click("#pwConfirmCard .btn-danger");
+  assert.match(await app.until(panel, "comparison"), /X\u00f3a h\u1eb3n" sang "L\u01b0u tr\u1eef/);
+});
+
+test("ended sessions are not offered, and a batch revoke names the ones that failed", async () => {
+  await openCatalog("mgr-1", "sessions");
+  const ids = () => app.eval("Array.from(document.querySelectorAll('#catTbody tr[data-ses-id]')).map((r) => Number(r.dataset.sesId)).sort()");
+  await app.until(async () => (await ids()).length, "sessions");
+  assert.deepEqual(await ids(), [10, 11, 12, 13]);
+  await app.control({ faults: { revokeGone: [12] } });
+  await app.click('#catTbody tr[data-ses-id="11"] td:nth-child(2)');
+  await app.click('#catTbody tr[data-ses-id="12"] td:nth-child(2)', { ctrl: true });
+  await app.click("#catBatchDelBtn");
+  await confirmText();
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => (await ids()).length === 3, "one revoked");
+  assert.match(await notice("admin-revoke"), /Nguy\u1ec5n V\u0103n An \(RIP-WIN7-01\)/);
+});
+
+test("a late refusal of the AD tab does not lock the catalog, and a lock ends with the next good read", async () => {
+  await openCatalog("mgr-1", "catalogs");
+  await app.control({ faults: { roleMappingZone: 403, roleMappingDelay: 300 } });
+  await app.click('#mainNav .sb-sub-btn[data-sub="ad_mapping"]');
+  await app.click('#mainNav .sb-sub-btn[data-sub="catalogs"]');
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(await app.eval("Boolean(document.getElementById('prNewCode'))"), true);
+  assert.equal(await notice("admin-perm") + await notice("admin-zone"), "");
+  await app.control({ faults: { catalogPerm: 403 } });
+  await app.click("#ppNewName");
+  await app.type("Blocked");
+  await app.key("Enter");
+  await app.until(() => notice("admin-perm"), "locked");
+  await app.control({ faults: {} });
+  await app.click('[data-notice="admin-perm"] button');
+  await app.until(() => app.eval("Boolean(document.getElementById('prNewCode'))"), "editing again");
+  assert.equal(await notice("admin-perm"), "");
+});
+
+test("a half-typed new row keeps its text, caret and focus when another user's save redraws the catalog", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await app.click("#ppNewName");
+  await app.type("Bo goc");
+  await app.click("#prNewCode");
+  await app.type("MUT");
+  await app.click("#prNewName");
+  await app.type("Mutoh");
+  await app.key("ArrowLeft");
+  await app.control({ mutateCatalog: { kind: "printers", id: 1, name: "Renamed" }, event: "catalog.updated" });
+  await app.until(() => app.eval("document.querySelector('[data-pr-edit=\"1:name\"]').value === 'Renamed'"), "redrawn");
+  await app.type("X");
+  assert.deepEqual(await app.eval("['prNewCode', 'prNewName', 'ppNewName'].map((id) => document.getElementById(id).value)"), ["MUT", "MutoXh", "Bo goc"]);
+  await app.key("Enter");
+  await app.until(() => app.eval("Array.from(document.querySelectorAll('#prTbody td.cell-code')).some((td) => td.textContent === 'MUT')"), "added");
+  assert.equal(await app.eval("document.getElementById('prNewCode').value + document.getElementById('prNewName').value"), "");
+});
+
+test("saving the AD mapping from a login older than 15 minutes keeps the draft and sends nothing", async () => {
+  await openCatalog("mgr-1", "ad_mapping");
+  await app.click("#adNewSid");
+  await app.type("S-1-5-21-1111111111-2222222222-3333333333-1999");
+  await app.key("Enter");
+  await app.control({ sessionAgeMin: 16 });
+  await app.click("#adSaveBtn");
+  assert.match(await app.until(() => notice("admin-session-age"), "age notice"), /15 ph\u00fat/);
+  assert.equal((await sent("PUT", "/role-mapping")).length, 0);
+  assert.equal(await app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden') && !document.getElementById('adMappingSaveBar').classList.contains('hidden')"), true);
+});
+
+test("rows a column filter hides leave the selection, and deleting several names the ones that go for good", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await app.click('#prTbody tr[data-pr-id="1"] td:first-child');
+  await app.click('#prTbody tr[data-pr-id="4"] td:first-child', { ctrl: true });
+  await app.click("#prBatchDelBtn");
+  const msg = await confirmText();
+  const names = await app.eval("[1, 4].map((id) => document.querySelector('[data-pr-edit=\"' + id + ':name\"]').value)");
+  assert.ok(msg.includes(names[1]) && !msg.includes(names[0]), msg);
+  await app.click("#pwConfirmCard .btn:not(.btn-danger)");
+  await app.click('#prThead [data-cf-col="p_code"]');
+  await app.click('#sharedPopover [data-cf="expr"]');
+  await app.type("HPLATEX");
+  await app.key("Enter");
+  await app.until(() => app.eval("document.querySelectorAll('#prTbody tr[data-pr-id]').length === 1"), "filtered");
+  assert.match(await app.eval("document.getElementById('prBatchCount').textContent"), /1$/);
+});
+
+for (const [reason, text] of [["role_mapping_not_saved", "Ch\u01b0a l\u01b0u \u00c1nh x\u1ea1 AD"], ["role_mapping_unknown", "Ch\u01b0a r\u00f5 \u00c1nh x\u1ea1 AD"], ["role_mapping_changed", "\u0110\u00e3 l\u01b0u \u00c1nh x\u1ea1 AD"]]) {
+  test("the sign-in page says why the session ended: " + reason, async () => {
+    await openCatalog("mgr-1", "ad_mapping");
+    await app.control({ event: "session_revoked", data: { reason } });
+    await app.until(() => app.eval("document.readyState === 'complete' && document.body.textContent.includes(" + JSON.stringify(text) + ")"), "reason shown");
+    assert.equal(await app.eval("sessionStorage.length"), 0);
+  });
+}
+
+for (const theme of ["light", "dark"]) {
+  test("all text of Catalog, Sessions and AD mapping reaches 4.5:1, " + theme, async () => {
+    await app.open({ actor: "mgr-1", rows: 20, theme });
+    await app.click('#mainNav .sb-nav-btn[data-tab="catalog"]');
+    await app.click('#prTbody [data-pr-compat="1"]');
+    await app.until(() => app.eval("Boolean(document.getElementById('pcNewMatName'))"), "compat popover");
+    assert.deepEqual(await lowText("#view-catalog"), []);
+    assert.deepEqual(await lowText("#sharedPopover"), []);
+    await app.key("Escape");
+    for (const [sub, row] of [["sessions", "tr[data-ses-id]"], ["ad_mapping", "tr[data-ad-key]"]]) {
+      await app.click('#mainNav .sb-sub-btn[data-sub="' + sub + '"]');
+      await app.until(() => app.eval("Boolean(document.querySelector('#catTbody " + row + "'))"), sub);
+      assert.deepEqual(await lowText("#view-catalog"), [], sub);
+    }
+  });
+}

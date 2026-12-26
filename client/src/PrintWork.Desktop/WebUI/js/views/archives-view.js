@@ -3,6 +3,8 @@
 // isolated per-archive tabs (separate rows, gh-filter-engine state, selection, and read-only detail/events).
 import { $, t, el, ico, clear, call, errorText, store, badge, fmtDate, fmtDateTime, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, STATUS_META } from "../core/store.js";
 import { createTable } from "../core/table-controller.js";
+import { createSimpleTable } from "../core/simple-table.js";
+import { glyph } from "../core/popover-menu.js";
 import { openPopover, closePopover, popoverOpen, popTitle, popSep } from "../core/confirm-modal.js";
 import { setNotice } from "../core/notice-bar.js";
 import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
@@ -10,6 +12,7 @@ import { ORDER_FILTER_FIELDS, compile, serialize } from "../gh-filter-engine.js"
 import { openFilterEditor } from "./orders-filter-editor.js";
 import { openColumnMenu, openGroupMenu, openColumnPicker, norm } from "./orders-menus.js";
 import { nasLabel, zoneLabel } from "./orders-view.js";
+import { eventText } from "./inspector-panel.js";
 
 const EP = {
   capabilities: "/local/api/archives/capabilities",
@@ -42,6 +45,13 @@ function ensureDom() {
     bar.setAttribute("role", "tablist");
     bar.setAttribute("aria-label", t("Arch_TabsAria"));
     tb.appendChild(bar);
+    const tog = el("button", "btn-icon inspector-toggle-btn hidden");
+    tog.type = "button";
+    tog.id = "archInspectorToggle";
+    tog.dataset.inspectorToggle = "1"; // syncDocks of the shell keeps its tip and state
+    tog.dataset.kbd = "Ctrl+.";
+    tog.appendChild(ico("panel-right", 15));
+    tb.appendChild(tog);
   }
 
   let host = $("repArchiveView") || $("view-archives");
@@ -65,6 +75,7 @@ function ensureDom() {
     host.appendChild(w);
   }
 
+  const main = el("div", "rep-view-col arch-main-col"); // the filter bar and the tables, left of the details
   if (!$("archDetailQueryBar")) {
     const qb = el("div", "pw-panel-head rep-pane-bar has-query-bar arch-detail-bar hidden");
     qb.id = "archDetailQueryBar";
@@ -113,7 +124,7 @@ function ensureDom() {
     colsBtn.setAttribute("aria-expanded", "false");
     colsBtn.appendChild(ico("columns-3", 15));
     qb.appendChild(colsBtn);
-    host.appendChild(qb);
+    main.appendChild(qb);
   }
 
   if (!$("archBodySplit")) {
@@ -148,7 +159,7 @@ function ensureDom() {
 
     const detailPane = el("aside", "arch-detail-pane hidden");
     detailPane.id = "archDetailPane";
-    detailPane.setAttribute("aria-label", t("Arch_DetailTitle"));
+    detailPane.setAttribute("aria-label", t("Panel_DetailTitle"));
     const dHead = el("div", "pw-panel-head");
     const dTitle = el("span", "rp-title-wrap");
     dTitle.id = "archDetailTitle";
@@ -158,8 +169,9 @@ function ensureDom() {
     dBody.id = "archDetailBody";
     detailPane.appendChild(dBody);
 
-    split.appendChild(listWrap);
-    split.appendChild(wrap);
+    main.appendChild(listWrap);
+    main.appendChild(wrap);
+    split.appendChild(main);
     split.appendChild(detailPane);
     host.appendChild(split);
   }
@@ -276,6 +288,7 @@ export function initArchives(app) {
     gridLabel: t("Arch_ListTab"),
     filteredKeys: () => new Set(tokens.filter((tk) => tk.kind === "field").map((tk) => tk.colKey)),
     readOnlyCols: READ_ONLY,
+    hideLocks: true,
     emptyText: () => t("Office_EmptyOrders"),
     sortValue: (r, key) => {
       if (key === "area") return r.area_sort;
@@ -353,9 +366,11 @@ export function initArchives(app) {
         if (s) Object.assign(c, { width: Number(s.width) || c.width, visible: s.visible === true || c.key === "code", frozen: s.frozen === true });
       });
     }
+    if (Array.isArray(saved) && saved.length) fitted = true;
     table.render();
     setTokens(tokens);
   }
+  let fitted = false; // like the Orders table: content widths once, unless the user saved their own
 
   // ---------- Per-Tab State Isolation ----------
   function saveActiveTabState() {
@@ -366,6 +381,12 @@ export function initArchives(app) {
       selectedIds: selectedIds.slice(),
       detailId: activeDetailId
     });
+  }
+  // Packages may hold the same order numbers: the selection of the one left behind must not reach the next, nor its saved state be emptied.
+  function leaveTab() {
+    saveActiveTabState();
+    activeId = null;
+    table.select([], null);
   }
   function restoreTabState(id) {
     const saved = tabStates.get(id);
@@ -674,9 +695,9 @@ export function initArchives(app) {
   function openArchiveTab(id, activate) {
     if (!archives.some((a) => a.archive_id === id)) return;
     closePopover();
-    if (activeId) saveActiveTabState();
     if (openIds.indexOf(id) < 0) openIds.push(id);
     if (activate !== false) {
+      leaveTab();
       activeId = id;
       restoreTabState(id);
     }
@@ -685,7 +706,7 @@ export function initArchives(app) {
   function switchArchiveTab(idOrNull) {
     closePopover();
     if (activeId === idOrNull) return;
-    if (activeId) saveActiveTabState();
+    leaveTab();
     activeId = idOrNull;
     if (activeId) restoreTabState(activeId);
     render();
@@ -695,11 +716,12 @@ export function initArchives(app) {
     const idx = openIds.indexOf(id);
     if (idx < 0) return;
     openIds.splice(idx, 1);
-    tabStates.delete(id);
     if (activeId === id) {
+      leaveTab();
       activeId = openIds.length ? (openIds[Math.min(idx, openIds.length - 1)] || null) : null;
       if (activeId) restoreTabState(activeId);
     }
+    tabStates.delete(id);
     render();
   }
 
@@ -717,8 +739,9 @@ export function initArchives(app) {
     listBtn.setAttribute("role", "tab");
     listBtn.setAttribute("aria-selected", String(listAct));
     listBtn.dataset.archTab = "list";
+    listBtn.dataset.tip = t("Arch_ListTabTip");
     const li = el("span", "arch-tab-ico");
-    li.appendChild(ico("clipboard-list", 15));
+    li.appendChild(glyph("briefcase", 15));
     listBtn.appendChild(li);
     listBtn.appendChild(el("span", "arch-tab-label", t("Arch_ListTab")));
     listBtn.addEventListener("click", () => switchArchiveTab(null));
@@ -762,38 +785,27 @@ export function initArchives(app) {
   }
 
   // ---------- Archive List & Isolated Read-Only Detail ----------
+  const listTable = createSimpleTable({ wrap: $("archListTableWrap"), table: $("archListTable"), redraw: () => renderArchiveList() });
   function renderArchiveList() {
     const colsDef = [
-      { key: "file", label: t("Arch_ColFile"), width: 230 },
-      { key: "range", label: t("Arch_ColRange"), width: 140 },
-      { key: "createdAt", label: t("Arch_ColCreatedAt"), width: 156 },
-      { key: "by", label: t("Arch_ColBy"), width: 150 },
-      { key: "count", label: t("Col_OrderCount"), width: 86, right: true },
-      { key: "area", label: t("Rep_TotalAreaCol", areaUnitText()), width: 120, right: true },
-      { key: "sha", label: t("Arch_ColSha"), width: 100 }
+      { key: "file", label: t("Arch_ColFile"), width: 225, text: (a) => a.file },
+      { key: "range", label: t("Arch_ColRange"), width: 136, text: (a) => a.range },
+      { key: "createdAt", label: t("Arch_ColCreatedAt"), width: 156, text: (a) => (a.created_at ? fmtDateTime(a.created_at) : ""), sort: (a) => Number(a.created_at) },
+      { key: "by", label: t("Arch_ColBy"), width: 150, text: (a) => a.created_by },
+      { key: "count", label: t("Col_OrderCount"), width: 82, right: true, text: (a) => String(a.rows.length), sort: (a) => a.rows.length },
+      { key: "area", label: t("Rep_TotalAreaCol", areaUnitText()), width: 112, right: true, text: (a) => areaNum(a.area_mm2), sort: (a) => a.area_mm2 },
+      { key: "sha", label: t("Arch_ColSha"), width: 94, text: (a) => a.sha }
     ];
-    const th = clear($("archListThead"));
-    const trH = el("tr");
-    colsDef.forEach((c) => {
-      const cell = el("th", c.right ? "align-right" : "");
-      cell.style.setProperty("width", c.width + "px");
-      const inner = el("div", "th-inner");
-      inner.appendChild(el("span", "th-label", c.label));
-      cell.appendChild(inner);
-      trH.appendChild(cell);
-    });
-    trH.appendChild(el("th", "gh-fill-col"));
-    th.appendChild(trH);
-
+    const list = listTable.rows(colsDef, archives);
     const tb = clear($("archListTbody"));
-    if (!archives.length) {
+    if (!list.length) {
       const tr = el("tr", "pw-empty-row");
       const td = el("td", "pw-empty-cell", t("Arch_EmptyList"));
       td.colSpan = colsDef.length + 1;
       tr.appendChild(td);
       tb.appendChild(tr);
     } else {
-      archives.forEach((a) => {
+      list.forEach((a) => {
         const isSel = listSel.has(a.archive_id);
         const tr = el("tr", isSel ? "selected" : "");
         tr.dataset.archiveId = a.archive_id;
@@ -829,6 +841,7 @@ export function initArchives(app) {
         tb.appendChild(tr);
       });
     }
+    listTable.done();
 
     const bar = $("archListBottomBar");
     const batch = $("archBatchActions");
@@ -861,35 +874,54 @@ export function initArchives(app) {
     const pane = $("archDetailPane");
     const ar = activeArchive();
     if (!pane) return;
-    pane.classList.toggle("hidden", !ar);
+    pane.classList.toggle("hidden", !ar || !app.layout.inspectorDocked);
+    pane.style.setProperty("width", app.layout.rightDockW + "px");
     if (!ar) return;
     const titleHost = clear($("archDetailTitle"));
     const bodyHost = clear($("archDetailBody"));
     const detail = activeDetailId !== null && ar.details ? ar.details[String(activeDetailId)] : null;
     if (!detail || !detail.order) {
-      titleHost.appendChild(el("span", "rp-code pw-rp-muted", t("Arch_DetailTitle")));
-      bodyHost.appendChild(el("div", "pw-empty-state", t("Arch_DetailNoOrder")));
+      delete pane.dataset.archiveId;
+      delete pane.dataset.orderId;
+      titleHost.appendChild(el("span", "rp-code pw-rp-muted", t("Panel_DetailTitle")));
+      bodyHost.appendChild(el("div", "pw-empty-state pw-empty-top", t("Office_InspectorEmpty")));
       return;
     }
     const ord = detail.order;
     pane.dataset.archiveId = ar.archive_id;
     pane.dataset.orderId = String(ord.id);
+    const row = ar.rows.find((r) => String(r.id) === String(ord.id)) || {};
     titleHost.appendChild(el("span", "rp-code num", ord.code));
-    titleHost.appendChild(el("span", "badge badge-draft", ar.archive_id));
+    titleHost.appendChild(el("span", "cell-ver num", "v" + ord.file_version));
+    titleHost.appendChild(badge(ord.status));
 
-    const addProp = (lblKey, val) => {
+    // The rows of the inspector's read-only form, in its order.
+    const addProp = (lblKey, val, cls) => {
       const r = el("div", "prop-row");
       r.appendChild(el("span", "prop-label", t(lblKey)));
-      r.appendChild(el("span", "prop-val-static", val || "\u2014"));
+      r.appendChild(typeof val === "object" && val ? val : el("span", "prop-val-static" + (cls ? " " + cls : ""), val || "\u2014"));
       bodyHost.appendChild(r);
     };
-    addProp("Col_Customer", ord.customer_name);
+    const sep = () => bodyHost.appendChild(el("div", "rp-section-sep"));
+    const hero = el("div", "rp-hero-row");
+    hero.appendChild(el("span", "pw-rp-hero", ord.customer_name));
+    hero.appendChild(el("span", "num pw-rp-area", ord.area_mm2 != null ? fmtAreaUnit(ord.area_mm2) : "\u2014"));
+    bodyHost.appendChild(hero);
+    addProp("Office_Col_Due", ord.expected_delivery_at ? fmtDateTime(ord.expected_delivery_at * 1000) : "", "num");
+    addProp("Col_ReceivedDate", ord.received_date ? fmtDate(ord.received_date) : "", "num");
+    addProp("Status_done", ord.done_at ? fmtDateTime(ord.done_at) : "", "num");
+    sep();
     addProp("Col_Printer", ord.printer_name || ord.printer_code);
-    addProp("Col_Material", ord.material_name);
+    addProp("Office_Material", ord.material_name);
+    addProp("Office_DimsQty", ord.width_mm && ord.height_mm ? fmtDim(ord.width_mm) + " \u00d7 " + fmtDim(ord.height_mm) + " " + units.dim + " \u00b7 " + t("Col_Quantity") + " " + ord.quantity : "", "num");
+    const chips = el("div", "pp-chips");
+    (row.finishes || []).forEach((name) => chips.appendChild(el("span", "pp-chip active ro", name)));
+    addProp("Col_PostProcesses", chips.childNodes.length ? chips : "");
+    sep();
     addProp("Col_Performer", ord.performer_display_name || ord.performer_username);
-    addProp("Kpi_TotalAreaShort", ord.area_mm2 != null ? fmtAreaUnit(ord.area_mm2) : "\u2014");
-    addProp("Detail_Notes", ord.notes);
-    if (isManager() && ord.last_network_zone) addProp("Col_LastNetworkZone", zoneLabel(ord.last_network_zone));
+    addProp("Kanban_Assignee", ord.assignee_display_name || ord.assignee_username);
+    if (isManager() && ord.last_network_zone) addProp("Office_ZoneShort", zoneLabel(ord.last_network_zone));
+    addProp("Detail_Notes", ord.notes, "pw-wrap");
 
     const events = Array.isArray(detail.events) ? detail.events : [];
     const sec = el("div", "rp-hist-section");
@@ -898,10 +930,7 @@ export function initArchives(app) {
     if (!events.length) {
       list.appendChild(el("div", "rp-hist-empty", t("Office_HistNoEvents")));
     } else {
-      events.forEach((ev) => {
-        const txt = [ev.event_type, ev.actor_display_name || ev.actor_username, ev.reason_text || ev.reason_code].filter(Boolean).join(" \u00b7 ");
-        list.appendChild(el("div", "rp-hist-item", txt));
-      });
+      events.forEach((ev) => list.appendChild(el("div", "rp-hist-item", eventText(ev))));
     }
     sec.appendChild(list);
     bodyHost.appendChild(sec);
@@ -913,17 +942,20 @@ export function initArchives(app) {
     $("archBodySplit").classList.toggle("hidden", supported !== true);
     renderTabsBar();
     if (supported !== true) {
+      $("archInspectorToggle").classList.add("hidden");
       $("archDetailQueryBar").classList.add("hidden");
       $("archListBottomBar").classList.add("hidden");
       return;
     }
     const ar = activeArchive();
+    $("archInspectorToggle").classList.toggle("hidden", !ar);
     $("archDetailQueryBar").classList.toggle("hidden", !ar);
     $("archListTableWrap").classList.toggle("hidden", Boolean(ar));
     $("archTableWrap").classList.toggle("hidden", !ar);
     if (ar) {
       $("archListBottomBar").classList.add("hidden");
       table.render();
+      if (!fitted) { fitted = true; table.autoFit(); }
       renderArchiveDetail();
     } else {
       $("archDetailPane").classList.add("hidden");
@@ -987,6 +1019,12 @@ export function initArchives(app) {
     render();
   }
 
+  $("archInspectorToggle").addEventListener("click", () => {
+    app.layout.inspectorDocked = !app.layout.inspectorDocked;
+    app.syncDocks();
+    render();
+  });
+  app.syncDocks(); // gives the new toggle its tip and state
   store.on("units", () => {
     if (supported === true) render();
   });

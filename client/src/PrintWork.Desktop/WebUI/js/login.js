@@ -242,6 +242,22 @@ function bindOverlay(scroller, host, sync) {
   });
 }
 
+// Why the last session of this tab ended (core/store.js endSession); shown until the user types.
+const END_TEXT = {
+  role_mapping_changed: () => t("Tray_RoleMappingReauth"),
+  role_mapping_not_saved: () => t("Tray_RoleMappingNotSaved"),
+  role_mapping_unknown: () => t("Tray_RoleMappingUnknown")
+};
+let endText = "";
+function takeEndReason() {
+  try {
+    const reason = sessionStorage.getItem("pw-end-reason");
+    sessionStorage.removeItem("pw-end-reason");
+    if (Object.prototype.hasOwnProperty.call(END_TEXT, reason)) endText = END_TEXT[reason]();
+  } catch (e) { /* storage is off: nothing to show */ }
+}
+const clearMsg = () => { endText = ""; setMsg("", ""); };
+
 const BLOCKING = ["probing", "offline", "deployment_mismatch"];
 function syncControls() {
   const r = selectedRoute();
@@ -261,7 +277,7 @@ function syncSubmitState() {
   else if (status === "lan_cert_mismatch") setMsg("error", t("Login_CertMismatchHint"));
   else if (status === "deployment_mismatch") setMsg("error", t("Login_DeploymentMismatch"));
   else if (status === "offline") setMsg("error", t("Login_RouteUnreachable"));
-  else setMsg("", "");
+  else setMsg(endText ? "warn" : "", endText);
 }
 
 async function loadRoutes() {
@@ -862,8 +878,8 @@ function bind() {
   });
   ui.form.addEventListener("submit", onSubmit);
   ui.probeBtn.addEventListener("click", probeAgain);
-  ui.username.addEventListener("input", () => setMsg("", ""));
-  ui.password.addEventListener("input", () => setMsg("", ""));
+  ui.username.addEventListener("input", clearMsg);
+  ui.password.addEventListener("input", clearMsg);
   ui.pwToggle.addEventListener("click", () => {
     const show = ui.password.type === "password";
     ui.password.type = show ? "text" : "password";
@@ -913,6 +929,7 @@ async function init() {
   applyStaticText();
   setTheme("auto");
   bind();
+  takeEndReason();
   syncSubmitState();
   openLifecycle();
   await refreshUpdateStatus();

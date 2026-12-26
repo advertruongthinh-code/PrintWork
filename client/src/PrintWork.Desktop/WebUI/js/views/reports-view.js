@@ -1,7 +1,9 @@
 // Monthly Reports view (Lat 3a, spec items 14-15): KPI strip, operator & printer area charts,
 // 4-way split snapshot history, read-only GitHub-filtered live table, month finalize, CSV/XLSX exports.
-import { $, t, el, ico, clear, call, errorText, store, fmtDate, fmtDateTime, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText } from "../core/store.js";
+import { $, t, el, ico, clear, call, errorText, store, fmtDate, fmtDateTime, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, badge } from "../core/store.js";
 import { createTable } from "../core/table-controller.js";
+import { createSimpleTable } from "../core/simple-table.js";
+import { glyph } from "../core/popover-menu.js";
 import { openPopover, closePopover, popoverOpen, popItem, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { setNotice } from "../core/notice-bar.js";
 import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
@@ -18,17 +20,17 @@ const EP = {
   liveExport: "/local/api/reports/monthly/live/export"
 };
 
-// Columns available on ReportSnapshotItem (spec section 7 & 15; seenAt hidden/absent, zone manager-only).
+// Columns available on ReportSnapshotItem, in the order of the mockup. It has no file version, due date or finishes, so those are not offered.
 const REPORT_COLS = [
   ["code", "Col_Code", 146, true, true],
-  ["customer", "Col_Customer", 168, true],
-  ["printer", "Col_Printer", 132, true],
+  ["customer", "Col_Customer", 164, true],
+  ["status", "Col_Status", 122, true],
+  ["printer", "Col_Printer", 128, true],
   ["material", "Col_Material", 154, true],
-  ["performer", "Col_Performer", 128, true],
-  ["area", "Kpi_TotalAreaShort", 140, true, false, true],
-  ["dims", "Col_Dimensions", 128, true],
-  ["qty", "Detail_Quantity", 84, true, false, true],
-  ["finishes", "Col_PostProcesses", 150, false],
+  ["performer", "Col_Performer", 118, true],
+  ["area", "Kpi_TotalAreaShort", 120, true, false, true],
+  ["dims", "Col_Dimensions", 128, false],
+  ["qty", "Detail_Quantity", 84, false, false, true],
   ["doneAt", "Col_DoneAt", 152, true],
   ["assignee", "Kanban_Assignee", 124, false],
   ["zone", "Col_LastNetworkZone", 140, true]
@@ -74,15 +76,11 @@ export function evaluateReconciliation(reports) {
 }
 
 export function projectReportItem(item, includeZone) {
-  const finishes = Array.isArray(item.post_process_names)
-    ? item.post_process_names.filter(Boolean)
-    : typeof item.post_process_names === "string" && item.post_process_names.trim()
-      ? item.post_process_names.split(",").map((s) => s.trim()).filter(Boolean)
-      : [];
   const mm2 = item.area_mm2 === null || item.area_mm2 === undefined ? null : Number(item.area_mm2);
   const row = {
     id: item.order_id,
     code: item.order_code || "",
+    status: "done", // the report lists finished orders only
     customer: item.customer_name || null,
     printer: item.printer_name || item.printer_code || null,
     material: item.material_name || null,
@@ -94,7 +92,6 @@ export function projectReportItem(item, includeZone) {
     area_sort: mm2,
     dims: item.width_mm && item.height_mm ? item.width_mm + " x " + item.height_mm + " mm" : null,
     qty: item.quantity === null || item.quantity === undefined ? null : Number(item.quantity),
-    finishes,
     doneAt: item.done_at ? fmtDateTime(item.done_at) : null,
     doneAt_sort: item.done_at || null
   };
@@ -107,6 +104,8 @@ function shiftYm(ym, delta) {
   return dt.getUTCFullYear() + "-" + String(dt.getUTCMonth() + 1).padStart(2, "0");
 }
 
+// "12/2026", for sentences that already say the word for month.
+const fmtMonth = (ym) => ym.slice(5, 7) + "/" + ym.slice(0, 4);
 function fmtMonthLabel(ym) {
   return t("Office_MonthYearFormat", Number(ym.slice(5, 7)), Number(ym.slice(0, 4)));
 }
@@ -230,7 +229,7 @@ function ensureDom() {
     const snapPane = el("div", "pw-split-pane pw-clip-host rep-snap-pane");
     snapPane.id = "repSnapPane";
     const snapHead = el("div", "pw-panel-head rep-pane-bar");
-    snapHead.appendChild(el("span", "cat-pane-title", t("Report_SnapshotsList")));
+    snapHead.appendChild(el("span", "cat-pane-title", t("Rep_HistoryTitle")));
     const splitBtn = el("button", "btn-icon");
     splitBtn.type = "button";
     splitBtn.id = "repSplitDirBtn";
@@ -298,12 +297,12 @@ function ensureDom() {
     snapBtn.setAttribute("aria-pressed", "true");
     const snapIcoWrap = el("span", "btn-ico ico-badge-wrap");
     snapIcoWrap.id = "repSnapIcoWrap";
-    snapIcoWrap.appendChild(ico("rotate-ccw", 15));
+    snapIcoWrap.appendChild(glyph("history", 15));
     const snapCnt = el("span", "ico-notif-badge badge-blue num hidden");
     snapCnt.id = "repSnapBtnCount";
     snapIcoWrap.appendChild(snapCnt);
     snapBtn.appendChild(snapIcoWrap);
-    snapBtn.appendChild(el("span", "btn-txt", t("Report_SnapshotsList")));
+    snapBtn.appendChild(el("span", "btn-txt", t("Rep_HistoryTitle")));
 
     const finBtn = el("button", "btn btn-primary adaptive-btn");
     finBtn.type = "button";
@@ -353,6 +352,11 @@ export function initReports(app) {
   let loadGen = 0;
   let loadId = null;
   let loading = false;
+  let again = false; // the month changed on the server while it was loading
+  let known = true; // false: the shown month could not be read, so it has no figures
+  const finalizing = new Set(); // months with a finalize request running
+  const unsure = new Map(); // month -> its newest revision before a finalize whose answer was lost
+  const newestRev = () => (reports.length ? Number(reports[0].revision_no) : 0);
   let loadError = "";
   let liveItemsRaw = [];
   let rows = [];
@@ -366,9 +370,7 @@ export function initReports(app) {
   let filterError = false;
   let acActions = [];
   let acIdx = -1;
-  let snapSort = null;
-  let snapFilters = {};
-  const layoutState = { snapOpen: true, splitDir: "bottom", snapSize: 184 };
+  const layoutState = { snapOpen: true, splitDir: "bottom", snapSize: 192 };
 
   const input = $("repItemsSearch");
   const box = $("repItemsFilterBox");
@@ -380,7 +382,7 @@ export function initReports(app) {
       case "area": return r.area_sort === null || r.area_sort === undefined ? "" : areaNum(r.area_sort);
       case "dims": return dimsMm(r) ? dimsMm(r).map(fmtDim).join("\u00d7") + " " + units.dim : r.dims || "";
       case "qty": return r.qty === null || r.qty === undefined ? "" : String(r.qty);
-      case "finishes": return (r.finishes || []).join(", ");
+      case "status": return t("Status_done");
       case "zone": return zoneLabel(r.zone);
       default: return r[key] || "";
     }
@@ -393,17 +395,7 @@ export function initReports(app) {
   const DASHED = new Set(["printer", "material", "performer", "assignee", "doneAt", "dims"]);
 
   function cellOf(r, c) {
-    if (c.key === "finishes" && r.finishes && r.finishes.length) {
-      return {
-        k: "f" + r.finishes.join("\n"),
-        make: (td) => {
-          const chips = el("div", "finish-chips-cell");
-          r.finishes.forEach((f) => chips.appendChild(el("span", "finish-chip", f)));
-          td.appendChild(chips);
-        }
-      };
-    }
-    if (c.key === "finishes") return { t: "\u2014", c: "cell-muted" };
+    if (c.key === "status") return { k: "s" + r.status, make: (td) => td.appendChild(badge(r.status)) };
     const text = cellText(r, c.key);
     return { t: text || (DASHED.has(c.key) ? "\u2014" : ""), c: CELL_CLASS[c.key] };
   }
@@ -437,12 +429,12 @@ export function initReports(app) {
     gridLabel: t("Tab_Reports"),
     filteredKeys: () => new Set(tokens.filter((tk) => tk.kind === "field").map((tk) => tk.colKey)),
     readOnlyCols: READ_ONLY,
+    hideLocks: true,
     emptyText: () => loadError || t("Office_EmptyOrders"),
     sortValue: (r, key) => {
       if (key === "area") return r.area_sort;
       if (key === "doneAt") return r.doneAt_sort;
       if (key === "qty") return r.qty;
-      if (key === "finishes") return (r.finishes || []).join(", ");
       if (key === "dims") return dimsMm(r) ? dimsMm(r)[0] * dimsMm(r)[1] : null;
       return r[key] === undefined ? null : r[key];
     },
@@ -518,9 +510,17 @@ export function initReports(app) {
       if (SPLIT_DIRS.indexOf(rl.split_dir) >= 0) layoutState.splitDir = rl.split_dir;
       if (Number.isFinite(rl.snap_size) && rl.snap_size >= 120 && rl.snap_size <= 640) layoutState.snapSize = Math.round(rl.snap_size);
     }
+    if (Array.isArray(saved) && saved.length) fitted = true;
     syncSplitLayout();
     table.render();
     setTokens(tokens);
+    fitOnce();
+  }
+  let fitted = false; // like the Orders table: content widths once, unless the user saved their own
+  function fitOnce() {
+    if (fitted || !rows.length || wrap.offsetParent === null) return;
+    fitted = true;
+    table.autoFit();
   }
 
   // ---------- GitHub Filter Bar ----------
@@ -559,7 +559,7 @@ export function initReports(app) {
     });
     return counts;
   }
-  const valueLabel = (colKey, v) => (colKey === "zone" ? zoneLabel(v) : v);
+  const valueLabel = (colKey, v) => (colKey === "zone" ? zoneLabel(v) : colKey === "status" ? t("Status_done") : v);
 
   function showFilterError(code, offset) {
     filterError = true;
@@ -897,16 +897,17 @@ export function initReports(app) {
     const recState = reports.length ? evaluateReconciliation(reports) : (reconciliation || "not_finalized");
     const recText = recState === "not_finalized" ? t("Rep_NoSnapshotReconcile")
       : recState === "has_divergence" ? t("Kpi_HasDivergence")
-        : t("Kpi_SyncedOk");
+        : t("Rep_ReconcileOk");
     const recCls = recState === "not_finalized" ? "kpi-val is-muted"
       : recState === "has_divergence" ? "kpi-val is-warn"
         : "kpi-val is-ok";
     const cards = [
-      ["kpiOrders", t("Kpi_DoneOrders"), String(liveTotalOrders), "kpi-val num"],
-      ["kpiArea", t("Office_TotalArea"), fmtAreaUnit(liveTotalAreaMm2), "kpi-val num"],
-      ["kpiLatest", t("Kpi_LatestReport"), latest ? t("Rep_RevFormat", latest.revision_no) : t("Kpi_NoSnapshot"), "kpi-val" + (latest ? " num" : " is-muted")],
-      ["kpiReconcile", t("Kpi_Reconciliation"), recText, recCls]
+      ["kpiOrders", t("Rep_KpiDone"), String(liveTotalOrders), "kpi-val num"],
+      ["kpiArea", t("Rep_KpiArea"), fmtAreaUnit(liveTotalAreaMm2), "kpi-val num"],
+      ["kpiLatest", t("Rep_KpiLatest"), latest ? t("Rep_RevFormat", latest.revision_no) : t("Kpi_NoSnapshot"), "kpi-val" + (latest ? " num" : " is-muted")],
+      ["kpiReconcile", t("Rep_Reconcile"), recText, recCls]
     ];
+    if (!known) cards.forEach((c) => { c[2] = "\u2014"; c[3] = "kpi-val is-muted"; });
     cards.forEach(([id, lbl, val, cls]) => {
       const card = el("div", "kpi-box");
       card.dataset.kpi = id;
@@ -960,94 +961,25 @@ export function initReports(app) {
   }
 
   // ---------- Snapshots Table & Split ----------
+  const revNo = (r) => t("Rep_RevFormat", r.revision_no);
+  const recOf = (r) => t(r.has_post_finalize_changes ? "Kpi_HasDivergence" : "Rep_ReconcileOk");
   function snapCols() {
     const list = [
-      { key: "rev", label: t("Report_Revision"), width: 118 },
-      { key: "createdAt", label: t("Report_CreatedAt"), width: 155 },
-      { key: "by", label: t("Report_CreatedBy"), width: 150 },
-      { key: "orders", label: t("Col_OrderCount"), width: 86, right: true },
-      { key: "area", label: t("Rep_TotalAreaCol", areaUnitText()), width: 120, right: true },
-      { key: "div", label: t("Kpi_Reconciliation"), width: 140 }
+      { key: "rev", label: t("Rep_ColRevision"), width: 150, text: revNo, sort: (r) => Number(r.revision_no) },
+      { key: "createdAt", label: t("Rep_ColCreatedAt"), width: 155, text: (r) => fmtDateTime(r.created_at), sort: (r) => Number(r.created_at) },
+      { key: "by", label: t("Report_CreatedBy"), width: 150, text: (r) => r.created_by_display_name || r.created_by_username || "" },
+      { key: "orders", label: t("Rep_ColOrders"), width: 88, right: true, text: (r) => String(r.total_orders), sort: (r) => Number(r.total_orders) },
+      { key: "area", label: t("Rep_TotalAreaCol", areaUnitText()), width: 116, right: true, text: (r) => areaNum(r.total_area_mm2), sort: (r) => Number(r.total_area_mm2) },
+      { key: "div", label: t("Rep_Reconcile"), width: 140, text: recOf }
     ];
-    if (isManager()) list.push({ key: "zone", label: t("Col_FinalizeNetworkZone"), width: 132 });
+    if (isManager()) list.push({ key: "zone", label: t("Col_FinalizeNetworkZone"), width: 132, text: (r) => zoneLabel(r.network_zone) });
     return list;
   }
-  function snapValue(r, key) {
-    if (key === "rev") return t("Rep_RevFormat", r.revision_no);
-    if (key === "createdAt") return fmtDateTime(r.created_at);
-    if (key === "by") return r.created_by_display_name || r.created_by_username || "";
-    if (key === "orders") return String(r.total_orders);
-    if (key === "area") return areaNum(r.total_area_mm2);
-    if (key === "zone") return zoneLabel(r.network_zone);
-    return r.has_post_finalize_changes ? t("Kpi_HasDivergence") : t("Kpi_SyncedOk");
-  }
-  function openSnapColFilter(btn, col) {
-    const vals = Array.from(new Set(reports.map((r) => snapValue(r, col.key)))).sort((a, b) => a.localeCompare(b, "vi"));
-    const cur = snapFilters[col.key] || null;
-    const nodes = [
-      popTitle(col.label),
-      popItem(t("Office_SortAsc"), { active: snapSort && snapSort.key === col.key && snapSort.dir === "asc", onClick: () => { snapSort = { key: col.key, dir: "asc" }; closePopover(); renderSnapshots(); } }),
-      popItem(t("Office_SortDesc"), { active: snapSort && snapSort.key === col.key && snapSort.dir === "desc", onClick: () => { snapSort = { key: col.key, dir: "desc" }; closePopover(); renderSnapshots(); } }),
-      popSep()
-    ];
-    vals.forEach((v) => {
-      nodes.push(popItem(v || t("Filter_BlankItem"), {
-        active: cur === v,
-        onClick: () => {
-          if (cur === v) delete snapFilters[col.key];
-          else snapFilters[col.key] = v;
-          closePopover();
-          renderSnapshots();
-        }
-      }));
-    });
-    if (cur !== null || (snapSort && snapSort.key === col.key)) {
-      nodes.push(popSep(), popItem(t("Filter_Clear"), {
-        onClick: () => {
-          delete snapFilters[col.key];
-          if (snapSort && snapSort.key === col.key) snapSort = null;
-          closePopover();
-          renderSnapshots();
-        }
-      }));
-    }
-    openPopover(btn, nodes, { minWidth: 200, focus: true });
-  }
+  const snapTable = createSimpleTable({ wrap: $("repSnapTableWrap"), table: $("repSnapshotsTable"), redraw: () => renderSnapshots() });
 
   function renderSnapshots() {
     const sCols = snapCols();
-    const thead = clear($("repSnapThead"));
-    const trHead = el("tr");
-    sCols.forEach((c) => {
-      const th = el("th", c.right ? "align-right" : "");
-      th.style.setProperty("width", c.width + "px");
-      const inner = el("div", "th-inner");
-      inner.appendChild(el("span", "th-label", c.label));
-      const fb = el("button", "col-filter-btn" + (snapFilters[c.key] || (snapSort && snapSort.key === c.key) ? " active" : ""));
-      fb.type = "button";
-      fb.dataset.popTrigger = "1";
-      fb.setAttribute("aria-label", t("Filter_ColumnTitle", c.label));
-      fb.appendChild(ico("funnel", 12));
-      fb.addEventListener("click", (e) => { e.stopPropagation(); openSnapColFilter(fb, c); });
-      inner.appendChild(fb);
-      th.appendChild(inner);
-      trHead.appendChild(th);
-    });
-    trHead.appendChild(el("th", "gh-fill-col"));
-    thead.appendChild(trHead);
-
-    let list = reports.filter((r) => Object.keys(snapFilters).every((k) => snapValue(r, k) === snapFilters[k]));
-    if (snapSort) {
-      const dir = snapSort.dir === "asc" ? 1 : -1;
-      list = list.slice().sort((a, b) => {
-        if (snapSort.key === "rev") return (Number(a.revision_no) - Number(b.revision_no)) * dir;
-        if (snapSort.key === "createdAt") return (Number(a.created_at) - Number(b.created_at)) * dir;
-        if (snapSort.key === "orders") return (Number(a.total_orders) - Number(b.total_orders)) * dir;
-        if (snapSort.key === "area") return (Number(a.total_area_mm2) - Number(b.total_area_mm2)) * dir;
-        return snapValue(a, snapSort.key).localeCompare(snapValue(b, snapSort.key), "vi") * dir;
-      });
-    }
-
+    const list = snapTable.rows(sCols, reports);
     const tbody = clear($("repSnapTbody"));
     if (!list.length) {
       const tr = el("tr", "pw-empty-row");
@@ -1066,17 +998,17 @@ export function initReports(app) {
           const td = el("td", c.right ? "align-right num" : "");
           if (c.key === "rev") {
             td.className = "cell-primary num";
-            td.textContent = snapValue(r, c.key);
+            td.textContent = c.text(r);
           } else if (c.key === "createdAt") {
             td.className = "num cell-secondary";
-            td.textContent = snapValue(r, c.key);
+            td.textContent = c.text(r);
           } else if (c.key === "div") {
             const b = el("span", "badge " + (r.has_post_finalize_changes ? "badge-sync" : "badge-done"));
             b.appendChild(el("span", "badge-dot"));
-            b.appendChild(el("span", null, snapValue(r, c.key)));
+            b.appendChild(el("span", null, c.text(r)));
             td.appendChild(b);
           } else {
-            td.textContent = snapValue(r, c.key);
+            td.textContent = c.text(r);
           }
           tr.appendChild(td);
         });
@@ -1094,6 +1026,7 @@ export function initReports(app) {
         tbody.appendChild(tr);
       });
     }
+    snapTable.done();
 
     const cnt = $("repSnapBtnCount");
     if (cnt) {
@@ -1114,7 +1047,7 @@ export function initReports(app) {
   // Always labels the live table as live current-month data (never renamed to an older snapshot).
   function renderLiveBanners() {
     const liveLbl = $("repLiveLabel");
-    if (liveLbl) liveLbl.textContent = t("Rep_LiveTableLabel", fmtMonthLabel(shownMonth));
+    if (liveLbl) liveLbl.textContent = t("Rep_LiveTableLabel", fmtMonth(shownMonth));
     const sb = $("repSnapBanner");
     if (!sb) return;
     const snap = selectedSnapshot();
@@ -1164,8 +1097,8 @@ export function initReports(app) {
     }
     if ($("repSplitDirBtn")) {
       $("repSplitDirBtn").addEventListener("click", () => {
-        const next = SPLIT_DIRS[(SPLIT_DIRS.indexOf(layoutState.splitDir) + 1) % SPLIT_DIRS.length];
-        layoutState.splitDir = next;
+        layoutState.splitDir = SPLIT_DIRS[(SPLIT_DIRS.indexOf(layoutState.splitDir) + 1) % SPLIT_DIRS.length];
+        layoutState.snapSize = layoutState.splitDir === "left" || layoutState.splitDir === "right" ? 380 : 192; // the size belongs to the other axis
         syncSplitLayout();
         saveReportsPaneLayout();
       });
@@ -1219,7 +1152,7 @@ export function initReports(app) {
     const canLive = Boolean(loadId) && !loading && table.view.length > 0 && !filterError;
     const snapTarget = selectedSnapshot() || (reports.length ? reports[0] : null);
     if ($("repExportBtn")) $("repExportBtn").disabled = !canLive && !snapTarget;
-    if ($("repFinalizeBtn")) $("repFinalizeBtn").disabled = loading || !loadId;
+    if ($("repFinalizeBtn")) $("repFinalizeBtn").disabled = loading || !loadId || finalizing.has(shownMonth) || unsure.has(shownMonth);
   }
 
   async function exportLive(format) {
@@ -1280,29 +1213,39 @@ export function initReports(app) {
   if ($("repFinalizeBtn")) {
     $("repFinalizeBtn").addEventListener("click", async () => {
       const targetYm = shownMonth;
-      const ok = await requestConfirm({ message: t("Report_FinalizeConfirm", fmtMonthLabel(targetYm)), danger: false });
-      if (!ok) return;
-      loadId = null;
+      const ok = await requestConfirm({ message: t("Rep_FinalizeConfirm", fmtMonth(targetYm)), danger: false });
+      if (!ok || finalizing.has(targetYm) || unsure.has(targetYm)) return;
+      const before = newestRev();
+      const key = "reports-finalize-" + targetYm;
+      finalizing.add(targetYm);
+      setNotice(key, null);
       syncActionButtons();
       const res = await call("POST", EP.finalize(targetYm));
-      if (res.status === 0) {
-        setNotice("reports-finalize", {
+      finalizing.delete(targetYm);
+      if (res.status === 0 || res.status >= 500) {
+        // The server may have written it: locked until the month is read again (settleFinalize), never sent again by itself.
+        unsure.set(targetYm, before);
+        setNotice(key, {
           tab: "reports", danger: true, text: t("Rep_FinalizeUnknown"),
-          actions: [[t("Office_Reload"), () => { setNotice("reports-finalize", null); reload(); }]]
+          actions: [[t("Office_Reload"), () => switchMonth(targetYm)]]
         });
-        reload();
-        return;
-      }
-      if (!res.ok) {
-        showToast(errorText(res));
-        reload();
-        return;
-      }
-      setNotice("reports-finalize", null);
-      const rev = res.data && res.data.report ? res.data.report.revision_no : "";
-      showToast(t("Rep_FinalizeDone", fmtMonthLabel(targetYm), rev));
+      } else if (!res.ok) showToast(errorText(res));
+      else showToast(t("Rep_FinalizeDone", fmtMonth(targetYm), res.data && res.data.report ? res.data.report.revision_no : ""));
       reload();
     });
+  }
+
+  // The month was just read: its newest revision answers what a lost reply left open.
+  function settleFinalize() {
+    if (!unsure.has(shownMonth)) return;
+    const key = "reports-finalize-" + shownMonth;
+    const written = newestRev() > unsure.get(shownMonth);
+    unsure.delete(shownMonth);
+    setNotice(key, written ? null : {
+      tab: "reports", danger: true, text: t("Rep_FinalizeNotWritten", fmtMonth(shownMonth)),
+      actions: [[t("Btn_Close"), () => setNotice(key, null)]]
+    });
+    if (written) showToast(t("Rep_FinalizeDone", fmtMonth(shownMonth), newestRev()));
   }
 
   // ---------- Month Navigation & Load ----------
@@ -1328,6 +1271,7 @@ export function initReports(app) {
     const wantYm = yearMonth;
     const gen = ++loadGen;
     loading = true;
+    again = false;
     loadId = null;
     delete wrap.dataset.loadedMonth;
     syncActionButtons();
@@ -1341,7 +1285,9 @@ export function initReports(app) {
 
     if (!res.ok) {
       loadError = errorText(res);
-      if (res.status === 403) {
+      if (res.status === 403 || wantYm !== shownMonth) {
+        shownMonth = wantYm;
+        known = false;
         liveItemsRaw = [];
         rows = [];
         reports = [];
@@ -1352,15 +1298,17 @@ export function initReports(app) {
         renderAll();
       }
       setNotice("reports-load", {
-        tab: "reports", danger: true, text: t("Rep_LoadFailed", fmtMonthLabel(wantYm)), detail: loadError,
+        tab: "reports", danger: true, text: t("Rep_LoadFailed", fmtMonth(wantYm)), detail: loadError,
         actions: [[t("Update_Retry"), reload]]
       });
       syncActionButtons();
+      if (again) reload();
       return;
     }
 
     setNotice("reports-load", null);
     loadError = "";
+    known = true;
     const d = res.data || {};
     shownMonth = d.year_month || wantYm;
     setMonthLabel(shownMonth);
@@ -1373,7 +1321,9 @@ export function initReports(app) {
     reconciliation = reports.length ? evaluateReconciliation(reports) : (d.reconciliation || "not_finalized");
     if (selectedSnapId !== null && !reports.some((r) => r.id === selectedSnapId)) selectedSnapId = null;
     wrap.dataset.loadedMonth = shownMonth;
+    settleFinalize();
     renderAll();
+    if (again) reload();
   }
 
   function renderAll() {
@@ -1381,6 +1331,7 @@ export function initReports(app) {
     renderCharts();
     renderSnapshots();
     applyFilter(true);
+    fitOnce();
     syncActionButtons();
   }
 
@@ -1399,8 +1350,9 @@ export function initReports(app) {
     table.render();
   });
   store.on("layout", applyLayout);
-  store.on("local.refresh", (d) => { if (d && d.scope === "reports" && wrap.dataset.loadedMonth) reload(); });
-  store.on("reconnected", () => { if (wrap.dataset.loadedMonth) reload(); });
+  const changed = () => { if (loading) again = true; else if (loadGen) reload(); }; // loadGen 0: never opened
+  store.on("local.refresh", (d) => { if (d && d.scope === "reports") changed(); });
+  store.on("reconnected", changed);
   store.on("session-end", () => {
     loadGen++;
     loadId = null;

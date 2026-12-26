@@ -20,6 +20,7 @@ export function dragGhost(labels) {
 }
 
 // tb (from table-controller): {info(), sorts(), groupBy(), cursorCol(), rows(), changed(save), widths(), clearCursor()}
+// o.simple: one funnel per column (simple-table.js) in place of the state buttons and the column menu; o.hideLocks: a table that is read-only as a whole.
 export function createHeader(o, tb) {
   const colSel = new Set();
   let colAnchor = null;
@@ -34,6 +35,7 @@ export function createHeader(o, tb) {
 
   const keys = () => tb.info().map((c) => c.key);
   const colOf = (key) => o.cols.find((c) => c.key === key);
+  const locked = (key) => !o.hideLocks && o.readOnlyCols.has(key);
 
   function stateBtn(cls, attr, key, tip) {
     const b = el("button", cls);
@@ -52,7 +54,7 @@ export function createHeader(o, tb) {
     th.dataset.colKey = c.key;
     const inner = el("div", "th-inner");
     const left = el("span", "th-head-left");
-    if (o.readOnlyCols.has(c.key)) {
+    if (locked(c.key)) {
       const ro = el("span", "col-ro-ico");
       ro.dataset.tip = t("Office_ReadOnlyColTip");
       ro.setAttribute("role", "img");
@@ -63,18 +65,27 @@ export function createHeader(o, tb) {
     left.appendChild(el("span", "th-label", o.label(c)));
     const actions = el("span", "th-actions");
     const add = (b, icon) => { b.appendChild(icon); actions.appendChild(b); };
+    if (o.simple) {
+      const funnel = stateBtn("col-filter-btn" + (filtered ? " active" : ""), "cfCol", c.key, t("Filter_ColumnTip") + ": " + o.label(c));
+      funnel.dataset.tip = t("Filter_ColumnTip");
+      funnel.dataset.popTrigger = "1";
+      funnel.tabIndex = 0;
+      add(funnel, ico("funnel", 10));
+    }
     if (c.frozen) add(stateBtn("gh-col-state-btn", "colUnfreeze", c.key, t("Office_FrozenTip")), ico("pin", 12, 1.9));
-    if (filtered) add(stateBtn("gh-col-state-btn", "colFilterFocus", c.key, t("Office_FilteredTip")), ico("funnel", 12, 1.9));
+    if (filtered && !o.simple) add(stateBtn("gh-col-state-btn", "colFilterFocus", c.key, t("Office_FilteredTip")), ico("funnel", 12, 1.9));
     if (grouped) add(stateBtn("gh-col-state-btn", "colGroupClear", c.key, t("Office_GroupedTip")), ico("rows-2", 12, 1.9));
-    if (s) {
+    if (s && !o.simple) {
       const st = stateBtn("gh-sort-toggle num", "sortFlip", c.key, t("Office_SortFlipTip", sortAt + 1, t(s.dir === "asc" ? "Office_Asc" : "Office_Desc")));
       add(st, ico(s.dir === "asc" ? "sort-asc" : "sort-desc", 13));
       st.appendChild(el("span", null, String(sortAt + 1)));
     }
-    const menu = stateBtn("col-filter-btn" + (s || filtered || grouped ? " active" : ""), "cfCol", c.key, t("Office_ColumnOptions"));
-    menu.dataset.popTrigger = "1";
-    menu.setAttribute("aria-haspopup", "menu");
-    add(menu, ico("ellipsis", 14));
+    if (!o.simple) {
+      const menu = stateBtn("col-filter-btn" + (s || filtered || grouped ? " active" : ""), "cfCol", c.key, t("Office_ColumnOptions"));
+      menu.dataset.popTrigger = "1";
+      menu.setAttribute("aria-haspopup", "menu");
+      add(menu, ico("ellipsis", 14));
+    }
     inner.appendChild(left);
     inner.appendChild(actions);
     th.appendChild(inner);
@@ -118,7 +129,7 @@ export function createHeader(o, tb) {
         cache.set(c.key, hit);
       }
       const th = hit.th;
-      const cls = "col-draggable " + c.base + (s ? " col-sorted" : "") + (filtered.has(c.key) ? " col-filtered" : "") + (tb.groupBy() === c.key ? " col-grouped" : "") + (cursorCol === c.key ? " cell-cursor" : "");
+      const cls = "col-draggable " + c.base + (s && !o.simple ? " col-sorted" : "") + (filtered.has(c.key) && !o.simple ? " col-filtered" : "") + (tb.groupBy() === c.key ? " col-grouped" : "") + (cursorCol === c.key ? " cell-cursor" : "");
       if (th.className !== cls) th.className = cls;
       if (cursorCol === c.key) th.id = "ordersCursorCell"; else th.removeAttribute("id");
       th.setAttribute("aria-colindex", String(i + 1));
@@ -321,12 +332,18 @@ export function createHeader(o, tb) {
     tb.info().forEach((c, i) => {
       if (only && only.indexOf(c.key) < 0) return;
       const th = cache.get(c.key).th;
-      let w = textPx(o.label(c), "600 12.5px " + family) + (o.readOnlyCols.has(c.key) ? 18 : 0) + th.querySelector(".th-actions").getBoundingClientRect().width + 36;
+      let w = textPx(o.label(c), "600 12.5px " + family) + (locked(c.key) ? 18 : 0) + th.querySelector(".th-actions").getBoundingClientRect().width + 36;
       tb.rows().forEach((row) => {
         const cell = row.children[i];
         const chips = cell.querySelectorAll(".finish-chip");
-        let cw = 24 + (chips.length - 1) * 4;
+        const input = cell.querySelector("input");
+        const pick = cell.querySelector(".pw-cell-pick-val");
+        const around = (n) => cell.offsetWidth - n.clientWidth + 4; // paddings and icons beside the text
+        const menuBtn = cell.querySelector(".cell-menu-btn");
+        let cw = 24 + (chips.length - 1) * 4 + (menuBtn ? menuBtn.getBoundingClientRect().width + 10 : 0);
         if (chips.length) chips.forEach((ch) => { cw += ch.getBoundingClientRect().width; });
+        else if (input) cw = textPx(input.value || input.placeholder, "400 12.5px " + getComputedStyle(input).fontFamily) + around(input) + 12;
+        else if (pick) cw = textPx(pick.textContent, "400 12.5px " + family) + around(pick);
         else cw = textPx(cell.textContent, (cell.classList.contains("cell-code") ? "650" : "500") + " 13px " + family) + 28 + (cell.querySelector(".badge") ? 30 : 0) + (i === 0 ? 6 : 0);
         if (cw > w) w = cw;
       });
