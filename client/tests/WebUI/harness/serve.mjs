@@ -1,6 +1,6 @@
 // Test-only mock of the Desktop loopback host for Web UI QA screenshots. Not shipped.
 // Usage: node client/tests/WebUI/harness/serve.mjs [port, 0 = any]  then open http://127.0.0.1:<port>/ui/<scenario>/
-// Scenarios: slow-routes (GET routes waits for /qa/release; /qa/hold starts holding in any scenario), mockup, lan-ok, lan-confirm, cert-mismatch, bad-folder (a stored SMB root is broken), soft-update, soft-update-down (the manifest cannot be read), soft-update-lost (not any more when the update starts), soft-update-long, late-required (only a check says so), update-required, update-progress.
+// Scenarios: slow-routes (GET routes waits for /qa/release; /qa/hold starts holding in any scenario), mockup, lan-ok, lan-confirm, cert-mismatch, bad-folder (a stored SMB root is broken), soft-update, soft-update-down (the manifest cannot be read), soft-update-lost (not any more when the update starts), soft-update-long, late-required (only a check says so), update-required, required-down (the lock without a manifest), update-progress.
 // Office (Lat 2): /office/<dataset>-<actor>/?theme=light|dark with dataset office2000 (OfficeQaDataset seed 20261225)
 // or fixture (client/tests/fixtures/gh-filter-orders-fixture.json) and actor mgr-1 | coord-1 | op-1. Port 0 picks a free port.
 // Same wire shapes as NativeBridgeController; the dictionary is read from the real Strings.resx.
@@ -76,13 +76,15 @@ function resetScenario(name, theme) {
   if (name === "bad-folder") settings.office_sanxuat_unc_root = "\\\\10.0.0.10";
 }
 
-const NO_MANIFEST = { state: "manifest_error", latest_version: null, error_key: "Err_manifest_unavailable", can_retry: false };
+// As Core: a manifest that cannot be read never lifts the lock, the error comes with it.
+const noManifest = () => Object.assign({ latest_version: null, error_key: "Err_manifest_unavailable" },
+  scenario === "required-down" || (office.update || {}).state === "required" ? { state: "required", min_supported_version: null, can_retry: true } : { state: "manifest_error", can_retry: false });
 const softUpdate = () => scenario.startsWith("soft-update");
 function updateStatus() {
   const base = { current_version: "0.8.0", latest_version: "0.9.2", min_supported_version: "0.7.0", progress_percent: 0, error_key: null, can_retry: false, can_exit: true };
   if (scenario === "soft-update-long") Object.assign(base, { current_version: "0.9.0-rc.11", latest_version: "0.9.0-rc.12" });
   if (softUpdate()) return Object.assign(base, { state: "optional_available" });
-  if (scenario === "update-required") return Object.assign(base, { state: "required", min_supported_version: "0.9.0", can_retry: true });
+  if (scenario === "update-required" || scenario === "required-down") return Object.assign(base, { state: "required", min_supported_version: "0.9.0", can_retry: true });
   if (scenario === "update-progress") return Object.assign(base, { state: "preparing", min_supported_version: "0.9.0", progress_percent: 42, can_exit: false });
   return Object.assign(base, { state: "up_to_date", latest_version: "0.8.0" });
 }
@@ -437,8 +439,8 @@ async function api(req, res, path, url) {
     office.writes.push({ method: req.method, path, body: await readBody(req) });
     const tell = (s) => { updating = s; push("local.update_status", Object.assign(updateStatus(), office.update, s)); };
     tell({ state: "checking", can_retry: false });
-    setTimeout(() => tell(["soft-update-down", "soft-update-lost"].includes(scenario) || office.faults.manifest
-      ? NO_MANIFEST
+    setTimeout(() => tell(["soft-update-down", "soft-update-lost", "required-down"].includes(scenario) || office.faults.manifest
+      ? noManifest()
       : { state: "preparing", progress_percent: 42, can_retry: false, can_exit: false }), 100);
     return send(res, 200, Object.assign(updateStatus(), office.update, updating));
   }
@@ -446,7 +448,7 @@ async function api(req, res, path, url) {
     office.writes.push({ method: req.method, path, body: await readBody(req) });
     push("local.update_status", Object.assign(updateStatus(), { state: "checking" }));
     if (held) await held;
-    const result = Object.assign(updateStatus(), scenario === "soft-update-down" ? NO_MANIFEST
+    const result = Object.assign(updateStatus(), scenario === "soft-update-down" ? noManifest()
       : scenario === "late-required" ? { state: "required", latest_version: "0.9.2", min_supported_version: "0.9.0", can_retry: true } : {});
     push("local.update_status", result);
     return send(res, 200, result);

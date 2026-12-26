@@ -853,7 +853,7 @@ function applyUpdateStatus(s) {
   const inFooter = inSettings && state.checkShown && s.state === "manifest_error"; // showCheck says it
   if (state.userStartedUpdate && !inFooter && (s.state === "failed" || s.state === "manifest_error")) (inSettings ? setSettingsMsg : setMsg)("error", t(s.error_key || "Update_Failed"));
   if (state.checkShown) showCheck(s);
-  if (back && inSettings) (ui.settingsMsg.textContent ? ui.saveSettings : ui.setUpdBtn).focus();
+  if (back && inSettings) ui.setUpdBtn.focus();
   state.userStartedUpdate = false;
   syncUpdatePill();
 }
@@ -877,6 +877,7 @@ function showCheck(s) {
 async function checkFromSettings() {
   if (state.updateFound) { updateAction(API.updateStart); return; }
   state.checkShown = true;
+  setSettingsMsg("", ""); // it stands where the result goes
   showCheck({ state: "checking" });
   const res = await call("POST", API.updateCheck, chosenRoute());
   if (res.ok) applyUpdateStatus(res.data); else showCheck({ state: "manifest_error" });
