@@ -58,6 +58,16 @@ namespace PrintWork.Core.Services
         }
     }
 
+    /// <summary>Main Web window as it was last left. The size is in px at 100 % scale, so it fits a monitor of another scale.</summary>
+    public sealed class SavedWindowPlacement
+    {
+        public int X { get; set; }
+        public int Y { get; set; }
+        public int Width { get; set; }
+        public int Height { get; set; }
+        public bool Maximized { get; set; }
+    }
+
     public sealed class ClientConfig
     {
         public const string DefaultServerBaseUrl = "https://nas-hq.taila9d995.ts.net";
@@ -478,6 +488,7 @@ namespace PrintWork.Core.Services
             LogsDirectory = Path.Combine(BaseDirectory, "logs");
             ConfigPath = Path.Combine(BaseDirectory, "config.json");
             UiPrefsPath = Path.Combine(BaseDirectory, "ui_prefs.json");
+            WindowPlacementPath = Path.Combine(BaseDirectory, "window.json");
             LastOperatorSessionPath = Path.Combine(BaseDirectory, "last_operator_session.txt");
             CatalogsCachePath = Path.Combine(BaseDirectory, "catalogs_cache.json");
             PostProcessIndexPath = Path.Combine(BaseDirectory, "post_process_index.json");
@@ -541,6 +552,7 @@ namespace PrintWork.Core.Services
         public string LogsDirectory { get; }
         public string ConfigPath { get; }
         public string UiPrefsPath { get; }
+        public string WindowPlacementPath { get; }
         public string LastOperatorSessionPath { get; }
         public string CatalogsCachePath { get; }
         public string PostProcessIndexPath { get; }
@@ -664,6 +676,26 @@ namespace PrintWork.Core.Services
                 prefs.RecentPerformers = prefs.RecentPerformers.GetRange(0, 30);
             }
             WriteJson(UiPrefsPath, prefs);
+        }
+
+        /// <summary>Per Windows user, whoever signs in; null before the first run or when the file is unusable.</summary>
+        public SavedWindowPlacement? LoadWindowPlacement()
+        {
+            SavedWindowPlacement saved = LoadJsonOrDefault<SavedWindowPlacement>(WindowPlacementPath);
+            return saved.Width > 0 && saved.Height > 0 ? saved : null;
+        }
+
+        /// <summary>Runs while a window closes, so a full or locked disk costs only the memory of its place.</summary>
+        public void SaveWindowPlacement(SavedWindowPlacement placement)
+        {
+            try
+            {
+                WriteJson(WindowPlacementPath, placement);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                LogWarning("Could not save the window placement: " + ex.GetType().Name);
+            }
         }
 
         private long _uiLayoutSessionGeneration;
