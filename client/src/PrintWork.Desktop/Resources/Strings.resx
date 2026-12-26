@@ -951,8 +951,10 @@
   <data name="Office_AskDuplicateManyFormat" xml:space="preserve"><value>Nhân bản {0} lệnh thành nháp?</value></data>
   <data name="Office_AskReopenFormat" xml:space="preserve"><value>Mở lại lệnh {0}?</value></data>
   <data name="Office_AskReopenManyFormat" xml:space="preserve"><value>Mở lại {0} lệnh đã hoàn thành?</value></data>
-  <data name="Office_AskSoftDeleteFormat" xml:space="preserve"><value>Xóa mềm lệnh {0}?</value></data>
-  <data name="Office_AskSoftDeleteManyFormat" xml:space="preserve"><value>Xóa mềm {0} lệnh đã hủy?</value></data>
+  <data name="Office_AskSoftDeleteFormat" xml:space="preserve"><value>Xóa lệnh {0}? Lệnh đã xóa không khôi phục được.</value></data>
+  <data name="Office_AskSoftDeleteManyFormat" xml:space="preserve"><value>Xóa {0} lệnh đã chọn? Lệnh đã xóa không khôi phục được.</value></data>
+  <data name="Office_AskSoftDeleteManyOpenFormat" xml:space="preserve"><value>Xóa {0} lệnh đã chọn? {1} lệnh chưa hủy sẽ được hủy trước rồi xóa, và thẻ biến khỏi màn hình xưởng. Lệnh đã xóa không khôi phục được.</value></data>
+  <data name="Office_AskSoftDeleteOpenFormat" xml:space="preserve"><value>Xóa lệnh {0}? Lệnh chưa hủy nên sẽ được hủy trước rồi xóa, và thẻ biến khỏi màn hình xưởng. Lệnh đã xóa không khôi phục được.</value></data>
   <data name="Office_AddSort" xml:space="preserve"><value>Thêm sắp xếp theo cột này</value></data>
   <data name="Office_AgendaEmpty" xml:space="preserve"><value>Không có đơn phù hợp trong ngày này.</value></data>
   <data name="Office_AgendaEmptyMulti" xml:space="preserve"><value>Không có đơn phù hợp trong các ngày đã chọn.</value></data>

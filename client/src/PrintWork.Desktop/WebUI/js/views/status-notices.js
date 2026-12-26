@@ -13,7 +13,7 @@ const ALERT_TEXT = {
 };
 // The server also alerts the office that made the change, without naming it. An alert that fits a write of this page is held until
 // the answer: it is dropped when the write went through, for up to 10 s after it, and shown when that order was refused.
-const ALERT_OF_ACTION = { "replace-file": "file_replaced", "change-printer": "printer_changed", reopen: "order_reopened", cancel: "order_cancelled" };
+const ALERT_OF_ACTION = { "replace-file": "file_replaced", "change-printer": "printer_changed", reopen: "order_reopened", cancel: "order_cancelled", "soft-delete": "order_cancelled" };
 const OWN_MS = 10000;
 
 // app: {pinInspector(), views}

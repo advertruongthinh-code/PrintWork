@@ -170,12 +170,13 @@ export function initTooltips() {
 
 // ---------- Confirm modal ----------
 // The question before an action. what: the code of one order, or how many orders of a batch.
+// open, for soft-delete: whether that order, or how many of the batch, are not cancelled yet and so are cancelled first.
 const ASK_ONE = {
   complete: () => t("Office_AskCompleteFormat", 1),
   reopen: (code) => t("Office_AskReopenFormat", code),
   cancel: (code) => t("Office_AskCancelFormat", code),
   delete: (code) => t("Office_AskDeleteDraftFormat", code),
-  "soft-delete": (code) => t("Office_AskSoftDeleteFormat", code),
+  "soft-delete": (code, open) => (open ? t("Office_AskSoftDeleteOpenFormat", code) : t("Office_AskSoftDeleteFormat", code)),
   duplicate: (code) => t("Office_AskDuplicateFormat", code)
 };
 const ASK_BATCH = {
@@ -183,10 +184,10 @@ const ASK_BATCH = {
   reopen: (n) => t("Office_AskReopenManyFormat", n),
   cancel: (n) => t("Office_AskCancelManyFormat", n),
   "delete-drafts": (n) => t("Office_AskDeleteDraftsFormat", n),
-  "soft-delete": (n) => t("Office_AskSoftDeleteManyFormat", n),
+  "soft-delete": (n, open) => (open ? t("Office_AskSoftDeleteManyOpenFormat", n, open) : t("Office_AskSoftDeleteManyFormat", n)),
   duplicate: (n) => t("Office_AskDuplicateManyFormat", n)
 };
-export const askText = (action, what) => (typeof what === "number" ? ASK_BATCH : ASK_ONE)[action](what);
+export const askText = (action, what, open) => (typeof what === "number" ? ASK_BATCH : ASK_ONE)[action](what, open);
 
 // cfg: {message, danger, reasonGroup, requireReason, suppress}. Resolves {reason_code, reason_text} or null when cancelled;
 // with suppress also {suppress}: "do not ask again" was ticked.
