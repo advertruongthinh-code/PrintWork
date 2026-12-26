@@ -11,6 +11,8 @@ const STATE_LABEL = {
   missing: () => t("Dropzone_missing")
 };
 
+const MAX_FILES = 100; // per request, as the server
+
 // Why Core or the server kept a picked file out of the tray.
 const REFUSED = {
   directory_not_allowed: () => t("Office_PickWhy_directory_not_allowed"),
@@ -130,12 +132,16 @@ export function initDropzone(app) {
     const paths = Array.from(sel);
     const ok = await requestConfirm({ message: t("Office_RemoveFilesConfirm", paths.length), danger: true });
     if (!ok) return;
-    const res = await call("POST", API.dropzoneRemove, { rel_paths: paths });
-    if (!res.ok) { showToast(errorText(res)); return; }
-    sel.clear();
-    if (Array.isArray(res.data.items)) setTray(res.data.items); else await loadDropzone();
-    // Files attached to a draft stay in the tray (skipped_attached).
-    const removed = Array.isArray(res.data.removed) ? res.data.removed.length : paths.length;
+    let removed = 0;
+    for (let i = 0; i < paths.length; i += MAX_FILES) {
+      const part = paths.slice(i, i + MAX_FILES);
+      const res = await call("POST", API.dropzoneRemove, { rel_paths: part });
+      if (!res.ok) { showToast(errorText(res)); return; }
+      part.forEach((p) => sel.delete(p));
+      if (Array.isArray(res.data.items)) setTray(res.data.items); else await loadDropzone();
+      // Files attached to a draft stay in the tray (skipped_attached).
+      removed += Array.isArray(res.data.removed) ? res.data.removed.length : part.length;
+    }
     showToast(removed ? t("Office_FilesRemoved", removed) : t("Dropzone_attached"));
   }
   $("dzDeleteBtn").addEventListener("click", removeSelected);
@@ -165,6 +171,8 @@ export function initDropzone(app) {
     if (drafting) return;
     if (!sel.size) { showToast(t("Office_SelectTrayFiles")); return; }
     const paths = Array.from(sel);
+    if (paths.length > MAX_FILES) { showToast(t("Dropzone_BatchLimitExceeded", paths.length)); return; }
+    if (paths.length > 5 && !(await requestConfirm({ message: t("Dropzone_ConfirmBulkCreateFormat", paths.length) }))) return;
     drafting = true;
     draftBtn.setAttribute("aria-busy", "true");
     // Without a received date the draft is in no period, so the default week would not show it.

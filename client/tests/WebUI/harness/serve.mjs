@@ -251,6 +251,7 @@ async function officeApi(req, res, path, url) {
   }
   if (path === "/local/api/dropzone/files/remove") {
     const body = await readBody(req);
+    office.writes.push({ method: req.method, path, body });
     const drop = new Set(Array.isArray(body.rel_paths) ? body.rel_paths : []);
     const removed = office.dropzone.filter((f) => drop.has(f.rel_path) && f.state !== "attached").map((f) => f.rel_path);
     office.dropzone = office.dropzone.filter((f) => !removed.includes(f.rel_path));
