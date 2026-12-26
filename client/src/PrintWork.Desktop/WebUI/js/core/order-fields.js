@@ -1,6 +1,7 @@
 // The editable order, shared by the inline row and the detail panel: values read from a detail, the server's limits on them
 // and the requests that save a change. Sizes and quantity are text in mm and pieces, due is epoch seconds.
 import { API, t, call, store, isoFromMs, fmtDate, fmtDateTime, dimFromMm } from "./store.js";
+import { showToast } from "./confirm-modal.js";
 
 const text = (v) => (v === null || v === undefined ? "" : String(v));
 export const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -11,10 +12,11 @@ export function fits(printerId, materialId) {
   return !m || !m.material_ids || m.material_ids.indexOf(materialId) >= 0;
 }
 export const materialsFor = (printerId) => catalog("materials").filter((m) => m.active !== false && fits(printerId, m.id));
-// As in the mockup: a material the new printer cannot take is replaced, in plain sight, by the first one it can.
+// A material the new printer cannot take is emptied, never replaced: the user chooses again.
 export function withPrinter(printerId, materialId) {
-  const ok = materialsFor(printerId);
-  return { printer: printerId, material: ok.length && !ok.some((m) => m.id === materialId) ? ok[0].id : materialId };
+  const kept = materialsFor(printerId).some((m) => m.id === materialId);
+  if (materialId && !kept) showToast(t("Err_material_incompatible"));
+  return { printer: printerId, material: kept ? materialId : null };
 }
 
 export function valuesOf(d) {
@@ -59,6 +61,7 @@ export function problems(published, base, form) {
   if (form.due !== null && form.received && isoFromMs(form.due * 1000) < form.received) p.due = t("Office_DueBeforeReceived");
   // The server keeps the old value for a missing number, so an emptied field must not look saved.
   ["width", "height", "qty"].forEach((k) => { if (!positive(form[k]) && (published || moved(k))) p[k] = t("Office_SizeInvalid"); });
+  if (!form.material && (published || base.material)) p.material = t("Err_material_incompatible"); // likewise a material emptied by withPrinter
   const pr = catalog("printers").find((x) => x.id === form.printer);
   const narrow = Math.min(Number(form.width), Number(form.height));
   if (!p.width && !p.height && pr && pr.max_width_mm && narrow > pr.max_width_mm) p.width = t("Office_WidthExceeds", narrow, pr.name, pr.max_width_mm);

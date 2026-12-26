@@ -95,6 +95,52 @@ test("A published order changes its printer on its own route, the rest follows o
   assert.deepEqual(Object.keys(w[1].body).sort(), ["expected_revision", "notes"]);
 });
 
+// The first visible row with this badge, on a printer and material of the test's choice.
+async function openRowWith(badge, order) {
+  const id = await page.eval("Number(Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).find((n) => n.querySelector('.badge-" + badge + "')).dataset.id)");
+  await control({ order: Object.assign({ id, width_mm: 1000 }, order) });
+  await openRow(badge);
+}
+const pickOption = async (button, name) => {
+  await clickSelector(page, "#" + button);
+  await waitFor(q("#sharedPopover .pop-item"), "options");
+  await page.eval("Array.from(document.querySelectorAll('#sharedPopover .pop-item')).find((n) => n.textContent.startsWith('" + name + "')).click()");
+};
+const material = () => page.eval("[" + q("#rpMaterialBtn .pw-ellipsis") + ".textContent, " + q("#rpMaterialBtn") + ".getAttribute('aria-invalid'), " + q("#rpMaterialErr") + ".textContent]");
+const UNFIT = "V\u1eadt li\u1ec7u n\u00e0y kh\u00f4ng t\u01b0\u01a1ng th\u00edch v\u1edbi m\u00e1y in \u0111\u00e3 ch\u1ecdn.";
+
+test("A material the new printer cannot take is emptied and marked, and nothing is saved until one is chosen", async () => {
+  await boot("mgr-1");
+  await openRowWith("ready", { printer_name: "Mimaki JV100", material_name: "Backlit" });
+  await pickOption("rpPrinterBtn", "Roland VG3");
+  assert.deepEqual(await material(), ["Backlit", "false", ""]);
+  await pickOption("rpPrinterBtn", "Taimes T5");
+  assert.deepEqual(await material(), ["\u2014", "true", UNFIT]);
+  await clickSelector(page, "#rpSaveBtn");
+  assert.equal(await page.eval("document.activeElement.id"), "rpMaterialBtn");
+  assert.equal((await writes()).length, 0);
+  await pickOption("rpMaterialBtn", "Canvas");
+  assert.deepEqual(await material(), ["Canvas", "false", ""]);
+  await clickSelector(page, "#rpSaveBtn");
+  await saved();
+  const w = await writes(); // the new printer cannot take the saved material, so the new material goes first
+  assert.deepEqual(w.map((x) => [x.path.split("/").pop() === "change-printer", x.body.printer_id, x.body.material_id]), [[false, undefined, 4], [true, 1, undefined]]);
+});
+
+test("Publishing a draft whose material was emptied is refused until one is chosen", async () => {
+  await boot();
+  await openRowWith("draft", { printer_name: "Mimaki JV100", material_name: "Backlit", received_date: "2026-12-16", expected_delivery_at: null, performer_username: "qa.op1", performer_display_name: "Tho in 1" });
+  await pickOption("rpPrinterBtn", "Taimes T5");
+  await clickSelector(page, '#rpFooter [data-act="publish"]');
+  assert.deepEqual(await material(), ["\u2014", "true", "C\u1ea7n c\u00f3 V\u1eadt li\u1ec7u in tr\u01b0\u1edbc khi ph\u00e1t h\u00e0nh."]);
+  assert.equal(await page.eval("document.activeElement.id"), "rpMaterialBtn");
+  assert.equal((await writes()).length, 0);
+  await pickOption("rpMaterialBtn", "Canvas");
+  await clickSelector(page, '#rpFooter [data-act="publish"]');
+  const w = await (async () => { for (let i = 0; i < 100; i++) { const x = await writes(); if (x.length === 2) return x; await sleep(25); } throw new Error("Timed out: published"); })();
+  assert.deepEqual([w[0].body.printer_id, w[0].body.material_id, w[1].path.split("/").pop()], [1, 4, "publish"]);
+});
+
 test("A late answer for A never replaces B", async () => {
   await boot();
   const rows = await page.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).slice(0, 2).map((tr) => ({ id: tr.dataset.id, code: tr.querySelector('[data-col-key=\"code\"]').textContent.trim() }))");
