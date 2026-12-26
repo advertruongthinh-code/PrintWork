@@ -853,6 +853,16 @@
   .pw-panel-head.rep-pane-bar.has-query-bar .cat-pane-title { padding-left: 4px; font-size: 13px; font-weight: 650; }
   .pw-panel-head.rep-pane-bar.has-query-bar .gh-filter-box { min-width: 120px; }
   .rep-split-wrap.is-horizontal .pw-panel-head.rep-pane-bar.has-query-bar { overflow: hidden; }
+  .pw-switch {
+    display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: 28px; padding: 0; border: 0; border-radius: 4px; background: transparent;
+    color: var(--ink-secondary); font-family: inherit; font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer;
+  }
+  .pw-switch > span { overflow: hidden; text-overflow: ellipsis; }
+  .pw-switch > i { position: relative; flex-shrink: 0; width: 32px; height: 18px; border-radius: 9px; background: var(--ink-muted); }
+  .pw-switch > i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg-canvas); }
+  .pw-switch[aria-checked="true"] { color: var(--ink-primary); }
+  .pw-switch[aria-checked="true"] > i { background: var(--ink-primary); }
+  .pw-switch[aria-checked="true"] > i::after { left: 16px; }
   .pw-panel-head.arch-detail-bar.hidden { display: none; }
   .pw-panel-title-group { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; font-weight: 600; color: var(--ink-primary); }
   .pw-panel-title-group svg { flex-shrink: 0; color: var(--ink-secondary); }
@@ -2111,6 +2121,7 @@
             <div class="pw-split-pane pw-clip-host" id="repSnapPane" style="flex:0 0 192px;">
               <div class="pw-panel-head rep-pane-bar" data-panel-drag="rep-snaps">
                 <span class="cat-pane-title">Lịch sử chốt tháng</span>
+                <button type="button" class="pw-switch hidden" id="repAutoClose" role="switch" aria-checked="false" data-tip="Tự chốt 23:59 ngày 1 hằng tháng"><span>Tự chốt 23:59 ngày 1 hằng tháng</span><i></i></button>
               </div>
               <div class="table-wrap" id="repSnapTableWrap" style="flex:1;">
                 <table class="pw-table" id="repSnapshotsTable">
@@ -4285,6 +4296,7 @@
     document.querySelector('[data-tab="calendar"]').classList.remove("hidden");
 
     document.querySelectorAll(".manager-only-cat").forEach((b) => b.classList.toggle("hidden", !isMgr));
+    $("repAutoClose").classList.toggle("hidden", !isMgr);
     if (!isMgr && (state.catTab === "sessions" || state.catTab === "ad_mapping")) {
       state.catTab = "catalogs";
     }
@@ -8553,6 +8565,20 @@
       switchArchiveTab(val === "list" ? null : val);
     });
   }
+  $("repAutoClose").onclick = () => {
+    const set = (on) => $("repAutoClose").setAttribute("aria-checked", String(on));
+    if ($("repAutoClose").getAttribute("aria-checked") === "true") { set(false); return; }
+    requestConfirm({
+      host: "reports",
+      actionKey: "auto_close",
+      message: "Bật tự chốt hằng tháng? 23:59 ngày 1, máy chủ chốt tháng trước; nếu tháng trước chưa có bản chốt đầy đủ thì chốt ngay. Tháng đã chốt chỉ Quản lý sửa được giờ hoàn thành.",
+      okLabel: "Bật",
+      danger: false,
+      requireReason: false,
+      allowSuppress: false,
+      onConfirm: () => set(true)
+    });
+  };
   $("repFinalizeBtn").onclick = () => {
     requestConfirm({
       host: "reports",
@@ -9894,7 +9920,7 @@
           <div id="confirmReasonErr" class="hidden" style="font-size:11.5px;color:var(--danger);">Lý do cần ít nhất 5 ký tự chữ hoặc số.</div>
         ` : ""}
         ${cfg.allowSuppress ? `<div class="confirm-suppress-row"><label class="confirm-check-label"><input type="checkbox" id="confirmSupCheck" /><span>Không hỏi lại trong phiên này</span></label></div>` : ""}
-        <div class="confirm-btns"><button type="button" class="btn" id="confirmEscBtn" style="min-width:92px;">Hủy (Esc)</button><button type="button" class="btn ${cfg.danger ? "btn-danger" : "btn-primary"}" id="confirmOkBtn" style="min-width:124px;">Xác nhận (Enter)</button></div>
+        <div class="confirm-btns"><button type="button" class="btn" id="confirmEscBtn" style="min-width:92px;">Hủy (Esc)</button><button type="button" class="btn ${cfg.danger ? "btn-danger" : "btn-primary"}" id="confirmOkBtn" style="min-width:124px;">${cfg.okLabel || "Xác nhận (Enter)"}</button></div>
       </div>
     `;
   }

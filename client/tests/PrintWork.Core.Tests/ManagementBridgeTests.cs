@@ -382,7 +382,13 @@ namespace PrintWork.Core.Tests
         public async Task A_manager_reads_and_changes_settings_and_sessions()
         {
             using BridgeFixture f = Office(out _, "mgr-1");
+            Assert.False((await f.SendAsync("GET", "admin/settings", null, 200)).GetProperty("monthly_auto_close").GetBoolean());
             Assert.Equal(45, (await f.SendAsync("PUT", "admin/settings", new { file_retention_days = 45 }, 200)).GetProperty("file_retention_days").GetInt64());
+            JsonElement settings = await f.SendAsync("PUT", "admin/settings", new { monthly_auto_close = true }, 200);
+            Assert.Equal((45, true), (settings.GetProperty("file_retention_days").GetInt64(), settings.GetProperty("monthly_auto_close").GetBoolean()));
+            // Only what the page changes goes to the server, which keeps the rest.
+            Assert.Equal(new[] { "{\"file_retention_days\":45}", "{\"monthly_auto_close\":true}" }, f.Http.Bodies("PUT /api/admin/settings"));
+            await f.SendAsync("PUT", "admin/settings", new { }, 400);
             Assert.Equal("QA.LOCAL", Text(await f.SendAsync("GET", "admin/diagnostics", null, 200), "ad_realm"));
 
             JsonElement sessions = await f.SendAsync("GET", "admin/sessions", null, 200);

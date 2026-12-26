@@ -96,9 +96,14 @@ namespace PrintWork.Desktop.Services
             _routes["GET admin/settings"] = async c => LocalResponse.Json(200, await _api.GetAdminSettingsAsync(c.Ct).ConfigureAwait(false));
             _routes["PUT admin/settings"] = async c =>
             {
-                long days = Read<AdminSettingsPayload>(c.Request, "file_retention_days").FileRetentionDays;
+                AdminSettingsPayload body = Read<AdminSettingsPayload>(c.Request);
+                if (body.FileRetentionDays is null && body.MonthlyAutoClose is null)
+                {
+                    throw new BridgeException(400, "validation_failed");
+                }
                 RequireCurrent(c);
-                return LocalResponse.Json(200, await _api.PutAdminSettingsAsync(days, c.Ct).ConfigureAwait(false));
+                return LocalResponse.Json(200, await _api.PutAdminSettingsAsync(
+                    new AdminSettingsPayload { FileRetentionDays = body.FileRetentionDays, MonthlyAutoClose = body.MonthlyAutoClose }, c.Ct).ConfigureAwait(false));
             };
             _routes["GET admin/sessions"] = SessionsAsync;
             _routes["POST admin/sessions/{id}/revoke"] = async c =>

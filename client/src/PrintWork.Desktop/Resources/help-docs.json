@@ -204,7 +204,8 @@
             "Bấm 'Biểu đồ' ở thanh dưới để mở hoặc gập biểu đồ diện tích theo nhân viên in và theo máy in.",
             "Bấm 'Chốt tháng' để đóng băng số liệu của tháng thành một bản chốt. Chốt lại thì có thêm bản mới, bản cũ vẫn còn.",
             "'Lịch sử chốt tháng' nằm dưới bảng. Bấm một bản chốt để xem số đơn, diện tích và xuất Excel của bản đó; bảng phía trên vẫn là số liệu hiện hành.",
-            "Khi số liệu của tháng đã đổi sau lần chốt mới nhất, thẻ 'Đối soát' báo số đơn lệch, hoặc 'Có thay đổi sau chốt' nếu máy chủ không có con số đó."
+            "Khi số liệu của tháng đã đổi sau lần chốt mới nhất, thẻ 'Đối soát' báo số đơn lệch, hoặc 'Có thay đổi sau chốt' nếu máy chủ không có con số đó.",
+            "Quản lý sản xuất bật 'Tự chốt 23:59 ngày 1 hằng tháng' ở đầu bảng 'Lịch sử chốt tháng' thì máy chủ tự chốt tháng trước, kể cả khi đã có bản chốt sớm. Tắt thì ngừng, các bản đã chốt vẫn còn."
           ]
         },
         {

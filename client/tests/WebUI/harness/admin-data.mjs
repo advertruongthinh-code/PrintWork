@@ -214,6 +214,7 @@ export function createAdminMock(fixture, office, url) {
     activeReportMonth: null,
     activeReportSnapIds: new Set(),
     nextSnapId: 300,
+    settings: { file_retention_days: 30, monthly_auto_close: false, network_zone: "office_lan" },
     sessions,
     currentSessionId: 10,
     archivesSupported: !(url && url.searchParams.get("archives") === "off"),
@@ -450,6 +451,26 @@ export function createAdminMock(fixture, office, url) {
     }
 
     // ----- Admin Sessions (manager only) -----
+    // faults.adminSettings: {status, error_code} for the read; oldServer: it does not know the switch. faults.autoClose, for the change:
+    // {status, error_code, delay_ms, saved}, saved says the server wrote it before the link dropped.
+    if (path === "/local/api/admin/settings") {
+      if (!isMgr) return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
+      const gf = office.faults.adminSettings || {};
+      if (req.method === "PUT") {
+        const body = await readBody(req);
+        office.writes.push({ method: "PUT", path, body });
+        const pf = office.faults.autoClose || {};
+        if (pf.delay_ms) await new Promise((r) => setTimeout(r, pf.delay_ms));
+        if (!pf.status || pf.saved) Object.assign(state.settings, body);
+        if (pf.status) return send(res, pf.status, { error_code: pf.error_code, message: "Err_" + pf.error_code });
+      } else {
+        office.loads.push(path);
+        if (gf.status) return send(res, gf.status, { error_code: gf.error_code, message: "Err_" + gf.error_code });
+      }
+      const { monthly_auto_close, ...old } = state.settings;
+      return send(res, 200, gf.oldServer ? old : state.settings);
+    }
+
     if (path === "/local/api/admin/sessions" && req.method === "GET") {
       if (!isMgr || office.faults.adminPerm === 403) return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
       return send(res, 200, { items: state.sessions, current_session_id: state.currentSessionId, active_by_zone: zonesCount() });

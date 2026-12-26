@@ -233,10 +233,12 @@ namespace PrintWork.Core.Tests
             var store = new LocalConfigStore(tmp.Path);
             var loc = new TestLocalizationProvider();
 
+            var sent = new List<string>();
             using var handler = new StubHttpHandler((req, _) =>
             {
                 if (req.RequestUri!.AbsolutePath == "/api/admin/settings")
                 {
+                    sent.Add(req.Content!.ReadAsStringAsync().Result);
                     return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"file_retention_days\":30}");
                 }
                 return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}");
@@ -254,6 +256,7 @@ namespace PrintWork.Core.Tests
             await admin.SaveRetentionDaysAsync();
             Assert.Single(handler.Requests);
             Assert.Equal("PUT", handler.Requests[0].Method.Method);
+            Assert.Equal("{\"file_retention_days\":30}", Assert.Single(sent));
         }
 
         [Fact]

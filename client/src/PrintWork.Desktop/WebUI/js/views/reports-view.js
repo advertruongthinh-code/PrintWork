@@ -16,7 +16,8 @@ const EP = {
   monthly: (ym) => "/local/api/reports/monthly?year_month=" + encodeURIComponent(ym),
   finalize: (ym) => "/local/api/reports/monthly/" + encodeURIComponent(ym) + "/finalize",
   snapshotXlsx: (id) => "/local/api/reports/monthly/" + encodeURIComponent(id) + "/xlsx",
-  liveExport: "/local/api/reports/monthly/live/export"
+  liveExport: "/local/api/reports/monthly/live/export",
+  settings: "/local/api/admin/settings"
 };
 
 // Columns available on ReportSnapshotItem, in the order of the mockup. It has no finishes, so those are not offered.
@@ -37,6 +38,7 @@ const REPORT_COLS = [
   ["zone", "Col_LastNetworkZone", 140, true]
 ];
 const RECHECK_MS = 5000;
+const AUTO_CLOSE_MS = 45000; // the server looks for a month to close every 30 s
 const READ_ONLY = new Set(REPORT_COLS.map((c) => c[0]));
 const LABEL_KEY = Object.fromEntries(REPORT_COLS.map((c) => [c[0], c[1]]));
 const colLabel = (key) => t(LABEL_KEY[key] || key);
@@ -201,6 +203,13 @@ function ensureDom() {
     const snapHead = el("div", "pw-panel-head rep-pane-bar");
     snapHead.id = "repSnapHead";
     snapHead.appendChild(el("span", "cat-pane-title", t("Rep_HistoryTitle")));
+    const auto = el("button", "pw-switch hidden");
+    auto.type = "button";
+    auto.id = "repAutoClose";
+    auto.setAttribute("role", "switch");
+    auto.dataset.tip = t("Rep_AutoClose");
+    auto.append(el("span", null, t("Rep_AutoClose")), el("i"));
+    snapHead.appendChild(auto);
     snapPane.appendChild(snapHead);
     const snapWrap = el("div", "table-wrap");
     snapWrap.id = "repSnapTableWrap";
@@ -839,6 +848,43 @@ export function initReports(app) {
     if (written) showToast(t("Rep_FinalizeDone", fmtMonth(shownMonth), newestRev()));
   }
 
+  // ---------- Automatic closing: the switch in the head of the history ----------
+  let autoClose = null; // null: not read, or a server without it; then there is no switch
+  let autoBusy = false;
+  let autoRead = 0;
+  function syncAutoClose() {
+    const sw = $("repAutoClose");
+    sw.classList.toggle("hidden", autoClose === null);
+    sw.setAttribute("aria-checked", String(autoClose === true));
+    sw.setAttribute("aria-disabled", String(autoBusy));
+  }
+  async function readAutoClose() {
+    const turn = ++autoRead;
+    const res = await call("GET", EP.settings);
+    if (turn !== autoRead) return;
+    autoClose = res.ok && typeof res.data.monthly_auto_close === "boolean" ? res.data.monthly_auto_close : null;
+    syncAutoClose();
+  }
+  async function saveAutoClose(on) {
+    autoRead++; // a read begun before the change must not undo it
+    syncAutoClose();
+    const res = await call("PUT", EP.settings, { monthly_auto_close: on });
+    const lost = res.status === 0 || res.status >= 500;
+    if (res.ok) autoClose = on;
+    else if (lost) await readAutoClose();
+    if (!res.ok && autoClose !== on) showToast(errorText(res));
+    // No event tells of a closing by the server, and a request whose answer was lost may still arrive.
+    if (lost || (res.ok && on)) setTimeout(changed, AUTO_CLOSE_MS);
+  }
+  $("repAutoClose").addEventListener("click", async () => {
+    if (autoBusy) return;
+    autoBusy = true;
+    const on = !autoClose;
+    if (!on || await requestConfirm({ message: t("Rep_AutoCloseConfirm"), okLabel: t("Rep_AutoCloseOk") })) await saveAutoClose(on);
+    autoBusy = false;
+    syncAutoClose();
+  });
+
   // ---------- Month Navigation & Load ----------
   function setMonthLabel(ym) {
     if ($("repMonthLabel")) $("repMonthLabel").textContent = fmtMonthLabel(ym);
@@ -870,6 +916,7 @@ export function initReports(app) {
     loadId = null;
     delete wrap.dataset.loadedMonth;
     syncActionButtons();
+    if (isManager() && !autoBusy) readAutoClose();
 
     let res = await call("GET", EP.monthly(wantYm));
     if (gen === loadGen && res.status === 409 && res.data.error_code === "stale_view") {

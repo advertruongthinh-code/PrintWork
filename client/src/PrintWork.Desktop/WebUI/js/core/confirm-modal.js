@@ -191,7 +191,7 @@ const ASK_BATCH = {
 };
 export const askText = (action, what, open) => (typeof what === "number" ? ASK_BATCH : ASK_ONE)[action](what, open);
 
-// cfg: {message, danger, reasonGroup, requireReason, suppress}. Resolves {reason_code, reason_text} or null when cancelled;
+// cfg: {message, okLabel, danger, reasonGroup, requireReason, suppress}. Resolves {reason_code, reason_text} or null when cancelled;
 // with suppress also {suppress}: "do not ask again" was ticked.
 // One dialog at a time: a second question waits for the answer to the first.
 let asked = Promise.resolve();
@@ -271,7 +271,7 @@ function ask(cfg) {
     const btns = el("div", "confirm-btns");
     const esc = el("button", "btn pw-btn-w92", t("Cert_CancelEsc"));
     esc.type = "button";
-    const ok = el("button", "btn pw-btn-w124 " + (cfg.danger ? "btn-danger" : "btn-primary"), t("Office_ConfirmEnter"));
+    const ok = el("button", "btn pw-btn-w124 " + (cfg.danger ? "btn-danger" : "btn-primary"), cfg.okLabel || t("Office_ConfirmEnter"));
     ok.type = "button";
     btns.appendChild(esc);
     btns.appendChild(ok);
