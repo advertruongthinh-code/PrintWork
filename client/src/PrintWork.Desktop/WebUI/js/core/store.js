@@ -76,9 +76,11 @@ export const orderImageUrl = (id, key) => "/local/api/orders/" + encodeURICompon
 
 // Once the session is over nothing may land on the page again: rows go, and every open or later call stays unanswered.
 let ended = false;
-export function endSession() {
+// reason: a code of session_revoked (never a secret); the sign-in page of this tab shows it once.
+export function endSession(reason) {
   if (ended) return;
   ended = true;
+  if (reason) try { sessionStorage.setItem("pw-end-reason", reason); } catch (e) { /* the tray balloon still tells */ }
   Object.assign(store, { rows: [], lastLoad: null, dropzone: [], catalogs: null, loadId: null, user: null });
   store.emit("session-end");
 }
@@ -101,7 +103,9 @@ export async function call(method, path, body) {
     out = { ok: res.ok, status: res.status, data: data || {} };
   } catch (e) { /* status 0: the host did not answer */ }
   // Signed out, or another document holds this window: Core serves the page that belongs here now.
-  if (out.status === 401 || out.data.error_code === "stale_window") endSession();
+  // A role mapping refused with 401 was not saved; that answer may arrive before the event that says so.
+  const refused = out.status === 401 && method === "PUT" && path === "/local/api/admin/role-mapping";
+  if (out.status === 401 || out.data.error_code === "stale_window") endSession(refused ? "role_mapping_not_saved" : "");
   if (ended) return never;
   if (method !== "GET") store.emit("write", { path, body, done: out.ok, failed: !out.ok, data: out.data });
   if (method !== "GET" && out.data.row) applyRow(out.data.row);

@@ -104,6 +104,8 @@ function setTheme(mode) {
 }
 if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener("change", () => { if (themeMode === "auto") setTheme("auto"); });
 
+// Catalog has no toolbar (mockup syncSubbarHostVisibility): its strip shows only when it carries the button that reopens the sidebar.
+const syncSubbar = () => $("subbarHost").classList.toggle("hidden", layout.tab === "catalog" && layout.sidebarMode !== "shut");
 function syncSidebar() {
   const sb = $("pwSidebar");
   const mode = layout.sidebarMode;
@@ -112,6 +114,7 @@ function syncSidebar() {
   const w = mode === "shut" ? 0 : mode === "slim" ? 52 : layout.sidebarWidth;
   sb.style.setProperty("width", w + "px");
   $("sbReopenBtn").classList.toggle("hidden", mode !== "shut");
+  syncSubbar();
   const tip = t(mode === "open" ? "Office_SidebarCollapse" : "Office_SidebarExpand");
   const btn = $("sidebarToggleBtn");
   btn.dataset.tip = tip;
@@ -339,6 +342,7 @@ async function switchTab(app, tab, sub) {
   layout.tab = tab;
   layout.sub = sub || "";
   document.querySelectorAll("#subbarHost > .toolbar").forEach((n) => n.classList.toggle("hidden", n.id !== "tb-" + tab));
+  syncSubbar();
   document.querySelectorAll("#mainPane > section").forEach((n) => n.classList.toggle("hidden", n.id !== "view-" + tab));
   $("pwNotices").dataset.tab = tab;
   closePopover();
@@ -533,7 +537,12 @@ async function boot() {
     const k = e.key.toLowerCase();
     if (e.ctrlKey && k === "b") { e.preventDefault(); toggleSidebar(); }
     else if (e.ctrlKey && k === "d" && layout.tab === "orders") { e.preventDefault(); views.dropzone.toggleDock(); }
-    else if (e.ctrlKey && k === ".") { e.preventDefault(); if (NO_INSPECTOR.indexOf(layout.tab) < 0) toggleInspectorDock(); }
+    else if (e.ctrlKey && k === ".") {
+      e.preventDefault();
+      const own = layout.tab === "archives" ? document.querySelector("#archInspectorToggle:not(.hidden)") : null;
+      if (own) own.click();
+      else if (NO_INSPECTOR.indexOf(layout.tab) < 0) toggleInspectorDock();
+    }
     else if (e.key === "F1") { e.preventDefault(); app.openHelp(); }
     else if (e.key === "Escape" && !e.defaultPrevented) { closePopover(); closeCalendar(); }
   });
@@ -571,7 +580,7 @@ async function boot() {
     "local.update_status": status.update,
     "server.hello": status.hello,
     "catalog.updated": () => loadCatalogs(),
-    session_revoked: endSession
+    session_revoked: (d) => endSession(d.reason)
   };
   connectEvents({
     // The shell first, then every view that listens.

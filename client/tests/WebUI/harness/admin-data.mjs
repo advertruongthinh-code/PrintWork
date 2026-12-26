@@ -227,6 +227,7 @@ export function createAdminMock(fixture, office, url) {
         }
       }
     }
+    if (c.sessionAgeMin !== undefined) state.sessions.find((s) => s.id === state.currentSessionId).created_at = Date.now() - c.sessionAgeMin * 60000;
     if (c.mutateRoleMapping) {
       if (Array.isArray(c.mutateRoleMapping.entries)) rmEntries = c.mutateRoleMapping.entries.map((e) => Object.assign({}, e));
       rmRev = sha(JSON.stringify(rmEntries) + "-" + (state.tokSeq++));

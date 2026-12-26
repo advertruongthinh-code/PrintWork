@@ -4,10 +4,15 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { openOffice } from "./office-page.mjs";
+import { lowContrast } from "./low-contrast.mjs";
 
 let app;
 before(async () => { app = await openOffice(); });
 after(async () => { if (app) await app.close(); });
+
+// Header labels and cell texts that end in an ellipsis or are clipped by their column.
+const clipped = (table) => app.eval("Array.from(document.querySelectorAll('" + table + " th .th-label, " + table + " tbody td, " + table + " tbody input, " + table + " tbody .pw-cell-pick-val')).filter((n) => n.getClientRects().length && !n.classList.contains('gh-fill-spacer') && n.scrollWidth > n.clientWidth + 1).map((n) => n.textContent || n.value || n.placeholder)");
+const lowText = (root) => app.eval("(" + lowContrast + ")(" + JSON.stringify(root) + ")");
 
 async function openCatalog(actor, sub) {
   await app.open({ actor, rows: 30 });
@@ -197,3 +202,59 @@ test("manager AD role mapping enforces >=1 manager, confirms with zone counts, h
   await app.until(() => app.eval("Boolean(document.querySelector('[data-notice=\"admin-zone\"]'))"), "zone notice");
   assert.equal(await app.eval("Boolean(document.getElementById('adNewSid'))"), false);
 });
+
+test("Catalog has no strip above it while the sidebar is open, and no cell or header is cut off", async () => {
+  await openCatalog("mgr-1", "catalogs");
+  assert.equal(await app.eval("document.getElementById('subbarHost').getClientRects().length"), 0);
+  assert.deepEqual(await clipped("#prTable"), []);
+  assert.deepEqual(await clipped("#ppTable"), []);
+  assert.equal(await app.eval("document.querySelectorAll('#prThead .col-sel-all-btn, #ppThead .col-sel-all-btn').length"), 2);
+  assert.equal(await app.eval("document.querySelector('#ppThead .th-label').textContent"), "T\u00ean gia c\u00f4ng");
+  await app.click('#mainNav .sb-sub-btn[data-sub="ad_mapping"]');
+  await app.until(() => app.eval("Boolean(document.querySelector('#catTbody tr[data-ad-key]'))"), "AD rows");
+  assert.deepEqual(await clipped("#catTable"), []);
+  await app.click('#mainNav .sb-sub-btn[data-sub="sessions"]');
+  await app.until(() => app.eval("Boolean(document.querySelector('#catTbody tr[data-ses-id]'))"), "session rows");
+  assert.deepEqual(await clipped("#catTable"), []);
+  await app.key("b", { ctrl: true }); // slim, then shut: the strip returns with the button that opens the sidebar
+  await app.key("b", { ctrl: true });
+  if (await app.eval("!document.getElementById('sbReopenBtn').classList.contains('hidden')")) {
+    assert.equal(await app.eval("document.getElementById('subbarHost').getClientRects().length"), 1);
+  }
+});
+
+test("AD mapping warns to sign in again once the session is older than 15 minutes", async () => {
+  await openCatalog("mgr-1", "ad_mapping");
+  await app.until(() => app.eval("Boolean(document.querySelector('#catTbody tr[data-ad-key]'))"), "AD rows");
+  assert.equal(await app.eval("Boolean(document.querySelector('[data-notice=\"admin-session-age\"]'))"), false);
+  await app.control({ sessionAgeMin: 16 });
+  await app.click('#mainNav .sb-sub-btn[data-sub="sessions"]');
+  await app.click('#mainNav .sb-sub-btn[data-sub="ad_mapping"]');
+  await app.until(() => app.eval("Boolean(document.querySelector('[data-notice=\"admin-session-age\"]'))"), "age notice");
+});
+
+for (const [reason, text] of [["role_mapping_not_saved", "Ch\u01b0a l\u01b0u \u00c1nh x\u1ea1 AD"], ["role_mapping_unknown", "Ch\u01b0a r\u00f5 \u00c1nh x\u1ea1 AD"], ["role_mapping_changed", "\u0110\u00e3 l\u01b0u \u00c1nh x\u1ea1 AD"]]) {
+  test("the sign-in page says why the session ended: " + reason, async () => {
+    await openCatalog("mgr-1", "ad_mapping");
+    await app.control({ event: "session_revoked", data: { reason } });
+    await app.until(() => app.eval("document.readyState === 'complete' && document.body.textContent.includes(" + JSON.stringify(text) + ")"), "reason shown");
+    assert.equal(await app.eval("sessionStorage.length"), 0);
+  });
+}
+
+for (const theme of ["light", "dark"]) {
+  test("all text of Catalog, Sessions and AD mapping reaches 4.5:1, " + theme, async () => {
+    await app.open({ actor: "mgr-1", rows: 20, theme });
+    await app.click('#mainNav .sb-nav-btn[data-tab="catalog"]');
+    await app.click('#prTbody [data-pr-compat="1"]');
+    await app.until(() => app.eval("Boolean(document.getElementById('pcNewMatName'))"), "compat popover");
+    assert.deepEqual(await lowText("#view-catalog"), []);
+    assert.deepEqual(await lowText("#sharedPopover"), []);
+    await app.key("Escape");
+    for (const [sub, row] of [["sessions", "tr[data-ses-id]"], ["ad_mapping", "tr[data-ad-key]"]]) {
+      await app.click('#mainNav .sb-sub-btn[data-sub="' + sub + '"]');
+      await app.until(() => app.eval("Boolean(document.querySelector('#catTbody " + row + "'))"), sub);
+      assert.deepEqual(await lowText("#view-catalog"), [], sub);
+    }
+  });
+}

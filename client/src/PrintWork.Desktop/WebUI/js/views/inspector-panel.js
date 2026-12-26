@@ -211,7 +211,7 @@ export function initInspector(app) {
 
   function renderEmpty() {
     clear(head).appendChild(el("span", "rp-code pw-rp-muted", t("Panel_DetailTitle")));
-    clear(body).appendChild(el("div", "pw-empty-state", t("Office_InspectorEmpty")));
+    clear(body).appendChild(el("div", "pw-empty-state pw-empty-top", t("Office_InspectorEmpty")));
   }
 
   function renderMulti() {

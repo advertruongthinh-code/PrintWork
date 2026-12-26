@@ -3,10 +3,15 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { openOffice } from "./office-page.mjs";
+import { lowContrast } from "./low-contrast.mjs";
 
 let app;
 before(async () => { app = await openOffice(); });
 after(async () => { if (app) await app.close(); });
+
+// Header labels and cell texts that end in an ellipsis or are clipped by their column.
+const clipped = (table) => app.eval("Array.from(document.querySelectorAll('" + table + " th .th-label, " + table + " tbody td, " + table + " tbody input, " + table + " tbody .pw-cell-pick-val')).filter((n) => n.getClientRects().length && !n.classList.contains('gh-fill-spacer') && n.scrollWidth > n.clientWidth + 1).map((n) => n.textContent || n.value || n.placeholder)");
+const lowText = (root) => app.eval("(" + lowContrast + ")(" + JSON.stringify(root) + ")");
 
 async function openReports(q) {
   await app.open(Object.assign({ actor: "mgr-1", rows: 40 }, q));
@@ -179,3 +184,57 @@ test("mid-session 403 permission loss clears report rows and shows notice", asyn
   await app.until(() => app.eval("Boolean(document.querySelector('[data-notice=\"reports-load\"]'))"), "403 notice");
   assert.equal(await app.eval("document.querySelectorAll('#repItemsTbody tr[data-row-idx]').length"), 0);
 });
+
+test("Reports reads as the approved mockup: month text, labels, status column, no locks, nothing cut off", async () => {
+  await openReports();
+  const r = await app.eval(`({
+    live: document.getElementById('repLiveLabel').textContent,
+    kpis: Array.from(document.querySelectorAll('#repKpiStrip .kpi-lbl')).map((n) => n.textContent),
+    cols: Array.from(document.querySelectorAll('#repItemsTableWrap th[data-col-key]')).map((n) => n.dataset.colKey),
+    badges: Array.from(document.querySelectorAll('#repItemsTableWrap tbody .badge')).map((n) => n.textContent.trim()),
+    locks: document.querySelectorAll('#repItemsTableWrap .col-ro-ico').length,
+    snap: Array.from(document.querySelectorAll('#repSnapThead .th-label')).map((n) => n.textContent),
+    corner: Boolean(document.querySelector('#repSnapThead .col-sel-all-btn')),
+    emptyTop: document.querySelector('#rpContent .pw-empty-state').getBoundingClientRect().top
+  })`);
+  assert.match(r.live, /th\u00e1ng 12\/2026/);
+  assert.doesNotMatch(r.live, /th\u00e1ng Th\u00e1ng/);
+  for (const k of ["\u0110\u01a1n ho\u00e0n th\u00e0nh", "T\u1ed5ng s\u1ea3n l\u01b0\u1ee3ng", "B\u1ea3n ch\u1ed1t m\u1edbi nh\u1ea5t", "\u0110\u1ed1i so\u00e1t"]) assert.ok(r.kpis.includes(k), k + " in " + r.kpis);
+  assert.ok(r.cols.includes("status"));
+  assert.equal(r.badges.length, 4);
+  assert.equal(new Set(r.badges).size, 1);
+  assert.equal(r.locks, 0);
+  assert.deepEqual(r.snap.slice(0, 4), ["Phi\u00ean b\u1ea3n", "Ng\u00e0y ch\u1ed1t", "Ng\u01b0\u1eddi ch\u1ed1t", "S\u1ed1 \u0111\u01a1n"]);
+  assert.equal(r.corner, true);
+  assert.ok(r.emptyTop < 150, "the empty text sits near the top: " + r.emptyTop);
+  assert.deepEqual(await clipped("#repSnapTable"), []);
+});
+
+test("the funnel of a snapshot column sorts and filters, and clears again", async () => {
+  await openReports();
+  const revs = () => app.eval("Array.from(document.querySelectorAll('#repSnapTbody tr[data-snap-id] td:first-child')).map((n) => n.textContent.trim())");
+  assert.deepEqual(await revs(), ["Rev 2", "Rev 1"]);
+  const funnel = '#repSnapThead th:first-child [data-cf-col]';
+  await app.click(funnel);
+  await app.click('#sharedPopover [data-cf="asc"]');
+  await app.click('#sharedPopover [data-cf="apply"]');
+  await app.until(async () => (await revs()).join() === "Rev 1,Rev 2", "ascending");
+  await app.click(funnel);
+  await app.click('#sharedPopover [data-cf="expr"]');
+  await app.type("*2*");
+  await app.click('#sharedPopover [data-cf="apply"]');
+  await app.until(async () => (await revs()).join() === "Rev 2", "filtered");
+  assert.equal(await app.eval("document.querySelector('" + funnel + "').classList.contains('active')"), true);
+  await app.click(funnel);
+  await app.click('#sharedPopover [data-cf="clear"]');
+  await app.until(async () => (await revs()).length === 2, "cleared");
+});
+
+for (const theme of ["light", "dark"]) {
+  test("all text of Reports reaches 4.5:1, " + theme, async () => {
+    await openReports({ theme });
+    assert.deepEqual(await lowText("#view-reports"), []);
+    assert.deepEqual(await lowText("#tb-reports"), []);
+    assert.deepEqual(await lowText("#rightPanel"), []);
+  });
+}

@@ -1192,7 +1192,7 @@
     <value>Hiện lịch sử chốt tháng</value>
   </data>
   <data name="Rep_SnapEmpty" xml:space="preserve">
-    <value>Chưa có bản chốt nào trong tháng này.</value>
+    <value>Không có bản chốt phù hợp.</value>
   </data>
   <data name="Rep_SplitOrientation" xml:space="preserve">
     <value>Đổi hướng chia khung</value>
@@ -1207,7 +1207,7 @@
     <value>Đã chốt báo cáo tháng {0} (Rev {1}).</value>
   </data>
   <data name="Rep_FinalizeUnknown" xml:space="preserve">
-    <value>Mất kết nối khi chốt tháng. Đang tải lại để kiểm tra — không tự chốt lại.</value>
+    <value>Mất kết nối khi chốt tháng. Đang tải lại để kiểm tra, không tự chốt lại.</value>
   </data>
   <data name="Rep_ExportBtn" xml:space="preserve">
     <value>Xuất báo cáo</value>
@@ -1254,7 +1254,7 @@
   <data name="Admin_NoCompatibleMaterials" xml:space="preserve">
     <value>Chưa gán vật liệu</value>
   </data>
-  <data name="Admin_ShowInactive" xml:space="preserve">
+  <data name="Admin_ShowRetired" xml:space="preserve">
     <value>Hiện mục ngừng dùng</value>
   </data>
   <data name="Admin_DeleteOrArchive" xml:space="preserve">
@@ -1360,7 +1360,7 @@
     <value>Đã thu hồi {0} phiên đăng nhập.</value>
   </data>
   <data name="Admin_SessionsByZone" xml:space="preserve">
-    <value>Phiên hoạt động — Văn phòng: {0} · Xưởng: {1} · Internet ngoài: {2}</value>
+    <value>Phiên hoạt động: Văn phòng {0} · Xưởng {1} · Internet ngoài {2}</value>
   </data>
   <data name="Admin_AdMappingTitle" xml:space="preserve">
     <value>Ánh xạ AD</value>
@@ -1390,7 +1390,7 @@
     <value>Tài khoản / nhóm AD...</value>
   </data>
   <data name="Admin_AdUnsavedHint" xml:space="preserve">
-    <value>Chưa lưu role-mapping.json — đổi quyền sẽ thu hồi các phiên đang mở.</value>
+    <value>Chưa lưu role-mapping.json. Đổi quyền sẽ thu hồi các phiên đang mở.</value>
   </data>
   <data name="Admin_AdDiscard" xml:space="preserve">
     <value>Hoàn tác</value>
@@ -1417,7 +1417,7 @@
     <value>Tên hiển thị AD tối đa 128 ký tự và không chứa ký tự điều khiển.</value>
   </data>
   <data name="Admin_AdSaveConfirmZones" xml:space="preserve">
-    <value>Lưu ánh xạ AD sẽ thu hồi phiên đang hoạt động (Văn phòng: {0}, Xưởng: {1}, Internet ngoài: {2}). Hiện có {1} phiên xưởng — nên lưu ngoài ca in. Tiếp tục?</value>
+    <value>Lưu ánh xạ AD sẽ thu hồi phiên đang hoạt động (Văn phòng: {0}, Xưởng: {1}, Internet ngoài: {2}). Hiện có {1} phiên xưởng, nên lưu ngoài ca in. Tiếp tục?</value>
   </data>
   <data name="Admin_AdSaveConfirmLabelOnly" xml:space="preserve">
     <value>Lưu cập nhật tên hiển thị cho ánh xạ AD? Các phiên hiện tại vẫn được giữ nguyên.</value>
@@ -1429,7 +1429,7 @@
     <value>Ánh xạ AD vừa thay đổi trên máy chủ. Hãy so sánh rồi xác nhận lại.</value>
   </data>
   <data name="Admin_AdNetworkUnknown" xml:space="preserve">
-    <value>Mất kết nối khi lưu ánh xạ AD. Không tự gửi lại — hãy đăng nhập lại và đọc lại bảng ánh xạ.</value>
+    <value>Mất kết nối khi lưu ánh xạ AD. Không tự gửi lại. Hãy đăng nhập lại và đọc lại bảng ánh xạ.</value>
   </data>
   <data name="Admin_AdSessionAgeWarn" xml:space="preserve">
     <value>Phiên đăng nhập hiện tại đã quá 15 phút; máy chủ có thể từ chối lưu ánh xạ và yêu cầu đăng nhập lại.</value>
@@ -1456,7 +1456,7 @@
     <value>Đóng tab</value>
   </data>
   <data name="Arch_ReadOnlyTip" xml:space="preserve">
-    <value>Chỉ đọc — không sửa, không xóa</value>
+    <value>Chỉ đọc, không sửa, không xóa</value>
   </data>
   <data name="Arch_WaitingTitle" xml:space="preserve">
     <value>Đóng sổ &amp; Lưu trữ (ZIP) đang chờ máy chủ hỗ trợ</value>
@@ -1488,16 +1488,28 @@
   <data name="Arch_OpenSelected" xml:space="preserve">
     <value>Mở xem</value>
   </data>
-  <data name="Arch_DetailTitle" xml:space="preserve">
-    <value>Chi tiết lệnh lưu trữ (chỉ đọc)</value>
-  </data>
   <data name="Arch_DetailEvents" xml:space="preserve">
     <value>Sự kiện lưu trữ ({0})</value>
-  </data>
-  <data name="Arch_DetailNoOrder" xml:space="preserve">
-    <value>Chọn một lệnh trong gói lưu trữ để xem chi tiết chỉ đọc.</value>
   </data>
   <data name="Arch_LoadFailed" xml:space="preserve">
     <value>Chưa tải được dữ liệu lưu trữ.</value>
   </data>
+  <data name="Rep_KpiDone" xml:space="preserve"><value>Đơn hoàn thành</value></data>
+  <data name="Rep_KpiArea" xml:space="preserve"><value>Tổng sản lượng</value></data>
+  <data name="Rep_KpiLatest" xml:space="preserve"><value>Bản chốt mới nhất</value></data>
+  <data name="Rep_Reconcile" xml:space="preserve"><value>Đối soát</value></data>
+  <data name="Rep_ReconcileOk" xml:space="preserve"><value>Khớp hoàn toàn</value></data>
+  <data name="Rep_HistoryTitle" xml:space="preserve"><value>Lịch sử chốt tháng</value></data>
+  <data name="Rep_ColRevision" xml:space="preserve"><value>Phiên bản</value></data>
+  <data name="Rep_ColCreatedAt" xml:space="preserve"><value>Ngày chốt</value></data>
+  <data name="Rep_ColOrders" xml:space="preserve"><value>Số đơn</value></data>
+  <data name="Rep_FinalizeConfirm" xml:space="preserve"><value>Chốt báo cáo tháng {0}? Bản chốt sẽ đóng băng số liệu hiện tại.</value></data>
+  <data name="Filter_ColumnTip" xml:space="preserve"><value>Lọc / sắp xếp cột</value></data>
+  <data name="Admin_PrinterCodeCol" xml:space="preserve"><value>Mã máy in</value></data>
+  <data name="Admin_FinishName" xml:space="preserve"><value>Tên gia công</value></data>
+  <data name="Admin_SessionLastZone" xml:space="preserve"><value>Nguồn gần nhất</value></data>
+  <data name="Admin_RetiredSuffix" xml:space="preserve"><value>(Ngừng dùng)</value></data>
+  <data name="Admin_NewMaterial" xml:space="preserve"><value>Thêm vật liệu mới...</value></data>
+  <data name="Admin_AddMaterial" xml:space="preserve"><value>Thêm</value></data>
+  <data name="Arch_ListTabTip" xml:space="preserve"><value>Danh sách gói lưu trữ</value></data>
 </root>

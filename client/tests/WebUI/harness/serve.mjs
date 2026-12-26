@@ -57,6 +57,7 @@ function hold() { held = new Promise((resolve) => { release = () => { held = nul
 const CERT = { subject: "CN=ds923.adver-tt.local", issuer: "CN=ADVER-TT-CA, DC=adver-tt, DC=local", not_before: "2026-01-05T00:00:00Z", not_after: "2027-01-05T00:00:00Z", fingerprint: "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07", previous_fingerprint: null };
 const PINNED = "9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6";
 
+const loginPage = () => readFileSync(join(webui, "login.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="fedcba9876543210fedcba9876543210">');
 function resetScenario(name, theme) {
   scenario = name;
   release();
@@ -465,7 +466,9 @@ const server = http.createServer(async (req, res) => {
       return send(res, 204, ""); // the browser keeps the old document on screen
     }
     office.signedOut = false;
-    return send(res, 200, readFileSync(join(webui, "login.html"), "utf8"), MIME[".html"]);
+    office.actor = null;
+    resetScenario("lan-ok", url.searchParams.get("theme") || "light");
+    return send(res, 200, loginPage(), MIME[".html"]);
   }
   if (off) {
     resetOffice(off[1], off[2], url.searchParams.get("theme"), url);
@@ -481,8 +484,7 @@ const server = http.createServer(async (req, res) => {
   if (ui) {
     office.actor = null;
     resetScenario(ui[1], url.searchParams.get("theme") || "light");
-    const html = readFileSync(join(webui, "login.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="fedcba9876543210fedcba9876543210">');
-    return send(res, 200, html, MIME[".html"]);
+    return send(res, 200, loginPage(), MIME[".html"]);
   }
   if (path.startsWith("/mockups/")) {
     const file = normalize(join(mockups, path.slice("/mockups/".length)));

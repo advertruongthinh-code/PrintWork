@@ -153,13 +153,13 @@ html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-
   height: 100% !important;
   max-width: none !important;
 }
-.rep-snap-pane { flex: 0 0 184px; }
+.rep-snap-pane { flex: 0 0 192px; }
 .rep-items-pane { flex: 1 1 0; }
 
 .pw-panel-head.rep-pane-bar,
 .pw-panel-head.cat-pane-bar {
-  height: 40px;
-  min-height: 40px;
+  height: 47px;
+  min-height: 47px;
   padding: 0 12px;
   box-shadow: inset 0 -1px 0 var(--border-line);
   background: var(--bg-canvas);
@@ -391,8 +391,9 @@ html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-
   min-height: 0;
   overflow: hidden;
 }
+.arch-main-col { min-width: 0; }
 .arch-detail-pane {
-  width: 320px;
+  width: 364px;
   flex-shrink: 0;
   border-left: 1px solid var(--border-line);
   background: var(--bg-canvas);
@@ -505,7 +506,7 @@ html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-
 
 .ad-save-bar {
   min-height: 47px;
-  padding: 8px 12px;
+  padding: 8px;
   border-top: 1px solid var(--border-control);
   background: var(--bg-sidebar);
   display: flex;
@@ -557,7 +558,7 @@ html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-
 .pw-compat-printer {
   font-size: 11px;
   font-weight: 600;
-  color: var(--focus-blue);
+  color: var(--st-ready-ink);
 }
 .pw-compat-list {
   max-height: 200px;
@@ -604,10 +605,12 @@ html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-
   gap: 4px;
   margin-top: 2px;
 }
+.pw-compat-inactive { font-size: 11.5px; color: var(--ink-secondary); }
+.pw-compat-add-btn { height: 28px; padding: 0 10px; font-size: 11.5px; }
 .pw-compat-foot {
   display: flex;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 4px;
   padding-top: 6px;
   border-top: 1px solid var(--border-hairline);
 }
@@ -668,25 +671,26 @@ html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-
 #repItemsTableWrap,
 #archTableWrap { contain: layout paint; }
 
-/* Stretch admin & summary tables to full viewport width via the trailing fill spacer without squeezing fixed columns */
-#prTable,
-#ppTable,
-#catTable,
-#repSnapTable,
-#archListTable {
-  width: max-content;
-  min-width: 100%;
-}
-#prTable th.gh-fill-spacer,
-#prTable td.gh-fill-spacer,
-#ppTable th.gh-fill-spacer,
-#ppTable td.gh-fill-spacer,
-#catTable th.gh-fill-spacer,
-#catTable td.gh-fill-spacer,
-#repSnapTable th.gh-fill-spacer,
-#repSnapTable td.gh-fill-spacer,
-#archListTable th.gh-fill-spacer,
-#archListTable td.gh-fill-spacer {
-  width: 100%;
-  min-width: 16px;
-}
+/* Column filter popover of the small tables (simple-table.js) */
+.cf-title { padding: 0; }
+.cf-sort-row { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.cf-all { font-weight: 600; }
+.cf-foot { display: flex; justify-content: space-between; gap: 6px; padding-top: 4px; }
+.cf-foot-end { display: flex; gap: 4px; }
+
+/* Content text at 4.5:1 or better; --ink-muted stays for icons only */
+#view-reports .cell-muted, #view-catalog .cell-muted, #view-archives .cell-muted,
+#view-reports .pw-empty-cell, #view-catalog .pw-empty-cell, #view-archives .pw-empty-cell,
+#view-archives .pw-empty-state,
+#archDetailPane .prop-label, #archDetailPane .cell-ver, #archDetailPane .rp-hist-sec-title,
+#archDetailTitle .pw-rp-muted, #rpHeader .pw-rp-muted,
+.pw-empty-top { color: var(--ink-secondary); }
+#archDetailPane .pp-chip, #archDetailPane .pw-rp-area { color: var(--st-ready-ink); }
+#view-reports .badge-blue { background: #1f6fce; }
+#tb-reports .gh-filter-chip-input::placeholder,
+#view-archives .gh-filter-chip-input::placeholder,
+.inline-cell-input::placeholder,
+.cf-wrap .cf-input::placeholder,
+.pw-compat-pop .cf-input::placeholder { color: var(--ink-secondary); opacity: 1; }
+.arch-detail-body .pw-empty-top { margin-top: -10px; }
+.pw-empty-state.pw-empty-top { flex: none; padding: 32px 16px; font-size: 13px; }
