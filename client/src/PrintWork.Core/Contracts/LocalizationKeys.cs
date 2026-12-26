@@ -145,11 +145,14 @@ namespace PrintWork.Core.Contracts
         public const string RepExportBtn = "Rep_ExportBtn";
         public const string RepExportLiveXlsx = "Rep_ExportLiveXlsx";
         public const string RepExportLiveCsv = "Rep_ExportLiveCsv";
+        public const string RepExportPickedXlsx = "Rep_ExportPickedXlsx";
+        public const string RepExportPickedCsv = "Rep_ExportPickedCsv";
         public const string RepExportSnapXlsx = "Rep_ExportSnapXlsx";
         public const string RepExportCsvSaved = "Rep_ExportCsvSaved";
         public const string RepNoSnapshotReconcile = "Rep_NoSnapshotReconcile";
         public const string RepTotalAreaCol = "Rep_TotalAreaCol";
         public const string RepLoadFailed = "Rep_LoadFailed";
+        public const string RepNotLoaded = "Rep_NotLoaded";
         public const string RepRevFormat = "Rep_RevFormat";
         public const string RepChartOrdersCount = "Rep_ChartOrdersCount";
         public const string AdminPrintersMaterialsTitle = "Admin_PrintersMaterialsTitle";
@@ -247,6 +250,8 @@ namespace PrintWork.Core.Contracts
         public const string RepColCreatedAt = "Rep_ColCreatedAt";
         public const string RepColOrders = "Rep_ColOrders";
         public const string RepFinalizeConfirm = "Rep_FinalizeConfirm";
+        public const string RepFinalizeEmpty = "Rep_FinalizeEmpty";
+        public const string RepFinalizeNotOver = "Rep_FinalizeNotOver";
         public const string FilterColumnTip = "Filter_ColumnTip";
         public const string AdminPrinterCodeCol = "Admin_PrinterCodeCol";
         public const string AdminFinishName = "Admin_FinishName";
@@ -747,6 +752,8 @@ namespace PrintWork.Core.Contracts
         public const string ExportMetaSourceTable = "ExportClient_MetaSourceTable";
         public const string ExportMetaServerFilters = "ExportClient_MetaServerFilters";
         public const string ExportMetaClientFilters = "ExportClient_MetaClientFilters";
+        public const string ExportFiltersNone = "ExportClient_FiltersNone";
+        public const string ExportFiltersOn = "ExportClient_FiltersOn";
         public const string ExportMetaRowScope = "ExportClient_MetaRowScope";
         public const string ExportMetaTotalAreaM2 = "ExportClient_MetaTotalAreaM2";
         public const string ExportMetaTruncatedNote = "ExportClient_MetaTruncatedNote";

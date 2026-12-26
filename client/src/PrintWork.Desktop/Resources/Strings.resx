@@ -554,6 +554,8 @@
   <data name="ExportClient_MetaSourceTable" xml:space="preserve"><value>Bảng nguồn</value></data>
   <data name="ExportClient_MetaServerFilters" xml:space="preserve"><value>Phạm vi máy chủ</value></data>
   <data name="ExportClient_MetaClientFilters" xml:space="preserve"><value>Bộ lọc Access</value></data>
+  <data name="ExportClient_FiltersNone" xml:space="preserve"><value>Không lọc</value></data>
+  <data name="ExportClient_FiltersOn" xml:space="preserve"><value>Có lọc</value></data>
   <data name="ExportClient_MetaRowScope" xml:space="preserve"><value>Phạm vi dòng</value></data>
   <data name="ExportClient_MetaTotalAreaM2" xml:space="preserve"><value>Tổng diện tích (m²)</value></data>
   <data name="ExportClient_MetaTruncatedNote" xml:space="preserve"><value>Lưu ý phạm vi</value></data>
@@ -1200,7 +1202,7 @@
   <data name="Office_CalendarFilterClear" xml:space="preserve"><value>Bỏ lọc máy in {0}</value></data>
   <data name="Err_file_missing" xml:space="preserve"><value>Không tìm thấy tệp tại đường dẫn đã lưu.</value></data>
   <data name="Err_smb_unreachable" xml:space="preserve"><value>Chưa mở được thư mục mạng. Kiểm tra kết nối tới NAS rồi thử lại.</value></data>
-  <data name="Err_export_write_failed" xml:space="preserve"><value>Chưa lưu được tệp Excel. Đóng tệp nếu đang mở hoặc chọn nơi lưu khác.</value></data>
+  <data name="Err_export_write_failed" xml:space="preserve"><value>Chưa lưu được tệp xuất. Đóng tệp nếu đang mở hoặc chọn nơi lưu khác.</value></data>
   <data name="Err_dialog_open" xml:space="preserve"><value>Hộp thoại chọn tệp đang mở. Hãy hoàn tất hộp thoại đó trước.</value></data>
   <data name="Err_duplicate_pending_unreadable" xml:space="preserve"><value>Không đọc được danh sách nhân bản đang chờ trên máy này nên chưa gửi gì. Hãy kiểm tra danh sách lệnh và báo quản trị.</value></data>
   <data name="Err_duplicate_in_progress" xml:space="preserve"><value>Lệnh đang có lượt nhân bản chưa xong hoặc chưa rõ kết quả nên chưa gửi thêm.</value></data>
@@ -1250,6 +1252,8 @@
   <data name="Rep_ExportLiveCsv" xml:space="preserve">
     <value>Xuất CSV dòng đang lọc (UTF-8 BOM)</value>
   </data>
+  <data name="Rep_ExportPickedXlsx" xml:space="preserve"><value>Xuất Excel {0} dòng đang chọn (.xlsx)</value></data>
+  <data name="Rep_ExportPickedCsv" xml:space="preserve"><value>Xuất CSV {0} dòng đang chọn (UTF-8 BOM)</value></data>
   <data name="Rep_ExportSnapXlsx" xml:space="preserve">
     <value>Xuất Excel bản chốt Rev {0} (.xlsx)</value>
   </data>
@@ -1265,6 +1269,7 @@
   <data name="Rep_LoadFailed" xml:space="preserve">
     <value>Chưa tải được báo cáo tháng {0}.</value>
   </data>
+  <data name="Rep_NotLoaded" xml:space="preserve"><value>Chưa tải được</value></data>
   <data name="Rep_RevFormat" xml:space="preserve">
     <value>Rev {0}</value>
   </data>
@@ -1538,7 +1543,9 @@
   <data name="Rep_ColRevision" xml:space="preserve"><value>Phiên bản</value></data>
   <data name="Rep_ColCreatedAt" xml:space="preserve"><value>Ngày chốt</value></data>
   <data name="Rep_ColOrders" xml:space="preserve"><value>Số đơn</value></data>
-  <data name="Rep_FinalizeConfirm" xml:space="preserve"><value>Chốt báo cáo tháng {0}? Bản chốt sẽ đóng băng số liệu hiện tại.</value></data>
+  <data name="Rep_FinalizeConfirm" xml:space="preserve"><value>Chốt báo cáo tháng {0} với {1} đơn hoàn thành, {2} m²? Bản chốt sẽ đóng băng số liệu hiện tại.</value></data>
+  <data name="Rep_FinalizeEmpty" xml:space="preserve"><value>Lưu ý: tháng này chưa có đơn hoàn thành nào.</value></data>
+  <data name="Rep_FinalizeNotOver" xml:space="preserve"><value>Lưu ý: tháng này chưa kết thúc. Đơn hoàn thành sau lúc chốt sẽ không có trong bản chốt này.</value></data>
   <data name="Filter_ColumnTip" xml:space="preserve"><value>Lọc / sắp xếp cột</value></data>
   <data name="Admin_PrinterCodeCol" xml:space="preserve"><value>Mã máy in</value></data>
   <data name="Admin_FinishName" xml:space="preserve"><value>Tên gia công</value></data>

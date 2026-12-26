@@ -1,6 +1,6 @@
 // Monthly Reports view (Lat 3a, spec items 14-15): KPI strip, operator & printer area charts,
 // 4-way split snapshot history, read-only GitHub-filtered live table, month finalize, CSV/XLSX exports.
-import { $, t, el, ico, clear, call, errorText, store, fmtDateTime, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, badge, zoneLabel } from "../core/store.js";
+import { $, t, el, ico, clear, call, errorText, store, fmtDateTime, areaNum, fmtArea, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, badge, zoneLabel } from "../core/store.js";
 import { createTable } from "../core/table-controller.js";
 import { createSimpleTable } from "../core/simple-table.js";
 import { glyph } from "../core/popover-menu.js";
@@ -321,6 +321,7 @@ export function initReports(app) {
   const unsure = new Map(); // month -> {before: its newest revision before a finalize whose answer was lost, missedAt: first read without a newer one}
   const newestRev = () => (reports.length ? Number(reports[0].revision_no) : 0);
   let loadError = "";
+  const emptyText = (key) => t(known ? key : loadError ? "Rep_NotLoaded" : "Office_Loading");
   let liveItemsRaw = [];
   let rows = [];
   let reports = [];
@@ -527,7 +528,7 @@ export function initReports(app) {
     card.dataset.chart = testId;
     card.appendChild(el("div", "rep-chart-title", t(titleKey)));
     if (!stats.length) {
-      card.appendChild(el("div", "rep-chart-empty", t("Report_ChartEmpty")));
+      card.appendChild(el("div", "rep-chart-empty", emptyText("Report_ChartEmpty")));
       host.appendChild(card);
       return;
     }
@@ -586,7 +587,7 @@ export function initReports(app) {
     const tbody = clear($("repSnapTbody"));
     if (!list.length) {
       const tr = el("tr", "pw-empty-row");
-      const td = el("td", "pw-empty-cell", t("Rep_SnapEmpty"));
+      const td = el("td", "pw-empty-cell", emptyText("Rep_SnapEmpty"));
       td.colSpan = sCols.length + 1;
       tr.appendChild(td);
       tbody.appendChild(tr);
@@ -746,6 +747,11 @@ export function initReports(app) {
   }
 
   // ---------- Actions: Finalize & Export ----------
+  const thisMonth = () => store.todayIso.slice(0, 7);
+  const pickedIds = () => {
+    const picked = new Set(selectedIds);
+    return table.view.map((r) => r.id).filter((id) => picked.has(id));
+  };
   function syncActionButtons() {
     const expBadge = $("repExportBadge");
     if (expBadge) {
@@ -755,6 +761,7 @@ export function initReports(app) {
     const canLive = Boolean(loadId) && !loading && table.view.length > 0 && !filter.notApplied;
     const snapTarget = selectedSnapshot() || (reports.length ? reports[0] : null);
     if ($("repExportBtn")) $("repExportBtn").disabled = !canLive && !snapTarget;
+    if ($("repFinalizeBtn")) $("repFinalizeBtn").classList.toggle("hidden", shownMonth > thisMonth());
     if ($("repFinalizeBtn")) $("repFinalizeBtn").disabled = loading || !loadId || finalizing.has(shownMonth) || unsure.has(shownMonth);
   }
 
@@ -764,8 +771,7 @@ export function initReports(app) {
       return;
     }
     const orderIds = table.view.map((r) => r.id);
-    const selSet = new Set(selectedIds);
-    const selInOrder = orderIds.filter((id) => selSet.has(id));
+    const selInOrder = pickedIds();
     const scope = selInOrder.length ? "selection" : "filtered";
     const res = await call("POST", EP.liveExport, {
       format,
@@ -799,8 +805,9 @@ export function initReports(app) {
       if (popoverOpen() && e.currentTarget.classList.contains("is-open")) { closePopover(); return; }
       const canLive = Boolean(loadId) && !loading && table.view.length > 0 && !filter.notApplied;
       const snap = selectedSnapshot() || (reports.length ? reports[0] : null);
-      const xlsxItem = popItem(t("Rep_ExportLiveXlsx"), { onClick: () => { closePopover(); exportLive("xlsx"); } });
-      const csvItem = popItem(t("Rep_ExportLiveCsv"), { onClick: () => { closePopover(); exportLive("csv"); } });
+      const picked = pickedIds().length;
+      const xlsxItem = popItem(t(picked ? "Rep_ExportPickedXlsx" : "Rep_ExportLiveXlsx", picked), { onClick: () => { closePopover(); exportLive("xlsx"); } });
+      const csvItem = popItem(t(picked ? "Rep_ExportPickedCsv" : "Rep_ExportLiveCsv", picked), { onClick: () => { closePopover(); exportLive("csv"); } });
       xlsxItem.disabled = !canLive;
       csvItem.disabled = !canLive;
       const items = [xlsxItem, csvItem];
@@ -816,7 +823,10 @@ export function initReports(app) {
   if ($("repFinalizeBtn")) {
     $("repFinalizeBtn").addEventListener("click", async () => {
       const targetYm = shownMonth;
-      const ok = await requestConfirm({ message: t("Rep_FinalizeConfirm", fmtMonth(targetYm)), danger: false });
+      const message = [t("Rep_FinalizeConfirm", fmtMonth(targetYm), liveTotalOrders, fmtArea(liveTotalAreaMm2))];
+      if (!liveTotalOrders) message.push(t("Rep_FinalizeEmpty"));
+      if (targetYm === thisMonth()) message.push(t("Rep_FinalizeNotOver"));
+      const ok = await requestConfirm({ message: message.join(" "), danger: false });
       if (!ok || finalizing.has(targetYm) || unsure.has(targetYm)) return;
       const before = newestRev();
       const key = "reports-finalize-" + targetYm;
@@ -962,6 +972,7 @@ export function initReports(app) {
     table.render();
   });
   store.on("layout", applyLayout);
+  store.on("today", syncActionButtons);
   const changed = () => { if (loading) again = true; else if (loadGen) reload(); }; // loadGen 0: never opened
   store.on("local.refresh", (d) => { if (d && d.scope === "reports") changed(); });
   store.on("reconnected", changed);

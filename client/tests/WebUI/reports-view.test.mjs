@@ -359,6 +359,67 @@ test("the panes of Reports and Catalog are saved in the shape the bridge takes a
   assert.equal(await app.eval("document.getElementById('repSplitWrap').dataset.splitDir"), "right");
 });
 
+// The page's own dictionary, so no wording is repeated here.
+const say = (key, ...args) => app.eval("import('/js/core/store.js').then((m) => m.t(..." + JSON.stringify([key, ...args]) + "))");
+const offered = () => app.eval("Boolean(document.getElementById('repFinalizeBtn').offsetParent)");
+const toMonth = async (button, ym) => { await app.click(button); await app.until(async () => (await loadedMonth()) === ym, ym); };
+const question = async () => {
+  await app.click("#repFinalizeBtn");
+  const text = await app.until(() => app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden') ? '' : document.getElementById('pwConfirmMsg').textContent"), "question");
+  await app.click("#pwConfirmCard .confirm-btns .btn"); // the first one cancels
+  return text;
+};
+
+test("finalize is not offered for a month to come; its question gives the figures and warns of an empty or unfinished month", async () => {
+  await openReports();
+  const now = await question();
+  assert.equal(now, [await say("Rep_FinalizeConfirm", "12/2026", 4, "23.90"), await say("Rep_FinalizeNotOver")].join(" "));
+  assert.match(now, /12\/2026.* 4 .*23\.90/);
+  await toMonth("#repNextBtn", "2027-01");
+  assert.equal(await offered(), false);
+  await toMonth("#repPrevBtn", "2026-12");
+  assert.equal(await offered(), true);
+  await toMonth("#repPrevBtn", "2026-11");
+  const past = await question();
+  assert.ok(past.includes("11/2026"));
+  assert.ok(!past.includes(await say("Rep_FinalizeNotOver")) && !past.includes(await say("Rep_FinalizeEmpty")), past);
+  await toMonth("#repPrevBtn", "2026-10");
+  assert.equal(await question(), [await say("Rep_FinalizeConfirm", "10/2026", 0, "0.00"), await say("Rep_FinalizeEmpty")].join(" "));
+  assert.equal(await posts(), 0);
+});
+
+test("the export menu names the selected rows when those are what it exports", async () => {
+  await openReports();
+  const labels = async () => {
+    await app.click("#repExportBtn");
+    const out = await app.eval("Array.from(document.querySelectorAll('#sharedPopover .pop-item')).slice(0, 2).map((n) => n.textContent)");
+    await app.key("Escape");
+    return out;
+  };
+  assert.deepEqual(await labels(), [await say("Rep_ExportLiveXlsx"), await say("Rep_ExportLiveCsv")]);
+  await app.click('#repItemsTbody tr[data-row-idx="0"] td[data-col-key="customer"]');
+  assert.deepEqual(await labels(), [await say("Rep_ExportPickedXlsx", 1), await say("Rep_ExportPickedCsv", 1)]);
+});
+
+test("a month that cannot be read says so in the charts and the history, not that it is empty", async () => {
+  await openReports();
+  await app.control({ faults: { reports: { status: 502, error_code: "server_unreachable" } } });
+  await app.click("#repPrevBtn");
+  await app.until(() => notice("reports-load"), "load notice");
+  const missing = await say("Rep_NotLoaded");
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('.rep-chart-empty, #repSnapTbody .pw-empty-cell')).map((n) => n.textContent)"), [missing, missing, missing]);
+});
+
+test("a file that cannot be written is not called an Excel file: it may be the CSV", async () => {
+  await openReports();
+  await app.control({ faults: { reportExport: { status: 500, error_code: "export_write_failed" } } });
+  await app.click("#repExportBtn");
+  await app.eval("document.querySelectorAll('#sharedPopover .pop-item')[1].click()");
+  const said = await app.until(() => app.eval("document.getElementById('pwToast').classList.contains('show') && document.getElementById('toastMsg').textContent"), "toast");
+  assert.equal(said, await say("Err_export_write_failed"));
+  assert.doesNotMatch(said, /Excel/);
+});
+
 for (const theme of ["light", "dark"]) {
   test("all text of Reports reaches 4.5:1, " + theme, async () => {
     await openReports({ theme });

@@ -312,7 +312,9 @@ namespace PrintWork.Core.Services
                 snapshot.IncludeZone,
                 loc,
                 exportedBy,
-                _clock());
+                _clock(),
+                // order_ids are all rows the table shows; the page does not send the condition itself.
+                loc.Get(request.OrderIds.Count < snapshot.Items.Count ? LocalizationKeys.ExportFiltersOn : LocalizationKeys.ExportFiltersNone));
         }
 
         public static FilteredExportDocument BuildDocument(
@@ -359,7 +361,7 @@ namespace PrintWork.Core.Services
                 totalMm2 += item.AreaMm2;
                 string dims = item.WidthMm > 0 && item.HeightMm > 0
                     ? $"{item.WidthMm} x {item.HeightMm} mm"
-                    : "-";
+                    : "\u2014"; // a hyphen would get the apostrophe of the formula guard
                 var cells = new List<FilteredExportCell>
                 {
                     FilteredExportCell.Text(item.OrderCode),
@@ -380,7 +382,7 @@ namespace PrintWork.Core.Services
             }
 
             DateTimeOffset vnNow = now.ToOffset(FilterValueHelper.VietnamOffset);
-            string clientFilters = string.IsNullOrWhiteSpace(clientFilterSummary) ? "-" : clientFilterSummary!;
+            string clientFilters = string.IsNullOrWhiteSpace(clientFilterSummary) ? loc.Get(LocalizationKeys.ExportFiltersNone) : clientFilterSummary!;
 
             return new FilteredExportDocument
             {
@@ -395,7 +397,7 @@ namespace PrintWork.Core.Services
                     new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaClientFilters), clientFilters),
                     new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaRowScope), $"{items.Count} / {totalMonthItems}"),
                     new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaTotalAreaM2), WebOrderProjector.FormatAreaM2(totalMm2)),
-                    new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaTruncatedNote), "-"),
+                    new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaTruncatedNote), "\u2014"),
                 },
             };
         }

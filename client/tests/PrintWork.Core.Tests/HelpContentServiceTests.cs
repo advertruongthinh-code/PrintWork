@@ -1,5 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using PrintWork.Core.Services;
 using Xunit;
 
@@ -23,10 +27,10 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public void Embedded_Help_Json_Loads_Five_Chapters_And_Handles_Invalid_Json()
+        public void Embedded_Help_Json_Loads_All_Chapters_And_Handles_Invalid_Json()
         {
             HelpContentService service = HelpContentService.Parse(File.ReadAllText(FindHelpJsonPath()));
-            Assert.Equal(5, service.Chapters.Count);
+            Assert.Equal(7, service.Chapters.Count);
 
             HelpContentService fallback = HelpContentService.Parse("{not-valid-json");
             Assert.Empty(fallback.Chapters);
@@ -38,7 +42,7 @@ namespace PrintWork.Core.Tests
             HelpContentService service = HelpContentService.Parse(File.ReadAllText(FindHelpJsonPath()));
 
             var emptyResults = service.Search(string.Empty);
-            Assert.Equal(5, emptyResults.Count);
+            Assert.Equal(7, emptyResults.Count);
 
             var dStrokeResults = service.Search("dang nhap");
             Assert.Contains(dStrokeResults, r => r.Chapter.Id == "login-connect");
@@ -50,11 +54,26 @@ namespace PrintWork.Core.Tests
             Assert.Empty(noResults);
         }
 
+        [Fact]
+        public void Every_Label_Quoted_In_The_Help_Is_A_Label_Of_The_App()
+        {
+            string help = FindHelpJsonPath();
+            var labels = new HashSet<string>(XDocument.Load(Path.Combine(Path.GetDirectoryName(help)!, "Strings.resx"))
+                .Descendants("data").Select(d => d.Element("value")!.Value));
+            IEnumerable<string> quoted = HelpContentService.Parse(File.ReadAllText(help)).Chapters
+                .SelectMany(c => c.Sections)
+                .SelectMany(s => s.Bullets.Concat(new[] { s.Heading, s.Body }))
+                .SelectMany(text => Regex.Matches(text, "'([^']+)'").Cast<Match>().Select(m => m.Groups[1].Value));
+
+            Assert.Empty(quoted.Where(label => !labels.Contains(label)).Distinct());
+        }
+
         [Theory]
         [InlineData("login", null, "login-connect")]
         [InlineData("settings", "manager", "login-connect")]
         [InlineData("office-orders", "coordinator", "office-orders")]
-        [InlineData("office-admin", "manager", "office-orders")]
+        [InlineData("office-admin", "manager", "catalog-admin")]
+        [InlineData("office-system", "manager", "system-access")]
         [InlineData("office-reports", "manager", "reports-area")]
         [InlineData("workshop", "operator", "workshop-print")]
         [InlineData(null, "operator", "workshop-print")]
