@@ -734,7 +734,7 @@
   <data name="Logout_WaitingRouteNote" xml:space="preserve"><value>Đang ngoại tuyến khỏi tuyến xưởng: chỉ xóa phiên trên máy này. Quản lý có thể thu hồi phiên trên máy chủ hoặc chờ hết hạn.</value></data>
   <data name="Zone_office_lan" xml:space="preserve"><value>Văn phòng</value></data>
   <data name="Zone_workshop_lan" xml:space="preserve"><value>Xưởng</value></data>
-  <data name="Zone_external_internet" xml:space="preserve"><value>Internet ngoài</value></data>
+  <data name="Zone_external_internet" xml:space="preserve"><value>Internet</value></data>
   <data name="Zone_unknown" xml:space="preserve"><value>—</value></data>
   <data name="Col_LastNetworkZone" xml:space="preserve"><value>Nguồn thao tác cuối</value></data>
   <data name="Col_CreatedNetworkZone" xml:space="preserve"><value>Nguồn đăng nhập</value></data>
@@ -1087,6 +1087,8 @@
   <data name="Office_ResizeCalendar" xml:space="preserve"><value>Đổi chiều cao lịch</value></data>
   <data name="Office_ResizeDropzone" xml:space="preserve"><value>Đổi chiều cao khay nhập file</value></data>
   <data name="Office_ResizeInspector" xml:space="preserve"><value>Đổi độ rộng khung chi tiết</value></data>
+  <data name="Office_ResizePrinters" xml:space="preserve"><value>Đổi cỡ khung máy in</value></data>
+  <data name="Office_ResizeSnapshots" xml:space="preserve"><value>Đổi cỡ khung lịch sử chốt tháng</value></data>
   <data name="Office_SaveConfirm" xml:space="preserve"><value>Lưu thay đổi lệnh đã phát hành {0}?</value></data>
   <data name="Office_Saved" xml:space="preserve"><value>Đã lưu {0}</value></data>
   <data name="Office_Scope" xml:space="preserve"><value>Khoảng thời gian</value></data>
@@ -1251,9 +1253,6 @@
   <data name="Err_duplicate_pending_unreadable" xml:space="preserve"><value>Không đọc được danh sách nhân bản đang chờ trên máy này nên chưa gửi gì. Hãy kiểm tra danh sách lệnh và báo quản trị.</value></data>
   <data name="Err_duplicate_in_progress" xml:space="preserve"><value>Lệnh đang có lượt nhân bản chưa xong hoặc chưa rõ kết quả nên chưa gửi thêm.</value></data>
   <data name="Batch_DuplicateRepeatConfirm" xml:space="preserve"><value>{0} lệnh đang có lượt nhân bản chưa xong hoặc chưa rõ kết quả. Nhân bản lần nữa có thể tạo lệnh trùng. Vẫn nhân bản?</value></data>
-  <data name="Rep_LiveTableLabel" xml:space="preserve">
-    <value>Bảng số liệu hiện hành tháng {0} (chỉ đọc)</value>
-  </data>
   <data name="Rep_SelectedSnapBanner" xml:space="preserve">
     <value>Đang xem bản chốt Rev {0} ({1} · {2} đơn · {3}). Bảng dưới là dữ liệu hiện hành của tháng.</value>
   </data>
@@ -1265,9 +1264,6 @@
   </data>
   <data name="Rep_SnapEmpty" xml:space="preserve">
     <value>Không có bản chốt phù hợp.</value>
-  </data>
-  <data name="Rep_SplitOrientation" xml:space="preserve">
-    <value>Đổi hướng chia khung</value>
   </data>
   <data name="Rep_PrevMonth" xml:space="preserve">
     <value>Tháng trước</value>
@@ -1377,6 +1373,8 @@
   <data name="Admin_MaterialUpdated" xml:space="preserve">
     <value>Đã cập nhật vật liệu {0}.</value>
   </data>
+  <data name="Admin_MaterialRestored" xml:space="preserve"><value>Đã khôi phục {0}.</value></data>
+  <data name="Admin_MaterialRetired" xml:space="preserve"><value>Đã ngừng dùng {0}.</value></data>
   <data name="Admin_MatrixSaved" xml:space="preserve">
     <value>Đã lưu vật liệu tương thích cho {0}.</value>
   </data>
@@ -1443,8 +1441,9 @@
   <data name="Admin_SessionRevokedCount" xml:space="preserve">
     <value>Đã thu hồi {0} phiên đăng nhập.</value>
   </data>
+  <data name="Admin_SessionRevokedOne" xml:space="preserve"><value>Đã thu hồi phiên {0}.</value></data>
   <data name="Admin_SessionsByZone" xml:space="preserve">
-    <value>Phiên hoạt động: Văn phòng {0} · Xưởng {1} · Internet ngoài {2}</value>
+    <value>Phiên hoạt động: Văn phòng {0} · Xưởng {1} · Internet {2}</value>
   </data>
   <data name="Admin_AdMappingTitle" xml:space="preserve">
     <value>Ánh xạ AD</value>
@@ -1479,6 +1478,7 @@
   <data name="Admin_AdDiscard" xml:space="preserve">
     <value>Hoàn tác</value>
   </data>
+  <data name="Admin_AdDiscarded" xml:space="preserve"><value>Đã hoàn tác thay đổi ánh xạ AD.</value></data>
   <data name="Admin_AdSave" xml:space="preserve">
     <value>Lưu ánh xạ AD</value>
   </data>
@@ -1501,7 +1501,7 @@
     <value>Tên hiển thị AD tối đa 128 ký tự và không chứa ký tự điều khiển.</value>
   </data>
   <data name="Admin_AdSaveConfirmZones" xml:space="preserve">
-    <value>Lưu ánh xạ AD sẽ thu hồi phiên đang hoạt động (Văn phòng: {0}, Xưởng: {1}, Internet ngoài: {2}). Hiện có {1} phiên xưởng, nên lưu ngoài ca in. Tiếp tục?</value>
+    <value>Lưu ánh xạ AD sẽ thu hồi phiên đang hoạt động (Văn phòng: {0}, Xưởng: {1}, Internet: {2}). Hiện có {1} phiên xưởng, nên lưu ngoài ca in. Tiếp tục?</value>
   </data>
   <data name="Admin_AdSaveConfirmLabelOnly" xml:space="preserve">
     <value>Lưu cập nhật tên hiển thị cho ánh xạ AD? Các phiên hiện tại vẫn được giữ nguyên.</value>
@@ -1572,9 +1572,21 @@
   <data name="Arch_OpenSelected" xml:space="preserve">
     <value>Mở xem</value>
   </data>
-  <data name="Arch_DetailEvents" xml:space="preserve">
-    <value>Sự kiện lưu trữ ({0})</value>
-  </data>
+  <data name="Arch_Apply" xml:space="preserve"><value>Áp dụng</value></data>
+  <data name="Arch_FromMonth" xml:space="preserve"><value>Từ tháng</value></data>
+  <data name="Arch_MonthsFormat" xml:space="preserve"><value>{0} tháng</value></data>
+  <data name="Arch_Overlap" xml:space="preserve"><value>Khoảng tháng bị chồng lấn với gói đã đóng ({0}).</value></data>
+  <data name="Arch_Pack" xml:space="preserve"><value>Đóng gói (ZIP)</value></data>
+  <data name="Arch_PackConfirm" xml:space="preserve"><value>Đóng gói dữ liệu {0} thành ZIP (archive.sqlite + manifest.json + kiểm SHA-256) trước khi dọn khỏi DB chính?</value></data>
+  <data name="Arch_PackDone" xml:space="preserve"><value>Đã đóng gói và kiểm SHA-256 thành công.</value></data>
+  <data name="Arch_Packed" xml:space="preserve"><value>Đã đóng</value></data>
+  <data name="Arch_QuarterFormat" xml:space="preserve"><value>Quý {0}/{1}</value></data>
+  <data name="Arch_Range2Months" xml:space="preserve"><value>2 tháng gần nhất</value></data>
+  <data name="Arch_Range6Months" xml:space="preserve"><value>6 tháng trước</value></data>
+  <data name="Arch_RangeQuarter" xml:space="preserve"><value>Quý trước</value></data>
+  <data name="Arch_RangeTip" xml:space="preserve"><value>Khoảng tháng đóng sổ</value></data>
+  <data name="Arch_RangeYear" xml:space="preserve"><value>Năm trước</value></data>
+  <data name="Arch_ToMonth" xml:space="preserve"><value>Đến tháng</value></data>
   <data name="Arch_LoadFailed" xml:space="preserve">
     <value>Chưa tải được dữ liệu lưu trữ.</value>
   </data>

@@ -1,16 +1,17 @@
 // Archives (ZIP) view (Lat 3a, spec items 14-15): capability-gated via GET /local/api/archives/capabilities.
 // Production & plain --qa show a clean waiting state; --qa --mock loads GET /local/api/archives/mock with
 // isolated per-archive tabs (separate rows, gh-filter-engine state, selection, and read-only detail/events).
-import { $, t, el, ico, clear, call, errorText, store, badge, fmtDate, fmtDateTime, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, STATUS_META, nasLabel, zoneLabel } from "../core/store.js";
+import { $, t, el, ico, clear, call, errorText, store, badge, fmtDateTime, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, STATUS_META, nasLabel, zoneLabel } from "../core/store.js";
 import { createTable } from "../core/table-controller.js";
 import { createSimpleTable } from "../core/simple-table.js";
 import { glyph } from "../core/popover-menu.js";
-import { closePopover } from "../core/confirm-modal.js";
+import { openPopover, closePopover, popItem, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
+import { openCalendar } from "../core/pw-calendar-widget.js";
 import { setNotice } from "../core/notice-bar.js";
 import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
 import { createFilterBar, filterBarNode } from "./filter-bar.js";
 import { openColumnMenu, openGroupMenu, openColumnPicker } from "./orders-menus.js";
-import { eventText } from "./inspector-panel.js";
+import { fmtMonth } from "./reports-view.js";
 
 const EP = {
   capabilities: "/local/api/archives/capabilities",
@@ -31,6 +32,9 @@ const READ_ONLY = new Set(ARCH_ORDER_COLS.map((c) => c[0]));
 const LABEL_KEY = Object.fromEntries(ARCH_ORDER_COLS.map((c) => [c[0], c[1]]));
 const colLabel = (key) => t(LABEL_KEY[key] || key);
 const headLabel = (c) => (c.key === "area" ? t("Office_AreaColUnit", colLabel("area"), areaUnitText()) : colLabel(c.key));
+const shiftMonth = (ym, by) => new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5) - 1 + by, 1)).toISOString().slice(0, 7);
+const monthsIn = (from, to) => (+to.slice(0, 4) - +from.slice(0, 4)) * 12 + (+to.slice(5) - +from.slice(5)) + 1;
+const rangeText = (from, to) => (from === to ? fmtMonth(from) : fmtMonth(from) + " \u2013 " + fmtMonth(to));
 function ensureDom() {
   const tb = $("tb-archives") || $("tb-reports");
   if (tb && !$("archTabsBar")) {
@@ -69,8 +73,9 @@ function ensureDom() {
     host.appendChild(w);
   }
 
-  const main = el("div", "rep-view-col arch-main-col"); // the filter bar and the tables, left of the details
-  if (!$("archDetailQueryBar")) {
+  if (!$("archBodySplit")) {
+    const main = el("div", "rep-view-col");
+    main.id = "archBodySplit";
     const qb = el("div", "pw-panel-head rep-pane-bar has-query-bar arch-detail-bar hidden");
     qb.id = "archDetailQueryBar";
     qb.appendChild(filterBarNode("archDetail"));
@@ -85,11 +90,6 @@ function ensureDom() {
     colsBtn.appendChild(ico("columns-3", 15));
     qb.appendChild(colsBtn);
     main.appendChild(qb);
-  }
-
-  if (!$("archBodySplit")) {
-    const split = el("div", "arch-detail-split");
-    split.id = "archBodySplit";
 
     const listWrap = el("div", "table-wrap");
     listWrap.id = "archListTableWrap";
@@ -117,28 +117,40 @@ function ensureDom() {
     tbl.appendChild(tb);
     wrap.appendChild(tbl);
 
-    const detailPane = el("aside", "arch-detail-pane hidden");
-    detailPane.id = "archDetailPane";
-    detailPane.setAttribute("aria-label", t("Panel_DetailTitle"));
-    const dHead = el("div", "pw-panel-head");
-    const dTitle = el("span", "rp-title-wrap");
-    dTitle.id = "archDetailTitle";
-    dHead.appendChild(dTitle);
-    detailPane.appendChild(dHead);
-    const dBody = el("div", "arch-detail-body");
-    dBody.id = "archDetailBody";
-    detailPane.appendChild(dBody);
-
     main.appendChild(listWrap);
     main.appendChild(wrap);
-    split.appendChild(main);
-    split.appendChild(detailPane);
-    host.appendChild(split);
+    host.appendChild(main);
   }
 
   if (!$("archListBottomBar")) {
     const bar = el("div", "view-bottom-bar hidden");
     bar.id = "archListBottomBar";
+    const actions = el("div", "toolbar-group");
+    actions.id = "archActions";
+    const range = el("button", "btn arch-range-btn");
+    range.type = "button";
+    range.id = "archRangeBtn";
+    range.dataset.popTrigger = "1";
+    range.dataset.tip = t("Arch_RangeTip");
+    const rangeBox = el("span", "arch-range-text");
+    rangeBox.appendChild(ico("calendar", 13));
+    const rangeLabel = el("span", "num");
+    rangeLabel.id = "archRangeLabel";
+    rangeBox.appendChild(rangeLabel);
+    range.appendChild(rangeBox);
+    range.appendChild(ico("chevron-down", 12));
+    actions.appendChild(range);
+    const create = el("button", "btn btn-primary adaptive-btn");
+    create.type = "button";
+    create.id = "archCreateBtn";
+    create.dataset.tip = t("Arch_Pack");
+    create.setAttribute("aria-label", create.dataset.tip);
+    const createIco = el("span", "btn-ico");
+    createIco.appendChild(ico("archive", 13));
+    create.appendChild(createIco);
+    create.appendChild(el("span", "btn-txt", t("Arch_Pack")));
+    actions.appendChild(create);
+    bar.appendChild(actions);
     const batch = el("div", "toolbar-group orders-batch-group hidden");
     batch.id = "archBatchActions";
     bar.appendChild(batch);
@@ -160,14 +172,15 @@ export function initArchives(app) {
 
   let supported = null; // null = not checked yet, false = waiting state, true = mock enabled
   let loadGen = 0;
-  let archives = []; // [{ archive_id, file, range, created_at, created_by, count, area_mm2, sha, rows, details }]
+  let archives = []; // [{ archive_id, file, range, created_at, created_by, area_mm2, sha, rows, load }]
   let openIds = [];
   let activeId = null; // null = list tab, string = open archive_id
-  const tabStates = new Map(); // archive_id -> { filter, selectedIds, detailId }
+  const tabStates = new Map(); // archive_id -> { filter, selectedIds }
   const listSel = new Set();
 
   let selectedIds = [];
-  let activeDetailId = null;
+  const lastClosable = shiftMonth(store.todayIso.slice(0, 7), -1); // the running month stays open
+  const packRange = { from: shiftMonth(lastClosable, -1), to: lastClosable };
 
   const wrap = $("archTableWrap");
   const statusKeys = Object.keys(STATUS_META);
@@ -261,17 +274,12 @@ export function initArchives(app) {
     cell: cellOf,
     groupLabel: (r, key) => cellText(r, key) || t("Filter_BlankItem"),
     groupNode,
-    onSelect: (ids) => {
+    onSelect: (ids, _anchor, live) => {
       selectedIds = ids;
-      activeDetailId = ids.length === 1 ? ids[0] : null;
       saveActiveTabState();
-      renderArchiveDetail();
+      if (!live) showDetail();
     },
-    onOpen: (row) => {
-      activeDetailId = row.id;
-      saveActiveTabState();
-      renderArchiveDetail();
-    },
+    onOpen: () => app.pinInspector(), // the first click of the two selected the row
     onHeaderMenu: (col, btn) => openColumnMenu(menus, col, btn),
     onColumnFilter: (col, btn) => filter.openColumnFilter(col, btn),
     onGroupMenu: (group, btn) => openGroupMenu(menus, group, btn),
@@ -332,8 +340,7 @@ export function initArchives(app) {
     if (!activeId) return;
     tabStates.set(activeId, {
       filter: filter.state,
-      selectedIds: selectedIds.slice(),
-      detailId: activeDetailId
+      selectedIds: selectedIds.slice()
     });
   }
   // Packages may hold the same order numbers: the selection of the one left behind must not reach the next, nor its saved state be emptied.
@@ -346,7 +353,6 @@ export function initArchives(app) {
   function restoreTabState(id) {
     const saved = tabStates.get(id);
     selectedIds = saved ? (saved.selectedIds || []).slice() : [];
-    activeDetailId = saved ? (saved.detailId !== undefined ? saved.detailId : null) : null;
     filter.restore(saved && saved.filter);
     table.select(selectedIds, selectedIds[0] || null);
   }
@@ -462,7 +468,7 @@ export function initArchives(app) {
   });
   function renderArchiveList() {
     const colsDef = [
-      { key: "file", label: t("Arch_ColFile"), width: 225, text: (a) => a.file },
+      { key: "file", label: t("Arch_ColFile"), width: 236, text: (a) => a.file },
       { key: "range", label: t("Arch_ColRange"), width: 136, text: (a) => a.range },
       { key: "createdAt", label: t("Arch_ColCreatedAt"), width: 156, text: (a) => (a.created_at ? fmtDateTime(a.created_at) : ""), sort: (a) => Number(a.created_at) },
       { key: "by", label: t("Arch_ColBy"), width: 150, text: (a) => a.created_by },
@@ -504,10 +510,9 @@ export function initArchives(app) {
     renderListBar();
   }
   function renderListBar() {
-    const bar = $("archListBottomBar");
     const batch = $("archBatchActions");
     const showBatch = listSel.size > 0;
-    bar.classList.toggle("hidden", !showBatch);
+    $("archActions").classList.toggle("is-compact-for-batch", showBatch);
     batch.classList.toggle("hidden", !showBatch);
     clear(batch);
     if (showBatch) {
@@ -531,70 +536,88 @@ export function initArchives(app) {
     }
   }
 
-  function renderArchiveDetail() {
-    const pane = $("archDetailPane");
+  // ---------- Packing a range of closed months (only where the capability is on) ----------
+  const packedIn = (from, to) => archives.find((a) => {
+    const months = (a.range.match(/\d{2}\/\d{4}/g) || []).map((m) => m.slice(3) + "-" + m.slice(0, 2));
+    return months.length && to >= months[0] && from <= months[months.length - 1];
+  });
+  function setRange(from, to) {
+    Object.assign(packRange, { from, to });
+    $("archRangeLabel").textContent = rangeText(from, to);
+  }
+  setRange(packRange.from, packRange.to);
+
+  function monthButton(id, labelKey, value) {
+    const b = el("button", "pw-date-btn num");
+    b.type = "button";
+    b.id = id;
+    b.setAttribute("aria-label", t(labelKey));
+    const text = el("span");
+    b.appendChild(text);
+    b.appendChild(ico("calendar", 13));
+    const put = (ym) => { b.dataset.monthVal = ym; text.textContent = fmtMonth(ym); };
+    put(value);
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openCalendar(b, b.dataset.monthVal, put, {
+        todayIso: store.todayIso, mode: "month", focus: true, maxMonth: lastClosable,
+        quickLabel: t("FilterOp_LastMonth"), onQuick: () => put(lastClosable)
+      });
+    });
+    return b;
+  }
+  function openRange(anchor) {
+    if (anchor.classList.contains("is-open")) { closePopover(); return; }
+    const quarter = Math.ceil(+lastClosable.slice(5) / 3) - 1 || 4; // the one before the quarter of the last closed month
+    const quarterYear = +lastClosable.slice(0, 4) - (quarter === 4 ? 1 : 0);
+    const quarterFrom = quarterYear + "-" + String(quarter * 3 - 2).padStart(2, "0");
+    const lastYear = +store.todayIso.slice(0, 4) - 1;
+    const items = [
+      ["FilterOp_LastMonth", lastClosable, lastClosable],
+      ["Arch_Range2Months", shiftMonth(lastClosable, -1), lastClosable],
+      ["Arch_RangeQuarter", quarterFrom, shiftMonth(quarterFrom, 2)],
+      ["Arch_Range6Months", shiftMonth(lastClosable, -5), lastClosable],
+      ["Arch_RangeYear", lastYear + "-01", lastYear + "-12"]
+    ].map(([key, from, to]) => popItem(t(key), {
+      active: packRange.from === from && packRange.to === to,
+      desc: (key === "Arch_RangeQuarter" ? t("Arch_QuarterFormat", quarter, quarterYear) + " \u00b7 " : "") + rangeText(from, to),
+      count: packedIn(from, to) ? t("Arch_Packed") : t("Arch_MonthsFormat", monthsIn(from, to)),
+      onClick: () => { closePopover(); setRange(from, to); }
+    }));
+    const form = el("div", "arch-range-form");
+    const from = monthButton("archCustomFrom", "Arch_FromMonth", packRange.from);
+    const to = monthButton("archCustomTo", "Arch_ToMonth", packRange.to);
+    const apply = el("button", "btn btn-primary pw-btn-26", t("Arch_Apply"));
+    apply.type = "button";
+    apply.id = "archRangeCustomApply";
+    apply.addEventListener("click", () => {
+      const [first, last] = [from.dataset.monthVal, to.dataset.monthVal].sort();
+      closePopover();
+      setRange(first, last);
+    });
+    [from, to, apply].forEach((n) => form.appendChild(n));
+    openPopover(anchor, items.concat(popSep(), form), { minWidth: 286, focus: true });
+  }
+  async function pack() {
+    const { from, to } = packRange;
+    const taken = packedIn(from, to);
+    if (taken) { showToast(t("Arch_Overlap", taken.file)); return; }
+    if (!(await requestConfirm({ message: t("Arch_PackConfirm", rangeText(from, to)), danger: true }))) return;
+    // shortcut: the mock keeps the new package in this page only; the server call comes with its archive API
+    archives.unshift({
+      archive_id: from + "_" + to, file: "archive-" + from + "_" + to + ".zip", range: rangeText(from, to), created_at: Date.now(),
+      created_by: store.user.display_name, area_mm2: 0, sha: t("Arch_ShaValid"), rows: [], load: async () => ({ ok: true, data: {} })
+    });
+    showToast(t("Arch_PackDone"));
+    render();
+  }
+  $("archRangeBtn").addEventListener("click", (e) => openRange(e.currentTarget));
+  $("archCreateBtn").addEventListener("click", pack);
+
+  // Selecting shows the order in the panel of the shell, read-only, from the package's own copy.
+  function showDetail() {
     const ar = activeArchive();
-    if (!pane) return;
-    pane.classList.toggle("hidden", !ar || !app.layout.inspectorDocked);
-    pane.style.setProperty("width", app.layout.rightDockW + "px");
-    if (!ar) return;
-    const titleHost = clear($("archDetailTitle"));
-    const bodyHost = clear($("archDetailBody"));
-    const detail = activeDetailId !== null && ar.details ? ar.details[String(activeDetailId)] : null;
-    if (!detail || !detail.order) {
-      delete pane.dataset.archiveId;
-      delete pane.dataset.orderId;
-      titleHost.appendChild(el("span", "rp-code pw-rp-muted", t("Panel_DetailTitle")));
-      bodyHost.appendChild(el("div", "pw-empty-state pw-empty-top", t("Office_InspectorEmpty")));
-      return;
-    }
-    const ord = detail.order;
-    pane.dataset.archiveId = ar.archive_id;
-    pane.dataset.orderId = String(ord.id);
-    const row = ar.rows.find((r) => String(r.id) === String(ord.id)) || {};
-    titleHost.appendChild(el("span", "rp-code num", ord.code));
-    titleHost.appendChild(el("span", "cell-ver num", "v" + ord.file_version));
-    titleHost.appendChild(badge(ord.status));
-
-    // The rows of the inspector's read-only form, in its order.
-    const addProp = (lblKey, val, cls) => {
-      const r = el("div", "prop-row");
-      r.appendChild(el("span", "prop-label", t(lblKey)));
-      r.appendChild(typeof val === "object" && val ? val : el("span", "prop-val-static" + (cls ? " " + cls : ""), val || "\u2014"));
-      bodyHost.appendChild(r);
-    };
-    const sep = () => bodyHost.appendChild(el("div", "rp-section-sep"));
-    const hero = el("div", "rp-hero-row");
-    hero.appendChild(el("span", "pw-rp-hero", ord.customer_name));
-    hero.appendChild(el("span", "num pw-rp-area", ord.area_mm2 != null ? fmtAreaUnit(ord.area_mm2) : "\u2014"));
-    bodyHost.appendChild(hero);
-    addProp("Office_Col_Due", ord.expected_delivery_at ? fmtDateTime(ord.expected_delivery_at * 1000) : "", "num");
-    addProp("Col_ReceivedDate", ord.received_date ? fmtDate(ord.received_date) : "", "num");
-    addProp("Status_done", ord.done_at ? fmtDateTime(ord.done_at) : "", "num");
-    sep();
-    addProp("Col_Printer", ord.printer_name || ord.printer_code);
-    addProp("Office_Material", ord.material_name);
-    addProp("Office_DimsQty", ord.width_mm && ord.height_mm ? fmtDim(ord.width_mm) + " \u00d7 " + fmtDim(ord.height_mm) + " " + units.dim + " \u00b7 " + t("Col_Quantity") + " " + ord.quantity : "", "num");
-    const chips = el("div", "pp-chips");
-    (row.finishes || []).forEach((name) => chips.appendChild(el("span", "pp-chip active ro", name)));
-    addProp("Col_PostProcesses", chips.childNodes.length ? chips : "");
-    sep();
-    addProp("Col_Performer", ord.performer_display_name || ord.performer_username);
-    addProp("Kanban_Assignee", ord.assignee_display_name || ord.assignee_username);
-    if (isManager() && ord.last_network_zone) addProp("Office_ZoneShort", zoneLabel(ord.last_network_zone));
-    addProp("Detail_Notes", ord.notes, "pw-wrap");
-
-    const events = Array.isArray(detail.events) ? detail.events : [];
-    const sec = el("div", "rp-hist-section");
-    sec.appendChild(el("div", "rp-hist-sec-title", t("Arch_DetailEvents", events.length)));
-    const list = el("div", "rp-hist-list");
-    if (!events.length) {
-      list.appendChild(el("div", "rp-hist-empty", t("Office_HistNoEvents")));
-    } else {
-      events.forEach((ev) => list.appendChild(el("div", "rp-hist-item", eventText(ev))));
-    }
-    sec.appendChild(list);
-    bodyHost.appendChild(sec);
+    app.views.inspector.showFor(ar ? selectedIds : [], ar ? { rows: ar.rows, load: ar.load } : undefined);
   }
 
   function render() {
@@ -613,27 +636,30 @@ export function initArchives(app) {
     $("archDetailQueryBar").classList.toggle("hidden", !ar);
     $("archListTableWrap").classList.toggle("hidden", Boolean(ar));
     $("archTableWrap").classList.toggle("hidden", !ar);
+    $("archListBottomBar").classList.toggle("hidden", Boolean(ar));
+    app.syncDocks(); // the panel is there only inside a package
     if (ar) {
-      $("archListBottomBar").classList.add("hidden");
       table.render();
       if (!fitted) { fitted = true; table.autoFit(); }
-      renderArchiveDetail();
+      showDetail();
     } else {
-      $("archDetailPane").classList.add("hidden");
       renderArchiveList();
     }
   }
 
+  function dropAll() {
+    if (activeId) leaveTab();
+    archives = [];
+    openIds = [];
+    tabStates.clear();
+  }
   async function load() {
     const gen = ++loadGen;
     const cap = await call("GET", EP.capabilities);
     if (gen !== loadGen) return;
     if (!cap.ok) {
       supported = false;
-      archives = [];
-      openIds = [];
-      activeId = null;
-      tabStates.clear();
+      dropAll();
       setNotice("archives-load", { tab: "archives", danger: true, text: errorText(cap) });
       render();
       return;
@@ -641,10 +667,7 @@ export function initArchives(app) {
     setNotice("archives-load", null);
     if (!cap.data || cap.data.supported !== true) {
       supported = false;
-      archives = [];
-      openIds = [];
-      activeId = null;
-      tabStates.clear();
+      dropAll();
       render();
       return;
     }
@@ -664,6 +687,7 @@ export function initArchives(app) {
         if (!isManager()) delete copy.zone;
         return copy;
       }) : [];
+      const details = a.details || {};
       const areaMm2 = a.area_mm2 !== undefined ? Number(a.area_mm2) : aRows.reduce((s, r) => s + (Number(r.area_sort) || 0), 0);
       return {
         archive_id: a.archive_id,
@@ -674,7 +698,7 @@ export function initArchives(app) {
         area_mm2: areaMm2,
         sha: a.sha || t("Arch_ShaValid"),
         rows: aRows,
-        details: a.details || {}
+        load: async (id) => ({ ok: true, data: details[String(id)] || {} })
       };
     });
     render();
@@ -683,9 +707,7 @@ export function initArchives(app) {
   $("archInspectorToggle").addEventListener("click", () => {
     app.layout.inspectorDocked = !app.layout.inspectorDocked;
     app.syncDocks();
-    render();
   });
-  app.syncDocks(); // gives the new toggle its tip and state
   store.on("units", () => {
     if (supported === true) render();
   });
@@ -711,6 +733,7 @@ export function initArchives(app) {
     openArchiveTab,
     switchArchiveTab,
     closeArchiveTab,
+    packageOpen: () => activeId !== null,
     applyLayout,
     table
   };

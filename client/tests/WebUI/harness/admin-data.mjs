@@ -183,9 +183,9 @@ export function createAdminMock(fixture, office, url) {
     const totalArea = (a.orders || []).reduce((s, o) => s + (Number(o.area_mm2) || 0), 0);
     return {
       archive_id: a.archive_id,
-      file: "archive-" + a.archive_id + ".zip",
-      range: idx === 0 ? "10/2026 \u2013 11/2026" : "08/2026 \u2013 09/2026",
-      created_at: Date.parse("2026-12-01T08:00:00+07:00") - idx * 86400000,
+      file: idx === 0 ? "archive-2026-08_2026-09.zip" : "archive-2026-06_2026-07.zip",
+      range: idx === 0 ? "08/2026 \u2013 09/2026" : "06/2026 \u2013 07/2026",
+      created_at: Date.parse(idx === 0 ? "2026-10-05T09:00:00+07:00" : "2026-08-05T09:00:00+07:00"),
       created_by: "Ph\u1ea1m Minh",
       area_mm2: totalArea,
       rows: projected,
