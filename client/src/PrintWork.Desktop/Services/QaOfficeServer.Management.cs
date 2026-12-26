@@ -29,12 +29,14 @@ namespace PrintWork.Desktop.Services
         private List<SessionRecord> _sessions = new();
         private RoleMappingResponse _mapping = new();
         private long _retentionDays = 30;
+        private bool _autoClose;
         private int _token;
 
         private void ResetManagement()
         {
             _token = 0;
             _retentionDays = 30;
+            _autoClose = false;
             _matrix.Clear();
             _data.Printers.ForEach(p => _matrix[p.Id] = _data.Materials.Select(m => m.Id).ToList());
             foreach (PrinterRecord p in _data.Printers)
@@ -97,6 +99,8 @@ namespace PrintWork.Desktop.Services
             LastNetworkZone = zone,
         };
 
+        private AdminSettingsPayload Settings() => new() { FileRetentionDays = _retentionDays, MonthlyAutoClose = _autoClose, NetworkZone = "office_lan" };
+
         /// <summary>Null when the path is not a management route.</summary>
         private HttpResponseMessage? Management(string method, string[] path, Dictionary<string, string> query, JsonObject body)
         {
@@ -109,11 +113,12 @@ namespace PrintWork.Desktop.Services
                 case "GET reports/monthly":
                     return Json(200, Month(query["year_month"]));
                 case "GET admin/settings":
-                    return Json(200, new AdminSettingsPayload { FileRetentionDays = _retentionDays, NetworkZone = "office_lan" });
+                    return Json(200, Settings());
                 case "PUT admin/settings":
-                    long days = (long)body["file_retention_days"]!;
+                    long days = (long?)body["file_retention_days"] ?? _retentionDays;
                     _retentionDays = days is >= 1 and <= 3650 ? days : throw new BridgeException(400, "validation_failed");
-                    return Json(200, new AdminSettingsPayload { FileRetentionDays = _retentionDays, NetworkZone = "office_lan" });
+                    _autoClose = (bool?)body["monthly_auto_close"] ?? _autoClose;
+                    return Json(200, Settings());
                 case "GET admin/sessions":
                     return Json(200, new SessionsListResponse { Items = _sessions });
                 case "POST admin/sessions/revoke-all":

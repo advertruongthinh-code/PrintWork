@@ -1601,8 +1601,13 @@ namespace PrintWork.Core.Contracts
 
     public sealed class AdminSettingsPayload
     {
+        /// <summary>Always in an answer; left out of a change that is not about it.</summary>
         [JsonPropertyName("file_retention_days")]
-        public long FileRetentionDays { get; set; }
+        public long? FileRetentionDays { get; set; }
+
+        /// <summary>Absent from older servers; left out of a change that is not about it.</summary>
+        [JsonPropertyName("monthly_auto_close")]
+        public bool? MonthlyAutoClose { get; set; }
 
         [JsonPropertyName("network_zone")]
         public string? NetworkZone { get; set; }

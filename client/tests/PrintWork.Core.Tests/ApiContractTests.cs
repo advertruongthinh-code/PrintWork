@@ -88,6 +88,7 @@ namespace PrintWork.Core.Tests
             ["ReportSnapshotItem.expected_delivery_at"] = "sent once the server part of #210 is merged; then drop this line",
             ["MonthlyReportRecord.kind"] = "sent once the closing history of #210 is merged; then drop this line",
             ["MonthlyReportRecord.changed_orders"] = "sent once the closing history of #210 is merged; then drop this line",
+            ["AdminSettingsPayload.monthly_auto_close"] = "sent once the closing history of #210 is merged; then drop this line",
         };
 
         private static readonly Dictionary<string, JsonNode> Contracts = LoadContracts();

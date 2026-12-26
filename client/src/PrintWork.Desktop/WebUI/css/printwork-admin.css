@@ -183,6 +183,16 @@ html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-
   white-space: nowrap;
   flex-shrink: 0;
 }
+.pw-switch {
+  display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: 28px; padding: 0; border: 0; border-radius: 4px; background: transparent;
+  color: var(--ink-secondary); font-family: inherit; font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer;
+}
+.pw-switch > span { overflow: hidden; text-overflow: ellipsis; }
+.pw-switch > i { position: relative; flex-shrink: 0; width: 32px; height: 18px; border-radius: 9px; background: var(--ink-muted); }
+.pw-switch > i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg-canvas); }
+.pw-switch[aria-checked="true"] { color: var(--ink-primary); }
+.pw-switch[aria-checked="true"] > i { background: var(--ink-primary); }
+.pw-switch[aria-checked="true"] > i::after { left: 16px; }
 .rep-live-banner-snap {
   padding: 6px 12px;
   border-bottom: 1px solid var(--border-hairline);

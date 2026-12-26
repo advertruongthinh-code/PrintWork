@@ -272,6 +272,9 @@ namespace PrintWork.Core.Contracts
         public const string RepReconcile = "Rep_Reconcile";
         public const string RepReconcileOk = "Rep_ReconcileOk";
         public const string RepHistoryTitle = "Rep_HistoryTitle";
+        public const string RepAutoClose = "Rep_AutoClose";
+        public const string RepAutoCloseConfirm = "Rep_AutoCloseConfirm";
+        public const string RepAutoCloseOk = "Rep_AutoCloseOk";
         public const string RepColRevision = "Rep_ColRevision";
         public const string RepColCreatedAt = "Rep_ColCreatedAt";
         public const string RepColOrders = "Rep_ColOrders";

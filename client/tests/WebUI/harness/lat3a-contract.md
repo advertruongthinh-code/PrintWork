@@ -131,8 +131,8 @@ Không thân. Mở hộp lưu của Windows, ghi toàn bộ bản chốt. `200 {
 
 | Route | Thân | Trả |
 | --- | --- | --- |
-| `GET /local/api/admin/settings` | | `{file_retention_days, network_zone}` |
-| `PUT /local/api/admin/settings` | `{file_retention_days}` | như trên |
+| `GET /local/api/admin/settings` | | `{file_retention_days, monthly_auto_close, network_zone}`; máy chủ cũ không gửi `monthly_auto_close` |
+| `PUT /local/api/admin/settings` | `{file_retention_days}` hoặc `{monthly_auto_close}`, trường không gửi thì giữ nguyên | như trên |
 | `GET /local/api/admin/sessions` | | `{items: [SessionRecord], current_session_id, active_by_zone: {office_lan, workshop_lan, external_internet}}` |
 | `POST /local/api/admin/sessions/{id}/revoke` | không | `204` |
 | `POST /local/api/admin/sessions/batch-revoke` | `{session_ids}`, 1 đến 100 | `{succeeded: [{session_id, outcome}], failed: [{session_id, status_code}]}` |

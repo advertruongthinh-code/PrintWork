@@ -927,12 +927,11 @@ namespace PrintWork.Core.Services
             => SendAsync<AdminSettingsPayload>(HttpMethod.Get, "/api/admin/settings", null, includeAuth: true, ct);
 
         public Task<AdminSettingsPayload> PutAdminSettingsAsync(long fileRetentionDays, CancellationToken ct = default)
-            => SendAsync<AdminSettingsPayload>(
-                HttpMethod.Put,
-                "/api/admin/settings",
-                new AdminSettingsPayload { FileRetentionDays = fileRetentionDays },
-                includeAuth: true,
-                ct);
+            => PutAdminSettingsAsync(new AdminSettingsPayload { FileRetentionDays = fileRetentionDays }, ct);
+
+        /// <summary>The server changes only the fields that are not null.</summary>
+        public Task<AdminSettingsPayload> PutAdminSettingsAsync(AdminSettingsPayload changes, CancellationToken ct = default)
+            => SendAsync<AdminSettingsPayload>(HttpMethod.Put, "/api/admin/settings", changes, includeAuth: true, ct);
 
         public async Task<List<SessionRecord>> ListSessionsAsync(CancellationToken ct = default)
             => (await SendAsync<SessionsListResponse>(HttpMethod.Get, "/api/admin/sessions", null, includeAuth: true, ct)).Items;

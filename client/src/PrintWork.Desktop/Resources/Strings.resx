@@ -1634,6 +1634,9 @@
   <data name="Rep_RevManual" xml:space="preserve"><value>Rev {0} (Thủ công)</value></data>
   <data name="Rep_RevAuto" xml:space="preserve"><value>Rev {0} (Tự động)</value></data>
   <data name="Rep_HistoryTitle" xml:space="preserve"><value>Lịch sử chốt tháng</value></data>
+  <data name="Rep_AutoClose" xml:space="preserve"><value>Tự chốt 23:59 ngày 1 hằng tháng</value></data>
+  <data name="Rep_AutoCloseConfirm" xml:space="preserve"><value>Bật tự chốt hằng tháng? 23:59 ngày 1, máy chủ chốt tháng trước; nếu tháng trước chưa có bản chốt đầy đủ thì chốt ngay. Tháng đã chốt chỉ Quản lý sửa được giờ hoàn thành.</value></data>
+  <data name="Rep_AutoCloseOk" xml:space="preserve"><value>Bật</value></data>
   <data name="Rep_ColRevision" xml:space="preserve"><value>Phiên bản</value></data>
   <data name="Rep_ColCreatedAt" xml:space="preserve"><value>Ngày chốt</value></data>
   <data name="Rep_ColOrders" xml:space="preserve"><value>Số đơn</value></data>

@@ -490,7 +490,7 @@ test("the panes of Reports and Catalog are saved in the shape the bridge takes a
   const saved = async () => (await fetch(app.base + "/local/api/ui-layout", { headers: { "X-PrintWork-Local-Token": "qa-csrf" } })).json();
   const center = await app.center("#repSnapHead");
   const wrap = await app.eval("(() => { const r = document.getElementById('repSplitWrap').getBoundingClientRect(); return { r: r.right, b: r.bottom, y: r.top + r.height / 2, x: r.left + r.width / 2 }; })()");
-  await app.drag({ x: center.x + 200, y: center.y }, { x: wrap.r - 10, y: wrap.y });
+  await app.drag(center, { x: wrap.r - 10, y: wrap.y });
   await app.until(async () => (await saved()).reports_layout.split_dir === "right", "reports saved");
   assert.equal((await saved()).reports_layout.snap_size, 380); // the usual size of the new axis
   assert.match(await app.eval("document.getElementById('toastMsg').textContent"), /./);
@@ -655,3 +655,118 @@ test("at 1024 x 640 the buttons under the report table stay on one row and on sc
     assert.equal(new Set(box.map((b) => b[0])).size, 1);
   } finally { await app.page.send("Emulation.clearDeviceMetricsOverride"); }
 });
+
+// ---------- Automatic closing ----------
+const auto = () => app.eval("(() => { const n = document.getElementById('repAutoClose'); return n && n.getClientRects().length ? n.getAttribute('aria-checked') : null; })()");
+const settingsReads = async () => (await app.control({})).loads.filter((p) => p.endsWith("/admin/settings")).length;
+const settingsWrites = async () => (await app.control({})).writes.filter((w) => w.path.endsWith("/admin/settings")).map((w) => w.body);
+const asking = () => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')");
+const said = () => app.until(() => app.eval("document.getElementById('pwToast').classList.contains('show') && document.getElementById('toastMsg').textContent"), "toast");
+const switchOn = async () => { await app.click("#repAutoClose"); await app.until(asking, "question"); await app.click("#pwConfirmCard .btn-primary"); };
+
+test("the manager switches automatic closing on after one question and off without one; the new version is read once", async () => {
+  await openReports();
+  await app.until(async () => (await auto()) === "false", "switch, off");
+  assert.deepEqual(await app.eval("(() => { const n = document.getElementById('repAutoClose'); return [n.getAttribute('role'), n.textContent, Boolean(n.closest('#repSnapHead'))]; })()"),
+    ["switch", "T\u1ef1 ch\u1ed1t 23:59 ng\u00e0y 1 h\u1eb1ng th\u00e1ng", true]);
+  await app.eval("(() => { const real = window.setTimeout; window.pwLate = []; window.setTimeout = (fn, ms, ...a) => (ms === 45000 ? window.pwLate.push(fn) : real(fn, ms, ...a)); return 1; })()");
+
+  await app.eval("document.getElementById('repAutoClose').focus()");
+  await app.key(" ");
+  await app.until(asking, "question");
+  assert.equal(await app.eval("document.getElementById('pwConfirmMsg').textContent"), await say("Rep_AutoCloseConfirm"));
+  assert.equal(await app.eval("document.querySelector('#pwConfirmCard .btn-primary').textContent"), "B\u1eadt");
+  await app.key("Escape");
+  assert.equal(await auto(), "false");
+  assert.deepEqual(await settingsWrites(), []);
+  assert.equal(await app.eval("document.activeElement.id"), "repAutoClose");
+
+  await app.control({ faults: { autoClose: { delay_ms: 400 } } });
+  await switchOn();
+  await app.until(() => app.eval("document.getElementById('repAutoClose').getAttribute('aria-disabled') === 'true'"), "saving");
+  await app.click("#repAutoClose");
+  await app.until(async () => (await auto()) === "true", "on");
+  assert.equal(await asking(), false);
+  assert.deepEqual(await settingsWrites(), [{ monthly_auto_close: true }]);
+
+  assert.equal(await app.eval("window.pwLate.length"), 1);
+  const before = await monthLoads();
+  await app.eval("window.pwLate[0]()");
+  await app.until(async () => (await monthLoads()) === before + 1 && (await loadedMonth()) === "2026-12", "read once more");
+
+  await app.click("#repAutoClose");
+  await app.until(async () => (await auto()) === "false", "off");
+  assert.equal(await asking(), false);
+  assert.deepEqual(await settingsWrites(), [{ monthly_auto_close: true }, { monthly_auto_close: false }]);
+  assert.equal(await app.eval("window.pwLate.length"), 1);
+});
+
+test("no switch and no request for a coordinator; no switch from an older server or without an answer, until a later read has one", async () => {
+  await openReports({ actor: "coord-1" });
+  assert.equal(await auto(), null);
+  assert.equal(await settingsReads(), 0);
+
+  await openReports();
+  await app.until(async () => (await auto()) === "false", "switch");
+  for (const adminSettings of [{ oldServer: true }, { status: 502, error_code: "server_unreachable" }]) {
+    await app.control({ faults: { adminSettings } });
+    await refresh();
+    await app.until(async () => (await auto()) === null, "no switch");
+    await app.control({ faults: {} });
+    await refresh();
+    await app.until(async () => (await auto()) === "false", "back");
+  }
+});
+
+test("a change that is refused keeps the old state and says why; a lost answer is settled by reading again", async () => {
+  await openReports();
+  await app.until(async () => (await auto()) === "false", "switch");
+  await app.control({ faults: { autoClose: { status: 403, error_code: "network_zone_forbidden" } } });
+  await switchOn();
+  assert.equal(await said(), await say("Err_network_zone_forbidden"));
+  assert.equal(await auto(), "false");
+
+  const lost = { status: 502, error_code: "server_unreachable" };
+  await app.control({ faults: { autoClose: lost } });
+  await switchOn();
+  await app.until(async () => (await app.eval("document.getElementById('toastMsg').textContent")) === await say("Err_server_unreachable"), "says why");
+  assert.equal(await auto(), "false");
+
+  await app.control({ faults: { autoClose: Object.assign({ saved: true }, lost) } });
+  await switchOn();
+  await app.until(async () => (await auto()) === "true", "it was written");
+});
+
+for (const theme of ["light", "dark"]) {
+  test("the switch keeps 3:1 off and on, and its bar holds in a narrow pane, " + theme, async () => {
+    await openReports({ theme });
+    await app.until(async () => (await auto()) === "false", "switch");
+    // Over the bar, whose colour is opaque: the track against the bar, and the knob against the track.
+    const ratios = () => app.eval(`(() => {
+      const rgba = (c) => { const v = c.match(/[\\d.]+/g).map(Number); return v.length === 3 ? [...v, 1] : v; };
+      const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3]));
+      const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const ratio = (a, b) => { const l = [lum(a), lum(b)].sort((x, y) => y - x); return (l[0] + 0.05) / (l[1] + 0.05); };
+      const track = document.querySelector("#repAutoClose > i");
+      const bar = rgba(getComputedStyle(document.getElementById("repSnapHead")).backgroundColor);
+      const t = over(rgba(getComputedStyle(track).backgroundColor), bar);
+      return [ratio(t, bar), ratio(rgba(getComputedStyle(track, "::after").backgroundColor), t)];
+    })()`);
+    assert.ok((await ratios()).every((r) => r >= 3), "off " + await ratios());
+    await switchOn();
+    await app.until(async () => (await auto()) === "true", "on");
+    assert.ok((await ratios()).every((r) => r >= 3), "on " + await ratios());
+    assert.deepEqual(await lowText("#repSnapHead"), []);
+
+    const fits = (width) => app.eval(`(() => {
+      const pane = document.getElementById("repSnapPane");
+      pane.style.setProperty("flex", "0 0 ${width}px"); pane.style.setProperty("width", "${width}px");
+      const box = (n) => n.getBoundingClientRect(), head = document.getElementById("repSnapHead");
+      const title = head.querySelector(".cat-pane-title"), text = head.querySelector("#repAutoClose > span"), track = head.querySelector("#repAutoClose > i");
+      return { height: box(head).height, inside: box(track).right <= box(head).right - 11 && box(track).width === 32, apart: box(title).right <= box(text).left, title: title.scrollWidth <= title.clientWidth, cut: text.scrollWidth > text.clientWidth };
+    })()`);
+    await app.eval("document.getElementById('repSplitWrap').style.setProperty('flex-direction', 'row')");
+    assert.deepEqual(await fits(280), { height: 47, inside: true, apart: true, title: true, cut: true });
+    assert.deepEqual(await fits(600), { height: 47, inside: true, apart: true, title: true, cut: false });
+  });
+}
