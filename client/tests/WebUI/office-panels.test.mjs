@@ -217,6 +217,45 @@ test("Read-only fields follow the role and the status", async () => {
   assert.equal(await zone(), true);
 });
 
+// The panel as a second screen uses it: the same module over the page's own nodes, with the rows and the loader of that screen.
+const asCaller = (js) => page.eval("(async () => { const { initInspector } = await import('/js/views/inspector-panel.js'); const { store, call } = await import('/js/core/store.js');"
+  + " const app = { layout: { tab: 'orders', inspectorDocked: true }, uncRoots: {}, views: {}, pinInspector() {} }; const panel = initInspector(app);"
+  + " const texts = (sel) => Array.from(document.querySelectorAll(sel)).map((n) => n.textContent);" + js + " })()");
+
+test("Several orders are counted from the rows of the calling screen", async () => {
+  await boot("mgr-1");
+  const r = await asCaller("const rows = [1, 2, 3, 4].map((n) => ({ id: 900000 + n, code: 'R' + n, status: 'done', area_sort: 1500000 }));"
+    + " await panel.showFor(rows.map((x) => x.id), { rows }); return [texts('#rpHeaderTitle')[0], texts('#rpContent .sum-stat-val'), texts('#rpContent .pw-rp-multi-row').length, texts('#rpContent .sum-stat-label')[0]];");
+  assert.match(r[0], /4/);
+  assert.equal(r[1][0], "4");
+  assert.match(r[1][1], /^6/);
+  assert.equal(r[2], 4);
+  assert.equal(r[3], "S\u1ed1 l\u1ec7nh");
+});
+
+test("An order of an archive package is shown read-only from the package alone", async () => {
+  await boot("mgr-1");
+  const { id } = await openRow("ready");
+  const r = await asCaller("const res = await call('GET', '/local/api/orders/" + id + "'); const data = JSON.parse(JSON.stringify(res.data));"
+    + " Object.assign(data.order, { printer_name: 'May cu', material_name: 'Vat lieu cu', customer_name: 'Khach goi' });"
+    + " const asked = []; const load = async (x) => { asked.push(x); return { ok: true, data }; }; const rows = [{ id: " + id + ", code: data.order.code, finishes: ['Can cu'] }];"
+    + " await panel.showFor([" + id + "], { rows, load }); await new Promise((d) => setTimeout(d, 50)); panel.touched(null);"
+    + " return { asked, text: texts('#rpTabPanel')[0], controls: document.querySelectorAll('#rpContent input:not([readonly]), #rpContent textarea, #rpContent .prop-val-btn, #rpReplaceFileBtn, #rpOpenFileBtn:not([disabled])').length,"
+    + " footer: document.getElementById('rpFooter').classList.contains('hidden'), tabs: document.querySelectorAll('#rpContent [data-rp-tab]').length };");
+  assert.deepEqual(r.asked, [id]);
+  for (const word of ["Khach goi", "May cu", "Vat lieu cu", "Can cu"]) assert.ok(r.text.includes(word), word);
+  assert.deepEqual([r.controls, r.footer, r.tabs], [0, true, 2]);
+});
+
+test("Reports show an order without anything that changes it", async () => {
+  await boot("mgr-1");
+  const { id } = await openRow("done");
+  assert.equal(await page.eval(q("#rpFooter") + ".classList.contains('hidden')"), false);
+  const r = await asCaller("app.layout.tab = 'reports'; await panel.showFor([" + id + "]); await new Promise((d) => setTimeout(d, 200));"
+    + " return [document.getElementById('rpFooter').classList.contains('hidden'), Boolean(document.getElementById('rpDoneAtBtn')), document.getElementById('rpOpenFileBtn').disabled];");
+  assert.deepEqual(r, [true, false, false]);
+});
+
 test("The delivery date is set by keyboard and sent as UTC+7 seconds", async () => {
   const inPopover = () => waitFor(q("#sharedPopover") + ".contains(document.activeElement)", "focus in the popover");
   await boot("mgr-1");
