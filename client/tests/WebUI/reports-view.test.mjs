@@ -438,3 +438,11 @@ for (const theme of ["light", "dark"]) {
     assert.deepEqual(await lowText("#rightPanel"), []);
   });
 }
+
+test("the month picker goes back to the running month with one press", async () => {
+  await openReports();
+  await toMonth("#repPrevBtn", "2026-11");
+  await app.click("#repMonthBtn");
+  assert.match(await app.eval("document.querySelector('#pwWin11Cal .w11-foot-btn').textContent"), /Th\u00e1ng n\u00e0y/);
+  await toMonth("#pwWin11Cal .w11-foot-btn", "2026-12");
+});

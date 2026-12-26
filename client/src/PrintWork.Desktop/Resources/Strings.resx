@@ -1564,7 +1564,6 @@
     <value>Mở xem</value>
   </data>
   <data name="Arch_Apply" xml:space="preserve"><value>Áp dụng</value></data>
-  <data name="Arch_ClampedTo" xml:space="preserve"><value>Chỉ đóng sổ tối đa đến {0} (không chạm tháng hiện tại).</value></data>
   <data name="Arch_FromMonth" xml:space="preserve"><value>Từ tháng</value></data>
   <data name="Arch_MonthsFormat" xml:space="preserve"><value>{0} tháng</value></data>
   <data name="Arch_Overlap" xml:space="preserve"><value>Khoảng tháng bị chồng lấn với gói đã đóng ({0}).</value></data>

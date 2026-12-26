@@ -592,9 +592,8 @@ export function initArchives(app) {
     apply.id = "archRangeCustomApply";
     apply.addEventListener("click", () => {
       const [first, last] = [from.dataset.monthVal, to.dataset.monthVal].sort();
-      if (last > lastClosable) showToast(t("Arch_ClampedTo", fmtMonth(lastClosable)));
       closePopover();
-      setRange(first < lastClosable ? first : lastClosable, last < lastClosable ? last : lastClosable);
+      setRange(first, last);
     });
     [from, to, apply].forEach((n) => form.appendChild(n));
     openPopover(anchor, items.concat(popSep(), form), { minWidth: 286, focus: true });

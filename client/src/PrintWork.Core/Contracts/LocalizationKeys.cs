@@ -244,7 +244,6 @@ namespace PrintWork.Core.Contracts
         public const string ArchEmptyList = "Arch_EmptyList";
         public const string ArchOpenSelected = "Arch_OpenSelected";
         public const string ArchApply = "Arch_Apply";
-        public const string ArchClampedTo = "Arch_ClampedTo";
         public const string ArchFromMonth = "Arch_FromMonth";
         public const string ArchMonthsFormat = "Arch_MonthsFormat";
         public const string ArchOverlap = "Arch_Overlap";

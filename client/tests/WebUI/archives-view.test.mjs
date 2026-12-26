@@ -144,7 +144,7 @@ test("an open package follows the mockup: details beside the filter bar, hidden 
   assert.equal(await shown(), 0);
 });
 
-test("months are packed from the bottom bar: presets, overlap, clamp and the new package on top", async () => {
+test("months are packed from the bottom bar: presets, overlap, months by hand and the new package on top", async () => {
   await openArchives();
   await app.until(() => app.eval("document.querySelectorAll('#archListTbody tr[data-archive-id]').length === 2"), "2 archives listed");
   const range = () => app.eval("document.getElementById('archRangeLabel').textContent");
@@ -164,12 +164,17 @@ test("months are packed from the bottom bar: presets, overlap, clamp and the new
   await app.click("#archCreateBtn");
   assert.match(await app.until(said, "overlap"), /archive-2026-08_2026-09\.zip/);
 
-  // Two months picked by hand: the wrong way round they are swapped, the running month is never reached.
+  // Two months picked by hand: the wrong way round they are swapped, the running month cannot be picked.
   await app.click("#archRangeBtn");
-  await app.eval("(document.getElementById('archCustomFrom').dataset.monthVal = '2026-12', document.getElementById('archCustomTo').dataset.monthVal = '2026-10', true)");
+  await app.click("#archCustomTo");
+  assert.equal(await app.eval("document.querySelectorAll('#pwWin11Cal .w11-my-btn:disabled').length"), 1); // December
+  await app.click("#pwWin11Cal .w11-my-btn:nth-child(10)");
+  assert.equal(await app.eval("document.getElementById('archCustomTo').textContent"), "10/2026");
+  await app.click("#archCustomFrom");
+  await app.click("#pwWin11Cal .w11-foot-btn"); // the last closed month
+  assert.equal(await app.eval("document.getElementById('archCustomFrom').textContent"), "11/2026");
   await app.click("#archRangeCustomApply");
   assert.equal(await range(), "10/2026 \u2013 11/2026");
-  assert.match(await said(), /11\/2026/);
 
   await app.click("#archCreateBtn");
   await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "question");
