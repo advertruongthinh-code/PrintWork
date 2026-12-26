@@ -6,13 +6,13 @@ const waiting = new Map(); // part -> {timer, body}
 const lost = new Map(); // part -> body of a save that failed
 let saving = Promise.resolve(); // one save at a time: the bridge answers in parallel, so an older one could land last
 
-// The layout on screen, as the bridge would answer it, against the defaults of UiPreferences (LocalConfigStore.cs). Units and pinned cards are no layout.
+// The layout on screen, as the bridge would answer it, against the defaults of UiPreferences (LocalConfigStore.cs). Units, pinned cards and the kind of one card are no layout.
 const DEFAULTS = {
   sidebar_mode: "open", sidebar_width: 248, sidebar_closed_groups: [], inspector_pinned: true, inspector_width: 364, dropzone_pinned: false, dropzone_height: 164,
   calendar_layout: { mode: "month", split_dir: "top", left_size: null, hidden: "none" },
   reports_layout: { snap_open: true, split_dir: "bottom", snap_size: 192, charts_open: false },
   catalog_layout: { split_dir: "top", top_size: 58, hidden: "none" },
-  kanban: { group_by: "none", sort_by: "updated_at", sort_direction: "desc", collapsed_columns: [] }
+  kanban: { group_by: "none", sort_by: "updated_at", sort_direction: "desc", collapsed_columns: [], card_mode: "full" }
 };
 let shown = {};
 const differs = (now, normal) => Object.keys(normal).some((k) => now[k] !== undefined && (normal[k] && normal[k].constructor === Object ? differs(now[k], normal[k]) : JSON.stringify(now[k]) !== JSON.stringify(normal[k])));

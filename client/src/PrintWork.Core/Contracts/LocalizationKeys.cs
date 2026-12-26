@@ -128,6 +128,11 @@ namespace PrintWork.Core.Contracts
         public const string KanbanQueueEmpty = "Kanban_QueueEmpty";
         public const string KanbanAlertNotListed = "Kanban_AlertNotListed";
         public const string KanbanLoadFailed = "Kanban_LoadFailed";
+        public const string KanbanCardModes = "Kanban_CardModes";
+        public const string KanbanCardFull = "Kanban_CardFull";
+        public const string KanbanCardCompact = "Kanban_CardCompact";
+        public const string KanbanCardHeader = "Kanban_CardHeader";
+        public const string KanbanCardModeTo = "Kanban_CardModeTo";
         public const string KanbanWatcherFaulted = "Kanban_WatcherFaulted";
         public const string RepSelectedSnapBanner = "Rep_SelectedSnapBanner";
         public const string RepChartsBtn = "Rep_ChartsBtn";

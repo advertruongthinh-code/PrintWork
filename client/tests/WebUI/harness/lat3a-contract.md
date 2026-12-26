@@ -85,7 +85,7 @@ Người dùng bỏ một mục xung đột sau khi đối chiếu. Trả như `
 
 `GET /local/api/orders/{id}/thumbnail`, `GET /local/api/catalogs`, `POST /local/api/smb/open`, `POST /local/api/smb/reveal` (chỉ `{order_id, file_version}`, gốc `SanXuat` của xưởng), `GET`, `PUT`, `DELETE /local/api/ui-layout`.
 
-`GET /local/api/ui-layout` của nhân viên in có thêm `kanban: {group_by, sort_by, sort_direction, collapsed_columns, collapsed_groups, pinned_order_ids}`. `PUT` nhận `{patch: {kanban: {...}}}` với đủ sáu trường. `group_by`: `none`, `printer`, `material`, `customer`; `sort_by`: `updated_at`, `delivery_at`, `area_m2`; `sort_direction`: `asc`, `desc`. `table_id` nhận thêm `report-items`, `archive-orders`.
+`GET /local/api/ui-layout` của nhân viên in có thêm `kanban: {group_by, sort_by, sort_direction, collapsed_columns, collapsed_groups, pinned_order_ids, card_mode, card_modes}`. `PUT` nhận `{patch: {kanban: {...}}}` với đủ tám trường. `group_by`: `none`, `printer`, `material`, `customer`; `sort_by`: `updated_at`, `delivery_at`, `area_m2`; `sort_direction`: `asc`, `desc`; `card_mode`: `full`, `compact`, `header`; `card_modes`: `[{order_id, mode}]` từ cũ tới mới, Core giữ 200 mục mới nhất. `table_id` nhận thêm `report-items`, `archive-orders`.
 
 ## 2. Báo cáo (`manager`, `coordinator`)
 

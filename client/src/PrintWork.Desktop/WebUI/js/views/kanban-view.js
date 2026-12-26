@@ -25,12 +25,12 @@ const SORTS = {
   delivery_at: [() => t("Kanban_SortDelivery"), () => t("Office_Col_Due"), (r) => r.due_sort],
   area_m2: [() => t("Kanban_SortArea"), () => t("Office_Col_Area"), (r) => r.area_sort || 0]
 };
-const DEFAULTS = { group_by: "none", sort_by: "updated_at", sort_direction: "desc", collapsed_columns: [], collapsed_groups: [], pinned_order_ids: [] };
+const MODE_NAME = { full: () => t("Kanban_CardFull"), compact: () => t("Kanban_CardCompact"), header: () => t("Kanban_CardHeader") };
+const NEXT_MODE = { full: "compact", compact: "header", header: "full" }; // the arrow of a card
+const DEFAULTS = { group_by: "none", sort_by: "updated_at", sort_direction: "desc", collapsed_columns: [], collapsed_groups: [], pinned_order_ids: [], card_mode: "full", card_modes: [] };
 const MAX_ITEMS = 50; // per request, as the server
-const MAX_SAVED = 200; // pins or folded groups that Core keeps; the oldest go first
+const MAX_SAVED = 200; // pins, folded groups or cards of their own kind that Core keeps; the oldest go first
 const DRAG_PX = 5;
-// Cards drawn per column at first, more than fill it (a card is over 100 px high); the next ones follow while it scrolls.
-const page = () => Math.max(12, Math.ceil(window.innerHeight / 100));
 const NEAR_PX = 600;
 
 const searchText = new WeakMap(); // row -> normalized text
@@ -46,6 +46,7 @@ function reasonText(e) {
 
 export function initKanban(app) {
   const board = $("kanbanBoard");
+  const modeBtns = Array.from($("kanbanCardModeSeg").children);
   const prefs = {}; // the kanban part of ui-layout
   let query = "";
   let failed = "";
@@ -62,11 +63,13 @@ export function initKanban(app) {
   const opened = new Map(); // order id -> revision whose detail the operator opened: its alert is dealt with
   const raised = new Set(); // alerts that arrived since the last load
   let fresh = []; // ids of orders that arrived while this page is open, until opened, over or closed by the operator
-  const cards = new Map(); // order id -> {sig, node}
+  const cards = new Map(); // order id -> {sig, node, code}
   const limit = {}; // lane -> number of cards drawn
   const scrolled = new Set(); // lanes away from their top; setting scrollTop costs a layout even when it is 0
+  // Cards drawn per column at first, more than fill it: with the gap a card takes 100 px, one that is only its header 45. The next ones follow while it scrolls.
+  const page = () => Math.max(12, Math.ceil(window.innerHeight / (prefs.card_mode === "header" || prefs.card_modes.some((m) => m.mode === "header") ? 45 : 100)));
   const firstPage = () => {
-    LANES.forEach((key) => { limit[key] = page(); });
+    LANES.forEach((key) => { limit[key] = 0; }); // render draws a page
     scrolled.forEach((key) => { lanes[key].body.scrollTop = 0; });
     scrolled.clear();
   };
@@ -74,6 +77,7 @@ export function initKanban(app) {
 
   const byId = (id) => store.rows.find((r) => r.id === id);
   const isPinned = (id) => prefs.pinned_order_ids.indexOf(id) >= 0;
+  const modeOf = (id) => (prefs.card_modes.find((m) => m.order_id === id) || { mode: prefs.card_mode }).mode;
   const canComplete = (r) => Boolean(r) && r.status === "ready" && r.can_complete === true && !queue.locked && !busy.has(r.id);
   const isUrgent = (r) => raised.has(r.id) || (r.urgent === true && opened.get(r.id) !== r.revision);
   const picks = () => {
@@ -87,6 +91,7 @@ export function initKanban(app) {
     Object.keys(DEFAULTS).forEach((key) => { prefs[key] = Array.isArray(DEFAULTS[key]) ? (Array.isArray(k[key]) ? k[key].slice() : []) : k[key] || DEFAULTS[key]; });
     if (!GROUPS[prefs.group_by]) prefs.group_by = DEFAULTS.group_by;
     if (!SORTS[prefs.sort_by]) prefs.sort_by = DEFAULTS.sort_by;
+    if (!MODE_NAME[prefs.card_mode]) prefs.card_mode = DEFAULTS.card_mode;
     if (LANES.every((x) => prefs.collapsed_columns.indexOf(x) >= 0)) prefs.collapsed_columns = LANES.filter((x) => x !== "ready");
     syncToolbar();
   }
@@ -97,6 +102,37 @@ export function initKanban(app) {
     if (key === "pinned_order_ids") animateFlip(board, render); else render();
     save();
   }
+  // The arrow of one card: that card alone goes one kind further.
+  function stepCard(id) {
+    const mode = NEXT_MODE[modeOf(id)];
+    const rest = prefs.card_modes.filter((m) => m.order_id !== id);
+    prefs.card_modes = mode === prefs.card_mode ? rest : rest.concat({ order_id: id, mode }).slice(-MAX_SAVED);
+    render();
+    save();
+  }
+  // Every card of the board, also those with a kind of their own. The first card in view of each column stays in view.
+  function setCardMode(mode) {
+    const cardsIn = (key) => Array.from(lanes[key].body.querySelectorAll(".k-card"));
+    const kept = Array.from(scrolled, (key) => {
+      const box = lanes[key].body;
+      const top = box.getBoundingClientRect().top;
+      const card = cardsIn(key).find((n) => n.getBoundingClientRect().bottom > top);
+      return card && { box, card, y: Math.max(top, card.getBoundingClientRect().top) };
+    }).filter(Boolean);
+    prefs.card_mode = mode;
+    prefs.card_modes = [];
+    syncToolbar();
+    if (LANES.some((key) => limit[key] < page())) render(); else cards.forEach(showMode); // the same cards in the same places
+    // A board of headers has over a hundred cards near the view: those that leave it are laid out after the first paint.
+    LANES.forEach((key) => {
+      const list = cardsIn(key);
+      const at = Math.max(0, list.findIndex((n) => kept.some((k) => k.card === n)));
+      list.forEach((n, i) => n.classList.toggle("is-far", Math.abs(i - at) > page()));
+    });
+    kept.forEach(({ box, card, y }) => { box.scrollTop += card.getBoundingClientRect().top - y; });
+    requestAnimationFrame(() => requestAnimationFrame(() => cards.forEach((c) => c.node.classList.remove("is-far"))));
+    save();
+  }
   function syncToolbar() {
     const asc = prefs.sort_direction === "asc";
     $("kanbanGroupLabel").textContent = GROUPS[prefs.group_by][0]();
@@ -105,6 +141,12 @@ export function initKanban(app) {
     clear(dir).appendChild(ico(asc ? "up-16" : "down-16", 14, 1.6));
     dir.dataset.tip = t("Kanban_OrderTip", t(asc ? "Kanban_Ascending" : "Kanban_Descending"));
     dir.setAttribute("aria-label", t("Kanban_SortDirection") + ". " + dir.dataset.tip);
+    modeBtns.forEach((b) => {
+      const on = b.dataset.cardMode === prefs.card_mode;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", String(on));
+      b.tabIndex = on ? 0 : -1;
+    });
   }
 
   // ---------- Columns ----------
@@ -146,13 +188,13 @@ export function initKanban(app) {
   board.setAttribute("aria-describedby", help.id);
 
   // ---------- Cards ----------
-  function button(cls, act, id, iconName, label) {
+  function button(cls, act, id, iconName, label, stroke) {
     const b = el("button", cls);
     b.type = "button";
     b.dataset.act = act;
     b.dataset.id = String(id);
     b.tabIndex = -1;
-    b.appendChild(ico(iconName, 14));
+    b.appendChild(ico(iconName, 14, stroke));
     if (label) b.appendChild(el("span", null, label));
     return b;
   }
@@ -169,14 +211,18 @@ export function initKanban(app) {
     card.setAttribute("role", "group");
     if (canComplete(r) || pinned) card.dataset.drag = "1";
     const head = el("div", "k-card-header" + (isOverdue(r, store.todayIso) ? " overdue" : ""));
-    head.appendChild(el("span", "k-card-due-text num", due));
+    const lead = el("div", "k-card-lead");
+    lead.appendChild(el("span", "k-card-due-text num", due));
+    lead.appendChild(el("span", "k-card-area num", fmtAreaUnit(r.area_sort)));
+    lead.appendChild(el("span", "k-card-name", r.customer || "\u2014"));
+    head.appendChild(lead);
     const right = el("div", "k-card-header-right");
-    right.appendChild(el("span", "k-card-area num", fmtAreaUnit(r.area_sort)));
     const pin = button("pin-btn" + (pinned ? " pinned" : ""), "pin", r.id, "pin-16");
     pin.dataset.tip = t(pinned ? "Kanban_Unpin" : "Kanban_Pin");
     pin.setAttribute("aria-label", pin.dataset.tip + ": " + r.code);
     pin.setAttribute("aria-pressed", String(pinned));
     right.appendChild(pin);
+    right.appendChild(button("mode-btn", "mode", r.id, "chevron-down", null, 2));
     head.appendChild(right);
     card.appendChild(head);
 
@@ -229,6 +275,15 @@ export function initKanban(app) {
       FILE_TEXT[r.status] ? FILE_TEXT[r.status]() : LANE_TITLE[r.status](), state, urgent ? t("Filter_Alert") : ""].filter(Boolean).join(", "));
     return card;
   }
+  // The kind is an attribute: the style sheet hides what a compact card or a header leaves out, so no card is built again.
+  function showMode(c, id) {
+    const mode = modeOf(id);
+    if (c.node.dataset.mode === mode) return;
+    c.node.dataset.mode = mode;
+    const arrow = c.node.querySelector(".mode-btn");
+    arrow.dataset.tip = t("Kanban_CardModeTo", MODE_NAME[NEXT_MODE[mode]](), c.code);
+    arrow.setAttribute("aria-label", arrow.dataset.tip);
+  }
   // Cards are kept while what they show stays the same: filtering, sorting and selecting only move nodes.
   function cardOf(r) {
     const o = r.outbox;
@@ -236,9 +291,10 @@ export function initKanban(app) {
       o ? o.state + o.last_error : "", canComplete(r), isUrgent(r), isPinned(r.id), units.dim, units.area, store.todayIso].join("\n");
     let c = cards.get(r.id);
     if (!c || c.sig !== sig) {
-      c = { sig, node: buildCard(r) };
+      c = { sig, node: buildCard(r), code: r.code };
       cards.set(r.id, c);
     }
+    showMode(c, r.id);
     return c.node;
   }
 
@@ -291,6 +347,7 @@ export function initKanban(app) {
     const q = normalizeSearch(query.trim());
     const open = LANES.filter((x) => prefs.collapsed_columns.indexOf(x) < 0).length;
     laneRows = {};
+    LANES.forEach((key) => { limit[key] = Math.max(limit[key], page()); });
     LANES.forEach((key) => {
       const ui = lanes[key];
       const folded = prefs.collapsed_columns.indexOf(key) >= 0;
@@ -373,9 +430,7 @@ export function initKanban(app) {
     render();
   }));
   window.addEventListener("resize", () => { // a taller column must still fill
-    if (LANES.every((key) => limit[key] >= page())) return;
-    LANES.forEach((key) => { limit[key] = Math.max(limit[key], page()); });
-    render();
+    if (LANES.some((key) => limit[key] < page())) render();
   });
   function renderSelection() {
     const on = picks();
@@ -691,7 +746,8 @@ export function initKanban(app) {
       if (act.dataset.act === "pin") toggle("pinned_order_ids", id);
       else if (act.dataset.act === "file") openFile(id);
       else if (act.dataset.act === "dismiss") dismiss(id, byId(id).code);
-      else if (!quiet || e.detail < 2) complete([id]); // the second half of a double click may land on the next card, which nobody is asked about
+      else if (act.dataset.act === "mode") stepCard(id);
+      else if (act.dataset.act === "done" && (!quiet || e.detail < 2)) complete([id]); // the second half of a double click may land on the next card, which nobody is asked about
       return;
     }
     const card = e.target.closest(".k-card");
@@ -828,6 +884,15 @@ export function initKanban(app) {
   menu("kanbanGroupBtn", () => Object.keys(GROUPS).map((k) => radio(GROUPS[k][1](), prefs.group_by === k, () => { prefs.group_by = k; })));
   menu("kanbanSortBtn", () => Object.keys(SORTS).map((k) => radio(SORTS[k][1](), prefs.sort_by === k, () => { prefs.sort_by = k; prefs.sort_direction = k === "delivery_at" ? "asc" : "desc"; })));
   $("kanbanSortDirBtn").addEventListener("click", () => { prefs.sort_direction = prefs.sort_direction === "asc" ? "desc" : "asc"; syncToolbar(); firstPage(); render(); save(); });
+  $("kanbanCardModeSeg").addEventListener("click", (e) => { const b = e.target.closest("[data-card-mode]"); if (b) setCardMode(b.dataset.cardMode); });
+  $("kanbanCardModeSeg").addEventListener("keydown", (e) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const b = modeBtns[(modeBtns.indexOf(e.target) + step + modeBtns.length) % modeBtns.length];
+    b.focus();
+    setCardMode(b.dataset.cardMode);
+  });
   const search = $("kanbanSearch");
   function setQuery(q) {
     query = q;

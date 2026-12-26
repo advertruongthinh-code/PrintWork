@@ -1247,11 +1247,6 @@ html[data-theme="dark"] .gh-group-row td { box-shadow: 0 1px 3px rgba(0, 0, 0, 0
 html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); color: #93C5FD; border-color: rgba(147, 197, 253, 0.22); }
 .k-card-cust { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-@container (min-width: 340px) {
-  .k-card-actions { display: flex; justify-content: flex-end; gap: 6px; }
-  .k-card-actions .btn { width: 106px; }
-}
-
 /* Inspector Panel (Docked inside Side Dock or 0px-Gap Floating Hover-Peek inside .workspace) */
 .right-panel {
   width: 364px; min-width: 300px; max-width: 540px;
