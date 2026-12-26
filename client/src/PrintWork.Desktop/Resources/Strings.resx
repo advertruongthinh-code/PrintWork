@@ -48,15 +48,15 @@
   <data name="Nas_probe_unavailable" xml:space="preserve"><value>Không kiểm tra được</value></data>
 
   <data name="Reason_manager_override" xml:space="preserve"><value>Quản lý phê duyệt trực tiếp</value></data>
-  <data name="Reason_customer_file_updated" xml:space="preserve"><value>Khách gửi lại tệp sửa</value></data>
-  <data name="Reason_print_defect_reprint" xml:space="preserve"><value>In lỗi cần in lại</value></data>
-  <data name="Reason_printer_maintenance_switch" xml:space="preserve"><value>Máy in bảo trì / chuyển máy</value></data>
-  <data name="Reason_printer_load_balance" xml:space="preserve"><value>Điều phối giảm tải máy in</value></data>
-  <data name="Reason_customer_cancelled" xml:space="preserve"><value>Khách hàng hủy đơn</value></data>
-  <data name="Reason_duplicate_order" xml:space="preserve"><value>Trùng lệnh</value></data>
+  <data name="Reason_customer_file_updated" xml:space="preserve"><value>Khách cập nhật tệp / nội dung</value></data>
+  <data name="Reason_print_defect_reprint" xml:space="preserve"><value>Lỗi in / cần in lại</value></data>
+  <data name="Reason_printer_maintenance_switch" xml:space="preserve"><value>Bảo trì máy in / chuyển máy</value></data>
+  <data name="Reason_printer_load_balance" xml:space="preserve"><value>Cân bằng tải máy in</value></data>
+  <data name="Reason_customer_cancelled" xml:space="preserve"><value>Khách hủy đơn</value></data>
+  <data name="Reason_duplicate_order" xml:space="preserve"><value>Lệnh trùng lặp</value></data>
   <data name="Reason_data_entry_correction" xml:space="preserve"><value>Sửa sai sót nhập liệu</value></data>
-  <data name="Reason_late_completion_cover" xml:space="preserve"><value>Hoàn thành hộ cuối ca</value></data>
-  <data name="Reason_custom" xml:space="preserve"><value>Lý do khác</value></data>
+  <data name="Reason_late_completion_cover" xml:space="preserve"><value>Văn phòng hoàn thành thay xưởng</value></data>
+  <data name="Reason_custom" xml:space="preserve"><value>Khác (nhập lý do)...</value></data>
 
   <data name="Event_draft_created" xml:space="preserve"><value>Tạo nháp</value></data>
   <data name="Event_draft_duplicated" xml:space="preserve"><value>Nhân bản nháp</value></data>
@@ -269,8 +269,8 @@
   <data name="Dialog_ReasonTitle" xml:space="preserve"><value>Nhập lý do thao tác</value></data>
   <data name="Dialog_ReasonCode" xml:space="preserve"><value>Lý do chuẩn</value></data>
   <data name="Dialog_ReasonText" xml:space="preserve"><value>Ghi chú chi tiết</value></data>
-  <data name="Dialog_ReasonRequired" xml:space="preserve"><value>Vui lòng chọn lý do hoặc nhập tối thiểu 5 ký tự chữ/số khi chọn Lý do khác.</value></data>
-  <data name="InlineConfirm_ReasonPlaceholder" xml:space="preserve"><value>Nhập lý do chi tiết (tối thiểu 5 ký tự chữ/số)...</value></data>
+  <data name="Dialog_ReasonRequired" xml:space="preserve"><value>Lý do cần ít nhất 5 ký tự chữ hoặc số.</value></data>
+  <data name="InlineConfirm_ReasonPlaceholder" xml:space="preserve"><value>Nhập lý do...</value></data>
   <data name="Dialog_ReplaceFileTitle" xml:space="preserve"><value>Thay tệp in sang phiên bản mới</value></data>
   <data name="Dialog_SelectReadyFile" xml:space="preserve"><value>Chọn tệp sẵn sàng từ Dropzone</value></data>
   <data name="Dialog_ChangePrinterTitle" xml:space="preserve"><value>Đổi máy in sau phát hành</value></data>
@@ -807,6 +807,9 @@
   <data name="Kanban_OrderTip" xml:space="preserve"><value>Thứ tự: {0}</value></data>
   <data name="Kanban_KeyHelp" xml:space="preserve"><value>Phím mũi tên để đi giữa các thẻ, Enter để mở chi tiết, phím cách để chọn nhiều thẻ, Alt và mũi tên lên hoặc xuống để đổi chỗ thẻ ghim.</value></data>
   <data name="Kanban_PinMoved" xml:space="preserve"><value>Đã cập nhật thứ tự thẻ ghim</value></data>
+  <data name="Kanban_AskAgain" xml:space="preserve"><value>Bật lại nhắc</value></data>
+  <data name="Kanban_AskAgainDone" xml:space="preserve"><value>Đã bật lại toàn bộ xác nhận</value></data>
+  <data name="Kanban_DontAsk" xml:space="preserve"><value>Không hỏi lại trong phiên này</value></data>
   <data name="Kanban_CompleteConfirm" xml:space="preserve"><value>Hoàn thành {0} lệnh? Thợ in không thể hoàn tác.</value></data>
   <data name="Kanban_CompleteOneConfirm" xml:space="preserve"><value>Hoàn thành lệnh {0}? Thợ in không thể hoàn tác.</value></data>
   <data name="Kanban_CompleteTip" xml:space="preserve"><value>Hoàn thành {0} lệnh</value></data>
@@ -938,6 +941,17 @@
   <data name="Settings_UncInvalid" xml:space="preserve"><value>Đường dẫn SMB phải có dạng \\máy\thư mục.</value></data>
   <data name="Office_AccountMenu" xml:space="preserve"><value>Tài khoản &amp; Bố cục giao diện</value></data>
   <data name="Office_ActionDone" xml:space="preserve"><value>Đã thực hiện "{0}" cho {1}</value></data>
+  <data name="Office_AskCancelFormat" xml:space="preserve"><value>Hủy lệnh {0}?</value></data>
+  <data name="Office_AskCancelManyFormat" xml:space="preserve"><value>Hủy {0} lệnh đã chọn?</value></data>
+  <data name="Office_AskCompleteFormat" xml:space="preserve"><value>Hoàn thành thay cho xưởng ({0} lệnh)?</value></data>
+  <data name="Office_AskDeleteDraftFormat" xml:space="preserve"><value>Xóa nháp {0}?</value></data>
+  <data name="Office_AskDeleteDraftsFormat" xml:space="preserve"><value>Xóa {0} lệnh nháp?</value></data>
+  <data name="Office_AskDuplicateFormat" xml:space="preserve"><value>Nhân bản lệnh {0} thành nháp?</value></data>
+  <data name="Office_AskDuplicateManyFormat" xml:space="preserve"><value>Nhân bản {0} lệnh thành nháp?</value></data>
+  <data name="Office_AskReopenFormat" xml:space="preserve"><value>Mở lại lệnh {0}?</value></data>
+  <data name="Office_AskReopenManyFormat" xml:space="preserve"><value>Mở lại {0} lệnh đã hoàn thành?</value></data>
+  <data name="Office_AskSoftDeleteFormat" xml:space="preserve"><value>Xóa mềm lệnh {0}?</value></data>
+  <data name="Office_AskSoftDeleteManyFormat" xml:space="preserve"><value>Xóa mềm {0} lệnh đã hủy?</value></data>
   <data name="Office_AddSort" xml:space="preserve"><value>Thêm sắp xếp theo cột này</value></data>
   <data name="Office_AgendaEmpty" xml:space="preserve"><value>Không có đơn phù hợp trong ngày này.</value></data>
   <data name="Office_AgendaEmptyMulti" xml:space="preserve"><value>Không có đơn phù hợp trong các ngày đã chọn.</value></data>
@@ -954,6 +968,7 @@
   <data name="Office_Col_Time" xml:space="preserve"><value>Giờ</value></data>
   <data name="Office_Collapse" xml:space="preserve"><value>Thu gọn</value></data>
   <data name="Office_ColumnOptions" xml:space="preserve"><value>Tùy chọn cột</value></data>
+  <data name="Office_CalendarTitleFormat" xml:space="preserve"><value>Tháng {0}, {1}</value></data>
   <data name="Office_ConfirmAction" xml:space="preserve"><value>{0}: {1}?</value></data>
   <data name="Office_ConfirmEnter" xml:space="preserve"><value>Xác nhận (Enter)</value></data>
   <data name="Office_ConflictField" xml:space="preserve"><value>Mục</value></data>
@@ -1023,7 +1038,7 @@
   <data name="Office_Loading" xml:space="preserve"><value>Đang tải...</value></data>
   <data name="Office_Material" xml:space="preserve"><value>Vật liệu in</value></data>
   <data name="Office_Me" xml:space="preserve"><value>Tôi ({0})</value></data>
-  <data name="Office_MonthShortFormat" xml:space="preserve"><value>Thg {0}</value></data>
+  <data name="Office_MonthShortFormat" xml:space="preserve"><value>T{0}</value></data>
   <data name="Office_MonthYearFormat" xml:space="preserve"><value>Tháng {0}/{1}</value></data>
   <data name="Office_Next7Days" xml:space="preserve"><value>7 ngày tới</value></data>
   <data name="Office_NextWeek" xml:space="preserve"><value>Tuần sau</value></data>
@@ -1083,6 +1098,8 @@
   <data name="Office_Status_ready" xml:space="preserve"><value>Sẵn sàng in</value></data>
   <data name="Office_TabHistory" xml:space="preserve"><value>Lịch sử</value></data>
   <data name="Office_TabInfo" xml:space="preserve"><value>Thông tin</value></data>
+  <data name="Office_ThemeInUseFormat" xml:space="preserve"><value>{0} (đang dùng)</value></data>
+  <data name="Office_ThemeMachine" xml:space="preserve"><value>Theo máy</value></data>
   <data name="Office_TodayWithDate" xml:space="preserve"><value>Hôm nay ({0})</value></data>
   <data name="Office_ToggleAndOr" xml:space="preserve"><value>Bấm để chuyển AND / OR</value></data>
   <data name="Office_TotalArea" xml:space="preserve"><value>Tổng diện tích</value></data>
@@ -1188,8 +1205,12 @@
   <data name="Office_ReopenEdit" xml:space="preserve"><value>Mở lại để sửa</value></data>
   <data name="Office_UnsavedRow" xml:space="preserve"><value>Lệnh {0} chưa lưu, nội dung đã nhập vẫn còn.</value></data>
   <data name="Office_AccountTitle" xml:space="preserve"><value>Tài khoản đăng nhập</value></data>
+  <data name="Office_LayoutCustom" xml:space="preserve"><value>Đã tùy chỉnh</value></data>
+  <data name="Office_LayoutDefault" xml:space="preserve"><value>Mặc định</value></data>
   <data name="Office_LayoutReset" xml:space="preserve"><value>Đặt lại bố cục mặc định</value></data>
-  <data name="Office_LayoutResetDone" xml:space="preserve"><value>Đã đặt lại bố cục mặc định.</value></data>
+  <data name="Office_LayoutResetDone" xml:space="preserve"><value>Đã đặt lại bố cục mặc định cho {0}</value></data>
+  <data name="Office_LayoutSave" xml:space="preserve"><value>Lưu bố cục hiện tại</value></data>
+  <data name="Office_LayoutSavedFormat" xml:space="preserve"><value>Đã lưu bố cục giao diện cho {0}</value></data>
   <data name="Office_LayoutTitle" xml:space="preserve"><value>Bố cục giao diện</value></data>
   <data name="Office_LogoutDirty" xml:space="preserve"><value>Có thay đổi chưa lưu. Bỏ thay đổi và đăng xuất?</value></data>
   <data name="Office_StreamLost" xml:space="preserve"><value>Mất liên lạc với PrintWork trên máy này, đang nối lại. Dữ liệu có thể đã cũ.</value></data>
