@@ -4,8 +4,10 @@ import { showToast } from "./confirm-modal.js";
 
 const waiting = new Map(); // part -> {timer, body}
 let failed = false;
+let saving = Promise.resolve(); // one save at a time: the bridge answers in parallel, so an older one could land last
 
 async function send(part) {
+  if (!waiting.has(part)) return;
   const { timer, body } = waiting.get(part);
   clearTimeout(timer);
   waiting.delete(part);
@@ -15,7 +17,7 @@ async function send(part) {
 }
 export function saveLayout(part, body) {
   if (waiting.has(part)) clearTimeout(waiting.get(part).timer);
-  waiting.set(part, { timer: setTimeout(() => send(part), 160), body });
+  waiting.set(part, { timer: setTimeout(() => { saving = saving.then(() => send(part)); }, 160), body });
 }
 export const flushLayout = () => Promise.all(Array.from(waiting.keys(), send));
 window.addEventListener("pagehide", flushLayout);
@@ -24,5 +26,5 @@ window.addEventListener("pagehide", flushLayout);
 export function resetLayout() {
   waiting.forEach((w) => clearTimeout(w.timer));
   waiting.clear();
-  return call("DELETE", API.uiLayout);
+  return (saving = saving.then(() => call("DELETE", API.uiLayout)));
 }

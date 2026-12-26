@@ -180,6 +180,8 @@ async function officeApi(req, res, path, url) {
     if (req.method === "PUT") {
       if (req.headers["x-printwork-document"] !== documentId()) return send(res, 409, { error_code: "stale_window", message: "Err_stale_window" });
       const body = await readBody(req);
+      const slow = office.faults.slow_layout; // the first save only, as on a busy PC
+      if (slow) { delete office.faults.slow_layout; await new Promise((r) => setTimeout(r, slow.delay_ms)); }
       if (body.table_id) saved.tables[body.table_id] = body.patch; else Object.assign(saved, body.patch);
       layouts.set(office.actor.username, saved);
     } else if (req.method === "DELETE") {

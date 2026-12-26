@@ -60,6 +60,25 @@ test("sidebar, detail panel and tray come back at the size they were left, and r
   await app.until(async () => JSON.stringify(await sizes()) === JSON.stringify(defaults), "defaults");
 });
 
+test("a slow save never lands after a newer one or after the reset", async () => {
+  await app.open({ rows: 60 });
+  const saved = () => app.eval("import('/js/core/store.js').then((m) => m.call('GET', m.API.uiLayout)).then((r) => r.data)");
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  await app.control({ faults: { slow_layout: { delay_ms: 900 } } });
+  await app.click("#sidebarToggleBtn");
+  await pause(300); // the first save is on its way
+  await app.click("#toggleDropzoneBtn");
+  await pause(1400);
+  assert.deepEqual([(await saved()).sidebar_mode, (await saved()).dropzone_pinned], ["slim", true]);
+  await app.control({ faults: { slow_layout: { delay_ms: 900 } } });
+  await app.click("#sidebarToggleBtn");
+  await pause(300);
+  await app.click("#roleBtn");
+  await app.eval("(document.querySelectorAll('#sharedPopover .gh-menu-item')[0].click(), true)");
+  await pause(1400);
+  assert.equal((await saved()).sidebar_mode, undefined);
+});
+
 test("signing out also asks while a row is being edited or an unsaved row waits", async () => {
   await app.open({ rows: 60, actor: "mgr-1" });
   const logout = async () => { await app.eval("(document.getElementById('roleBtn').click(), document.querySelectorAll('#sharedPopover .gh-menu-item')[1].click(), true)"); };
