@@ -494,12 +494,18 @@ namespace PrintWork.Core.Services
         }
 
         /// <summary>net48 does not cancel a response body that is being read, so a stalled one is left behind, not waited for.</summary>
-        private static async Task<T> UnlessAsync<T>(Task stalled, Task<T> work)
+        private static async Task UnlessAsync(Task stalled, Task work)
         {
             if (await Task.WhenAny(work, stalled) != work)
             {
                 await stalled; // throws
             }
+            await work;
+        }
+
+        private static async Task<T> UnlessAsync<T>(Task stalled, Task<T> work)
+        {
+            await UnlessAsync(stalled, (Task)work);
             return await work;
         }
 
@@ -551,7 +557,7 @@ namespace PrintWork.Core.Services
             using HttpResponseMessage resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!resp.IsSuccessStatusCode)
             {
-                await ThrowMappedExceptionAsync(req, resp, ct);
+                await UnlessAsync(stalled, ThrowMappedExceptionAsync(req, resp, ct));
             }
 
             long? totalBytes = resp.Content.Headers.ContentLength;
