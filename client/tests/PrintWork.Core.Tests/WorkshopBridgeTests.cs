@@ -267,6 +267,37 @@ namespace PrintWork.Core.Tests
             Assert.Equal("revision_conflict", f.Workshop.Outbox!.Snapshot().Single().LastError);
         }
 
+        [Theory]
+        [InlineData(false, "Failed to persist workshop outbox before send: ")]
+        [InlineData(true, "Could not update workshop outbox metadata: ")]
+        public async Task A_queue_file_that_cannot_be_written_is_logged_without_its_path(bool afterSend, string message)
+        {
+            using var f = new BridgeFixture();
+            f.SignIn("op-1");
+            List<JsonElement> cards = Pending(await f.SendAsync("GET", "workshop/board", null, 200));
+            f.Away = true;
+            await f.SendAsync("POST", $"orders/{Id(cards[0])}/complete", new { expected_revision = Revision(cards[0]) }, 200);
+            f.Away = false;
+            FileStream? held = null;
+            FileStream Hold() => held ??= new FileStream(f.OutboxPath("an.nv"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            f.Reply = r => r.RequestUri.AbsolutePath == "/api/orders/batch/complete" && Hold() is not null ? throw new HttpRequestException("away") : null;
+            try
+            {
+                if (!afterSend)
+                {
+                    Hold();
+                }
+                await f.SendAsync("POST", $"orders/{Id(cards[1])}/complete", new { expected_revision = Revision(cards[1]) }, 200);
+            }
+            finally
+            {
+                held?.Dispose();
+            }
+
+            string line = File.ReadAllLines(Directory.GetFiles(f.Store.LogsDirectory, "printwork-*.log").Single()).Last(l => l.Contains(message));
+            Assert.Matches("^[A-Za-z]+Exception$", line.Substring(line.IndexOf(message, StringComparison.Ordinal) + message.Length));
+        }
+
         // ---- one owner of the queue file -----------------------------------------------------------------------------
 
         [Fact]
