@@ -353,18 +353,25 @@ export function initOrders(app) {
   // or a row still being edited keeps it out of the table. The panel is shared: another tab keeps its own order in it.
   let opened = false;
   let fresh = null;
+  let awaited = null; // drafts in the panel whose rows Core has not loaded yet: picked on arrival if the user did not move on
   function afterLoad(ok) {
     const first = ok && !opened;
-    const drafts = fresh;
+    const panel = app.views.inspector;
+    const late = awaited && !selected.length && !panel.dirty() && String(panel.currentIds()) === String(awaited[0]) ? awaited : null;
+    const drafts = fresh || late;
+    const show = Boolean(fresh);
     opened = opened || ok;
-    fresh = null;
+    fresh = awaited = null;
     if (app.layout.tab !== "orders") return;
     const ids = table.view.map((r) => r.id);
     const shownDrafts = drafts ? ids.filter((id) => drafts.includes(id)) : [];
     if (shownDrafts.length) table.select(shownDrafts, shownDrafts[0]);
     else if (drafts) {
-      table.select([], null, true); // as in a drag: only the next line asks about unsaved input
-      app.views.inspector.showFor([drafts[0]]);
+      if (show) {
+        table.select([], null, true); // as in a drag: only the next line asks about unsaved input
+        panel.showFor([drafts[0]]);
+      }
+      if (!store.rows.some((r) => drafts.includes(r.id))) awaited = drafts;
     } else if (first && ids.length && !selected.length) table.select([ids[0]], ids[0]);
   }
   // Ctrl+A and Esc work from anywhere on the tab (mockup), except where they already mean something: text fields, menus, dialogs.

@@ -430,3 +430,26 @@ test("a draft without a file waits for one, in the table, the filter and the det
   await app.key("Enter");
   assert.equal(await app.eval("document.getElementById('ordersFilterBox').dataset.resultCount"), "1");
 });
+
+test("a draft whose row comes with a later load is picked then, unless another order was opened meanwhile", async () => {
+  const late = async (between) => {
+    await emptyDraft();
+    await app.control({ faults: { silent: true, stale: 1 } });
+    await app.click("#newOrderBtn");
+    await app.until(async () => (await created()).length === 1, "created");
+    await app.until(async () => (await title()).includes("PW-2026-000061"), "its details");
+    if (between) await between();
+    const had = await app.eval("document.querySelectorAll('#ordersTbody tr.selected').length");
+    await app.control({ event: "local.refresh", data: { scope: "orders", generation: 900 } });
+    await app.until(() => app.eval("import('/js/core/store.js').then((m) => m.store.rows.length === 61)"), "its row");
+    await new Promise((r) => setTimeout(r, 200));
+    return [had, await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr.selected .cell-code'), (n) => n.textContent)")];
+  };
+  assert.deepEqual(await late(), [0, ["PW-2026-000061"]]);
+  let other;
+  const [had, picked] = await late(async () => {
+    await app.click("#ordersTbody tr[data-row-idx='3']");
+    other = await app.eval("document.querySelector('#ordersTbody tr.selected .cell-code').textContent");
+  });
+  assert.deepEqual([had, picked], [1, [other]]);
+});
