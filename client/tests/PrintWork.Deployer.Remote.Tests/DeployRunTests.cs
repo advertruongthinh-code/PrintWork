@@ -241,6 +241,8 @@ namespace PrintWork.Deployer.Remote.Tests
         [InlineData(true, 8)]
         [InlineData(false, 9)]
         [InlineData(true, 9)]
+        [InlineData(false, 10)]
+        [InlineData(true, 10)]
         public async Task A_crash_at_any_command_from_p2_to_p7_leaves_a_state_that_two_restarts_never_change_and_one_confirmation_closes(bool afterTheEffect, int packageSchema)
         {
             World clean = NewWorld(7, packageSchema);

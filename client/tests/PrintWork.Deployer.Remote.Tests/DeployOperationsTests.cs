@@ -937,6 +937,22 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
+        public async Task The_schema_path_is_checked_again_before_p5_writes_and_before_p6_starts()
+        {
+            var rig = new Rig(maxSchema: 10);
+            rig.Nas.SchemaVersion = "9";
+            DeploySnapshot snap = await rig.Ops.BackUpAsync(rig.Request, CancellationToken.None);
+            int before = rig.Ssh.Commands.Count;
+
+            DeployRequest older = new Rig(maxSchema: 8).Request;
+            DeployerException p5 = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.WriteConfigAsync(older, snap, CancellationToken.None));
+            DeployerException p6 = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.StartNewVersionAsync(older, CancellationToken.None));
+            Assert.Equal((DeployerErrorCode.ManifestInvalid, DeployPhase.P5), (p5.Code, p5.Phase));
+            Assert.Equal((DeployerErrorCode.ManifestInvalid, DeployPhase.P6), (p6.Code, p6.Phase));
+            Assert.DoesNotContain(rig.Ssh.Commands.Skip(before), c => c.Stdin is not null || c.Args.FirstOrDefault() == "compose");
+        }
+
+        [Fact]
         public async Task Upgrade_rejects_non_null_role_mapping_json_at_p3_and_p5()
         {
             var rig = new Rig(roleMappingOverride: "{\"schema_version\":1,\"entries\":[]}");

@@ -18,6 +18,10 @@ namespace PrintWork.Deployer
         private RollbackTarget? _rollback;
         private string _rollbackFeedback = string.Empty;
 
+        /// <summary>The confirmation and the UI thread; a test has neither a window nor an Application.</summary>
+        internal Func<bool>? ConfirmRollback { get; set; }
+        internal Func<Action, Task> OnUiThread { get; set; } = action => Application.Current.Dispatcher.InvokeAsync(action).Task;
+
         public bool CanRollback => _rollback is not null && CanEditOptions && Connect.IsConnected;
         public string RollbackFeedback { get => _rollbackFeedback; private set => SetProperty(ref _rollbackFeedback, value); }
 
@@ -41,7 +45,7 @@ namespace PrintWork.Deployer
                 }
             }
 
-            await Application.Current.Dispatcher.InvokeAsync(() =>
+            await OnUiThread(() =>
             {
                 _rollback = target;
                 RollbackFeedback = feedback;
@@ -52,8 +56,8 @@ namespace PrintWork.Deployer
         public Task RollbackAsync() => RunAdminActionAsync(async ct =>
         {
             RollbackTarget prior = _rollback ?? throw new DeployerException(DeployerErrorCode.StepFailed, "no deployment rollback is available");
-            if (MessageBox.Show(_window(), LocExtension.Format("RollbackConfirm", prior.Version), LocExtension.Get("Rollback"),
-                    MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK)
+            if (!(ConfirmRollback?.Invoke() ?? MessageBox.Show(_window(), LocExtension.Format("RollbackConfirm", prior.Version), LocExtension.Get("Rollback"),
+                    MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK))
             {
                 return;
             }
