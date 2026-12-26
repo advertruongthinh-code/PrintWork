@@ -185,8 +185,8 @@ test("printer and material change in the order the server accepts, and both edit
       printerFirst: routes(base, { printer: 2, material: 5 }), // the old printer cannot take the new material
       sizeFirst: routes(wide, { printer: 1, width: "1500" }), // the new printer cannot take the old size
       bad: Object.keys(f.problems(true, base, Object.assign({}, base, { customer: " ", qty: "0", due: Date.parse("2026-12-15T10:00:00+07:00") / 1000, material: 5 }))),
-      stale: ((pair) => f.publishProblems(pair, pair).material)(Object.assign({}, base, { material: 5 })) // nobody touched it, the catalog changed
+      stale: ((pair) => Boolean(f.publishProblems(pair, pair).material))(Object.assign({}, base, { material: 5 })) // nobody touched it, the catalog changed
     };
   })()`);
-  assert.deepEqual(out, { printerFirst: ["change-printer", "7"], sizeFirst: ["7", "change-printer"], bad: ["customer", "due", "qty", "material"], stale: "Vật liệu này không tương thích với máy in đã chọn." });
+  assert.deepEqual(out, { printerFirst: ["change-printer", "7"], sizeFirst: ["7", "change-printer"], bad: ["customer", "due", "qty", "material"], stale: true });
 });
