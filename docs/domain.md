@@ -51,7 +51,7 @@ Lấy `objectSid` trên DS923+ bằng SSH (cần `sudo`, và PATH của SSH khô
 
 ## Lệnh sản xuất
 
-- Mỗi lệnh có khách hàng, đúng một nhân viên phụ trách, ngày nhận, đúng một file xuất in, chiều dài, chiều rộng, số lượng, máy in, vật liệu và các post-process.
+- Mỗi lệnh có khách hàng, đúng một nhân viên phụ trách, ngày nhận, chiều dài, chiều rộng, số lượng, máy in, vật liệu và các post-process. Lệnh đã phát hành có đúng một file xuất in; lệnh nháp có thể chưa có file, và chưa phát hành được cho tới khi có file.
 - Người dùng nhập chiều dài và chiều rộng trước; số lượng, máy in, vật liệu chỉ mở sau khi hai trường này hợp lệ.
 - Database lưu chiều dài và chiều rộng bằng mm; diện tích lưu bằng m², tính bằng `dài × rộng × số lượng / 1 000 000`, làm tròn 6 chữ số.
 - Mỗi lệnh lưu hai đơn vị hiển thị riêng: một cho dài rộng (mm, cm, m) và một cho diện tích (mm², cm², m²).

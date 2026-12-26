@@ -1100,7 +1100,6 @@ namespace PrintWork.Core.Contracts
         public const string OfficeScopeMonth = "Office_Scope_Month";
         public const string OfficeScopeQuarter = "Office_Scope_Quarter";
         public const string OfficeScopeWeek = "Office_Scope_Week";
-        public const string OfficeSelectTrayFiles = "Office_SelectTrayFiles";
         public const string OfficeSelectedOrders = "Office_SelectedOrders";
         public const string OfficeSidebarCollapse = "Office_SidebarCollapse";
         public const string OfficeSidebarExpand = "Office_SidebarExpand";
@@ -1236,6 +1235,7 @@ namespace PrintWork.Core.Contracts
         public const string OfficeLogoutDirty = "Office_LogoutDirty";
         public const string OfficeStreamLost = "Office_StreamLost";
         public const string OfficeExportEmpty = "Office_ExportEmpty";
+        public const string OfficePrintFile = "Office_PrintFile";
         public const string OfficePublishFile = "Office_PublishFile";
         public const string OfficePublishIncomplete = "Office_PublishIncomplete";
         public const string OfficePublishMissing = "Office_PublishMissing";

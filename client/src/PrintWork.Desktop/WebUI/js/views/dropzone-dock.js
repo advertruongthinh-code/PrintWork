@@ -213,9 +213,11 @@ export function initDropzone(app) {
 
   const draftBtn = $("newOrderBtn");
   let drafting = false; // a second click would ask for the same drafts again; a disabled button would drop the keyboard focus
-  draftBtn.addEventListener("click", async () => {
-    if (drafting) return;
-    if (!sel.size) { showToast(t("Office_SelectTrayFiles")); return; }
+  // The first click empties the pick, so the rest of a double click or a held Enter would add empty drafts.
+  draftBtn.addEventListener("keydown", (e) => { if (e.repeat) e.preventDefault(); });
+  draftBtn.addEventListener("click", async (e) => {
+    if (drafting || e.detail > 1) return;
+    const empty = !sel.size;
     let paths = usable();
     if (paths.length > MAX_FILES) { showToast(t("Dropzone_BatchLimitExceeded", paths.length)); return; }
     if (paths.length > 5) {
@@ -223,14 +225,16 @@ export function initDropzone(app) {
       const now = usable(); // the tray may have changed while the question was open
       paths = paths.filter((p) => now.includes(p));
     }
-    if (!paths.length) { showToast(t("Msg_DropzoneNoSelectableFiles")); return; }
+    if (!empty && !paths.length) { showToast(t("Msg_DropzoneNoSelectableFiles")); return; }
     drafting = true;
     draftBtn.setAttribute("aria-busy", "true");
     // Without a received date the draft is in no period, so the default week would not show it.
-    const res = await call("POST", API.batchDraft, { dropzone_rel_paths: paths, common: { received_date: store.todayIso } });
+    const common = { received_date: store.todayIso };
+    const res = await (empty ? call("POST", API.orderCreate, common) : call("POST", API.batchDraft, { dropzone_rel_paths: paths, common }));
     drafting = false;
     draftBtn.removeAttribute("aria-busy");
     if (!res.ok) { showToast(errorText(res)); return; }
+    if (empty) { app.views.orders.showNew([res.data.order.id]); return; }
     sel.clear();
     await loadDropzone();
     showToast(t("Office_DraftsCreated", res.data.items.length));

@@ -1096,7 +1096,6 @@
   <data name="Office_Scope_Month" xml:space="preserve"><value>Tháng hiện tại</value></data>
   <data name="Office_Scope_Quarter" xml:space="preserve"><value>Quý hiện tại</value></data>
   <data name="Office_Scope_Week" xml:space="preserve"><value>Tuần hiện tại</value></data>
-  <data name="Office_SelectTrayFiles" xml:space="preserve"><value>Chọn tệp trong khay nhập file in để tạo nháp.</value></data>
   <data name="Office_SelectedOrders" xml:space="preserve"><value>Đã chọn {0} lệnh</value></data>
   <data name="Office_SidebarCollapse" xml:space="preserve"><value>Thu gọn thanh điều hướng</value></data>
   <data name="Office_SidebarExpand" xml:space="preserve"><value>Mở rộng thanh điều hướng</value></data>
@@ -1232,6 +1231,7 @@
   <data name="Office_LogoutDirty" xml:space="preserve"><value>Có thay đổi chưa lưu. Bỏ thay đổi và đăng xuất?</value></data>
   <data name="Office_StreamLost" xml:space="preserve"><value>Mất liên lạc với PrintWork trên máy này, đang nối lại. Dữ liệu có thể đã cũ.</value></data>
   <data name="Office_ExportEmpty" xml:space="preserve"><value>Bảng không có lệnh nào để xuất Excel.</value></data>
+  <data name="Office_PrintFile" xml:space="preserve"><value>Tệp in</value></data>
   <data name="Office_PublishFile" xml:space="preserve"><value>Cần gắn tệp in trước khi phát hành.</value></data>
   <data name="Office_PublishIncomplete" xml:space="preserve"><value>Lệnh {0} chưa đủ thông tin để phát hành, chưa gửi gì.</value></data>
   <data name="Office_PublishMissing" xml:space="preserve"><value>Chưa gửi, còn thiếu: {0}</value></data>

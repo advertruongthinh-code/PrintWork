@@ -379,6 +379,19 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task A_draft_without_a_file_is_created_refused_for_publishing_and_takes_a_path_later()
+        {
+            JsonElement created = await SendAsync("POST", "orders", new { received_date = "2026-12-16" }, 201);
+            JsonElement row = created.GetProperty("row");
+            Assert.False(row.TryGetProperty("path_source_type", out JsonElement source) && source.ValueKind != JsonValueKind.Null);
+            Assert.DoesNotContain("file_rel_path", Assert.Single(_http.Bodies("POST /api/orders")));
+            string path = "orders/" + Id(row);
+            await SendAsync("POST", path + "/publish", new { expected_revision = Revision(row) }, 400);
+            JsonElement attached = await SendAsync("PATCH", path, new { expected_revision = Revision(row), manual_file_rel_path = "2026-12-16/a.tif" }, 200);
+            Assert.Equal("manual", attached.GetProperty("row").GetProperty("path_source_type").GetString());
+        }
+
+        [Fact]
         public async Task Complete_goes_through_the_batch_route_with_the_file_generation_core_loaded()
         {
             JsonElement row = await FirstRowAsync("ready");

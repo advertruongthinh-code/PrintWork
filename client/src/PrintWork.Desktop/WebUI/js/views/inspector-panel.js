@@ -271,7 +271,7 @@ export function initInspector(app) {
   function preview(ext) {
     const box = el("div", "rp-preview-box");
     box.id = "rpPreviewBox";
-    box.dataset.tip = t("Office_OpenFileExt", ext);
+    if (ext) box.dataset.tip = t("Office_OpenFileExt", ext);
     const w = Number(draft.width) || 1000;
     const h = Number(draft.height) || 1000;
     const ratio = w / Math.max(1, h);
@@ -294,7 +294,7 @@ export function initInspector(app) {
     svg.appendChild(g);
     box.appendChild(svg);
     picture(box);
-    box.appendChild(el("span", "mono pw-ext-tag", ext));
+    if (ext) box.appendChild(el("span", "mono pw-ext-tag", ext));
     if (detail.order.file_version >= 1) box.addEventListener("click", smbOpen); // mouse shortcut of #rpOpenFileBtn
     return box;
   }
@@ -305,7 +305,7 @@ export function initInspector(app) {
     const ord = detail.order;
     const nas = detail.nas_status || {};
     const block = el("div", "rp-file-block");
-    block.appendChild(preview((ord.file_rel_path || ord.dropzone_rel_path || "x.tif").split(".").pop().toUpperCase()));
+    block.appendChild(preview((ord.file_rel_path || ord.dropzone_rel_path || ".").split(".").pop().toUpperCase()));
     const sync = el("div", "rp-sync-row");
     const atWorkshop = role() === "operator" && (draft.status === "ready" || draft.status === "sync"); // the board's words and its own check
     const ds918 = atWorkshop ? (draft.status === "ready" ? "ready" : "syncing") : nas.ds918;
