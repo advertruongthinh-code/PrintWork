@@ -12,6 +12,7 @@ import { ORDER_FILTER_FIELDS, compile, serialize } from "../gh-filter-engine.js"
 import { openFilterEditor } from "./orders-filter-editor.js";
 import { openColumnMenu, openGroupMenu, openColumnPicker, norm } from "./orders-menus.js";
 import { nasLabel, zoneLabel } from "./orders-view.js";
+import { eventText } from "./inspector-panel.js";
 
 const EP = {
   capabilities: "/local/api/archives/capabilities",
@@ -929,10 +930,7 @@ export function initArchives(app) {
     if (!events.length) {
       list.appendChild(el("div", "rp-hist-empty", t("Office_HistNoEvents")));
     } else {
-      events.forEach((ev) => {
-        const txt = [ev.event_type, ev.actor_display_name || ev.actor_username, ev.reason_text || ev.reason_code].filter(Boolean).join(" \u00b7 ");
-        list.appendChild(el("div", "rp-hist-item", txt));
-      });
+      events.forEach((ev) => list.appendChild(el("div", "rp-hist-item", eventText(ev))));
     }
     sec.appendChild(list);
     bodyHost.appendChild(sec);

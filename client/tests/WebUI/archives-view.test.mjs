@@ -48,6 +48,8 @@ test("two open mock archives with duplicate order ID 101 keep completely isolate
   assert.ok(detailA.includes("Kh\u00e1ch G\u00f3i A"));
   assert.ok(detailA.includes("from A"));
   assert.ok(!detailA.includes("from B"));
+  // An event reads as in the order inspector: its name in Vietnamese, the reason, who and when.
+  assert.match(await app.eval("document.querySelector('#archDetailBody .rp-hist-item').textContent"), /^T\u1ea1o nh\u00e1p \(from A\) \u00b7 L\u00ea Thu H\u00e0 \u00b7 \d\d\/\d\d\/\d{4}/);
 
   // Switch back to list tab and open arc-b.
   await app.click('#archTabsBar [data-arch-tab="list"]');
