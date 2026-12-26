@@ -1,6 +1,6 @@
 // "Xuong in": the board of the signed-in operator. Four columns, grouping, sorting, pins, completing by drag, button or keyboard, the offline
 // queue and its conflicts, and alerts the filter would hide (spec item 15). A card is done only once the server said so.
-import { API, $, t, el, ico, clear, call, errorText, store, loadBoard, badge, isOverdue, dueIso, fmtShort, fmtDateTime, time12, fmtAreaUnit, fmtDim, dimsMm, units, orderName, normalizeSearch } from "../core/store.js";
+import { API, $, t, el, ico, clear, call, errorText, store, loadBoard, lookUp, badge, isOverdue, dueIso, fmtShort, fmtDateTime, time12, fmtAreaUnit, fmtDim, dimsMm, units, orderName, normalizeSearch } from "../core/store.js";
 import { requestConfirm, showToast, closePopover, popItem, popTitle, popSep } from "../core/confirm-modal.js";
 import { openMenu, announce } from "../core/popover-menu.js";
 import { setNotice, partialNotice } from "../core/notice-bar.js";
@@ -57,6 +57,8 @@ export function initKanban(app) {
   const busy = new Map(); // order id -> null while its completion is on the way, then the completed revision until the board shows the change
   let told = null; // {ok, lines} of the result list last shown
   let quiet = false; // "do not ask again" was ticked: until this page goes, which signing out also does
+  const names = new Map(); // order id -> its name on the board, kept after it left
+  const looked = new Map(); // order id with an alert that left the board -> {exists, name}
   const opened = new Map(); // order id -> revision whose detail the operator opened: its alert is dealt with
   const raised = new Set(); // alerts that arrived since the last load
   let fresh = []; // ids of orders that arrived while this page is open, until opened, over or closed by the operator
@@ -573,9 +575,15 @@ export function initKanban(app) {
     const hidden = store.rows.filter((r) => isUrgent(r) && !shown.has(r.id));
     const gone = ((store.lastLoad && store.lastLoad.hidden_alert_order_ids) || []).filter((id) => !opened.has(id) && !byId(id));
     setNotice("kanban-hidden", hidden.length ? { tab: "kanban", danger: true, text: t("HiddenAlert_BannerFormat", hidden.length), actions: [[t("HiddenAlert_ViewNow"), () => reveal(hidden[0])]] } : null);
+    gone.filter((id) => !looked.has(id)).forEach((id) => {
+      looked.set(id, { exists: true });
+      lookUp(id).then((r) => { looked.set(id, r); render(); });
+    });
+    const there = gone.filter((id) => looked.get(id).exists);
+    const done = (list) => { list.forEach((id) => opened.set(id, null)); render(); };
     setNotice("kanban-gone", gone.length ? {
-      danger: true, text: t("Kanban_AlertNotListed", gone.length),
-      actions: [[t("HiddenAlert_ViewNow"), () => { opened.set(gone[0], null); app.pinInspector(); app.views.inspector.showFor([gone[0]]); render(); }]]
+      danger: true, text: t("Kanban_AlertNotListed", gone.length), detail: firstOf(gone.map((id) => names.get(id) || looked.get(id).name).filter(Boolean)),
+      actions: there.length ? [[t("HiddenAlert_ViewNow"), () => { app.pinInspector(); app.views.inspector.showFor([there[0]]); done([there[0]]); }]] : [[t("Btn_Close"), () => done(gone)]]
     } : null);
   }
   function renderNew() {
@@ -608,6 +616,7 @@ export function initKanban(app) {
     if (res.status === 403) { store.rows = []; store.emit("rows"); } else render(); // rights gone: what was on screen is no longer theirs
   }
   store.on("rows", () => {
+    store.rows.forEach((r) => names.set(r.id, orderName(r)));
     busy.forEach((revision, id) => {
       const r = byId(id);
       if (revision !== null && !(r && r.status === "ready" && r.can_complete === true && r.revision === revision)) busy.delete(id);
@@ -648,6 +657,7 @@ export function initKanban(app) {
   store.on("order_urgent_alert", (d) => {
     opened.delete(d.order_id);
     raised.add(d.order_id);
+    looked.delete(d.order_id);
     render();
   });
   store.on("opened", (o) => {

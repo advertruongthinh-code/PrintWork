@@ -130,6 +130,12 @@ export function errorText(res) {
   return t("Err_internal_error");
 }
 
+// Whether an order that is not among the loaded rows is still there for this user, and its name. Without an answer it counts as there.
+export async function lookUp(id) {
+  const res = await call("GET", API.order(id));
+  return { exists: res.status !== 403 && res.status !== 404, name: res.ok && res.data.row ? orderName(res.data.row) : "" };
+}
+
 // ---------- DOM helpers (textContent only, never innerHTML with data) ----------
 export const $ = (id) => document.getElementById(id);
 export function el(tag, className, text) {

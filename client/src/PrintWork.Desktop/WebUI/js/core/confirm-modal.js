@@ -193,12 +193,16 @@ export const askText = (action, what, open) => (typeof what === "number" ? ASK_B
 // with suppress also {suppress}: "do not ask again" was ticked.
 // One dialog at a time: a second question waits for the answer to the first.
 let asked = Promise.resolve();
+const DOUBLE_MS = 500;
+let lastEnter = -DOUBLE_MS;
+document.addEventListener("keydown", (e) => { if (e.key === "Enter") lastEnter = e.timeStamp; }, true);
 export function requestConfirm(cfg) {
   asked = asked.then(() => ask(cfg));
   return asked;
 }
 function ask(cfg) {
   return new Promise((resolve) => {
+    const before = lastEnter; // may be the first half of a double Enter, whose second half has not read this question
     closePopover();
     const modal = $("pwConfirmModal");
     const card = clear($("pwConfirmCard"));
@@ -298,10 +302,10 @@ function ask(cfg) {
       else done(null);
     };
     modal.addEventListener("mousedown", onBackdrop);
-    ok.addEventListener("click", submit);
+    ok.addEventListener("click", (e) => { if (e.detail < 2) submit(); }); // the second half of a double click has not read it either
     esc.addEventListener("click", () => done(null));
     bar.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && e.repeat) e.preventDefault(); // still held from the button that opened the question: not an answer
+      if (e.key === "Enter" && (e.repeat || e.timeStamp - before < DOUBLE_MS)) e.preventDefault(); // still held, or pressed twice, on the button that opened the question: not an answer
       else if (e.key === "Enter" && e.target !== esc) { e.preventDefault(); submit(); }
       else if (e.key === "Escape") {
         e.preventDefault();

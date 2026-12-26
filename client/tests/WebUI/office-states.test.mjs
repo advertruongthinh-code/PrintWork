@@ -201,6 +201,43 @@ test("an empty table cannot be exported", async () => {
   assert.equal(await exportOff(), true);
 });
 
+test("the second half of a double click or a double Enter does not answer the next question", async () => {
+  await app.open({ rows: 60 });
+  const inDialog = (m) => app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement) && document.getElementById('pwConfirmMsg').textContent === '" + m + "'"), "question " + m);
+  for (const answer of [() => app.dblclick("#pwConfirmCard .btn-primary"), async () => { await app.key("Enter"); await inDialog("hai"); await app.key("Enter"); }]) {
+    await app.eval("(import('/js/core/confirm-modal.js').then((m) => ['mot', 'hai'].forEach((x) => m.requestConfirm({ message: x }))), true)");
+    await inDialog("mot");
+    await answer();
+    await new Promise((r) => setTimeout(r, 200));
+    await inDialog("hai");
+    await app.key("Escape");
+    await app.until(() => app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden')"), "closed");
+  }
+});
+
+test("an alert keeps the name of an order that was deleted and then offers no way to open it", async () => {
+  await app.open({ rows: 60 });
+  const { rows } = await app.orders();
+  const [r, other] = rows.filter((x) => x.status === "ready");
+  const buttons = () => app.eval("document.querySelectorAll('[data-notice=alerts] button').length");
+  const gone = async (row, event, data) => { await app.control({ remove: row.id }); await push(event, data); await push("local.refresh", { scope: "orders", generation: 70 + row.id }); };
+  // Deleted directly by another office: the alert comes with the deletion.
+  await gone(r, "order_urgent_alert", { order_id: r.id, alert_kind: "order_cancelled", event_id: 21 });
+  await app.until(async () => (await buttons()) === 1, "no way to open it");
+  assert.ok((await notice("alerts")).includes(r.code + " \u2014 " + r.customer));
+  await click("alerts", 1);
+  await app.until(async () => (await notice("alerts")) === null, "closed");
+  // Deleted while its alert waits; an order nobody here has loaded has no internal number in its line.
+  await push("order_urgent_alert", { order_id: other.id, alert_kind: "file_replaced", event_id: 22 });
+  await app.until(async () => (await buttons()) === 2, "still there");
+  await gone(other, "orders_changed", { order_id: other.id });
+  await app.until(async () => (await buttons()) === 1, "gone meanwhile");
+  assert.ok((await notice("alerts")).includes(other.code));
+  await push("order_urgent_alert", { order_id: 999999, alert_kind: "order_cancelled", event_id: 23 });
+  await app.until(async () => (await notice("alerts")).includes(await app.eval("import('/js/core/store.js').then((m) => m.t('Office_AlertMore', 1))")), "newest first");
+  assert.equal((await notice("alerts")).includes("999999"), false);
+});
+
 test("a second question waits for the answer to the first", async () => {
   await app.open({ rows: 60 });
   await app.eval("(window.qaAnswers = [], import('/js/core/confirm-modal.js').then((m) => ['mot', 'hai'].forEach((x) => m.requestConfirm({ message: x }).then((a) => window.qaAnswers.push([x, Boolean(a)])))), true)");
