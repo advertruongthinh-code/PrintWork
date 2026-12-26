@@ -57,7 +57,9 @@ export const FIELDS = {
 };
 export const changedKeys = (keys, base, form) => keys.filter((k) => !same(form[k], base[k]));
 
+const required = (k) => t("Office_PublishRequired", t(FIELDS[k][0]));
 export const positive = (v) => /^[1-9]\d{0,8}$/.test(v);
+const narrowOf = (v) => Math.min(Number(v.width), Number(v.height));
 // Field -> message, for what the server would refuse or quietly not save.
 export function problems(published, base, form) {
   const p = {};
@@ -66,9 +68,10 @@ export function problems(published, base, form) {
   if (form.due !== null && form.received && isoFromMs(form.due * 1000) < form.received) p.due = t("Office_DueBeforeReceived");
   // The server keeps the old value for a missing number, so an emptied field must not look saved.
   ["width", "height", "qty"].forEach((k) => { if (!positive(form[k]) && (published || moved(k))) p[k] = t("Office_SizeInvalid"); });
-  if (!form.material && published) p.material = whyEmptied(base.material); // only a draft may be without one
+  // Only a draft may be without one. After a conflict the saved material can be fine with this printer: then it is just missing.
+  if (!form.material && published) p.material = fits(form.printer, base.material) && !retired(base.material) ? required("material") : whyEmptied(base.material);
   const pr = catalog("printers").find((x) => x.id === form.printer);
-  const narrow = Math.min(Number(form.width), Number(form.height));
+  const narrow = narrowOf(form);
   if (!p.width && !p.height && pr && pr.max_width_mm && narrow > pr.max_width_mm) p.width = t("Office_WidthExceeds", narrow, pr.name, pr.max_width_mm);
   // As the server: an old pair stays until one side of it changes.
   if ((moved("printer") || moved("material")) && form.printer && form.material && !fits(form.printer, form.material)) p.material = t("Err_material_incompatible");
@@ -79,7 +82,7 @@ export function problems(published, base, form) {
 export function publishProblems(base, form) {
   const p = problems(true, base, form);
   if (retired(form.material) || !fits(form.printer, form.material)) p.material = whyEmptied(form.material); // also a pair nobody touched: the catalog may have changed
-  ["performer", "received", "printer", "material"].forEach((k) => { if (!form[k]) p[k] = t("Office_PublishRequired", t(FIELDS[k][0])); });
+  ["performer", "received", "printer", "material"].forEach((k) => { if (!form[k]) p[k] = required(k); });
   if (!form.path) p.path = t("Office_PublishFile");
   return p;
 }
@@ -115,9 +118,9 @@ export function saveRequests(id, published, base, form, keys) {
   if (apart.length) {
     const pr = catalog("printers").find((x) => x.id === form.printer) || {};
     // The server checks the size after each request, so the printer goes first only if it takes the saved one.
-    const tooWide = pr.max_width_mm && Math.min(Number(base.width), Number(base.height)) > pr.max_width_mm;
+    const tooWide = pr.max_width_mm && narrowOf(base) > pr.max_width_mm;
     const both = change(apart);
-    if (apart.length > 1) both.push({ saved: base.material, steps: [request("PATCH", API.order(id), ["material"]), change(["printer"])] });
+    if (apart.length > 1) both.push({ saved: base.material, narrow: narrowOf(tooWide ? form : base), steps: [request("PATCH", API.order(id), ["material"]), change(["printer"])] });
     out[tooWide ? "push" : "unshift"](both);
   }
   if (keys.indexOf("doneAt") >= 0) out.push(["PATCH", API.orderAction(id, "done-at"), { done_at: form.doneAt }, ["doneAt"]]);
@@ -134,7 +137,7 @@ export async function sendRequests(list, revision, reason, onSaved) {
     const [method, url, body, keys, older] = queue.shift();
     const res = await call(method, url, Object.assign({ expected_revision: at }, body, reason));
     if (!res.ok) {
-      if (!older || !(await refusedByOlder(res, body, older.saved))) return res;
+      if (!older || !(await refusedByOlder(res, body, older))) return res;
       queue.unshift(...older.steps);
       continue;
     }
@@ -148,8 +151,10 @@ export async function sendRequests(list, revision, reason, onSaved) {
 }
 // Whether the refusal was about the saved material, which only an older server checks. server.hello does not carry the server's
 // version and VERSION is the same before and after the change, so the catalog is read again. A current server refuses only a pair that is not in it, and two steps would then save half of the change.
-async function refusedByOlder(res, body, saved) {
+// The older server looks at the pair before the size, so the size is compared here too: the second step must not fail.
+async function refusedByOlder(res, body, { saved, narrow }) {
   if ((res.data || {}).error_code !== "material_incompatible" || !(await loadCatalogs()).ok) return false;
   const pair = catalog("printer_materials").find((x) => x.printer_id === body.printer_id);
-  return Boolean(pair) && pair.material_ids.indexOf(body.material_id) >= 0 && pair.material_ids.indexOf(saved) < 0;
+  const pr = catalog("printers").find((x) => x.id === body.printer_id) || {};
+  return Boolean(pair) && !(pr.max_width_mm && narrow > pr.max_width_mm) && pair.material_ids.indexOf(body.material_id) >= 0 && pair.material_ids.indexOf(saved) < 0;
 }
