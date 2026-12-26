@@ -199,3 +199,41 @@ for (const theme of ["light", "dark"]) {
     assert.deepEqual(await lowText("#view-archives"), []);
   });
 }
+
+test("a layout reset puts the fitted widths of an open package back", async () => {
+  await openArchives();
+  await app.dblclick('#archListTbody tr[data-archive-id="arc-a"]');
+  await app.until(() => app.eval("document.querySelectorAll('#archTbody tr[data-row-idx]').length === 2"), "arc-a rows");
+  const widths = () => app.eval("Array.from(document.querySelectorAll('#archThead th[data-col-key]')).map((n) => Math.round(n.getBoundingClientRect().width))");
+  const was = await widths();
+  await app.eval("import('/js/core/store.js').then((m) => { m.store.emit('layout', { tables: {} }); return true; })");
+  assert.deepEqual(await widths(), was);
+});
+
+test("when a new month begins the last closed month and the default range move along, a range picked by hand stays", async () => {
+  await openArchives();
+  await app.until(() => app.eval("document.querySelectorAll('#archListTbody tr[data-archive-id]').length === 2"), "2 archives listed");
+  const range = () => app.eval("document.getElementById('archRangeLabel').textContent");
+  const day = (iso) => app.eval("import('/js/core/store.js').then((m) => { m.store.todayIso = '" + iso + "'; m.store.emit('today', ''); return true; })");
+  assert.equal(await range(), "10/2026 \u2013 11/2026");
+  await day("2027-01-01");
+  assert.equal(await range(), "11/2026 \u2013 12/2026");
+  await app.click("#archRangeBtn");
+  assert.match(await app.eval("document.querySelector('#sharedPopover .pop-item').textContent"), /12\/2026/);
+  await app.click("#sharedPopover .pop-item"); // the last month
+  await day("2027-02-01");
+  assert.equal(await range(), "12/2026");
+});
+
+test("in a narrow window the detail button of a package opens the panel over the table", async () => {
+  await openArchives();
+  await app.page.send("Emulation.setDeviceMetricsOverride", { width: 860, height: 700, deviceScaleFactor: 1, mobile: false });
+  try {
+    await app.dblclick('#archListTbody tr[data-archive-id="arc-a"]');
+    await app.until(() => app.eval("document.querySelectorAll('#archTbody tr[data-row-idx]').length === 2"), "arc-a rows");
+    const shown = () => app.eval("document.getElementById('rightPanel').classList.contains('floating-open')");
+    assert.equal(await shown(), false);
+    await app.click("#archInspectorToggle");
+    await app.until(shown, "panel open");
+  } finally { await app.page.send("Emulation.clearDeviceMetricsOverride"); }
+});

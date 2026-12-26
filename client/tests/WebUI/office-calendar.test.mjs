@@ -95,6 +95,10 @@ test("the heat map and its day tips count the same orders as the totals of the c
 // ---------- Selection, panes and keys as the mockup ----------
 const openMonth = async (q) => {
   await app.open(Object.assign({ rows: 2000 }, q));
+  // Orders starts with its first order open, and the calendar keeps an order that is already picked.
+  await app.until(() => app.eval("Boolean(document.querySelector('#ordersTbody tr.selected'))"), "first order");
+  await app.key("Escape");
+  await app.until(() => app.eval("!document.querySelector('#ordersTbody tr.selected')"), "nothing picked");
   await app.click('[data-tab="calendar"]');
   await app.until(() => app.eval("document.querySelectorAll('#calAgendaTbody tr[data-oid]').length > 2 && document.querySelectorAll('#calAgendaTbody tr.selected').length === 1"), "month with its first order");
 };
@@ -159,13 +163,14 @@ test("days are chosen by drag box, range and arrows, and the selection moves to 
 
 test("Escape empties the panel in Week too, but not when it closes a popover", async () => {
   await openMonth();
+  const shown = () => app.eval("[Boolean(document.getElementById('rpTabPanel')), document.querySelectorAll('.week-item.selected').length]");
   await app.click('[data-cal-mode="week"]');
-  await app.until(async () => (await panel()) !== "", "order shown");
+  assert.deepEqual(await shown(), [true, 1]);
   await app.click("#calMonthBtn");
   await app.key("Escape");
-  assert.notEqual(await panel(), "");
+  assert.deepEqual(await shown(), [true, 1]);
   await app.key("Escape");
-  await app.until(async () => (await panel()) === "" || (await app.eval("document.getElementById('rpTabPanel') === null")), "panel emptied");
+  assert.deepEqual(await shown(), [false, 0]);
 });
 
 test("the month pane docks on another side, hides, comes back, and the layout is saved", async () => {
@@ -216,4 +221,84 @@ test("the month picker brings the calendar back to today, in Week to this week",
   await app.click("#calMonthBtn");
   await app.click("#pwWin11Cal .w11-my-btn:not(.is-selected)");
   assert.ok((await app.eval("Array.from(document.querySelectorAll('#calWeekView .week-col-hdr, #calWeekView .week-col'), (n) => n.textContent).join(' ')")).includes("01/01"));
+});
+
+test("Escape empties the panel in Month when the order shown is not in the agenda", async () => {
+  await openMonth();
+  await app.click("#calAgendaTbody tr[data-oid]");
+  const other = await app.eval("(() => { const own = document.querySelector('#calAgendaTbody tr.selected').cells[3].textContent; return Array.from(document.querySelectorAll('[data-cal-pr]')).find((n) => n.dataset.calPr !== own).dataset.calPr; })()");
+  await app.click('[data-cal-pr="' + other + '"]');
+  const shown = () => app.eval("[Boolean(document.getElementById('rpTabPanel')), document.querySelectorAll('#calAgendaTbody tr.selected').length]");
+  assert.deepEqual(await shown(), [true, 0]);
+  await app.key("Escape");
+  assert.deepEqual(await shown(), [false, 0]);
+});
+
+test("pressing the order a day shows by itself counts as opening it", async () => {
+  await app.open({ rows: 400, actor: "coord-1" });
+  await app.openBoard({ rows: 400 });
+  const at = await app.eval("import('/js/core/store.js').then(async ({ store, call, API, dueIso }) => { const rows = (await call('GET', API.orders)).data.rows.filter((r) => dueIso(r)).sort((a, b) => a.due_sort - b.due_sort);"
+    + " const firsts = new Map(); rows.forEach((r) => { if (!firsts.has(dueIso(r))) firsts.set(dueIso(r), r); });"
+    + " const hit = Array.from(firsts).find(([d, r]) => d.slice(0, 7) === store.todayIso.slice(0, 7) && d !== store.todayIso && ['ready', 'sync'].includes(r.status) && !r.seenAt && r.performer_username === store.user.username); return hit && { iso: hit[0], id: hit[1].id }; })");
+  assert.ok(at, "a day of this month starts with an unseen order");
+  const seen = async () => (await app.control({})).writes.filter((w) => w.path.endsWith("/seen")).map((w) => w.path.split("/")[4]);
+  await app.click('[data-tab="calendar"]');
+  await app.click(day(at.iso));
+  await app.until(async () => (await oids(".selected")).join() === String(at.id), "first order shown");
+  assert.deepEqual(await seen(), []);
+  await app.click('#calAgendaTbody [data-oid="' + at.id + '"]');
+  await app.until(async () => (await seen()).join() === String(at.id), "seen");
+});
+
+test("a calendar that finishes loading after it was left leaves the other tab's detail alone", async () => {
+  await app.open({ rows: 200 });
+  await app.eval("(() => { const run = window.fetch; window.fetch = async (url, o) => { const res = await run(url, o); if (/\\/local\\/api\\/orders(\\?|$)/.test(String(url))) await new Promise((r) => { window.release = r; }); return res; }; return true; })()");
+  await app.click('[data-tab="calendar"]');
+  await app.until(() => app.eval("Boolean(window.release)"), "loading");
+  await app.click('[data-tab="orders"]');
+  await app.key("Escape");
+  await app.eval("(window.release(), new Promise((r) => setTimeout(() => r(true), 400)))");
+  assert.ok(await app.eval("document.querySelectorAll('#calAgendaTbody tr[data-oid]').length > 0"));
+  assert.equal(await app.eval("document.getElementById('rpTabPanel')"), null);
+});
+
+test("the week is named after the chosen day", async () => {
+  await openMonth();
+  await app.click('[data-cal-mode="week"]');
+  await app.click("#calMonthBtn");
+  await app.click("#pwWin11Cal .w11-my-btn:nth-child(7)");
+  assert.match(await app.eval("document.getElementById('calMonthLabel').textContent"), /7\/2026$/); // its first day is a Wednesday
+});
+
+test("a printer name may hold a quote", async () => {
+  await openMonth();
+  const id = Number((await oids())[0]);
+  await app.control({ order: { id, printer_name: 'Roland 64" A' }, event: "local.refresh", data: { scope: "orders", generation: 99 } });
+  const chipThere = () => app.eval("Array.from(document.querySelectorAll('[data-cal-pr]')).some((n) => n.dataset.calPr.includes('\"'))");
+  await app.until(chipThere, "printer with a quote");
+  await app.eval("(Array.from(document.querySelectorAll('[data-cal-pr]')).find((n) => n.dataset.calPr.includes('\"')).focus(), true)");
+  await app.key("Enter");
+  assert.deepEqual(await oids(), [String(id)]);
+  assert.ok((await chip()).includes('64"'));
+  assert.ok((await app.eval("document.activeElement.dataset.calPr || ''")).includes('"')); // focus stays on the same printer
+  assert.deepEqual(app.errors, []);
+});
+
+test("a click right after a drag over the days counts, also while the page is busy", async () => {
+  await openMonth();
+  const all = await days();
+  const [from, to, next] = [await app.center(day(all[7])), await app.center(day(all[9])), await app.center(day(all[3]))];
+  await app.mouse("mouseMoved", from);
+  await app.mouse("mousePressed", from);
+  await app.mouse("mouseMoved", to);
+  assert.deepEqual(await daysOn(), all.slice(7, 10));
+  // The page works for a while when the button goes up, so the next press is waiting before any timer runs.
+  await app.eval("(window.addEventListener('mouseup', () => { for (const end = performance.now() + 400; performance.now() < end;); }, { once: true }), true)");
+  await Promise.all([app.mouse("mouseReleased", to), app.mouse("mousePressed", next), app.mouse("mouseReleased", next)]);
+  assert.deepEqual(await daysOn(), [all[3]]);
+  // A day pressed by keyboard after a drag counts as well.
+  await app.drag(from, to);
+  await app.eval("(document.querySelector('" + day(all[4]) + "').focus(), true)");
+  await app.key("Enter");
+  assert.deepEqual(await daysOn(), [all[4]]);
 });

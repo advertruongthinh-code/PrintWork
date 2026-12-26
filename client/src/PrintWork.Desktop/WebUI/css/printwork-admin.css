@@ -173,6 +173,8 @@ html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-
   min-height: 46px;
   padding: 8px;
 }
+.pw-panel-head.rep-pane-bar.has-expanded-filter { align-items: flex-start; }
+.pw-panel-head.rep-pane-bar.has-expanded-filter .cat-pane-title { line-height: 30px; }
 .cat-pane-title {
   padding-left: 0;
   font-size: 13px;
@@ -392,7 +394,7 @@ html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-
 .cat-split-wrap.is-reversed { flex-direction: column-reverse; }
 .cat-split-wrap.is-horizontal.is-reversed { flex-direction: row-reverse; }
 /* With the sidebar open this strip has nothing to show, except the button that brings a hidden pane back. */
-#subbarHost.hidden:has(#tb-catalog:not(.hidden) .pw-restore-chip) { display: flex !important; }
+#subbarHost.has-restore-chip { display: flex !important; }
 
 .cell-chips-wrap {
   display: flex;
@@ -639,6 +641,9 @@ html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-
 
 #repItemsTableWrap,
 #archTableWrap { contain: layout paint; }
+
+#prTable tbody tr:focus-visible, #ppTable tbody tr:focus-visible, #catTable tbody tr:focus-visible,
+#archListTable tbody tr:focus-visible, #repSnapshotsTable tbody tr:focus-visible { outline: 2px solid var(--focus-blue); outline-offset: -2px; }
 
 /* Column filter popover of the small tables (simple-table.js) */
 .cf-title { padding: 0; }

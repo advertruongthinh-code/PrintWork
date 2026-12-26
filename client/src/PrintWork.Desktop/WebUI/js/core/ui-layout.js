@@ -10,7 +10,7 @@ let saving = Promise.resolve(); // one save at a time: the bridge answers in par
 const DEFAULTS = {
   sidebar_mode: "open", sidebar_width: 248, sidebar_closed_groups: [], inspector_pinned: true, inspector_width: 364, dropzone_pinned: false, dropzone_height: 164,
   calendar_layout: { mode: "month", split_dir: "top", left_size: null, hidden: "none" },
-  reports_layout: { snap_open: true, split_dir: "bottom", snap_size: 192 },
+  reports_layout: { snap_open: true, split_dir: "bottom", snap_size: 192, charts_open: false },
   catalog_layout: { split_dir: "top", top_size: 58, hidden: "none" },
   kanban: { group_by: "none", sort_by: "updated_at", sort_direction: "desc", collapsed_columns: [] }
 };

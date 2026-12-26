@@ -522,7 +522,7 @@ async function boot() {
   if (s.ok && typeof s.data.theme_mode === "string") {
     settings = s.data;
     setTheme(s.data.theme_mode);
-  } else setTheme("auto");
+  } else setTheme(document.documentElement.dataset.theme || "auto"); // the host sent the saved one
   document.documentElement.classList.add("pw-ready");
   document.querySelectorAll("#themeSeg [data-theme-mode]").forEach((b) => b.addEventListener("click", () => {
     const mode = b.dataset.themeMode;

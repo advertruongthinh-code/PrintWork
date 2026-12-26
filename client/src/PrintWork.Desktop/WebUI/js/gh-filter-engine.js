@@ -489,6 +489,9 @@ function compileNumberValue(field, raw, valOffset) {
     const leftStr = raw.slice(0, rangeIdx);
     const rightStr = raw.slice(rangeIdx + 2);
     if (leftStr === '' || rightStr === '') return makeError('invalid_range', valOffset);
+    // An open end is a plain comparison; the offsets still point at the number.
+    if (leftStr === '*') return compileNumberValue(field, '<=' + rightStr, valOffset + 1);
+    if (rightStr === '*') return compileNumberValue(field, '>=' + leftStr, valOffset - 2);
     const left = parseNumberScalar(field.colKey, leftStr);
     if (left === null) return makeError('invalid_number', valOffset);
     const right = parseNumberScalar(field.colKey, rightStr);

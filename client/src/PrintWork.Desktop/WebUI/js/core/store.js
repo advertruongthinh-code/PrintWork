@@ -10,7 +10,7 @@ export const API = {
   settings: "/local/api/settings", // GET / PUT {theme_mode, ...}
   // GET -> {display_dim_unit, display_area_unit, sidebar_mode: open|slim|shut, sidebar_width, inspector_pinned, inspector_width, dropzone_pinned,
   //   dropzone_height, sidebar_closed_groups: [reports|catalog], calendar_layout: {mode: month|week, split_dir, left_size (null: fits its content), hidden},
-  //   reports_layout: {snap_open, split_dir, snap_size}, catalog_layout: {split_dir, top_size (percent), hidden}, tables: {orders: {columns: [{key, width, visible, frozen}]}}} of the signed-in account;
+  //   reports_layout: {snap_open, split_dir, snap_size, charts_open}, catalog_layout: {split_dir, top_size (percent), hidden}, tables: {orders: {columns: [{key, width, visible, frozen}]}}} of the signed-in account;
   //   split_dir: top|bottom|left|right, the side of the first pane; hidden: none|first|second.
   // PUT {table_id?, patch} -> the same after the save. patch is {columns} with a table_id (LayoutTableIds of OfficeBridge), or any of the other fields without it.
   // DELETE -> defaults for every table, units kept.
@@ -30,7 +30,8 @@ export const API = {
   //     409 duplicate_in_progress {order_ids} while an earlier batch with these orders has no known result, unless allow_repeat is true
   //   complete -> {results: [{id, status: queued|completed|conflict|rejected, error_code, current_revision}]}
   batch: (action) => "/local/api/orders/batch/" + action,
-  batchDraft: "/local/api/orders/batch-draft", // POST {rel_paths} -> {results}
+  orderCreate: "/local/api/orders", // POST {received_date, any other draft field, file_rel_path?} -> same as GET of one order; no path: a draft without a file
+  batchDraft: "/local/api/orders/batch-draft", // POST {dropzone_rel_paths, common} -> {items}, one draft per file
   duplicatesPending: "/local/api/orders/batch/duplicate/pending", // GET -> {batches: [{batch_op_id, status: pending|uncertain, created_at_ms, source_order_ids, last_error}]}
   duplicatesAcknowledge: "/local/api/orders/batch/duplicate/acknowledge", // POST {batch_op_id} -> {batches}
   catalogs: "/local/api/catalogs", // GET -> {printers, materials, post_processes, printer_materials}

@@ -163,7 +163,7 @@ export function initTooltips() {
   document.documentElement.addEventListener("mouseleave", hide);
   window.addEventListener("blur", hide);
   document.addEventListener("scroll", hide, true);
-  document.addEventListener("click", () => { if (target) requestAnimationFrame(refresh); });
+  document.addEventListener("click", () => { if (target) requestAnimationFrame(refresh); }, true); // capture: menu buttons stop the click
   // Ctrl+B and late answers change the tip under a pointer that stands still.
   new MutationObserver((list) => { if (target && list.some((m) => m.target === target)) show(target); }).observe(document.body, { attributes: true, subtree: true, attributeFilter: ["data-tip"] });
 }

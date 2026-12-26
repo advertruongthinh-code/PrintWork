@@ -77,7 +77,7 @@ export function publishProblems(base, form) {
 }
 // The same for a table row, which has no numbers to check: the labels of what is missing.
 export const missingToPublish = (row) => [[row.customer, "customer"], [row.performer_username, "performer"], [row.received_sort, "received"], [row.printer || store.namesMissing, "printer"], [row.material || store.namesMissing, "material"], [row.dims, "size"], [row.qty, "qty"], [row.path_source_type, "path"]]
-  .filter((x) => !x[0]).map((x) => t(x[1] === "size" ? "Col_Dimensions" : x[1] === "path" ? "Office_FilePath" : FIELDS[x[1]][0]));
+  .filter((x) => !x[0]).map((x) => t(x[1] === "size" ? "Col_Dimensions" : x[1] === "path" ? "Office_PrintFile" : FIELDS[x[1]][0]));
 
 const PATCH = {
   customer: (v) => ({ customer_name: v.customer.trim() }),

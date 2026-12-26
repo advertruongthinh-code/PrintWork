@@ -736,3 +736,29 @@ test("a pinned card slides to its new place, and a wrong drop says why in the mo
     await motion("reduce");
   }
 });
+
+test("the card shown on opening joins no batch, and pressing it marks it seen", async () => {
+  await app.openBoard({ rows: 400 });
+  await app.click('[data-fold="sync"]'); // the board opens on the Ready column next time
+  await app.until(async () => (await cards("sync")).length === 0, "folded");
+  await new Promise((r) => setTimeout(r, 700)); // the layout is saved a moment later
+  const again = async () => {
+    await app.page.navigate(app.base + "/office/office2000-op-1/?theme=light&rows=400&keepLayout=1");
+    await app.until(() => app.eval("document.querySelectorAll('.k-card.selected').length === 1"), "first card shown");
+  };
+  await again();
+  const [shown, a, b] = await cards("ready");
+  assert.equal(await app.eval("document.querySelector('.k-card.selected').dataset.oid"), String(shown));
+  await tap(card(a) + " .k-card-material", { ctrl: true });
+  await tap(card(b) + " .k-card-material", { ctrl: true });
+  await app.click("#kanbanBulkDoneBtn");
+  await confirmed();
+  await inLane(b, "done");
+  assert.deepEqual((await writes("/complete")).flatMap((w) => w.body.items.map((x) => x.id)).sort(), [a, b].sort());
+  await again();
+  await app.control({ urgent: [shown], event: "order_urgent_alert", data: { order_id: shown, alert_kind: "file_replaced", event_id: 21 }, workshop: true }); // Core waits for it to be opened
+  await app.until(() => app.eval("Boolean(document.querySelector('" + card(shown) + ".is-urgent'))"), "urgent card");
+  assert.equal((await writes("/seen")).length, 0);
+  await tap(card(shown) + " .k-card-material");
+  await app.until(async () => (await writes("/seen")).length === 1, "seen");
+});

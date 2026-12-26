@@ -19,6 +19,8 @@ async function openReports(q) {
   await app.until(() => app.eval("Boolean(document.getElementById('repItemsTableWrap') && document.getElementById('repItemsTableWrap').dataset.loadedMonth)"), "reports loaded");
 }
 
+const showCharts = () => app.click("#toggleRepChartsBtn"); // folded at first
+
 test("pure chart grouping & reconciliation follow LiveReportExportService and owner latest-only rule", async () => {
   await openReports();
   const res = await app.eval(`(async () => {
@@ -52,6 +54,7 @@ test("pure chart grouping & reconciliation follow LiveReportExportService and ow
 
 test("KPI strip uses latest snapshot reconciliation (ignoring older divergent rev) and keeps totals when selecting rows", async () => {
   await openReports();
+  await showCharts();
   const kpis = await app.eval(`({
     orders: document.querySelector('[data-kpi-val="kpiOrders"]').textContent,
     area: document.querySelector('[data-kpi-val="kpiArea"]').textContent,
@@ -108,6 +111,7 @@ test("two older snapshots show separate IDs/totals and export by ID; two picked 
 
 test("switching month while loading drops stale response, and empty month shows 0 totals and not finalized", async () => {
   await openReports();
+  await showCharts();
   // Delay 2026-11 so clicking Prev twice (12 -> 11 -> 10) causes 2026-11 to arrive AFTER 2026-10.
   await app.control({ faults: { reportsByMonth: { "2026-11": { delay_ms: 450 } } } });
   await app.click("#repPrevBtn"); // requests 2026-11 (slow)
@@ -186,6 +190,9 @@ test("mid-session 403 permission loss clears report rows and shows notice", asyn
 
 test("Reports reads as the approved mockup: month text, labels, status column, no locks, nothing cut off", async () => {
   await openReports();
+  await app.click('#mainNav [data-tab="orders"]'); // the page opens with its first order in the panel
+  await app.key("Escape");
+  await app.click('#mainNav .sb-sub-btn[data-tab="reports"]');
   const r = await app.eval(`({
     live: document.getElementById('repLiveLabel'),
     kpis: Array.from(document.querySelectorAll('#repKpiStrip .kpi-lbl')).map((n) => n.textContent),
@@ -357,7 +364,7 @@ test("the panes of Reports and Catalog are saved in the shape the bridge takes a
   await app.until(async () => (await saved()).reports_layout.snap_open === false, "history hidden");
   await app.click("#toggleRepSnapBtn");
   assert.equal(await app.eval("Math.round(document.getElementById('repSnapPane').getBoundingClientRect().width)"), 380);
-  assert.deepEqual(Object.keys((await saved()).reports_layout).sort(), ["snap_open", "snap_size", "split_dir"]);
+  assert.deepEqual(Object.keys((await saved()).reports_layout).sort(), ["charts_open", "snap_open", "snap_size", "split_dir"]);
   await app.click('#mainNav .sb-nav-btn[data-tab="catalog"]');
   await app.until(() => app.eval("Boolean(document.getElementById('catRowSplitter'))"), "catalog");
   await app.eval("(document.getElementById('catRowSplitter').focus(), true)");
@@ -413,6 +420,7 @@ test("the export menu names the selected rows when those are what it exports", a
 
 test("a month that cannot be read says so in the charts and the history, not that it is empty", async () => {
   await openReports();
+  await showCharts();
   await app.control({ faults: { reports: { status: 502, error_code: "server_unreachable" } } });
   await app.click("#repPrevBtn");
   await app.until(() => notice("reports-load"), "load notice");
@@ -445,4 +453,68 @@ test("the month picker goes back to the running month with one press", async () 
   await app.click("#repMonthBtn");
   assert.match(await app.eval("document.querySelector('#pwWin11Cal .w11-foot-btn').textContent"), /Th\u00e1ng n\u00e0y/);
   await toMonth("#pwWin11Cal .w11-foot-btn", "2026-12");
+});
+
+test("a layout reset puts the fitted widths back, also while another view is open", async () => {
+  await openReports();
+  const widths = () => app.eval("Array.from(document.querySelectorAll('#repItemsThead th[data-col-key]')).map((n) => Math.round(n.getBoundingClientRect().width))");
+  const reset = () => app.eval("import('/js/core/store.js').then((m) => { m.store.emit('layout', { tables: {} }); return true; })");
+  const was = await widths();
+  await reset();
+  assert.deepEqual(await widths(), was);
+  await app.click('#mainNav .sb-sub-btn[data-tab="archives"]');
+  await reset();
+  await app.click('#mainNav .sb-sub-btn[data-tab="reports"]');
+  assert.deepEqual(await widths(), was);
+});
+
+test("in a narrow window the detail button of Reports opens the panel over the table", async () => {
+  await openReports();
+  await app.page.send("Emulation.setDeviceMetricsOverride", { width: 860, height: 700, deviceScaleFactor: 1, mobile: false });
+  try {
+    const shown = () => app.eval("document.getElementById('rightPanel').classList.contains('floating-open')");
+    await app.until(() => app.eval("document.getElementById('rightPanel').classList.contains('floating')"), "narrow");
+    assert.equal(await shown(), false);
+    await app.click("#tb-reports [data-inspector-toggle]");
+    await app.until(shown, "panel open");
+    await app.click("#tb-reports [data-inspector-toggle]");
+    await app.until(async () => !(await shown()), "panel closed");
+  } finally { await app.page.send("Emulation.clearDeviceMetricsOverride"); }
+});
+
+test("the charts are folded at first, a button opens them, a reload keeps that and a layout reset folds them again", async () => {
+  await openReports();
+  const state = () => app.eval("(() => { const b = document.getElementById('toggleRepChartsBtn'); const s = document.getElementById(b.getAttribute('aria-controls')); return [b.getAttribute('aria-expanded'), s.getClientRects().length, s.children.length]; })()");
+  const gap = () => app.eval("Math.round(document.getElementById('repSplitWrap').getBoundingClientRect().top - document.getElementById('repKpiStrip').getBoundingClientRect().bottom)");
+  const customized = async () => { await app.click("#roleBtn"); const plain = await app.eval("document.querySelector('#sharedPopover .pop-tag').classList.contains('is-plain')"); await app.key("Escape"); return !plain; };
+  assert.deepEqual(await state(), ["false", 0, 0]);
+  assert.equal(await gap(), 0); // the table is right under the four cards
+  assert.equal(await customized(), false);
+
+  await app.eval("(document.getElementById('toggleRepChartsBtn').focus(), true)");
+  await app.key("Enter");
+  assert.deepEqual(await state(), ["true", 1, 2]);
+  assert.ok(await gap() > 0);
+  assert.equal(await customized(), true);
+  await app.until(() => app.eval("import('/js/core/store.js').then((m) => m.call('GET', m.API.uiLayout)).then((r) => r.data.reports_layout.charts_open)"), "stored");
+
+  await openReports({ keepLayout: 1 });
+  assert.deepEqual(await state(), ["true", 1, 2]);
+  assert.equal(await app.eval("document.querySelectorAll('[data-chart=\"operator\"] .rep-chart-row').length"), 2);
+  await app.click("#roleBtn");
+  await app.eval("(document.querySelectorAll('#sharedPopover .gh-menu-item')[1].click(), true)");
+  await app.until(async () => (await state())[0] === "false", "folded by the reset");
+  assert.deepEqual(await state(), ["false", 0, 0]);
+  assert.equal(await customized(), false);
+});
+
+test("at 1024 x 640 the buttons under the report table stay on one row and on screen", async () => {
+  await app.page.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 640, deviceScaleFactor: 1, mobile: false });
+  try {
+    await openReports();
+    const box = await app.eval("Array.from(document.querySelectorAll('#repMonthlyActions .btn')).filter((n) => n.offsetParent).map((n) => { const r = n.getBoundingClientRect(); return [r.top, r.right <= document.getElementById('repItemsBottomBar').getBoundingClientRect().right]; })");
+    assert.equal(box.length, 4);
+    assert.deepEqual(box.map((b) => b[1]), [true, true, true, true]);
+    assert.equal(new Set(box.map((b) => b[0])).size, 1);
+  } finally { await app.page.send("Emulation.clearDeviceMetricsOverride"); }
 });

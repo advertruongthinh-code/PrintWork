@@ -103,7 +103,7 @@ function resetOffice(dataset, actorId, theme, url) {
     orders: dataset === "fixture" ? fixture.orders.map((o) => Object.assign({}, o)) : office2000.map((o) => Object.assign({}, o)),
     today: dataset === "fixture" ? fixture.todayIso : "2026-12-16",
     generation: 1,
-    faults: { catalogs: Boolean(url) && url.searchParams.has("catalogsDown") },
+    faults: { catalogs: Boolean(url) && url.searchParams.has("catalogsDown"), settings: Boolean(url) && url.searchParams.has("settingsDown") },
     duplicates: [],
     update: url && url.searchParams.has("update") ? { state: url.searchParams.get("update"), min_supported_version: "0.9.0", latest_version: "0.9.2", can_retry: true } : {},
     writes: [],
@@ -118,6 +118,13 @@ function resetOffice(dataset, actorId, theme, url) {
   };
   office.admin = createAdminMock(fixture, office, url);
   settings = { workshop_unc_root: "\\\\192.168.1.10\\SanXuat", office_dropzone_unc_root: "\\\\10.0.0.10\\XuatFile", office_sanxuat_unc_root: "\\\\10.0.0.10\\SanXuat", theme_mode: theme === "dark" ? "dark" : "light" };
+}
+
+function newDraft(fields) {
+  const id = Math.max(...office.orders.map((o) => o.id)) + 1;
+  const o = { id, order_code: "PW-2026-" + String(id).padStart(6, "0"), status: "pending", published_at: null, file_version: 0, revision: 1, assignee_username: office.actor.username, assignee_display_name: office.actor.display_name, ds923_status: "in_dropzone", ds918_status: "probe_unavailable", created_at: Date.parse(office.today + "T09:00:00+07:00"), ...fields };
+  office.orders.unshift(o);
+  return o;
 }
 
 // WebOrderListResponse for a set of source orders (Core caps at 2,000 unique IDs; load_id only when complete).
@@ -176,13 +183,13 @@ const LAYOUT_KEYS = {
   dropzone_height: (v) => isNum(v, 136, 4000),
   sidebar_closed_groups: (v) => Array.isArray(v) && v.length <= 2 && v.every((g) => ["reports", "catalog"].includes(g)),
   calendar_layout: (v) => ["month", "week"].includes(v.mode) && SIDES.includes(v.split_dir) && HIDDEN.includes(v.hidden) && (v.left_size === null || isNum(v.left_size, 120, 4000)),
-  reports_layout: (v) => typeof v.snap_open === "boolean" && SIDES.includes(v.split_dir) && isNum(v.snap_size, 120, 4000),
+  reports_layout: (v) => typeof v.snap_open === "boolean" && SIDES.includes(v.split_dir) && isNum(v.snap_size, 120, 4000) && ["undefined", "boolean"].includes(typeof v.charts_open), // missing: folded
   catalog_layout: (v) => SIDES.includes(v.split_dir) && HIDDEN.includes(v.hidden) && isNum(v.top_size, 5, 95),
   // the types of KanbanLayout in OfficeBridge.Workshop.cs
   kanban: (k) => ["group_by", "sort_by", "sort_direction"].every((x) => typeof k[x] === "string") && ["collapsed_columns", "collapsed_groups"].every((x) => k[x].every((v) => typeof v === "string")) && k.pinned_order_ids.every(Number.isInteger)
 };
 const TABLE_IDS = ["orders", "calendar-agenda", "report-items", "report-snapshots", "archive-list", "archive-orders", "catalog-printers", "catalog-finishes", "sessions", "ad-mapping"];
-const PANE_DEFAULTS = { sidebar_closed_groups: [], calendar_layout: { mode: "month", split_dir: "top", left_size: null, hidden: "none" }, reports_layout: { snap_open: true, split_dir: "bottom", snap_size: 192 }, catalog_layout: { split_dir: "top", top_size: 58, hidden: "none" } };
+const PANE_DEFAULTS = { sidebar_closed_groups: [], calendar_layout: { mode: "month", split_dir: "top", left_size: null, hidden: "none" }, reports_layout: { snap_open: true, split_dir: "bottom", snap_size: 192, charts_open: false }, catalog_layout: { split_dir: "top", top_size: 58, hidden: "none" } };
 
 const documentId = () => String(documentNo).padStart(32, "0");
 async function officeApi(req, res, path, url) {
@@ -280,15 +287,21 @@ async function officeApi(req, res, path, url) {
     office.writes.push({ method: req.method, path, body: await readBody(req) });
     return send(res, 200, { saved: false });
   }
+  if (path === "/local/api/orders" && req.method === "POST") {
+    const body = await readBody(req);
+    office.writes.push({ method: req.method, path, body });
+    if (office.faults.draft) await new Promise((r) => setTimeout(r, office.faults.draft.delay_ms));
+    const o = newDraft({ received_date: body.received_date || null, path_source_type: null });
+    announce([o.id], "draft", true);
+    return send(res, 201, detailFor(o));
+  }
   if (path === "/local/api/orders/batch-draft") {
     const body = await readBody(req);
     office.writes.push({ method: req.method, path, body });
     if (office.faults.draft) await new Promise((r) => setTimeout(r, office.faults.draft.delay_ms));
     if (!Array.isArray(body.dropzone_rel_paths) || !body.common) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
     const items = body.dropzone_rel_paths.map((rel) => {
-      const id = Math.max(...office.orders.map((o) => o.id)) + 1;
-      const o = { id, order_code: "PW-2026-" + String(id).padStart(6, "0"), status: "pending", published_at: null, file_version: 0, revision: 1, received_date: body.common.received_date || null, assignee_username: office.actor.username, assignee_display_name: office.actor.display_name, dropzone_rel_path: rel, ds923_status: "in_dropzone", ds918_status: "probe_unavailable", created_at: Date.parse(office.today + "T09:00:00+07:00") };
-      office.orders.unshift(o);
+      const o = newDraft({ received_date: body.common.received_date || null, dropzone_rel_path: rel });
       Object.assign(office.dropzone.find((f) => f.rel_path === rel) || {}, { state: "attached", attached_order_code: o.order_code });
       return detailFor(o);
     });
@@ -416,6 +429,7 @@ async function api(req, res, path, url) {
   if (path === "/local/api/update/start") return send(res, 200, Object.assign(updateStatus(), { state: "preparing", progress_percent: 42, can_exit: false }));
   if (path === "/local/api/update/check" || path === "/local/api/update/exit") return send(res, 200, updateStatus());
   if (path === "/local/api/auth/resume") return send(res, 200, { status: "unauthenticated" });
+  if (path === "/local/api/settings" && office.faults.settings) return send(res, 503, { error_code: "server_unavailable", message: "Err_server_unavailable" });
   if (path === "/local/api/settings" && req.method === "GET") return send(res, 200, settings);
   if (path === "/local/api/settings" && req.method === "PUT") {
     const body = await readBody(req);

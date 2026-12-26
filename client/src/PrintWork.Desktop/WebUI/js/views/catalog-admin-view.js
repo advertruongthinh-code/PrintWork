@@ -474,6 +474,14 @@ export function initCatalogAdmin(app) {
     });
   }
   const nameOf = (text) => text.trim() || null;
+
+  // The second press of a double click carries the token the first one has just used up: the server would call it a conflict.
+  const running = new Set();
+  async function once(key, write) {
+    if (running.has(key)) return;
+    running.add(key);
+    try { await write(); } finally { running.delete(key); }
+  }
   // Of a new printer and of an edited one. The server takes up to 100000 (domain.rs, MAX_WIDTH_MM).
   const widthOf = (text) => { const n = Number(text); return Number.isInteger(n) && n >= 100 && n <= 100000 ? n : null; };
   const widthWhy = () => t("Admin_PrinterWidthInvalid");
@@ -663,7 +671,7 @@ export function initCatalogAdmin(app) {
             sv.id = "pcRenameSave";
             const commit = () => {
               const nm = inp.value.trim();
-              if (nm && nm !== m.name) renameMaterial(m, nm);
+              if (nm && nm !== m.name) once("material " + m.id, () => renameMaterial(m, nm));
               else { editingMatId = null; draw(); }
             };
             sv.addEventListener("click", (e) => { e.stopPropagation(); commit(); });
@@ -710,7 +718,10 @@ export function initCatalogAdmin(app) {
             tb.dataset.pcToggle = String(m.id);
             tb.setAttribute("aria-label", t(m.active !== false ? "Admin_StateOff" : "Admin_Restore") + " " + m.name);
             tb.appendChild(ico(m.active !== false ? "circle-minus" : "rotate-ccw", 12));
-            tb.addEventListener("click", (e) => { e.stopPropagation(); toggleMaterialActive(m); });
+            tb.addEventListener("click", (e) => {
+              e.stopPropagation();
+              if (e.detail < 2) once("material " + m.id, () => toggleMaterialActive(m)); // a retired material leaves the list: the second half of a double click lands on the next one
+            });
             acts.appendChild(eb);
             acts.appendChild(tb);
             r.appendChild(acts);
@@ -743,8 +754,8 @@ export function initCatalogAdmin(app) {
           showToast(t("Admin_MaterialAdded", nm));
           draw();
         };
-        addBtn.addEventListener("click", (e) => { e.stopPropagation(); doAdd(); });
-        addInp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doAdd(); } });
+        addBtn.addEventListener("click", (e) => { e.stopPropagation(); once("new material", doAdd); });
+        addInp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); once("new material", doAdd); } });
         addRow.appendChild(addInp);
         addRow.appendChild(addBtn);
         wrap.appendChild(addRow);
@@ -761,7 +772,7 @@ export function initCatalogAdmin(app) {
         saveBtn.type = "button";
         saveBtn.id = "pcSaveBtn";
         saveBtn.disabled = !dirty();
-        saveBtn.addEventListener("click", () => saveMatrix());
+        saveBtn.addEventListener("click", () => once("matrix", () => saveMatrix()));
         foot.appendChild(saveBtn);
       }
       wrap.appendChild(foot);
@@ -823,6 +834,8 @@ export function initCatalogAdmin(app) {
     return true;
   }
 
+  // One toast: a second one would take the place of the error.
+  const sayDone = (...parts) => { if (parts.some(Boolean)) showToast(parts.filter(Boolean).join(" ")); };
   const itemsOf = (kind) => (kind === "printers" ? printers() : kind === "materials" ? materials() : postProcesses());
   async function deleteCatalogItems(kind, items, selSet, redraw) {
     if (!items.length) return 0;
@@ -832,6 +845,7 @@ export function initCatalogAdmin(app) {
       : t("Admin_DeleteManyConfirm", items.length) + (hard.length ? " " + t("Admin_DeleteManyHard", hard.join(", ")) : "");
     const ok = await requestConfirm({ message: msg, danger: true });
     let done = 0;
+    let failed = "";
     if (!ok) return done;
     saving++; // signing out now would leave the rest undone
     try {
@@ -851,19 +865,20 @@ export function initCatalogAdmin(app) {
           });
           return done;
         }
-        if (!res.ok) { showToast(errorText(res)); break; }
+        if (!res.ok) { failed = errorText(res); break; }
         done++;
         selSet.delete(item.id);
       }
     } finally { saving--; }
     await loadCatalogs();
     redraw();
-    if (done) showToast(t("Admin_BatchDone", done));
+    sayDone(done && t("Admin_BatchDone", done), failed);
     return done;
   }
 
   async function restoreCatalogItems(kind, items, selSet, redraw) {
     let done = 0;
+    let failed = "";
     saving++; // signing out now would leave the rest undone
     try {
       for (const item of items) {
@@ -881,14 +896,14 @@ export function initCatalogAdmin(app) {
           });
           return;
         }
-        if (!res.ok) { showToast(errorText(res)); break; }
+        if (!res.ok) { failed = errorText(res); break; }
         done++;
         selSet.delete(item.id);
       }
     } finally { saving--; }
     await loadCatalogs();
     redraw();
-    if (done) showToast(t("Admin_RestoredDone", done));
+    sayDone(done && t("Admin_RestoredDone", done), failed);
   }
 
   // ---------- Render Printers & Finishes Panes ----------
@@ -1029,7 +1044,7 @@ export function initCatalogAdmin(app) {
         renderPrintersPane();
         showToast(t("Admin_PrinterAdded", name));
       };
-      [inCode, inName, inW].forEach((inp) => inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submitNew(); } }));
+      [inCode, inName, inW].forEach((inp) => inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); once("new printer", submitNew); } }));
 
       trNew.appendChild(tdCode);
       trNew.appendChild(tdName);
@@ -1101,9 +1116,7 @@ export function initCatalogAdmin(app) {
       inp.type = "text";
       inp.placeholder = t("Admin_NewPostProcess");
       inp.setAttribute("aria-label", t("Admin_FinishName"));
-      inp.addEventListener("keydown", async (e) => {
-        if (e.key !== "Enter") return;
-        e.preventDefault();
+      const submitNew = async () => {
         const nm = inp.value.trim();
         if (!nm) return;
         const res = await call("POST", EP.catalogCreate("post-processes"), { name: nm, sort_order: all.length + 1 });
@@ -1113,7 +1126,8 @@ export function initCatalogAdmin(app) {
         await loadCatalogs();
         renderFinishesPane();
         showToast(t("Admin_PostProcessAdded", nm));
-      });
+      };
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); once("new finish", submitNew); } });
       tdName.appendChild(inp);
       trNew.appendChild(tdName);
       trNew.appendChild(mutedCell(t("Admin_StateOn")));
@@ -1343,7 +1357,7 @@ export function initCatalogAdmin(app) {
       showConflict({
         title: t("Admin_AdConflictTitle"),
         rows: diffRows.length ? diffRows : [[t("Admin_AdMappingTitle"), adRevision.slice(0, 12), t("Office_ConflictMine")]],
-        onReapply: () => saveRoleMapping(),
+        onReapply: () => once("ad mapping", saveRoleMapping),
         onDiscard: () => { adDraft = hydrateEntries(stripKeys(adSaved)); adDirty = false; renderAdMapping(); }
       });
       return;
@@ -1619,7 +1633,7 @@ export function initCatalogAdmin(app) {
     const save = el("button", "btn btn-primary", t("Admin_AdSave"));
     save.type = "button";
     save.id = "adSaveBtn";
-    save.addEventListener("click", saveRoleMapping);
+    save.addEventListener("click", () => once("ad mapping", saveRoleMapping));
     grp.appendChild(disc);
     grp.appendChild(save);
     bar.appendChild(grp);
@@ -1639,11 +1653,11 @@ export function initCatalogAdmin(app) {
 
   // ---------- Batch Bar Handlers ----------
   $("prBatchDelBtn").addEventListener("click", () => deleteCatalogItems("printers", printers().filter((p) => prSel.has(p.id)), prSel, renderPrintersPane));
-  $("prBatchRestoreBtn").addEventListener("click", () => restoreCatalogItems("printers", printers().filter((p) => prSel.has(p.id) && p.active === false), prSel, renderPrintersPane));
+  $("prBatchRestoreBtn").addEventListener("click", () => once("restore printers", () => restoreCatalogItems("printers", printers().filter((p) => prSel.has(p.id) && p.active === false), prSel, renderPrintersPane)));
   $("prBatchClearBtn").addEventListener("click", () => { prSel.clear(); renderPrintersPane(); });
 
   $("ppBatchDelBtn").addEventListener("click", () => deleteCatalogItems("post-processes", postProcesses().filter((f) => ppSel.has(f.id)), ppSel, renderFinishesPane));
-  $("ppBatchRestoreBtn").addEventListener("click", () => restoreCatalogItems("post-processes", postProcesses().filter((f) => ppSel.has(f.id) && f.active === false), ppSel, renderFinishesPane));
+  $("ppBatchRestoreBtn").addEventListener("click", () => once("restore finishes", () => restoreCatalogItems("post-processes", postProcesses().filter((f) => ppSel.has(f.id) && f.active === false), ppSel, renderFinishesPane)));
   $("ppBatchClearBtn").addEventListener("click", () => { ppSel.clear(); renderFinishesPane(); });
 
   $("catBatchClearBtn").addEventListener("click", () => { catSel.clear(); render(); });
@@ -1704,6 +1718,7 @@ export function initCatalogAdmin(app) {
     $("catFinishesPane").style.setProperty("flex", "1 1 0");
     const chips = clear($("catRestorePanes"));
     if (!both && subTab === "catalogs") chips.appendChild(restoreChip(t(hidden === "first" ? "Office_PaneShow_Printers" : "Office_PaneShow_Finishes"), () => showPanes("none")));
+    $("subbarHost").classList.toggle("has-restore-chip", chips.hasChildNodes()); // only the catalog tab hides that strip
   }
   const saveCatSplit = () => saveLayoutPart("catalog-layout", () => ({ patch: { catalog_layout: { split_dir: split.splitDir, hidden: split.hidden, top_size: Math.max(5, Math.min(95, split.ratio * 100)) } } }));
   function showPanes(hidden) {

@@ -9,7 +9,7 @@ import { norm } from "./orders-menus.js";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const MODES = [["", "circle-check-big", "=", () => t("Office_Include")], ["neg", "circle-minus", "-", () => t("Office_Exclude")],
-  ["no", "circle-slash", "no:", () => t("Office_NoData")], ["has", "type", "has:", () => t("Office_HasData")]];
+  ["no", "ban", "no:", () => t("Office_NoData")], ["has", "type", "has:", () => t("Office_HasData")]];
 const DATE_OPS = [["=", "calendar", () => t("Office_Op_exact")], [">", "chevron-right", () => t("Office_Op_after")], ["<", "chevron-left", () => t("Office_Op_before")], ["..", "move-horizontal", () => t("Office_InRange")]];
 const TEXT_OPS = [["contains", "text", () => t("FilterOp_Contains")], ["starts", "chevron-right", () => t("Office_Op_starts")], ["ends", "chevron-left", () => t("Office_Op_ends")], ["exact", "check", () => t("Office_Op_exact")]];
 const DATE_CONSTS = [["=", "@today", "calendar", () => t("FilterOp_Today")], ["=", "@week", "calendar", () => t("Office_Scope_Week")], ["<", "@today", "chevron-left", () => t("Office_Overdue")],
@@ -166,9 +166,11 @@ export function openFilterEditor(anchor, o) {
   }
   function apply() {
     const next = build();
+    // The form stays open to go on from here (mockup); the focus stays on its button.
     if (mod !== "no" && mod !== "has" && !next.values.length) {
-      closePopover();
       if (o.token) o.onRemove();
+      o.token = null;
+      draw("apply");
       return;
     }
     // Through the engine's own parser, so an impossible value is reported and never applied.
@@ -178,8 +180,9 @@ export function openFilterEditor(anchor, o) {
       err.classList.remove("hidden");
       return;
     }
-    closePopover();
     o.onApply(res.tokens[0]);
+    o.token = res.tokens[0];
+    draw("apply");
   }
 
   const err = el("div", "confirm-reason-err hidden");
@@ -211,12 +214,13 @@ export function openFilterEditor(anchor, o) {
     const mk = (cls, icon, label, act) => {
       const b = el("button", "btn pw-btn-26 " + cls);
       b.type = "button";
+      if (act === apply) b.dataset.ce = "apply";
       b.appendChild(ico(icon, 12, 2));
       b.appendChild(el("span", null, label));
       b.addEventListener("click", (e) => { e.stopPropagation(); act(); });
       return b;
     };
-    foot.appendChild(o.token ? mk("btn-danger-ghost", "trash", t("Office_RemoveCondition"), () => { closePopover(); o.onRemove(); }) : el("span"));
+    foot.appendChild(o.token ? mk("btn-danger-ghost", "trash", t("Office_Remove"), () => { closePopover(); o.onRemove(); }) : el("span"));
     const right = el("span", "pw-ce-right");
     right.appendChild(mk("", "x", t("Btn_Close"), closePopover));
     right.appendChild(mk("btn-primary", "check", t("Filter_Apply"), apply));

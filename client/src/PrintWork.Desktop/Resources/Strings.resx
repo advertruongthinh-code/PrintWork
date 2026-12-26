@@ -955,7 +955,6 @@
   <data name="Office_AddSort" xml:space="preserve"><value>Thêm sắp xếp theo cột này</value></data>
   <data name="Office_AgendaEmpty" xml:space="preserve"><value>Không có đơn phù hợp trong ngày này.</value></data>
   <data name="Office_AgendaEmptyMulti" xml:space="preserve"><value>Không có đơn phù hợp trong các ngày đã chọn.</value></data>
-  <data name="Office_BatchConfirm" xml:space="preserve"><value>{0} {1} lệnh đã chọn?</value></data>
   <data name="Office_BatchStatus" xml:space="preserve"><value>Trạng thái</value></data>
   <data name="Office_ClearFilters" xml:space="preserve"><value>Xóa toàn bộ lọc</value></data>
   <data name="Office_ClearSorts" xml:space="preserve"><value>Xóa toàn bộ sắp xếp</value></data>
@@ -967,6 +966,7 @@
   <data name="Office_Col_SeenAt" xml:space="preserve"><value>Đã xem tại xưởng</value></data>
   <data name="Office_Col_Time" xml:space="preserve"><value>Giờ</value></data>
   <data name="Office_Collapse" xml:space="preserve"><value>Thu gọn</value></data>
+  <data name="Office_CollapseFilter" xml:space="preserve"><value>Thu gọn khung lọc</value></data>
   <data name="Office_ColumnOptions" xml:space="preserve"><value>Tùy chọn cột</value></data>
   <data name="Office_CalendarTitleFormat" xml:space="preserve"><value>Tháng {0}, {1}</value></data>
   <data name="Office_ConfirmEnter" xml:space="preserve"><value>Xác nhận (Enter)</value></data>
@@ -1010,11 +1010,14 @@
   <data name="Office_Expand" xml:space="preserve"><value>Mở rộng</value></data>
   <data name="Office_ExpandFilter" xml:space="preserve"><value>Mở rộng khung lọc</value></data>
   <data name="Office_ExportSaved" xml:space="preserve"><value>Đã xuất Excel</value></data>
+  <data name="Office_ExportedPicked" xml:space="preserve"><value>Đã xuất {0} lệnh đã chọn</value></data>
+  <data name="Office_ExportedRows" xml:space="preserve"><value>Đã xuất {0} lệnh</value></data>
   <data name="Office_ExportTip" xml:space="preserve"><value>Xuất bảng ra Excel</value></data>
   <data name="Office_ExportTruncated" xml:space="preserve"><value>Tập lệnh vượt 2.000 dòng, không thể xuất Excel. Thu hẹp khoảng thời gian.</value></data>
   <data name="Office_ExportUnsynced" xml:space="preserve"><value>Dữ liệu đang đồng bộ, chưa thể xuất Excel.</value></data>
   <data name="Office_FilePath" xml:space="preserve"><value>Đường dẫn tệp</value></data>
   <data name="Office_FileReplaced" xml:space="preserve"><value>Đã thay tệp ({0} v{1})</value></data>
+  <data name="Office_FilesReceived" xml:space="preserve"><value>Đã tiếp nhận {0} tệp vào khay nhập file in</value></data>
   <data name="Office_FilesRemoved" xml:space="preserve"><value>Đã gỡ {0} tệp khỏi khay nhập file in</value></data>
   <data name="Office_FilterAddPlaceholder" xml:space="preserve"><value>Thêm điều kiện hoặc từ khóa...</value></data>
   <data name="Office_FilterErrAt" xml:space="preserve"><value>{0} (vị trí {1})</value></data>
@@ -1055,6 +1058,7 @@
   <data name="Office_OpOr" xml:space="preserve"><value>Hoặc</value></data>
   <data name="Office_OpenFileExt" xml:space="preserve"><value>Mở tệp ({0})</value></data>
   <data name="Office_OrderRemoved" xml:space="preserve"><value>Lệnh đang xem đã bị xóa.</value></data>
+  <data name="Office_OrderChangedReview" xml:space="preserve"><value>Lệnh {0} vừa được cập nhật. Hãy xem lại trước khi xác nhận.</value></data>
   <data name="Office_OtherDate" xml:space="preserve"><value>Ngày khác...</value></data>
   <data name="Office_Overdue" xml:space="preserve"><value>Quá hạn (trước hôm nay)</value></data>
   <data name="Office_PathOutsideRoot" xml:space="preserve"><value>Đường dẫn phải nằm trong {0}.</value></data>
@@ -1074,12 +1078,16 @@
   <data name="Office_PaneShow_Printers" xml:space="preserve"><value>Hiện Máy in &amp; Vật liệu</value></data>
   <data name="Office_PinDropzone" xml:space="preserve"><value>Ghim khay nhập file</value></data>
   <data name="Office_PinInspector" xml:space="preserve"><value>Ghim chi tiết</value></data>
+  <data name="Office_PickCustom" xml:space="preserve"><value>Tùy chỉnh...</value></data>
   <data name="Office_PickFiles" xml:space="preserve"><value>Chọn tệp</value></data>
+  <data name="Office_PickOnCalendar" xml:space="preserve"><value>Chọn lịch...</value></data>
+  <data name="Office_PickSeveral" xml:space="preserve"><value>Chọn nhiều...</value></data>
   <data name="Office_PrevWeek" xml:space="preserve"><value>Tuần trước</value></data>
   <data name="Office_PrinterUnprinted" xml:space="preserve"><value>Máy in (m² chưa in)</value></data>
-  <data name="Office_RangeInvalid" xml:space="preserve"><value>Ngày bắt đầu phải trước ngày kết thúc.</value></data>
+  <data name="Office_QuarterFormat" xml:space="preserve"><value>Quý {0}/{1}</value></data>
   <data name="Office_ReadOnlyCol" xml:space="preserve"><value>Cột chỉ đọc</value></data>
   <data name="Office_ReadOnlyColTip" xml:space="preserve"><value>Cột chỉ đọc: hệ thống tự cập nhật</value></data>
+  <data name="Office_Remove" xml:space="preserve"><value>Xóa</value></data>
   <data name="Office_RemoveCondition" xml:space="preserve"><value>Xóa điều kiện</value></data>
   <data name="Office_RemoveFile" xml:space="preserve"><value>Gỡ tệp</value></data>
   <data name="Office_RemoveFilesConfirm" xml:space="preserve"><value>Gỡ {0} tệp khỏi khay nhập file in?</value></data>
@@ -1090,14 +1098,13 @@
   <data name="Office_ResizePrinters" xml:space="preserve"><value>Đổi cỡ khung máy in</value></data>
   <data name="Office_ResizeSnapshots" xml:space="preserve"><value>Đổi cỡ khung lịch sử chốt tháng</value></data>
   <data name="Office_SaveConfirm" xml:space="preserve"><value>Lưu thay đổi lệnh đã phát hành {0}?</value></data>
+  <data name="Office_RowSaved" xml:space="preserve"><value>Đã lưu thay đổi {0}</value></data>
   <data name="Office_Saved" xml:space="preserve"><value>Đã lưu {0}</value></data>
   <data name="Office_Scope" xml:space="preserve"><value>Khoảng thời gian</value></data>
-  <data name="Office_Scope_AllDesc" xml:space="preserve"><value>Toàn bộ lệnh trên máy chủ</value></data>
-  <data name="Office_Scope_Custom" xml:space="preserve"><value>Tùy chỉnh ngày</value></data>
+  <data name="Office_Scope_AllServer" xml:space="preserve"><value>Tất cả (Máy chủ)</value></data>
   <data name="Office_Scope_Month" xml:space="preserve"><value>Tháng hiện tại</value></data>
   <data name="Office_Scope_Quarter" xml:space="preserve"><value>Quý hiện tại</value></data>
   <data name="Office_Scope_Week" xml:space="preserve"><value>Tuần hiện tại</value></data>
-  <data name="Office_SelectTrayFiles" xml:space="preserve"><value>Chọn tệp trong khay nhập file in để tạo nháp.</value></data>
   <data name="Office_SelectedOrders" xml:space="preserve"><value>Đã chọn {0} lệnh</value></data>
   <data name="Office_SidebarCollapse" xml:space="preserve"><value>Thu gọn thanh điều hướng</value></data>
   <data name="Office_SidebarExpand" xml:space="preserve"><value>Mở rộng thanh điều hướng</value></data>
@@ -1131,6 +1138,7 @@
   <data name="Office_BatchDeleteDrafts" xml:space="preserve"><value>Xóa nháp</value></data>
   <data name="Office_BatchPerformer" xml:space="preserve"><value>Giao thợ in</value></data>
   <data name="Office_BatchPerformerConfirm" xml:space="preserve"><value>Giao thợ in "{0}" cho {1} lệnh?</value></data>
+  <data name="Office_BatchPerformerPublishedConfirm" xml:space="preserve"><value>Giao thợ in "{0}" cho {1} lệnh (gồm lệnh đã phát hành)?</value></data>
   <data name="Office_BatchPerformerTip" xml:space="preserve"><value>Giao nhân viên in</value></data>
   <data name="Office_BatchPrinterTip" xml:space="preserve"><value>Đổi máy in hàng loạt</value></data>
   <data name="Office_BatchPublishTip" xml:space="preserve"><value>Phát hành các lệnh nháp</value></data>
@@ -1139,6 +1147,7 @@
   <data name="Office_BatchResultTitle" xml:space="preserve"><value>Kết quả: {0}</value></data>
   <data name="Office_BatchRunning" xml:space="preserve"><value>Đang xử lý {0}/{1}</value></data>
   <data name="Office_BatchStatusTip" xml:space="preserve"><value>Chuyển trạng thái / Xóa hàng loạt</value></data>
+  <data name="Office_ChipTextTip" xml:space="preserve"><value>Nhấn đúp để sửa công thức lọc</value></data>
   <data name="Office_ChipTip" xml:space="preserve"><value>Bấm để sửa trực quan · Nhấn đúp để sửa công thức</value></data>
   <data name="Office_ClearDate" xml:space="preserve"><value>Xóa ngày</value></data>
   <data name="Office_ClearGroup" xml:space="preserve"><value>Xóa toàn bộ gom nhóm</value></data>
@@ -1178,6 +1187,14 @@
   <data name="Office_MoveLeft" xml:space="preserve"><value>Chuyển sang trái</value></data>
   <data name="Office_MoveRight" xml:space="preserve"><value>Chuyển sang phải</value></data>
   <data name="Office_NoValues" xml:space="preserve"><value>Không có giá trị.</value></data>
+  <data name="Office_Num_10to30" xml:space="preserve"><value>Trong khoảng 10 đến 30</value></data>
+  <data name="Office_Num_eq2" xml:space="preserve"><value>Bằng 2</value></data>
+  <data name="Office_Num_from20" xml:space="preserve"><value>Từ 20 trở đi</value></data>
+  <data name="Office_Num_ge15" xml:space="preserve"><value>Từ 15 trở lên</value></data>
+  <data name="Office_Num_gt10" xml:space="preserve"><value>Lớn hơn 10</value></data>
+  <data name="Office_Num_le20" xml:space="preserve"><value>Tối đa 20</value></data>
+  <data name="Office_Num_lt10" xml:space="preserve"><value>Nhỏ hơn 10</value></data>
+  <data name="Office_Num_to15" xml:space="preserve"><value>Từ đầu đến 15</value></data>
   <data name="Office_Op_after" xml:space="preserve"><value>Sau (&gt;)</value></data>
   <data name="Office_Op_before" xml:space="preserve"><value>Trước (&lt;)</value></data>
   <data name="Office_Op_ends" xml:space="preserve"><value>Kết thúc</value></data>
@@ -1227,6 +1244,7 @@
   <data name="Office_LogoutDirty" xml:space="preserve"><value>Có thay đổi chưa lưu. Bỏ thay đổi và đăng xuất?</value></data>
   <data name="Office_StreamLost" xml:space="preserve"><value>Mất liên lạc với PrintWork trên máy này, đang nối lại. Dữ liệu có thể đã cũ.</value></data>
   <data name="Office_ExportEmpty" xml:space="preserve"><value>Bảng không có lệnh nào để xuất Excel.</value></data>
+  <data name="Office_PrintFile" xml:space="preserve"><value>Tệp in</value></data>
   <data name="Office_PublishFile" xml:space="preserve"><value>Cần gắn tệp in trước khi phát hành.</value></data>
   <data name="Office_PublishIncomplete" xml:space="preserve"><value>Lệnh {0} chưa đủ thông tin để phát hành, chưa gửi gì.</value></data>
   <data name="Office_PublishMissing" xml:space="preserve"><value>Chưa gửi, còn thiếu: {0}</value></data>
@@ -1262,6 +1280,9 @@
   <data name="Rep_SnapShowTip" xml:space="preserve">
     <value>Hiện lịch sử chốt tháng</value>
   </data>
+  <data name="Rep_ChartsBtn" xml:space="preserve"><value>Biểu đồ</value></data>
+  <data name="Rep_ChartsShowTip" xml:space="preserve"><value>Hiện biểu đồ sản lượng</value></data>
+  <data name="Rep_ChartsHideTip" xml:space="preserve"><value>Ẩn biểu đồ sản lượng</value></data>
   <data name="Rep_SnapEmpty" xml:space="preserve">
     <value>Không có bản chốt phù hợp.</value>
   </data>
