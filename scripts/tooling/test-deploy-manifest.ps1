@@ -106,6 +106,9 @@ try {
   $server = $m.packages | Where-Object { $_.name -eq "printwork-server-$ver.tar.gz" }
   $latest = (Select-String -Path (Join-Path $root 'server/src/db/mod.rs') -Pattern 'LATEST_SCHEMA_VERSION:\s*i64\s*=\s*(\d+)').Matches[0].Groups[1].Value
   Assert-That ([int]$server.max_schema_version -eq [int]$latest) 'max_schema_version must equal LATEST_SCHEMA_VERSION in db/mod.rs'
+  # The Deployer may be ahead of the server, never behind: it would refuse the package only at deployment.
+  $supported = (Select-String -Path (Join-Path $root 'client/src/PrintWork.Deployer.Core/Services/DeployPlanner.cs') -Pattern 'int MaxSupportedSchema\s*=\s*(\d+)').Matches[0].Groups[1].Value
+  Assert-That ([int]$latest -le [int]$supported) "LATEST_SCHEMA_VERSION $latest is above MaxSupportedSchema $supported of the Deployer (DeployPlanner.cs)"
   $thumbs = $m.packages | Where-Object { $_.name -eq "printwork-thumbs-$ver.tar.gz" }
   Assert-That (-not ($thumbs.PSObject.Properties.Name -contains 'max_schema_version')) 'only the server package carries max_schema_version'
   foreach ($p in $m.packages) {
