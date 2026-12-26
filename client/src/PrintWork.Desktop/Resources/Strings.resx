@@ -81,7 +81,7 @@
   <data name="Dropzone_BrowseFilter" xml:space="preserve"><value>Tệp in hỗ trợ (*.tif;*.tiff;*.jpg;*.jpeg;*.png;*.pdf)|*.tif;*.tiff;*.jpg;*.jpeg;*.png;*.pdf</value></data>
 
   <data name="Alert_file_replaced" xml:space="preserve"><value>Đã thay tệp mới cho lệnh</value></data>
-  <data name="Alert_printer_changed" xml:space="preserve"><value>Lệnh vừa được đổi máy in</value></data>
+  <data name="Alert_printer_changed" xml:space="preserve"><value>Lệnh vừa được đổi máy in. Kiểm tra lại vật liệu.</value></data>
   <data name="Alert_order_cancelled" xml:space="preserve"><value>Lệnh đã bị hủy</value></data>
   <data name="Alert_order_reopened" xml:space="preserve"><value>Lệnh đã được mở lại</value></data>
   <data name="Alert_offline_conflict" xml:space="preserve"><value>Cảnh báo: Thao tác hoàn thành offline xung đột với thay đổi mới từ Văn phòng. Cần kiểm tra lại.</value></data>
