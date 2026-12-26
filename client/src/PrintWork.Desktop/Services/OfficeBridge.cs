@@ -1116,7 +1116,8 @@ namespace PrintWork.Desktop.Services
             }
             string session = _session;
             StageDropzoneFilesResponse staged = await StageLocalFilesAsync(files, _store.LoadConfig().OfficeDropzoneUncRoot, () => HasOfficeSession && _session == session, ct).ConfigureAwait(false);
-            if (staged.Added.Count != 0)
+            // Somebody else may have signed in while the server answered.
+            if (staged.Added.Count != 0 && HasOfficeSession && _session == session)
             {
                 Push?.Invoke("local.tray_added", new { added = staged.Added, items = staged.Items });
             }

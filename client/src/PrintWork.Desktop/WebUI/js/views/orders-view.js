@@ -69,7 +69,8 @@ export function initOrders(app) {
       selected = ids;
       syncBatch();
       syncExportBadge();
-      if (!live || !app.views.inspector.dirty()) app.views.inspector.showFor(ids); // no question in the middle of a drag
+      // Rows also leave a hidden table: the panel belongs to the open tab. No question in the middle of a drag either.
+      if (app.layout.tab === "orders" && (!live || !app.views.inspector.dirty())) app.views.inspector.showFor(ids);
     },
     // Double click or Enter pins the detail and, where the order can still change, edits the row at that cell.
     onOpen: (row, colKey) => {
@@ -404,7 +405,10 @@ export function initOrders(app) {
   applyLayout(app.savedLayout);
   batch.syncDuplicates();
   return {
-    render: () => table.render(),
+    render() {
+      table.render();
+      if (selected.length) app.views.inspector.showFor(selected); // another tab may have shown its own order meanwhile
+    },
     reload,
     applyLayout,
     unsaved: editor.unsaved,
