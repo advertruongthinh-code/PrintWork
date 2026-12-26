@@ -110,6 +110,9 @@ namespace PrintWork.Core.Contracts
         public const string KanbanOrderTip = "Kanban_OrderTip";
         public const string KanbanKeyHelp = "Kanban_KeyHelp";
         public const string KanbanPinMoved = "Kanban_PinMoved";
+        public const string KanbanAskAgain = "Kanban_AskAgain";
+        public const string KanbanAskAgainDone = "Kanban_AskAgainDone";
+        public const string KanbanDontAsk = "Kanban_DontAsk";
         public const string KanbanCompleteConfirm = "Kanban_CompleteConfirm";
         public const string KanbanCompleteOneConfirm = "Kanban_CompleteOneConfirm";
         public const string KanbanCompleteTip = "Kanban_CompleteTip";

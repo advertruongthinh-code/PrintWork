@@ -117,12 +117,22 @@ document.addEventListener("mousedown", (e) => {
 
 // ---------- Toast ----------
 let toastTimer = 0;
-export function showToast(msg) {
-  const box = $("pwToast");
-  $("toastMsg").textContent = msg;
-  box.classList.add("show");
+function toastFor(ms) {
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => box.classList.remove("show"), 3200);
+  toastTimer = setTimeout(() => { if ($("pwToast").matches(":hover, :focus-within")) toastFor(400); else $("pwToast").classList.remove("show"); }, ms);
+}
+// Whoever walks to its button with Tab gets the time to arrive.
+document.addEventListener("keydown", (e) => { if (e.key === "Tab" && $("pwToast").matches(".show.has-btn")) toastFor(3200); });
+// askAgain: puts the button "ask again" in the toast, which then stays while the pointer or the focus is on it.
+export function showToast(msg, askAgain) {
+  const box = $("pwToast");
+  const btn = $("toastAskBtn");
+  $("toastMsg").textContent = msg;
+  btn.onclick = askAgain || null;
+  btn.classList.toggle("hidden", !askAgain);
+  box.classList.toggle("has-btn", Boolean(askAgain));
+  box.classList.add("show");
+  toastFor(3200);
 }
 
 // ---------- Tooltip (data-tip, data-kbd) ----------
@@ -178,7 +188,8 @@ const ASK_BATCH = {
 };
 export const askText = (action, what) => (typeof what === "number" ? ASK_BATCH : ASK_ONE)[action](what);
 
-// cfg: {message, danger, reasonGroup, requireReason}. Resolves {reason_code, reason_text} or null when cancelled.
+// cfg: {message, danger, reasonGroup, requireReason, suppress}. Resolves {reason_code, reason_text} or null when cancelled;
+// with suppress also {suppress}: "do not ask again" was ticked.
 // One dialog at a time: a second question waits for the answer to the first.
 let asked = Promise.resolve();
 export function requestConfirm(cfg) {
@@ -239,6 +250,17 @@ function ask(cfg) {
       bar.appendChild(input);
       bar.appendChild(err);
     }
+    let quiet = null;
+    if (cfg.suppress) {
+      const row = el("div", "confirm-suppress-row");
+      const label = el("label", "confirm-check-label");
+      quiet = el("input");
+      quiet.type = "checkbox";
+      label.appendChild(quiet);
+      label.appendChild(el("span", null, t("Kanban_DontAsk")));
+      row.appendChild(label);
+      bar.appendChild(row);
+    }
     const btns = el("div", "confirm-btns");
     const esc = el("button", "btn pw-btn-w92", t("Cert_CancelEsc"));
     esc.type = "button";
@@ -259,7 +281,7 @@ function ask(cfg) {
       resolve(result);
     };
     const submit = () => {
-      if (!cfg.requireReason) return done({ reason_code: null, reason_text: null });
+      if (!cfg.requireReason) return done({ reason_code: null, reason_text: null, suppress: Boolean(quiet && quiet.checked) });
       if (picked !== "custom") return done({ reason_code: picked, reason_text: null });
       if (!hasValidCustomReason(input.value)) {
         err.classList.remove("hidden");

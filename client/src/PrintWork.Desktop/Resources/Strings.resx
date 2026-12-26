@@ -807,6 +807,9 @@
   <data name="Kanban_OrderTip" xml:space="preserve"><value>Thứ tự: {0}</value></data>
   <data name="Kanban_KeyHelp" xml:space="preserve"><value>Phím mũi tên để đi giữa các thẻ, Enter để mở chi tiết, phím cách để chọn nhiều thẻ, Alt và mũi tên lên hoặc xuống để đổi chỗ thẻ ghim.</value></data>
   <data name="Kanban_PinMoved" xml:space="preserve"><value>Đã cập nhật thứ tự thẻ ghim</value></data>
+  <data name="Kanban_AskAgain" xml:space="preserve"><value>Bật lại nhắc</value></data>
+  <data name="Kanban_AskAgainDone" xml:space="preserve"><value>Đã bật lại toàn bộ xác nhận</value></data>
+  <data name="Kanban_DontAsk" xml:space="preserve"><value>Không hỏi lại trong phiên này</value></data>
   <data name="Kanban_CompleteConfirm" xml:space="preserve"><value>Hoàn thành {0} lệnh? Thợ in không thể hoàn tác.</value></data>
   <data name="Kanban_CompleteOneConfirm" xml:space="preserve"><value>Hoàn thành lệnh {0}? Thợ in không thể hoàn tác.</value></data>
   <data name="Kanban_CompleteTip" xml:space="preserve"><value>Hoàn thành {0} lệnh</value></data>
