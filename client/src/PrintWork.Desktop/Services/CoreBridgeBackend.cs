@@ -350,7 +350,8 @@ namespace PrintWork.Desktop.Services
                     };
                     _update.LatestVersion = _manifest?.LatestVersion;
                     _update.MinSupportedVersion = _manifest?.MinSupportedVersion;
-                    _update.ErrorKey = result.Status != UpdateEvaluationStatus.ManifestUnavailable ? null
+                    _update.ErrorKey = result.Status == UpdateEvaluationStatus.UpToDate && locked ? LocalizationKeys.UpdateDowngradeBlocked // another server set the lock
+                        : result.Status != UpdateEvaluationStatus.ManifestUnavailable ? null
                         : result.TimedOut ? LocalizationKeys.UpdateTimeout : "Err_manifest_unavailable";
                     _update.CanRetry = _update.State is "required" or "optional_available";
                     // A lock that this check brought opens the gate, and only a click there starts the update.

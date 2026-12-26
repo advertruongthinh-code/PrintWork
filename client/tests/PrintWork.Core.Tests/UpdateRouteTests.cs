@@ -127,9 +127,10 @@ namespace PrintWork.Core.Tests
         [InlineData("/api/version", true, "manifest_error")]
         [InlineData("/api/updates/PrintWork.zip", false, "failed")]
         [InlineData("/api/updates/PrintWork.zip", true, "failed")]
-        public async Task A_server_that_goes_silent_ends_the_update_with_a_timeout(string silentPath, bool afterSomeBytes, string end)
+        [InlineData("/api/updates/PrintWork.zip", true, "failed", "502 Bad Gateway")]
+        public async Task A_server_that_goes_silent_ends_the_update_with_a_timeout(string silentPath, bool afterSomeBytes, string end, string status = "200 OK")
         {
-            using var server = new SilentServer(silentPath, afterSomeBytes, Manifest("good"));
+            using var server = new SilentServer(silentPath, afterSomeBytes, Manifest("good")) { Status = status };
             using var api = new ApiClient(_store, "1.0.0", server, Catalog());
             api.VersionTimeLimit = TimeSpan.FromSeconds(2);
             api.DownloadStallLimit = TimeSpan.FromSeconds(1);
@@ -139,6 +140,7 @@ namespace PrintWork.Core.Tests
 
             await EndsIn(backend, end);
             Assert.Equal("Update_Timeout", backend.GetUpdateStatus().ErrorKey);
+            Assert.Equal(end == "failed", backend.GetUpdateStatus().CanRetry);
         }
 
         [Fact]
@@ -175,6 +177,27 @@ namespace PrintWork.Core.Tests
             }
             UpdateStatusView status = backend.GetUpdateStatus();
             Assert.Equal("required Err_manifest_unavailable True", status.State + " " + status.ErrorKey + " " + status.CanRetry);
+        }
+
+        [Fact]
+        public async Task A_lock_that_the_answering_server_has_no_newer_version_for_says_why_nothing_starts()
+        {
+            bool goodIsDown = true;
+            using ApiClient api = Api(path => path == "good /api/version"
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, Manifest("good").Replace("1.1.0", "1.0.0")) : null, id => id == "fast" || (id == "good" && goodIsDown));
+            CoreBridgeBackend backend = Backend(api);
+            await backend.CheckForUpdateAsync(CancellationToken.None);
+            Assert.Equal("required 9.0.0 ", backend.GetUpdateStatus().State + " " + backend.GetUpdateStatus().LatestVersion + " " + backend.GetUpdateStatus().ErrorKey);
+            goodIsDown = false;
+
+            backend.StartUpdate();
+            for (int i = 0; i < 200 && backend.GetUpdateStatus().LatestVersion != "1.0.0"; i++)
+            {
+                await Task.Delay(25);
+            }
+
+            UpdateStatusView status = backend.GetUpdateStatus();
+            Assert.Equal("required Update_DowngradeBlocked True", status.State + " " + status.ErrorKey + " " + status.CanRetry);
         }
 
         [Fact]
@@ -276,6 +299,9 @@ namespace PrintWork.Core.Tests
             private readonly TimeSpan _pause;
             private readonly List<TcpClient> _open = new();
 
+            /// <summary>Of the silent path.</summary>
+            public string Status { get; set; } = "200 OK";
+
             public SilentServer(string silentPath, bool afterSomeBytes, string manifest, TimeSpan pause = default) : base(new HttpClientHandler { UseProxy = false })
             {
                 (_silentPath, _afterSomeBytes, _manifest, _pause) = (silentPath, afterSomeBytes, manifest, pause);
@@ -312,7 +338,7 @@ namespace PrintWork.Core.Tests
                 {
                     return;
                 }
-                await WriteAsync("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " + body.Length + "\r\n\r\n");
+                await WriteAsync("HTTP/1.1 " + (path == _silentPath ? Status : "200 OK") + "\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " + body.Length + "\r\n\r\n");
                 if (path == _silentPath)
                 {
                     await WriteAsync(body.Substring(0, 3));

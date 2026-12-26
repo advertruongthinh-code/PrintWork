@@ -414,7 +414,8 @@ namespace PrintWork.Desktop
                     EndAfterLoginClosed(backend.GetUpdateStatus().State);
                 };
                 // Under an update it ends when that did not go through, or a process without a window would stay.
-                backend.UpdateStatusChanged += status => Dispatcher.BeginInvoke(new Action(() => EndAfterLoginClosed(status.State)));
+                // The state is read in the callback: a late event must not end an update that has started since.
+                backend.UpdateStatusChanged += _ => Dispatcher.BeginInvoke(new Action(() => EndAfterLoginClosed(backend.GetUpdateStatus().State)));
                 _webWindows.FilesDropped += files => _ = StageDroppedFilesAsync(backend.Office, files);
                 _webWindows.WebWindowFailed += failureKey => Dispatcher.BeginInvoke(new Action(() => FallBackToWpf(failureKey)));
             }

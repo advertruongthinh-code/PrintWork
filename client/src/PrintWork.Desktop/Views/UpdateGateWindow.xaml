@@ -56,8 +56,8 @@
                     Style="{StaticResource PrimaryButton}"
                     Click="OnDownloadAndUpdateClick">
                 <StackPanel Orientation="Horizontal">
-                    <iconPacks:PackIconLucide Kind="CloudDownload" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" />
-                    <TextBlock Text="{res:Loc Key=Btn_DownloadAndUpdate}" VerticalAlignment="Center" />
+                    <iconPacks:PackIconLucide x:Name="UpdateBtnIcon" Kind="CloudDownload" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="UpdateBtnText" Text="{res:Loc Key=Btn_DownloadAndUpdate}" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
         </DockPanel>
