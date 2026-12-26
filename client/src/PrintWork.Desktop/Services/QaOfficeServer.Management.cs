@@ -25,6 +25,7 @@ namespace PrintWork.Desktop.Services
         private readonly QaOrdersFixture? _fixture;
         private readonly Dictionary<long, List<long>> _matrix = new();
         private List<MonthlyReportRecord> _reports = new();
+        private readonly HashSet<(long Report, long Order)> _changedOrders = new();
         private List<SessionRecord> _sessions = new();
         private RoleMappingResponse _mapping = new();
         private long _retentionDays = 30;
@@ -46,8 +47,9 @@ namespace PrintWork.Desktop.Services
                 item.DeleteAction = ServerAction(item.DeleteAction);
             }
 
-            // The previous month was closed twice: only the older version is out of date.
+            // The previous month was closed by the server and then by hand: only the older version is out of date.
             DateTime closed = OfficeQaDataset.DefaultAnchorDay.AddMonths(-1);
+            var firstDay = new DateTimeOffset(OfficeQaDataset.DefaultAnchorDay.AddDays(1 - OfficeQaDataset.DefaultAnchorDay.Day), FilterValueHelper.VietnamOffset);
             QaOrdersFixture.Actor[] actors = _fixture?.Actors.Values.ToArray() ??
                 new[] { new QaOrdersFixture.Actor { Username = _me.Username, DisplayName = _me.DisplayName, Role = _me.RoleCode } };
             QaOrdersFixture.Actor closer = actors.FirstOrDefault(a => a.Role == "manager") ?? actors[0];
@@ -56,12 +58,14 @@ namespace PrintWork.Desktop.Services
                 Id = no,
                 YearMonth = closed.ToString("yyyy-MM", CultureInfo.InvariantCulture),
                 RevisionNo = no,
-                CreatedByUsername = closer.Username,
-                CreatedByDisplayName = closer.DisplayName,
+                CreatedByUsername = no == 1 ? "system" : closer.Username,
+                CreatedByDisplayName = no == 1 ? "H\u1ec7 th\u1ed1ng" : closer.DisplayName,
                 TotalOrders = 10 + no,
                 TotalAreaMm2 = 48_000_000 + no * 1_500_000,
                 HasPostFinalizeChanges = no == 1,
-                CreatedAt = _nowMs - (20 - no) * 86_400_000L,
+                Kind = no == 1 ? "auto" : "manual",
+                ChangedOrders = no == 1 ? 1 : 0,
+                CreatedAt = (no == 1 ? firstDay.AddHours(24).AddMinutes(-1) : firstDay.AddHours(32.5)).ToUnixTimeMilliseconds(), // as in the mockup
                 NetworkZone = "office_lan",
             }).ToList();
 
@@ -215,6 +219,8 @@ namespace PrintWork.Desktop.Services
                 CreatedByDisplayName = _me.DisplayName,
                 TotalOrders = view.LiveTotalOrders,
                 TotalAreaMm2 = view.LiveTotalAreaMm2,
+                Kind = "manual",
+                ChangedOrders = 0,
                 CreatedAt = Tick(),
                 NetworkZone = "office_lan",
             };
@@ -224,11 +230,15 @@ namespace PrintWork.Desktop.Services
             return new MonthlyReportDetail { Report = ForRole(report), Items = view.LiveItems };
         }
 
-        /// <summary>A done order changed, came or went: versions already closed for its month no longer match.</summary>
-        private void MarkReports(long? doneAt)
+        /// <summary>A done order changed, came or went: versions already closed for its month no longer match. Each order counts once.</summary>
+        private void MarkReports(long orderId, long? doneAt)
         {
             string? month = MonthOf(doneAt);
-            _reports.Where(r => r.YearMonth == month).ToList().ForEach(r => r.HasPostFinalizeChanges = true);
+            foreach (MonthlyReportRecord report in _reports.Where(r => r.YearMonth == month))
+            {
+                report.HasPostFinalizeChanges = true;
+                report.ChangedOrders += _changedOrders.Add((report.Id, orderId)) ? 1 : 0;
+            }
         }
 
         private HttpResponseMessage ClosedXlsx(long id)

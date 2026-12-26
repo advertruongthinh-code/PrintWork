@@ -1309,6 +1309,14 @@ namespace PrintWork.Core.Contracts
         [JsonPropertyName("has_post_finalize_changes")]
         public bool HasPostFinalizeChanges { get; set; }
 
+        /// <summary>"manual" or "auto"; absent from older servers.</summary>
+        [JsonPropertyName("kind")]
+        public string? Kind { get; set; }
+
+        /// <summary>Absent from older servers and for versions that had changed before the server counted.</summary>
+        [JsonPropertyName("changed_orders")]
+        public long? ChangedOrders { get; set; }
+
         [JsonPropertyName("created_at")]
         public long CreatedAt { get; set; }
 

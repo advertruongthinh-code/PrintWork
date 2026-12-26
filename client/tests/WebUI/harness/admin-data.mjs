@@ -68,7 +68,8 @@ export function createAdminMock(fixture, office, url) {
   };
 
   // Monthly reports: 2026-12 has live items + 2 snapshots (Rev 1 divergent, Rev 2 matched — tests owner's latest-only rule),
-  // 2026-11 has 1 divergent snapshot + 2 items without file_version and expected_delivery_at, as an older server sends them, 2026-10 is empty (0 items, 0 snapshots).
+  // Rev 1 closed by the server and Rev 2 by hand. 2026-11 has 2 divergent snapshots, Rev 2 as an older server sends it (no kind, no count) and Rev 1 of a kind
+  // the client does not know, + 2 items without file_version and expected_delivery_at, as an older server sends them, 2026-10 is empty (0 items, 0 snapshots).
   const decItems = (fixture.monthly && fixture.monthly.live_items ? fixture.monthly.live_items : []).map((x) => {
     const o = fixture.orders.find((y) => y.id === x.order_id);
     return Object.assign({ file_version: o.file_version, expected_delivery_at: o.expected_delivery_at }, x);
@@ -82,14 +83,14 @@ export function createAdminMock(fixture, office, url) {
           id: 202, year_month: "2026-12", revision_no: 2,
           created_by_username: "minh.pm", created_by_display_name: "Ph\u1ea1m Minh",
           total_orders: decItems.length, total_area_mm2: decArea,
-          has_post_finalize_changes: false, created_at: Date.parse("2026-12-16T08:30:00+07:00"),
+          has_post_finalize_changes: false, kind: "manual", changed_orders: 0, created_at: Date.parse("2026-12-16T08:30:00+07:00"),
           network_zone: "office_lan"
         },
         {
           id: 201, year_month: "2026-12", revision_no: 1,
-          created_by_username: "ha.lt", created_by_display_name: "L\u00ea Thu H\u00e0",
+          created_by_username: "system", created_by_display_name: "H\u1ec7 th\u1ed1ng",
           total_orders: Math.max(0, decItems.length - 1), total_area_mm2: Math.max(0, decArea - 2000000),
-          has_post_finalize_changes: true, created_at: Date.parse("2026-12-12T17:10:00+07:00"),
+          has_post_finalize_changes: true, kind: "auto", changed_orders: 1, created_at: Date.parse("2026-12-12T17:10:00+07:00"),
           network_zone: "office_lan"
         }
       ]
@@ -117,10 +118,17 @@ export function createAdminMock(fixture, office, url) {
       ],
       reports: [
         {
-          id: 199, year_month: "2026-11", revision_no: 1,
+          id: 199, year_month: "2026-11", revision_no: 2,
           created_by_username: "minh.pm", created_by_display_name: "Ph\u1ea1m Minh",
           total_orders: 1, total_area_mm2: 6000000,
           has_post_finalize_changes: true, created_at: Date.parse("2026-11-28T17:00:00+07:00"),
+          network_zone: "office_lan"
+        },
+        {
+          id: 198, year_month: "2026-11", revision_no: 1,
+          created_by_username: "minh.pm", created_by_display_name: "Ph\u1ea1m Minh",
+          total_orders: 1, total_area_mm2: 6000000,
+          has_post_finalize_changes: true, kind: "constructor", changed_orders: 3, created_at: Date.parse("2026-11-27T17:00:00+07:00"),
           network_zone: "office_lan"
         }
       ]
@@ -257,7 +265,7 @@ export function createAdminMock(fixture, office, url) {
       const { year_month, addItem } = c.mutateReportLive;
       if (!state.months[year_month]) state.months[year_month] = { live_items: [], reports: [] };
       if (addItem) state.months[year_month].live_items.unshift(addItem);
-      state.months[year_month].reports.forEach((r) => { r.has_post_finalize_changes = true; });
+      state.months[year_month].reports.forEach((r) => { r.has_post_finalize_changes = true; if (r.kind) r.changed_orders += 1; });
     }
   }
 
@@ -322,6 +330,8 @@ export function createAdminMock(fixture, office, url) {
         total_orders: m.live_items.length,
         total_area_mm2: m.live_items.reduce((s, i) => s + (Number(i.area_mm2) || 0), 0),
         has_post_finalize_changes: false,
+        kind: "manual",
+        changed_orders: 0,
         created_at: Date.parse(office.today + "T10:00:00+07:00"),
         network_zone: isMgr ? "office_lan" : undefined
       };

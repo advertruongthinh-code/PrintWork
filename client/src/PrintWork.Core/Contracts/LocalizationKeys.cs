@@ -158,6 +158,10 @@ namespace PrintWork.Core.Contracts
         public const string RepLoadFailed = "Rep_LoadFailed";
         public const string RepNotLoaded = "Rep_NotLoaded";
         public const string RepRevFormat = "Rep_RevFormat";
+        public const string RepRevManual = "Rep_RevManual";
+        public const string RepRevAuto = "Rep_RevAuto";
+        public const string RepChangedOrders = "Rep_ChangedOrders";
+        public const string RepChangedAfterClose = "Rep_ChangedAfterClose";
         public const string RepChartOrdersCount = "Rep_ChartOrdersCount";
         public const string AdminPrintersMaterialsTitle = "Admin_PrintersMaterialsTitle";
         public const string AdminPostProcessesShort = "Admin_PostProcessesShort";

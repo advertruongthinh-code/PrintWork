@@ -510,16 +510,14 @@ export function initReports(app) {
       ? reports.reduce((best, r) => (Number(r.revision_no) > Number(best.revision_no) ? r : best), reports[0])
       : null;
     const recState = reports.length ? evaluateReconciliation(reports) : (reconciliation || "not_finalized");
-    const recText = recState === "not_finalized" ? t("Rep_NoSnapshotReconcile")
-      : recState === "has_divergence" ? t("Kpi_HasDivergence")
-        : t("Rep_ReconcileOk");
+    const recText = latest ? recOf(latest) : t("Rep_NoSnapshotReconcile");
     const recCls = recState === "not_finalized" ? "kpi-val is-muted"
       : recState === "has_divergence" ? "kpi-val is-warn"
         : "kpi-val is-ok";
     const cards = [
       ["kpiOrders", t("Rep_KpiDone"), String(liveTotalOrders), "kpi-val num"],
       ["kpiArea", t("Rep_KpiArea"), fmtAreaUnit(liveTotalAreaMm2), "kpi-val num"],
-      ["kpiLatest", t("Rep_KpiLatest"), latest ? t("Rep_RevFormat", latest.revision_no) : t("Kpi_NoSnapshot"), "kpi-val" + (latest ? " num" : " is-muted")],
+      ["kpiLatest", t("Rep_KpiLatest"), latest ? revNo(latest) : t("Kpi_NoSnapshot"), "kpi-val" + (latest ? " num" : " is-muted")],
       ["kpiReconcile", t("Rep_Reconcile"), recText, recCls]
     ];
     if (!known) cards.forEach((c) => { c[2] = "\u2014"; c[3] = "kpi-val is-muted"; });
@@ -581,16 +579,18 @@ export function initReports(app) {
   }
 
   // ---------- Snapshots Table & Split ----------
-  const revNo = (r) => t("Rep_RevFormat", r.revision_no);
-  const recOf = (r) => t(r.has_post_finalize_changes ? "Kpi_HasDivergence" : "Rep_ReconcileOk");
+  // An older server sends no kind and no count.
+  const revNo = (r) => t(r.kind === "manual" ? "Rep_RevManual" : r.kind === "auto" ? "Rep_RevAuto" : "Rep_RevFormat", r.revision_no);
+  const recOf = (r) => (!r.has_post_finalize_changes ? t("Rep_ReconcileOk") : r.changed_orders ? t("Rep_ChangedOrders", r.changed_orders) : t("Rep_ChangedAfterClose"));
+  const changedOrders = (r) => (r.has_post_finalize_changes ? Number(r.changed_orders) || 0.5 : 0); // changed, but not known by how many: after the matching ones
   function snapCols() {
     return [
-      { key: "rev", label: t("Rep_ColRevision"), width: 150, text: revNo, sort: (r) => Number(r.revision_no) },
+      { key: "rev", label: t("Rep_ColRevision"), width: 150, text: revNo, sort: (r) => Number(r.revision_no), num: true },
       { key: "createdAt", label: t("Rep_ColCreatedAt"), width: 155, text: (r) => fmtDateTime(r.created_at), sort: (r) => Number(r.created_at) },
       { key: "by", label: t("Report_CreatedBy"), width: 150, text: (r) => r.created_by_display_name || r.created_by_username || "" },
       { key: "orders", label: t("Rep_ColOrders"), width: 88, right: true, text: (r) => String(r.total_orders), sort: (r) => Number(r.total_orders) },
       { key: "area", label: t("Rep_TotalAreaCol", areaUnitText()), width: 116, right: true, text: (r) => areaNum(r.total_area_mm2), sort: (r) => Number(r.total_area_mm2) },
-      { key: "div", label: t("Rep_Reconcile"), width: 140, text: recOf }
+      { key: "div", label: t("Rep_Reconcile"), width: 140, text: recOf, sort: changedOrders, num: true }
     ];
   }
   const snapTable = createSimpleTable({

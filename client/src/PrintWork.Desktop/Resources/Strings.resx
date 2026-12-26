@@ -1622,6 +1622,10 @@
   <data name="Rep_KpiLatest" xml:space="preserve"><value>Bản chốt mới nhất</value></data>
   <data name="Rep_Reconcile" xml:space="preserve"><value>Đối soát</value></data>
   <data name="Rep_ReconcileOk" xml:space="preserve"><value>Khớp hoàn toàn</value></data>
+  <data name="Rep_ChangedOrders" xml:space="preserve"><value>Lệch {0} đơn sau chốt</value></data>
+  <data name="Rep_ChangedAfterClose" xml:space="preserve"><value>Có thay đổi sau chốt</value></data>
+  <data name="Rep_RevManual" xml:space="preserve"><value>Rev {0} (Thủ công)</value></data>
+  <data name="Rep_RevAuto" xml:space="preserve"><value>Rev {0} (Tự động)</value></data>
   <data name="Rep_HistoryTitle" xml:space="preserve"><value>Lịch sử chốt tháng</value></data>
   <data name="Rep_ColRevision" xml:space="preserve"><value>Phiên bản</value></data>
   <data name="Rep_ColCreatedAt" xml:space="preserve"><value>Ngày chốt</value></data>

@@ -6,11 +6,11 @@ import { openMenu } from "./popover-menu.js";
 import { saveLayout } from "./ui-layout.js";
 import { createHeader } from "./table-header.js";
 
-// Mockup evalExpr: a comparison on a number, * as wildcard, else "contains".
-export function matchesExpr(text, expr) {
+// Mockup evalExpr: a comparison on a number (num, else the text when it is one), * as wildcard, else "contains".
+export function matchesExpr(text, expr, num) {
   const cmp = /^(>=|<=|>|<|=)\s*(-?\d+(?:[.,]\d+)?)$/.exec(expr);
-  if (cmp && /^-?\d+(?:[.,]\d+)?$/.test(text)) {
-    const a = Number(text.replace(",", "."));
+  if (cmp && (num !== undefined || /^-?\d+(?:[.,]\d+)?$/.test(text))) {
+    const a = num !== undefined ? num : Number(text.replace(",", "."));
     const b = Number(cmp[2].replace(",", "."));
     return cmp[1] === ">" ? a > b : cmp[1] === ">=" ? a >= b : cmp[1] === "<" ? a < b : cmp[1] === "<=" ? a <= b : a === b;
   }
@@ -33,8 +33,8 @@ const INERT = "thead, button, a, input, select, textarea, .new-record-row, .pw-e
 let covered = false;
 window.addEventListener("keydown", () => { covered = popoverOpen() || Boolean(document.querySelector("#pwWin11Cal.open, .pw-modal-backdrop:not(.hidden)")); }, true);
 
-// o: {wrap, table, redraw(), app, tableId, select}. A column: {key, label, width, right, room, text(row), sort(row)?}; text is what the
-// cell shows, room says that the first auto-fit gives it no more than the space the others leave.
+// o: {wrap, table, redraw(), app, tableId, select}. A column: {key, label, width, right, room, text(row), sort(row)?, num}; text is what the
+// cell shows, num says that a comparison in the filter reads sort(row) and not the text, room says that the first auto-fit gives it no more than the space the others leave.
 // tableId (or a function giving it) is the ui-layout table that keeps the order and widths.
 // select: {set, id(row), changed(), open(row)?, main}. The rows get class and aria here; the view writes them in the order rows() gave.
 // main: Ctrl+A picks this table's rows also when no table has the focus.
@@ -251,7 +251,7 @@ export function createSimpleTable(o) {
     const out = list.filter((r) => cols.every((c) => {
       const f = st.filters.get(c.key);
       const text = f && c.text(r);
-      return !f || ((!f.expr || matchesExpr(text, f.expr)) && (!f.values || f.values.has(text)));
+      return !f || ((!f.expr || matchesExpr(text, f.expr, c.num && c.sort(r))) && (!f.values || f.values.has(text)));
     }));
     const by = st.sort && cols.find((c) => c.key === st.sort.key);
     if (by) {
