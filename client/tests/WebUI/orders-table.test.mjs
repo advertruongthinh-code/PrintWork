@@ -343,6 +343,7 @@ test("the period menu counts what it holds, names each period short and takes tw
   const label = () => app.eval("document.getElementById('ordersScopeLabel').textContent");
   assert.equal(await label(), await T("Office_Scope_AllServer"));
   await app.click("#ordersScopeBtn");
+  await app.until(() => app.eval("getComputedStyle(document.getElementById('pwTooltip')).display === 'none'"), "the tip is not over the menu");
   const items = await app.eval("Array.from(document.querySelectorAll('#sharedPopover [data-scope]'), (n) => [n.dataset.scope, (n.querySelector('.pop-item-desc') || {}).textContent || '', Number(n.querySelector('.pop-item-count').textContent)])");
   const today = await todayIso(); // 2026-12-16
   assert.deepEqual(items.map((x) => [x[0], x[1]]), [["today", "16/12/2026"], ["current_week", "14/12 \u2013 20/12"], ["current_month", "01/12 \u2013 31/12/2026"],

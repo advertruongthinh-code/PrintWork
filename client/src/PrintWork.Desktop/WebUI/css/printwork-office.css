@@ -670,6 +670,7 @@ html[data-theme="dark"] .gh-fchip-op { border-color: rgba(171, 125, 248, 0.32); 
   background: var(--bg-input); color: var(--ink-primary); font-family: inherit; font-size: 12px;
   display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; cursor: pointer; text-align: left;
 }
+.pw-date-btn svg { color: var(--ink-muted); flex-shrink: 0; }
 .pw-date-btn:hover { border-color: var(--ink-muted); }
 .pw-date-btn.active { border-color: var(--focus-blue); }
 .pw-win11-cal {
