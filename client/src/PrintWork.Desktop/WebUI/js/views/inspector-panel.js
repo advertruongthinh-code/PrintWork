@@ -433,7 +433,7 @@ export function initInspector(app) {
     if (!store.catalogs) await loadCatalogs();
     const items = catalog("printers").filter((p) => p.active !== false || p.id === draft.printer).map((p) => popItem(printerLabel(p), {
       active: p.id === draft.printer,
-      onClick: () => choose("rpPrinterBtn", fields.withPrinter(p.id, draft))
+      onClick: () => choose("rpPrinterBtn", fields.withPrinter(p.id, draft, base))
     }));
     openPopover(btn, scroller(items.length ? items : [popTitle(t("Office_None"))]), { focus: true, minWidth: btn.offsetWidth });
   }

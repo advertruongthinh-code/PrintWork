@@ -1,6 +1,6 @@
 // The editable order, shared by the inline row and the detail panel: values read from a detail, the server's limits on them
 // and the requests that save a change. Sizes and quantity are text in mm and pieces, due is epoch seconds.
-import { API, t, call, store, isoFromMs, fmtDate, fmtDateTime, dimFromMm } from "./store.js";
+import { API, t, call, loadCatalogs, store, isoFromMs, fmtDate, fmtDateTime, dimFromMm } from "./store.js";
 import { showToast } from "./confirm-modal.js";
 
 const text = (v) => (v === null || v === undefined ? "" : String(v));
@@ -15,12 +15,13 @@ export const materialsFor = (printerId) => catalog("materials").filter((m) => m.
 const retired = (materialId) => catalog("materials").some((m) => m.id === materialId && m.active === false);
 const whyEmptied = (materialId) => t(retired(materialId) ? "Office_MaterialRetired" : "Err_material_incompatible");
 // A material the new printer cannot take, or one out of use, is emptied, never replaced: the user chooses again.
-// The printer the form already has changes nothing: the server accepts an old pair as it is.
-export function withPrinter(printerId, form) {
+// The printer the form already has changes nothing, and the saved one brings the saved material back: the server accepts an old pair as it is.
+export function withPrinter(printerId, form, base) {
   if (printerId === form.printer) return {};
   const kept = materialsFor(printerId).some((m) => m.id === form.material);
-  if (form.material && !kept) showToast(whyEmptied(form.material));
-  return { printer: printerId, material: kept ? form.material : null };
+  const material = kept ? form.material : printerId === base.printer ? base.material : null;
+  if (form.material && !material) showToast(whyEmptied(form.material));
+  return { printer: printerId, material };
 }
 
 export function valuesOf(d) {
@@ -101,33 +102,54 @@ const PATCH = {
   path: (v) => ({ manual_file_rel_path: v.relPath })
 };
 // [method, url, body, keys] in the order the server accepts. A published order changes its printer on its own route,
-// with a new material in the same request, so that the server checks only the new pair.
+// with a new material in the same request, so that the server checks only the new pair. That one carries what an older server needs instead.
 export function saveRequests(id, published, base, form, keys) {
   // The printer may be the saved one again, changed by someone else; the server refuses a material alone on this route.
   if (published && form.printer === base.printer) keys = keys.filter((k) => k !== "printer");
   const apart = published && keys.indexOf("printer") >= 0 ? keys.filter((k) => k === "printer" || k === "material") : [];
   const out = [];
   const fields = keys.filter((k) => PATCH[k] && apart.indexOf(k) < 0);
-  if (fields.length) out.push(["PATCH", API.order(id), Object.assign({}, ...fields.map((k) => PATCH[k](form))), fields]);
+  const request = (method, url, ks) => [method, url, Object.assign({}, ...ks.map((k) => PATCH[k](form))), ks];
+  const change = (ks) => request("POST", API.orderAction(id, "change-printer"), ks);
+  if (fields.length) out.push(request("PATCH", API.order(id), fields));
   if (apart.length) {
     const pr = catalog("printers").find((x) => x.id === form.printer) || {};
     // The server checks the size after each request, so the printer goes first only if it takes the saved one.
     const tooWide = pr.max_width_mm && Math.min(Number(base.width), Number(base.height)) > pr.max_width_mm;
-    out[tooWide ? "push" : "unshift"](["POST", API.orderAction(id, "change-printer"), Object.assign({}, ...apart.map((k) => PATCH[k](form))), apart]);
+    const both = change(apart);
+    if (apart.length > 1) both.push({ saved: base.material, steps: [request("PATCH", API.order(id), ["material"]), change(["printer"])] });
+    out[tooWide ? "push" : "unshift"](both);
   }
   if (keys.indexOf("doneAt") >= 0) out.push(["PATCH", API.orderAction(id, "done-at"), { done_at: form.doneAt }, ["doneAt"]]);
   return out;
 }
 // One after the other, each on the revision the one before returned; onSaved(detail, keys) after each. The refused answer, or null.
-// An older server keeps the saved material without a word: that answer comes back too, as a change that was not saved.
+// An older server keeps the saved material without a word. After a printer change the material then goes on its own;
+// an emptied one cannot be saved there, and that answer comes back at the end as a change that was not saved.
 export async function sendRequests(list, revision, reason, onSaved) {
+  const queue = list.slice();
   let at = revision;
-  for (const [method, url, body, keys] of list) {
+  let kept = null;
+  while (queue.length) {
+    const [method, url, body, keys, older] = queue.shift();
     const res = await call(method, url, Object.assign({ expected_revision: at }, body, reason));
-    if (!res.ok) return res;
+    if (!res.ok) {
+      if (!older || !(await refusedByOlder(res, body, older.saved))) return res;
+      queue.unshift(...older.steps);
+      continue;
+    }
     at = res.data.order.revision;
-    onSaved(res.data, keys);
-    if (body.material_id !== undefined && (res.data.order.material_id || null) !== body.material_id) return Object.assign({}, res, { data: { message: "Office_MaterialKept" } });
+    const held = body.material_id !== undefined && (res.data.order.material_id || null) !== body.material_id;
+    if (held && older) queue.unshift(older.steps[0]);
+    else if (held) kept = Object.assign({}, res, { data: { message: "Office_MaterialKept" } });
+    onSaved(res.data, held && older ? ["printer"] : keys);
   }
-  return null;
+  return kept;
+}
+// Whether the refusal was about the saved material, which only an older server checks. server.hello does not carry the server's
+// version and VERSION is the same before and after the change, so the catalog is read again. A current server refuses only a pair that is not in it, and two steps would then save half of the change.
+async function refusedByOlder(res, body, saved) {
+  if ((res.data || {}).error_code !== "material_incompatible" || !(await loadCatalogs()).ok) return false;
+  const pair = catalog("printer_materials").find((x) => x.printer_id === body.printer_id);
+  return Boolean(pair) && pair.material_ids.indexOf(body.material_id) >= 0 && pair.material_ids.indexOf(saved) < 0;
 }

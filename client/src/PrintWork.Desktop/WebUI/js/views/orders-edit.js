@@ -127,7 +127,7 @@ export function createRowEditor(ctx) {
     printer: () => pick("printer", (b, label) => openPicker(b, activePrinters().map((p) => ({ value: p.id, label: printerLabel(p) })), {
       current: cur.form.printer, label,
       onPick: (x) => {
-        Object.assign(cur.form, withPrinter(x.value, cur.form));
+        Object.assign(cur.form, withPrinter(x.value, cur.form, cur.base));
         resync();
       }
     })),
@@ -210,7 +210,7 @@ export function createRowEditor(ctx) {
     saving++;
     try { await save(close()); } finally { saving--; }
   }
-  async function save(s) {
+  async function save(s, given) {
     const changed = changedKeys(KEYS, s.base, s.form);
     if (!changed.length) return;
     const bad = Object.entries(problems(s.published, s.base, s.form))[0];
@@ -220,8 +220,8 @@ export function createRowEditor(ctx) {
       setTimeout(() => reopen(Object.assign(s, { col: columnOf(bad[0]) }), bad[1]), 0);
       return;
     }
-    let reason = { reason_code: null, reason_text: null };
-    if (s.published && !ctx.isManager()) {
+    let reason = given || { reason_code: null, reason_text: null };
+    if (s.published && !ctx.isManager() && !reason.reason_code) {
       reason = await requestConfirm({ message: t("Office_SaveConfirm", s.code), reasonGroup: changed.indexOf("printer") >= 0 ? "change_printer" : "edit", requireReason: true });
       if (!reason) {
         reopen(s);
@@ -257,13 +257,16 @@ export function createRowEditor(ctx) {
   async function conflict(s, changed, reason) {
     const res = await call("GET", API.order(s.id));
     if (!res.ok || res.data.order.status !== "pending") {
-      showToast(res.ok ? t("Err_order_immutable_in_status") : errorText(res));
-      ctx.onStale(s.id);
+      const why = res.ok ? t("Err_order_immutable_in_status") : errorText(res);
+      showToast(why);
+      if (res.ok || res.status === 403 || res.status === 404) ctx.onStale(s.id);
+      else reopen(s, why); // no answer: the input stays
       return;
     }
     const choice = await askConflict(s, changed, valuesOf(res.data));
     rebase(s, res.data, changed);
-    if (choice === "mine") { await send(s, changed, reason); return; }
+    // The newer version may be published by now: the input is checked again, and a reason asked for if none was given.
+    if (choice === "mine" && changedKeys(KEYS, s.base, s.form).length) { await save(s, reason); return; }
     if (choice === "back") reopen(s);
     ctx.onStale(s.id);
   }

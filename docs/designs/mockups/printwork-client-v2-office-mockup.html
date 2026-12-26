@@ -6833,11 +6833,12 @@
               if (f === "printer") {
                 const matPick = edTr.querySelector('[data-edit-field="material"]');
                 if (matPick) {
-                  if (nextVal !== curPrinter && matPick.dataset.val && !takesMaterial(nextVal, matPick.dataset.val)) {
-                    showToast(whyEmptied(matPick.dataset.val));
-                    matPick.dataset.val = "";
+                  if (nextVal !== curPrinter && !takesMaterial(nextVal, matPick.dataset.val)) {
+                    const back = edOrder && edOrder.printer === nextVal ? edOrder.material : ""; // the saved printer brings the saved material back
+                    if (matPick.dataset.val && !back) showToast(whyEmptied(matPick.dataset.val));
+                    matPick.dataset.val = back;
                     const mSpan = matPick.querySelector(".pw-cell-pick-val span");
-                    if (mSpan) mSpan.textContent = "";
+                    if (mSpan) mSpan.textContent = back;
                   }
                 }
               }
@@ -9741,7 +9742,12 @@
         pop.querySelectorAll("[data-val]").forEach((b) => b.onclick = () => {
           if (b.dataset.val === o.printer) { closePopover(); return; } // the server accepts an unchanged old pair
           o.printer = b.dataset.val;
-          if (o.material && !takesMaterial(o.printer, o.material)) { showToast(whyEmptied(o.material)); o.material = ""; }
+          if (!takesMaterial(o.printer, o.material)) {
+            const saved = ORDERS.find((x) => x.id === o.id);
+            const back = saved && saved.printer === o.printer ? saved.material : "";
+            if (o.material && !back) showToast(whyEmptied(o.material));
+            o.material = back;
+          }
           state.panelDirty = true; closePopover(); renderInspector();
         });
       };

@@ -876,7 +876,16 @@ namespace PrintWork.Core.Contracts
         // Undefined is omitted: the server keeps the material. JSON null empties it on a draft; only the web form sends that.
         [JsonPropertyName("material_id")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-        public JsonElement MaterialChange { get; set; }
+        public JsonElement MaterialChange
+        {
+            get => _materialChange;
+            set => _materialChange = value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ||
+                (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out _))
+                ? value
+                : throw new JsonException("material_id must be an integer or null.");
+        }
+
+        private JsonElement _materialChange;
 
         [JsonPropertyName("customer_name")]
         public string? CustomerName { get; set; }
