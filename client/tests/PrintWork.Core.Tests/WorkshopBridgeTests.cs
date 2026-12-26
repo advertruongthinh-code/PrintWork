@@ -563,6 +563,7 @@ namespace PrintWork.Core.Tests
             using var f = new BridgeFixture { Away = true };
             f.SignIn("op-1");
             Assert.Empty(Rows(await f.SendAsync("GET", "workshop/board", null, 200)));
+            await BridgeFixture.WaitAsync(() => f.Pushed("local.refresh").Any(p => Text(p, "scope") == "workshop"), "offline news"); // or it comes after the clear and passes for the poll
             f.Away = false;
             f.ClearPushed();
 
