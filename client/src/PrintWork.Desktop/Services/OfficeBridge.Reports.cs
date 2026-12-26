@@ -50,10 +50,16 @@ namespace PrintWork.Desktop.Services
             RequireCurrent(c);
             _reportMonth = month;
             _closedReports = snap.Reports.ToDictionary(r => r.Id);
+            bool current = ReferenceEquals(_reports.Current, snap);
+            if (!current)
+            {
+                // Orders changed during every try: the page shows these rows, cannot export them and reads again.
+                RefreshSoon("reports");
+            }
             static object Buckets(IEnumerable<ChartBucket> buckets) => buckets.Select(b => new { name = b.Label, area_m2 = b.AreaM2, orders = b.OrderCount }).ToList();
             return LocalResponse.Json(200, new
             {
-                load_id = snap.LoadId,
+                load_id = current ? snap.LoadId : null,
                 year_month = snap.YearMonth,
                 reconciliation = JsonNamingPolicy.SnakeCaseLower.ConvertName(snap.ReconciliationState.ToString()),
                 live_total_orders = snap.LiveTotalOrders,

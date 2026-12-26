@@ -234,6 +234,52 @@ namespace PrintWork.Core.Tests
             Assert.Equal(5, (await MonthAsync(f)).GetProperty("live_total_orders").GetInt64());
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task An_order_that_changes_while_the_month_loads_is_never_missed(bool everyLoad)
+        {
+            using BridgeFixture f = Office(out string target);
+            var ev = new ServerEventMessage { Type = "orders_changed", OrderIds = new List<long> { 2 } };
+            string old = JsonSerializer.Serialize(await f.Api.GetMonthlyReportsAsync("2026-12"), ApiClient.JsonOptions);
+            int loads = 0;
+            f.Http.Gate = async r =>
+            {
+                if (r.RequestUri.AbsolutePath != "/api/reports/monthly" || (++loads > 1 && !everyLoad))
+                {
+                    return;
+                }
+                // The server read the month first; the order is finished before its answer arrives.
+                OrderListItemResponse order = f.Data.Orders.Single(o => o.Id == 2);
+                order.Status = "done";
+                order.DoneAt = 1_797_354_000_000;
+                await f.Bridge.HandleServerEventAsync(ev);
+            };
+            f.Reply = r => r.RequestUri.AbsolutePath == "/api/reports/monthly" && (loads == 1 || everyLoad)
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, old) : null;
+
+            JsonElement month = await MonthAsync(f);
+
+            if (!everyLoad)
+            {
+                Assert.Equal(2, loads);
+                Assert.Equal(5, month.GetProperty("live_total_orders").GetInt64());
+                await f.SendAsync("POST", "reports/monthly/live/export", Live(month, "csv", "filtered", new long[] { 2, 4 }), 200);
+                return;
+            }
+            // Orders kept changing: the rows show without a load_id, nothing can be exported and the page is told to read again.
+            Assert.Equal(3, loads);
+            Assert.Equal(4, month.GetProperty("live_total_orders").GetInt64());
+            Assert.Equal(JsonValueKind.Null, month.GetProperty("load_id").ValueKind);
+            foreach (string id in new[] { "1", "2", "3" })
+            {
+                var export = new { format = "csv", load_id = id, scope = "filtered", order_ids = new[] { 4 }, selected_ids = Array.Empty<long>() };
+                Assert.Equal("stale_view", await f.ErrorAsync("POST", "reports/monthly/live/export", export, 409));
+            }
+            Assert.False(File.Exists(target));
+            await BridgeFixture.WaitAsync(() => f.Pushed("local.refresh").Any(p => Text(p, "scope") == "reports"), "report refresh");
+        }
+
         [Fact]
         public async Task The_next_account_cannot_use_a_load_or_a_closed_version_of_the_last_one()
         {

@@ -1,7 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -263,6 +265,37 @@ namespace PrintWork.Core.Tests
                 "{\"succeeded\":[],\"failed\":[{\"id\":" + Id(card) + ",\"status_code\":409,\"error_code\":\"revision_conflict\",\"message\":\"raw text\"}]}") : null;
             await f.Workshop.FlushOutboxAsync();
             Assert.Equal("revision_conflict", f.Workshop.Outbox!.Snapshot().Single().LastError);
+        }
+
+        [Theory]
+        [InlineData(false, "Failed to persist workshop outbox before send: ")]
+        [InlineData(true, "Could not update workshop outbox metadata: ")]
+        public async Task A_queue_file_that_cannot_be_written_is_logged_without_its_path(bool afterSend, string message)
+        {
+            using var f = new BridgeFixture();
+            f.SignIn("op-1");
+            List<JsonElement> cards = Pending(await f.SendAsync("GET", "workshop/board", null, 200));
+            f.Away = true;
+            await f.SendAsync("POST", $"orders/{Id(cards[0])}/complete", new { expected_revision = Revision(cards[0]) }, 200);
+            f.Away = false;
+            FileStream? held = null;
+            FileStream Hold() => held ??= new FileStream(f.OutboxPath("an.nv"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            f.Reply = r => r.RequestUri.AbsolutePath == "/api/orders/batch/complete" && Hold() is not null ? throw new HttpRequestException("away") : null;
+            try
+            {
+                if (!afterSend)
+                {
+                    Hold();
+                }
+                await f.SendAsync("POST", $"orders/{Id(cards[1])}/complete", new { expected_revision = Revision(cards[1]) }, 200);
+            }
+            finally
+            {
+                held?.Dispose();
+            }
+
+            string line = File.ReadAllLines(Directory.GetFiles(f.Store.LogsDirectory, "printwork-*.log").Single()).Last(l => l.Contains(message));
+            Assert.Matches("^[A-Za-z]+Exception$", line.Substring(line.IndexOf(message, StringComparison.Ordinal) + message.Length));
         }
 
         // ---- one owner of the queue file -----------------------------------------------------------------------------
@@ -641,6 +674,26 @@ namespace PrintWork.Core.Tests
             Assert.All(opened, t => Assert.StartsWith(@"\\192.168.1.10\SanXuat\", t.FullPath));
             Assert.Equal("file_version_conflict", await f.ErrorAsync("POST", "smb/open", new { order_id = 2, file_version = 7 }, 409));
             Assert.Equal("validation_failed", await f.ErrorAsync("POST", "smb/open", new { rel_path = "QA/poster-01.tif" }, 400));
+        }
+
+        [Fact]
+        public async Task Board_and_detail_say_when_the_catalogs_could_not_be_read()
+        {
+            using var f = new BridgeFixture();
+            bool down = true;
+            f.Reply = r => down && r.RequestUri.AbsolutePath.StartsWith("/api/catalogs/", StringComparison.Ordinal)
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.ServiceUnavailable, "{\"error_code\":\"internal_error\",\"message\":\"x\"}") : null;
+            static bool Unavailable(JsonElement e) => e.TryGetProperty("catalogs_unavailable", out JsonElement v) && v.GetBoolean();
+            f.SignIn("op-1");
+            Assert.True(Unavailable(await f.SendAsync("GET", "orders/2", null, 200)));
+            JsonElement board = await f.SendAsync("GET", "workshop/board", null, 200);
+            Assert.True(Unavailable(board));
+            Assert.NotEmpty(Rows(board));
+
+            // Opening an order reads them again, so its names are right without a board load.
+            down = false;
+            Assert.False(Unavailable(await f.SendAsync("GET", "orders/2", null, 200)));
+            Assert.False(Unavailable(await f.SendAsync("GET", "workshop/board", null, 200)));
         }
 
         [Fact]

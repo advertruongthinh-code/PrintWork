@@ -243,6 +243,11 @@ namespace PrintWork.Desktop.Services
             {
                 List<long> ids = (ev.OrderIds ?? new List<long>()).Concat(ev.OrderId is long one ? new[] { one } : Array.Empty<long>())
                     .Distinct().ToList();
+                if (ids.Count != 0)
+                {
+                    // A month still loading may have been read before this change; CheckReportAsync only sees a finished one.
+                    _reports.NoteServerChange();
+                }
                 switch (ev.Type)
                 {
                     case "stream_ready":
@@ -1446,7 +1451,8 @@ namespace PrintWork.Desktop.Services
                     (patch.SidebarMode is string mode && !UiPreferences.IsSidebarMode(mode)) ||
                     (patch.SidebarWidth is double sidebar && !UiPreferences.IsSidebarWidth(sidebar)) ||
                     (patch.InspectorWidth is double inspector && !UiPreferences.IsInspectorWidth(inspector)) ||
-                    (patch.DropzoneHeight is double dropzone && !UiPreferences.IsDropzoneHeight(dropzone)))
+                    (patch.DropzoneHeight is double dropzone && !UiPreferences.IsDropzoneHeight(dropzone)) ||
+                    patch.ReportsLayout is { IsValid: false } || patch.CatalogLayout is { IsValid: false })
             {
                 throw new BridgeException(400, "validation_failed");
             }
@@ -1468,6 +1474,8 @@ namespace PrintWork.Desktop.Services
                 prefs.InspectorWidth = patch.InspectorWidth ?? prefs.InspectorWidth;
                 prefs.DropzonePinned = patch.DropzonePinned ?? prefs.DropzonePinned;
                 prefs.DropzoneHeight = patch.DropzoneHeight ?? prefs.DropzoneHeight;
+                prefs.ReportsLayout = patch.ReportsLayout ?? prefs.ReportsLayout;
+                prefs.CatalogLayout = patch.CatalogLayout ?? prefs.CatalogLayout;
                 if (!scope.TrySave(prefs))
                 {
                     throw new BridgeException(409, "stale_window");
@@ -1489,6 +1497,8 @@ namespace PrintWork.Desktop.Services
                 ["inspector_width"] = prefs.InspectorWidth,
                 ["dropzone_pinned"] = prefs.DropzonePinned,
                 ["dropzone_height"] = prefs.DropzoneHeight,
+                ["reports_layout"] = prefs.ReportsLayout,
+                ["catalog_layout"] = prefs.CatalogLayout,
                 ["tables"] = prefs.Tables.ToDictionary(t => t.Key, t => new
                 {
                     columns = t.Value.Columns.Where(x => x.Key != "zone" || c.Actor.RoleCode == "manager").ToList(),
@@ -1696,9 +1706,16 @@ namespace PrintWork.Desktop.Services
             [JsonPropertyName("dropzone_height")]
             public double? DropzoneHeight { get; set; }
 
+            [JsonPropertyName("reports_layout")]
+            public ReportsPaneLayout? ReportsLayout { get; set; }
+
+            [JsonPropertyName("catalog_layout")]
+            public CatalogPaneLayout? CatalogLayout { get; set; }
+
             [JsonIgnore]
             public bool HasShellOrUnits => DisplayDimUnit is not null || DisplayAreaUnit is not null || SidebarMode is not null || SidebarWidth is not null ||
-                InspectorPinned is not null || InspectorWidth is not null || DropzonePinned is not null || DropzoneHeight is not null;
+                InspectorPinned is not null || InspectorWidth is not null || DropzonePinned is not null || DropzoneHeight is not null ||
+                ReportsLayout is not null || CatalogLayout is not null;
         }
 
         private sealed class DoneAtRequest

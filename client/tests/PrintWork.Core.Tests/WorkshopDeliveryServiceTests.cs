@@ -825,7 +825,8 @@ namespace PrintWork.Core.Tests
                 ? Directory.GetFiles(store.LogsDirectory, "printwork-*.log")
                 : Array.Empty<string>();
             Assert.NotEmpty(logFiles);
-            Assert.Contains("Outbox batch sync error", File.ReadAllText(logFiles[0]));
+            // Type, status and code end the line: no server text and no stack trace.
+            Assert.Contains("Outbox batch sync error: ApiException 400 validation_failed" + Environment.NewLine, File.ReadAllText(logFiles[0]));
 
             WorkshopStreamReadyResult second = await service.OnStreamReadyAsync("in01", 15);
             Assert.Equal(15, catchUp.GetMark("in01"));

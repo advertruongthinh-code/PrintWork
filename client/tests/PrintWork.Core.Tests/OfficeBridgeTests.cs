@@ -250,6 +250,47 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task Report_and_catalog_panes_are_kept_checked_and_reset()
+        {
+            // What reports-view.js and catalog-admin-view.js send, each on its own.
+            const string defaults = "{\"snap_open\":true,\"split_dir\":\"bottom\",\"snap_size\":184} {\"split_dir\":\"vertical\",\"top_size\":58}";
+            const string saved = "{\"snap_open\":false,\"split_dir\":\"left\",\"snap_size\":320} {\"split_dir\":\"vertical\",\"top_size\":35}";
+            static string Panes(JsonElement e) => e.GetProperty("reports_layout").GetRawText() + " " + e.GetProperty("catalog_layout").GetRawText();
+            Assert.Equal(defaults, Panes(await SendAsync("GET", "ui-layout", null, 200)));
+
+            await SendAsync("PUT", "ui-layout", new { patch = new { reports_layout = new { snap_open = false, split_dir = "left", snap_size = 320 } } }, 200);
+            Assert.Equal(saved, Panes(await SendAsync("PUT", "ui-layout", new { patch = new { catalog_layout = new { split_dir = "vertical", top_size = 35 } } }, 200)));
+            foreach (string bad in new[]
+            {
+                "\"reports_layout\":{\"snap_open\":true,\"split_dir\":\"middle\",\"snap_size\":184}", "\"reports_layout\":{\"snap_open\":true,\"split_dir\":\"top\",\"snap_size\":119}",
+                "\"reports_layout\":{\"snap_open\":true,\"split_dir\":\"top\",\"snap_size\":641}", "\"reports_layout\":{\"split_dir\":\"top\",\"snap_size\":184}",
+                "\"reports_layout\":{\"snap_open\":true,\"snap_size\":184}", "\"reports_layout\":{\"snap_open\":true,\"split_dir\":\"top\"}",
+                "\"reports_layout\":null",
+                "\"catalog_layout\":{\"split_dir\":\"vertical\",\"top_size\":19}", "\"catalog_layout\":{\"split_dir\":\"vertical\",\"top_size\":81}",
+                "\"catalog_layout\":{\"split_dir\":\"horizontal\",\"top_size\":50}", "\"catalog_layout\":{\"top_size\":50}",
+            })
+            {
+                await SendJsonAsync("PUT", "ui-layout", "{\"patch\":{" + bad + "}}", 400);
+            }
+            Assert.Equal(saved, Panes(await SendAsync("GET", "ui-layout", null, 200)));
+
+            // A bad group in the file falls back alone, and a file written before these fields still opens with its other values.
+            string path = _store.GetUiPrefsPath(Deployment, "ha.lt");
+            string text = File.ReadAllText(path);
+            string broken = text.Replace("\"snap_size\": 320", "\"snap_size\": 9000");
+            Assert.NotEqual(text, broken);
+            File.WriteAllText(path, broken);
+            Assert.Equal(defaults.Split(' ')[0] + " " + saved.Split(' ')[1], Panes(await SendAsync("GET", "ui-layout", null, 200)));
+            File.WriteAllText(path, "{\"sidebar_mode\":\"slim\",\"reports_layout\":null}");
+            JsonElement old = await SendAsync("GET", "ui-layout", null, 200);
+            Assert.Equal(defaults, Panes(old));
+            Assert.Equal("slim", old.GetProperty("sidebar_mode").GetString());
+
+            File.WriteAllText(path, text);
+            Assert.Equal(defaults, Panes(await SendAsync("DELETE", "ui-layout", null, 200)));
+        }
+
+        [Fact]
         public async Task Layout_reset_keeps_the_units_and_bad_or_late_saves_write_nothing()
         {
             object orders = new { table_id = "orders", patch = new { columns = new[] { new { key = "code", width = 150, visible = true, frozen = true } } } };

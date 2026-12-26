@@ -183,10 +183,49 @@ namespace PrintWork.Core.Services
         [JsonPropertyName("dropzone_height")]
         public double DropzoneHeight { get; set; } = DefaultDropzoneHeight;
 
+        [JsonPropertyName("reports_layout")]
+        public ReportsPaneLayout ReportsLayout { get; set; } = ReportsPaneLayout.Default;
+
+        [JsonPropertyName("catalog_layout")]
+        public CatalogPaneLayout CatalogLayout { get; set; } = CatalogPaneLayout.Default;
+
         public static bool IsSidebarMode(string? value) => value is "open" or "slim" or "shut";
         public static bool IsSidebarWidth(double value) => value is >= 232.0 and <= 360.0;
         public static bool IsInspectorWidth(double value) => value is >= 300.0 and <= 540.0;
         public static bool IsDropzoneHeight(double value) => value is >= 136.0 and <= 360.0;
+    }
+
+    /// <summary>Closed-versions pane of the Web reports tab; the three fields are sent together. Range as reports-view.js reads it.</summary>
+    public sealed class ReportsPaneLayout
+    {
+        [JsonPropertyName("snap_open")]
+        public bool? SnapOpen { get; set; }
+
+        [JsonPropertyName("split_dir")]
+        public string? SplitDir { get; set; }
+
+        [JsonPropertyName("snap_size")]
+        public double? SnapSize { get; set; }
+
+        [JsonIgnore]
+        public bool IsValid => SnapOpen is not null && SplitDir is "bottom" or "right" or "top" or "left" && SnapSize is >= 120.0 and <= 640.0;
+
+        public static ReportsPaneLayout Default => new() { SnapOpen = true, SplitDir = "bottom", SnapSize = 184.0 };
+    }
+
+    /// <summary>Printers pane above the finishes pane of the Web catalog tab, in percent. Range as catalog-admin-view.js reads it.</summary>
+    public sealed class CatalogPaneLayout
+    {
+        [JsonPropertyName("split_dir")]
+        public string? SplitDir { get; set; }
+
+        [JsonPropertyName("top_size")]
+        public double? TopSize { get; set; }
+
+        [JsonIgnore]
+        public bool IsValid => SplitDir == "vertical" && TopSize is >= 20.0 and <= 80.0;
+
+        public static CatalogPaneLayout Default => new() { SplitDir = "vertical", TopSize = 58.0 };
     }
 
     /// <summary>
@@ -683,6 +722,8 @@ namespace PrintWork.Core.Services
             prefs.SidebarWidth = UiPreferences.IsSidebarWidth(prefs.SidebarWidth) ? prefs.SidebarWidth : UiPreferences.DefaultSidebarWidth;
             prefs.InspectorWidth = UiPreferences.IsInspectorWidth(prefs.InspectorWidth) ? prefs.InspectorWidth : UiPreferences.DefaultInspectorWidth;
             prefs.DropzoneHeight = UiPreferences.IsDropzoneHeight(prefs.DropzoneHeight) ? prefs.DropzoneHeight : UiPreferences.DefaultDropzoneHeight;
+            prefs.ReportsLayout = prefs.ReportsLayout is { IsValid: true } reports ? reports : ReportsPaneLayout.Default;
+            prefs.CatalogLayout = prefs.CatalogLayout is { IsValid: true } catalog ? catalog : CatalogPaneLayout.Default;
             prefs.KanbanSortDirection = NormalizeChoice(prefs.KanbanSortDirection, UiPreferences.SortDescending, UiPreferences.SortAscending, UiPreferences.SortDescending);
             prefs.KanbanGroupBy = NormalizeToken(prefs.KanbanGroupBy, UiPreferences.DefaultKanbanGroupBy);
             prefs.KanbanSortBy = NormalizeToken(prefs.KanbanSortBy, UiPreferences.DefaultKanbanSortBy);

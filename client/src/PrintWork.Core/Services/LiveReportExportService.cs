@@ -75,6 +75,7 @@ namespace PrintWork.Core.Services
         private readonly Func<DateTimeOffset> _clock;
         private readonly object _lock = new();
         private long _generation;
+        private long _changeCounter;
         private LiveReportSnapshot? _current;
 
         public LiveReportExportService(ApiClient api, Func<DateTimeOffset>? clock = null)
@@ -110,8 +111,18 @@ namespace PrintWork.Core.Services
                 : ReportReconciliationState.Matched;
         }
 
+        // Call for every server event that may touch orders; an in-flight load starts over after it.
+        public void NoteServerChange()
+        {
+            lock (_lock)
+            {
+                _changeCounter++;
+            }
+        }
+
         // Clears Current immediately so switching months or reloading cannot export the prior snapshot while in flight.
         // Returns null when superseded by a newer load, Invalidate(), or a session/deployment change.
+        // Orders still changing after MaxAutoReloads: the rows are returned but never become Current, so they cannot be exported.
         public async Task<LiveReportSnapshot?> LoadAsync(string yearMonth, string roleCode, CancellationToken ct = default)
         {
             if (string.IsNullOrWhiteSpace(roleCode))
@@ -130,39 +141,54 @@ namespace PrintWork.Core.Services
 
             Guid? deployment = _api.SessionDeploymentId;
             long? session = _api.SessionId;
-            MonthlyReportsView view;
-            try
+            for (int attempt = 0; ; attempt++)
             {
-                view = await _api.GetMonthlyReportsAsync(requestedMonth, ct).ConfigureAwait(false);
-            }
-            catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized || ex.StatusCode == HttpStatusCode.Forbidden)
-            {
-                Invalidate();
-                throw;
-            }
-
-            if (_api.SessionDeploymentId != deployment || _api.SessionId != session)
-            {
-                Invalidate();
-                return null;
-            }
-
-            string resolvedMonth = !string.IsNullOrWhiteSpace(view.YearMonth) ? view.YearMonth.Trim() : requestedMonth;
-            LiveReportSnapshot snapshot = CreateSnapshot(generation, resolvedMonth, deployment, session, normalizedRole, view);
-            lock (_lock)
-            {
-                if (generation != _generation)
+                long eventMark;
+                lock (_lock)
                 {
-                    return null;
+                    eventMark = _changeCounter;
                 }
+                MonthlyReportsView view;
+                try
+                {
+                    view = await _api.GetMonthlyReportsAsync(requestedMonth, ct).ConfigureAwait(false);
+                }
+                catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized || ex.StatusCode == HttpStatusCode.Forbidden)
+                {
+                    Invalidate();
+                    throw;
+                }
+
                 if (_api.SessionDeploymentId != deployment || _api.SessionId != session)
                 {
-                    _generation++;
-                    _current = null;
+                    Invalidate();
                     return null;
                 }
-                _current = snapshot;
-                return snapshot;
+
+                string resolvedMonth = !string.IsNullOrWhiteSpace(view.YearMonth) ? view.YearMonth.Trim() : requestedMonth;
+                LiveReportSnapshot snapshot = CreateSnapshot(generation, resolvedMonth, deployment, session, normalizedRole, view);
+                lock (_lock)
+                {
+                    if (generation != _generation)
+                    {
+                        return null;
+                    }
+                    if (_api.SessionDeploymentId != deployment || _api.SessionId != session)
+                    {
+                        _generation++;
+                        _current = null;
+                        return null;
+                    }
+                    if (eventMark == _changeCounter)
+                    {
+                        _current = snapshot;
+                        return snapshot;
+                    }
+                    if (attempt == OrderSnapshotStore.MaxAutoReloads)
+                    {
+                        return snapshot;
+                    }
+                }
             }
         }
 

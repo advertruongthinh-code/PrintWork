@@ -282,7 +282,7 @@ namespace PrintWork.Core.Services
             catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
             {
                 result.OutboxFlushError = ex;
-                _configStore.LogError($"Outbox batch sync error: {ex}");
+                _configStore.LogError($"Outbox batch sync error: {LogText(ex)}");
             }
 
             if (result.OutboxFlush.DeploymentMismatch || result.OutboxFlush.AuthRequired)
@@ -467,7 +467,7 @@ namespace PrintWork.Core.Services
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException)
                 {
-                    _configStore.LogError($"Failed to persist workshop outbox before send: {ex.Message}");
+                    _configStore.LogError($"Failed to persist workshop outbox before send: {LogText(ex)}");
                     string err = outbox!.IsLocked ? "offline_outbox_locked" : "internal_error";
                     foreach (OfflineOutboxItem item in toEnqueue)
                     {
@@ -888,6 +888,10 @@ namespace PrintWork.Core.Services
             => string.IsNullOrWhiteSpace(clientOpId) ||
                string.Equals(item.ClientOpId, clientOpId, StringComparison.Ordinal);
 
+        /// <summary>No message or stack trace: they can hold the Windows profile path or server text.</summary>
+        private static string LogText(Exception ex) =>
+            ex is ApiException api ? $"{ex.GetType().Name} {(int)api.StatusCode} {api.ErrorCode}" : ex.GetType().Name;
+
         private void TryCommitBestEffort(OfflineOutboxService outbox, List<OfflineOutboxItem> items)
         {
             try
@@ -896,7 +900,7 @@ namespace PrintWork.Core.Services
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException)
             {
-                _configStore.LogWarning($"Could not update workshop outbox metadata: {ex.Message}");
+                _configStore.LogWarning($"Could not update workshop outbox metadata: {LogText(ex)}");
             }
         }
 
