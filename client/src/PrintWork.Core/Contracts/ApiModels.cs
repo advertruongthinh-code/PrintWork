@@ -863,6 +863,18 @@ namespace PrintWork.Core.Contracts
         [JsonPropertyName("expected_revision")]
         public long ExpectedRevision { get; set; }
 
+        [JsonIgnore]
+        public long? MaterialId
+        {
+            get => MaterialChange.ValueKind == JsonValueKind.Number ? MaterialChange.GetInt64() : (long?)null;
+            set => MaterialChange = value.HasValue ? JsonSerializer.SerializeToElement(value.Value) : default;
+        }
+
+        // Undefined is omitted: the server keeps the material. JSON null empties it on a draft; only the web form sends that.
+        [JsonPropertyName("material_id")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public JsonElement MaterialChange { get; set; }
+
         [JsonPropertyName("customer_name")]
         public string? CustomerName { get; set; }
 
@@ -877,9 +889,6 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("printer_id")]
         public long? PrinterId { get; set; }
-
-        [JsonPropertyName("material_id")]
-        public long? MaterialId { get; set; }
 
         [JsonPropertyName("width_mm")]
         public long? WidthMm { get; set; }
@@ -940,6 +949,10 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("printer_id")]
         public long PrinterId { get; set; }
+
+        /// <summary>Saved with the printer, so only the new pair is checked. Null keeps the material.</summary>
+        [JsonPropertyName("material_id")]
+        public long? MaterialId { get; set; }
 
         [JsonPropertyName("reason_code")]
         public string? ReasonCode { get; set; }

@@ -282,6 +282,14 @@ namespace PrintWork.Desktop.Services
             {
                 throw new BridgeException(422, "printer_change_forbidden_after_publish");
             }
+            if (action == "patch" && published && body.ContainsKey("material_id") && body["material_id"] is null)
+            {
+                throw new BridgeException(400, "validation_failed"); // only a draft may be without a material
+            }
+            if (action == "change-printer" && (long?)body["printer_id"] == order.PrinterId && (long?)body["material_id"] is long other && other != order.MaterialId)
+            {
+                throw new BridgeException(400, "validation_failed"); // a material alone goes through PATCH
+            }
             if (published && Rules[action].Reason == Reason.WhenPublished)
             {
                 if (action == "done-at" && _me.RoleCode == "coordinator")
@@ -425,7 +433,7 @@ namespace PrintWork.Desktop.Services
             order.ReceivedDate = d.ReceivedDate ?? order.ReceivedDate;
             order.ExpectedDeliveryAt = body.ContainsKey("expected_delivery_at") ? d.ExpectedDeliveryAt : order.ExpectedDeliveryAt;
             order.PrinterId = d.PrinterId ?? order.PrinterId;
-            order.MaterialId = d.MaterialId ?? order.MaterialId;
+            order.MaterialId = body.ContainsKey("material_id") ? d.MaterialId : order.MaterialId;
             order.WidthMm = d.WidthMm ?? order.WidthMm;
             order.HeightMm = d.HeightMm ?? order.HeightMm;
             order.Quantity = d.Quantity ?? order.Quantity;

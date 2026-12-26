@@ -353,7 +353,7 @@ async function officeApi(req, res, path, url) {
       return send(res, 200, out);
     }
     if (req.method === "DELETE") body.expected_revision = Number(url.searchParams.get("expected_revision"));
-    const failed = writeOrder(o, req.method === "DELETE" ? "delete" : detail[2] || "edit", body, role);
+    const failed = writeOrder(o, req.method === "DELETE" ? "delete" : detail[2] || "edit", body, role, office.faults.old_server);
     if (failed) return send(res, failed.status, failed.body);
     announce([o.id], req.method === "DELETE" ? "delete" : detail[2] || "edit", false);
     if (o.deleted) office.orders.splice(office.orders.indexOf(o), 1);

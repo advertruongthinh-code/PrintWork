@@ -247,7 +247,7 @@ export function createRowEditor(ctx) {
   }
   async function failed(s, changed, reason, res, partly) {
     if (res.status === 409 && res.data.error_code === "revision_conflict") { await conflict(s, changed, reason); return; }
-    const why = partly ? t("Office_EditPartial", s.code, errorText(res)) : errorText(res);
+    const why = partly && !res.ok ? t("Office_EditPartial", s.code, errorText(res)) : errorText(res);
     showToast(why);
     if (res.status === 403 || res.status === 404 || isStale(res)) ctx.onStale(s.id);
     else reopen(s, why);
