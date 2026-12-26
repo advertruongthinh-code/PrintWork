@@ -58,6 +58,8 @@ namespace PrintWork.Core.Tests
 
             JsonElement previous = await MonthAsync(f, "2026-11");
             Assert.Equal(new long[] { 2, 1 }, Items(previous, "reports").Select(r => r.GetProperty("revision_no").GetInt64()));
+            Assert.Equal(new[] { "manual", "auto" }, Items(previous, "reports").Select(r => Text(r, "kind")));
+            Assert.Equal(new long[] { 0, 1 }, Items(previous, "reports").Select(r => r.GetProperty("changed_orders").GetInt64()));
             // Only the older version is out of date, and only the newest counts.
             Assert.Equal("matched", Text(previous, "reconciliation"));
             Assert.All(Items(previous, "reports"), r => Assert.False(r.TryGetProperty("network_zone", out _)));
@@ -81,6 +83,7 @@ namespace PrintWork.Core.Tests
             f.DocumentAlive = true;
             JsonElement closed = await f.SendAsync("POST", "reports/monthly/2026-12/finalize", null, 201);
             Assert.Equal(4, closed.GetProperty("report").GetProperty("total_orders").GetInt64());
+            Assert.Equal("manual", Text(closed.GetProperty("report"), "kind"));
             Assert.Equal(4, closed.GetProperty("items").GetArrayLength());
             Assert.Single(f.Http.Paths("POST /api/reports/monthly/2026-12/finalize"));
 

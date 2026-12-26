@@ -335,8 +335,8 @@ namespace PrintWork.Desktop.Services
             }
             order.Revision++;
             order.UpdatedAt = Tick();
-            MarkReports(doneBefore);
-            MarkReports(order.DoneAt);
+            MarkReports(order.Id, doneBefore);
+            MarkReports(order.Id, order.DoneAt);
         }
 
         private static bool IsDraft(OrderRecord o) => o.Status == "pending" && o.PublishedAt is null;

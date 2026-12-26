@@ -66,7 +66,7 @@ test("KPI strip uses latest snapshot reconciliation (ignoring older divergent re
   })`);
   assert.equal(kpis.orders, "4");
   assert.equal(kpis.area, "23.90 m\u00b2");
-  assert.equal(kpis.latest, "Rev 2");
+  assert.equal(kpis.latest, "Rev 2 (Th\u1ee7 c\u00f4ng)");
   assert.equal(kpis.recOk, true);
   assert.deepEqual(kpis.opBuckets, ["Tr\u1ea7n B\u00ecnh", "Nguy\u1ec5n V\u0103n An"]);
   assert.deepEqual(kpis.prBuckets, ["UV Cu\u1ed9n", "Mimaki JV100"]);
@@ -177,7 +177,7 @@ test("filter live table, export filtered & selected CSV/XLSX, finalize month, sp
   await app.click("#repFinalizeBtn");
   await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "finalize modal");
   await app.click("#pwConfirmCard .btn-primary");
-  await app.until(async () => (await app.eval("document.querySelector('[data-kpi-val=\"kpiLatest\"]').textContent")) === "Rev 3", "Rev 3 finalized");
+  await app.until(async () => (await app.eval("document.querySelector('[data-kpi-val=\"kpiLatest\"]').textContent")) === "Rev 3 (Th\u1ee7 c\u00f4ng)", "Rev 3 finalized");
 });
 
 test("mid-session 403 permission loss clears report rows and shows notice", async () => {
@@ -309,21 +309,67 @@ test("an older server without the two fields leaves dashes and no false version 
 test("the funnel of a snapshot column sorts and filters, and clears again", async () => {
   await openReports();
   const revs = () => app.eval("Array.from(document.querySelectorAll('#repSnapTbody tr[data-snap-id] td:first-child')).map((n) => n.textContent.trim())");
-  assert.deepEqual(await revs(), ["Rev 2", "Rev 1"]);
+  assert.deepEqual(await revs(), ["Rev 2 (Th\u1ee7 c\u00f4ng)", "Rev 1 (T\u1ef1 \u0111\u1ed9ng)"]);
   const funnel = '#repSnapThead th:first-child [data-cf-col]';
   await app.click(funnel);
   await app.click('#sharedPopover [data-cf="asc"]');
   await app.click('#sharedPopover [data-cf="apply"]');
-  await app.until(async () => (await revs()).join() === "Rev 1,Rev 2", "ascending");
+  await app.until(async () => (await revs()).join() === "Rev 1 (T\u1ef1 \u0111\u1ed9ng),Rev 2 (Th\u1ee7 c\u00f4ng)", "ascending");
   await app.click(funnel);
   await app.click('#sharedPopover [data-cf="expr"]');
   await app.type("*2*");
   await app.click('#sharedPopover [data-cf="apply"]');
-  await app.until(async () => (await revs()).join() === "Rev 2", "filtered");
+  await app.until(async () => (await revs()).join() === "Rev 2 (Th\u1ee7 c\u00f4ng)", "filtered");
   assert.equal(await app.eval("document.querySelector('" + funnel + "').classList.contains('active')"), true);
   await app.click(funnel);
   await app.click('#sharedPopover [data-cf="clear"]');
   await app.until(async () => (await revs()).length === 2, "cleared");
+});
+
+test("the closing history says who closed each version and how many orders changed since; an older server and an unknown kind keep the plain texts", async () => {
+  await openReports();
+  const rows = () => app.eval("Array.from(document.querySelectorAll('#repSnapTbody tr[data-snap-id]')).map((tr) => ['rev', 'by', 'div'].map((k) => tr.cells[Array.from(document.querySelectorAll('#repSnapThead th[data-col-key]')).findIndex((h) => h.dataset.colKey === k)].textContent))");
+  const count = () => app.eval("(document.getElementById('repSnapBtnCount').getClientRects().length ? document.getElementById('repSnapBtnCount').textContent : '')");
+  const funnel = async (key, steps, done = "apply") => {
+    await app.eval("document.querySelector('#repSnapThead [data-cf-col=\"" + key + "\"]').scrollIntoView()");
+    await app.click('#repSnapThead [data-cf-col="' + key + '"]');
+    if (steps) await steps();
+    await app.click('#sharedPopover [data-cf="' + done + '"]');
+  };
+  const compare = (key, expr) => funnel(key, async () => { await app.click('#sharedPopover [data-cf="expr"]'); await app.key("a", { ctrl: true }); await app.type(expr); });
+  const ok = "Kh\u1edbp ho\u00e0n to\u00e0n";
+  const minh = "Ph\u1ea1m Minh";
+  const manual = ["Rev 2 (Th\u1ee7 c\u00f4ng)", minh, ok];
+  const auto = ["Rev 1 (T\u1ef1 \u0111\u1ed9ng)", "H\u1ec7 th\u1ed1ng", "L\u1ec7ch 1 \u0111\u01a1n sau ch\u1ed1t"];
+  assert.deepEqual(await rows(), [manual, auto]);
+  assert.equal(await count(), "2");
+  assert.equal(await kpi("kpiReconcile"), ok);
+
+  // Comparisons read the numbers behind the texts.
+  await compare("div", ">0");
+  assert.deepEqual(await rows(), [auto]);
+  await compare("div", "=0");
+  assert.deepEqual(await rows(), [manual]);
+  await funnel("div", null, "clear");
+  await compare("rev", ">=2");
+  assert.deepEqual(await rows(), [manual]);
+
+  await app.control({ mutateReportLive: { year_month: "2026-12" } });
+  await refresh();
+  await app.until(async () => (await kpi("kpiReconcile")) === "L\u1ec7ch 1 \u0111\u01a1n sau ch\u1ed1t", "the card counts too");
+
+  await openReports();
+  await app.click("#repPrevBtn");
+  await app.until(async () => (await loadedMonth()) === "2026-11", "November");
+  const old = ["Rev 2", minh, "C\u00f3 sai l\u1ec7ch"];
+  const unknown = ["Rev 1", minh, "L\u1ec7ch 3 \u0111\u01a1n sau ch\u1ed1t"];
+  assert.deepEqual(await rows(), [old, unknown]);
+  assert.deepEqual([await kpi("kpiLatest"), await kpi("kpiReconcile")], [old[0], old[2]]);
+  await funnel("div", () => app.click('#sharedPopover [data-cf="desc"]'));
+  assert.deepEqual(await rows(), [unknown, old]);
+  await app.click("#repPrevBtn");
+  await app.until(async () => (await loadedMonth()) === "2026-10", "October");
+  assert.equal(await count(), "");
 });
 
 const notice = (key) => app.eval("(document.querySelector('[data-notice=\"" + key + "\"]') || {}).textContent || ''");
@@ -347,13 +393,13 @@ test("a month cannot be finalized twice while its first request runs, whatever r
   const before = await monthLoads();
   await refresh();
   await app.until(async () => (await monthLoads()) > before && (await loadedMonth()) === "2026-12", "reloaded during the request");
-  assert.equal(await kpi("kpiLatest"), "Rev 2");
+  assert.equal(await kpi("kpiLatest"), "Rev 2 (Th\u1ee7 c\u00f4ng)");
   assert.equal(await locked(), true);
   await app.click("#repPrevBtn");
   await app.until(async () => (await loadedMonth()) === "2026-11", "another month");
   assert.equal(await locked(), false); // the lock is this month's only
   await app.click("#repNextBtn");
-  await app.until(async () => (await kpi("kpiLatest")) === "Rev 3" && !(await locked()), "done");
+  await app.until(async () => (await kpi("kpiLatest")) === "Rev 3 (Th\u1ee7 c\u00f4ng)" && !(await locked()), "done");
   assert.equal(await posts(), 1);
 });
 
@@ -369,7 +415,7 @@ for (const saved of [true, false]) {
     await app.control({ faults: {} });
     await refresh();
     await app.until(async () => (await loadedMonth()) === "2026-12" && !(await locked()), "re-read");
-    assert.equal(await kpi("kpiLatest"), saved ? "Rev 3" : "Rev 2");
+    assert.equal(await kpi("kpiLatest"), saved ? "Rev 3 (Th\u1ee7 c\u00f4ng)" : "Rev 2 (Th\u1ee7 c\u00f4ng)");
     assert.equal((await notice("reports-finalize-2026-12")).includes("ch\u01b0a c\u00f3 b\u1ea3n ch\u1ed1t m\u1edbi"), !saved);
     assert.equal(await posts(), 1);
   });
@@ -383,7 +429,7 @@ test("a finalize the server writes only after the first re-read is still found, 
   await app.until(async () => (await monthLoads()) > before && (await loadedMonth()) === "2026-12", "first re-read");
   assert.equal(await locked(), true);
   assert.match(await notice("reports-finalize-2026-12"), /M\u1ea5t k\u1ebft n\u1ed1i/);
-  await app.until(async () => (await kpi("kpiLatest")) === "Rev 3" && !(await locked()), "found by the second read");
+  await app.until(async () => (await kpi("kpiLatest")) === "Rev 3 (Th\u1ee7 c\u00f4ng)" && !(await locked()), "found by the second read");
   assert.equal(await notice("reports-finalize-2026-12"), "");
   assert.equal(await posts(), 1);
 });
