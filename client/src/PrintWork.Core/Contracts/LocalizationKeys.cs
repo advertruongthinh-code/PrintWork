@@ -989,7 +989,6 @@ namespace PrintWork.Core.Contracts
         public const string OfficeCollapseFilter = "Office_CollapseFilter";
         public const string OfficeColumnOptions = "Office_ColumnOptions";
         public const string OfficeCalendarTitleFormat = "Office_CalendarTitleFormat";
-        public const string OfficeConfirmAction = "Office_ConfirmAction";
         public const string OfficeConfirmEnter = "Office_ConfirmEnter";
         public const string OfficeConflictField = "Office_ConflictField";
         public const string OfficeConflictMine = "Office_ConflictMine";
@@ -999,12 +998,19 @@ namespace PrintWork.Core.Contracts
         public const string OfficeCustomerPlaceholder = "Office_CustomerPlaceholder";
         public const string OfficeCustomerRequired = "Office_CustomerRequired";
         public const string OfficeDateRangeDays = "Office_DateRangeDays";
+        public const string OfficeDatesFewFormat = "Office_DatesFewFormat";
+        public const string OfficeThisWeek = "Office_ThisWeek";
         public const string OfficeDatesSelected = "Office_DatesSelected";
         public const string OfficeDayTip = "Office_DayTip";
         public const string OfficeDayTipEmpty = "Office_DayTipEmpty";
         public const string OfficeDeleteDraft = "Office_DeleteDraft";
         public const string OfficeDimsQty = "Office_DimsQty";
         public const string OfficeDiscardConfirm = "Office_DiscardConfirm";
+        public const string OfficeDoneCancel = "Office_DoneCancel";
+        public const string OfficeDoneDelete = "Office_DoneDelete";
+        public const string OfficeDonePublish = "Office_DonePublish";
+        public const string OfficeDoneReopen = "Office_DoneReopen";
+        public const string OfficeDoneSoftDelete = "Office_DoneSoftDelete";
         public const string OfficeDowFri = "Office_Dow_Fri";
         public const string OfficeDowMon = "Office_Dow_Mon";
         public const string OfficeDowSat = "Office_Dow_Sat";
@@ -1131,6 +1137,10 @@ namespace PrintWork.Core.Contracts
         public const string OfficeTodayWithDate = "Office_TodayWithDate";
         public const string OfficeToggleAndOr = "Office_ToggleAndOr";
         public const string OfficeTotalArea = "Office_TotalArea";
+        public const string OfficeTipComplete = "Office_TipComplete";
+        public const string OfficeTipPublish = "Office_TipPublish";
+        public const string OfficeTipReopen = "Office_TipReopen";
+        public const string OfficeTipSoftDelete = "Office_TipSoftDelete";
         public const string OfficeUnfreeze = "Office_Unfreeze";
         public const string OfficeUnits = "Office_Units";
         public const string OfficeUnpinDropzone = "Office_UnpinDropzone";
@@ -1270,7 +1280,6 @@ namespace PrintWork.Core.Contracts
         public const string OfficePickWhyNotFound = "Office_PickWhy_not_found";
         public const string OfficePickWhyOutsideXuatFile = "Office_PickWhy_outside_xuat_file";
         public const string OfficePickWhyUnsupportedExtension = "Office_PickWhy_unsupported_extension";
-        public const string OfficeAgendaSort = "Office_AgendaSort";
         public const string OfficeSuggestCount = "Office_SuggestCount";
         public const string OfficeCalendarFilter = "Office_CalendarFilter";
         public const string OfficeCalendarFilterClear = "Office_CalendarFilterClear";

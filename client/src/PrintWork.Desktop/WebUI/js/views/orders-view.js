@@ -67,7 +67,7 @@ export function initOrders(app) {
     groupNode,
     onSelect: (ids, anchorId, live) => {
       selected = ids;
-      batch.render(ids);
+      syncBatch();
       syncExportBadge();
       if (!live || !app.views.inspector.dirty()) app.views.inspector.showFor(ids); // no question in the middle of a drag
     },
@@ -91,6 +91,8 @@ export function initOrders(app) {
     onStale: (id) => { reload(); app.views.inspector.touched([id]); }
   });
   const batch = createBatchBar({ bar: $("ordersBatchActions"), left: $("ordersLeftActions"), table, wrap, reload, isManager, locked: () => filter.notApplied });
+  const syncBatch = () => batch.render(app.layout.tab === "orders" ? selected : []);
+  new ResizeObserver(syncBatch).observe($("view-orders")); // leaving the tab empties the bar: Calendar has the same button ids
   const menus = {
     table, cols, wrap, label: (c) => colLabel(c.key),
     openFilter: (col, btn) => filter.openColumnFilter(col, btn),
@@ -215,7 +217,7 @@ export function initOrders(app) {
     id: "orders", tab: "orders", table, wrap, cols, label: colLabel, rows: () => store.rows,
     notApplied: t("Office_FilterNotApplied"),
     onFilter: syncExportBadge,
-    onNotApplied: () => { syncExportBadge(); batch.render(selected); }
+    onNotApplied: () => { syncExportBadge(); syncBatch(); }
   });
   $("ordersColsBtn").setAttribute("aria-expanded", "false");
   $("ordersColsBtn").addEventListener("click", (e) => { e.stopPropagation(); openColumnPicker(menus, e.currentTarget); });
@@ -374,7 +376,7 @@ export function initOrders(app) {
     loadError = "";
     partialNotice("orders", store, reload);
     filter.apply(true);
-    batch.render(selected);
+    syncBatch();
     pickFirst();
     warmFilter();
     fitOnce();

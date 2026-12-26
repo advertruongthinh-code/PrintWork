@@ -228,6 +228,7 @@ test("opening a card marks it seen; pointing, picking a day, a hidden panel and 
   await app.click('[data-tab="calendar"]');
   await app.until(() => app.eval("Boolean(document.querySelector('.cal-day.today'))"), "calendar");
   await eachDay(false); // the panel follows the day
+  await app.click('.cal-day[class*="heat-"]'); // the last one may have no orders
   await app.until(() => app.eval("Boolean(document.getElementById('rpTabPanel'))"), "detail of a day");
   await app.click('[data-tab="kanban"]');
   assert.deepEqual(await seen(), []);
@@ -270,7 +271,7 @@ test("the panel is read-only for operators and does not repeat the buttons of th
   await app.until(() => app.eval("Boolean(document.getElementById('rpTabPanel'))"), "detail");
   assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#rpContent input:not([readonly]), #rpContent textarea, #rpContent .prop-val-btn, #rpContent .pp-chip:not(.ro), #rpReplaceFileBtn, #rpSaveBtn, #rpOpenFileBtn, #rpFooter .btn')).map((n) => n.id || n.className)"), []);
   assert.ok((await app.eval("document.getElementById('rpPathInput').value")).startsWith("\\\\192.168.1.10\\SanXuat\\"));
-  assert.match(await text(".rp-sync-row"), /DS918\+: File \u0111\u00e3 s\u1eb5n s\u00e0ng/);
+  assert.match(await text(".rp-sync-row"), /DS918\+: \u0110\u00e3 \u0111\u1ed3ng b\u1ed9/);
   await app.click('[data-tab="calendar"]'); // no cards there: the panel has them
   await app.until(() => app.eval("Boolean(document.getElementById('rpOpenFileBtn')) && document.querySelectorAll('#rpFooter .btn').length === 1"), "buttons in the panel");
   await app.click("#rpFooter .btn");
@@ -628,4 +629,35 @@ test("the workshop calendar shows the same orders by month and week", async () =
   await app.control({ offline: true });
   await shows("calendar-partial");
   assert.deepEqual(app.errors, []);
+});
+
+test("the board opens with its first card shown but not seen, and Escape empties the panel from anywhere", async () => {
+  await app.openBoard({ rows: 60 });
+  const selected = () => app.eval("Array.from(document.querySelectorAll('.k-card.selected')).map((n) => n.dataset.oid)");
+  await app.until(async () => (await selected()).length === 1, "first card");
+  assert.deepEqual(await selected(), [await app.eval("document.querySelector('.k-card').dataset.oid")]);
+  assert.equal((await writes("/seen")).length, 0);
+  await app.eval("(document.getElementById('kanbanSortBtn').focus(), true)");
+  await app.key("Escape");
+  await app.until(async () => (await selected()).length === 0 && (await app.eval("document.getElementById('rpTabPanel') === null")), "emptied");
+});
+
+test("a pinned card slides to its new place, and a wrong drop says why in the mockup's words", async () => {
+  await app.openBoard({ rows: 60 });
+  await wide();
+  const ids = await cards("ready");
+  await dragTo(ids[0], "cancelled");
+  assert.equal(await toast(), "Kh\u00f4ng th\u1ec3 chuy\u1ec3n sang c\u1ed9t n\u00e0y theo quy tr\u00ecnh x\u01b0\u1edfng");
+  const last = ids[Math.min(3, ids.length - 1)];
+  await app.eval("(() => { const run = Element.prototype.animate; window.slid = []; Element.prototype.animate = function (...a) { if (this.dataset.flipKey) window.slid.push(this.dataset.flipKey); return run.apply(this, a); }; return true; })()");
+  const motion = (value) => app.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value }] });
+  await tap(act(last, "pin")); // the pages of the suites ask for reduced motion
+  assert.deepEqual(await app.eval("window.slid"), []);
+  try {
+    await motion("no-preference");
+    await tap(act(last, "pin"));
+    assert.ok((await app.eval("window.slid")).includes(String(last)));
+  } finally {
+    await motion("reduce");
+  }
 });

@@ -188,7 +188,7 @@ export function createBatchBar(ctx) {
     const drafts = rows.filter((r) => r.status === "draft");
     const live = rows.filter(editable);
     mk("ordBatchPublishBtn", " btn-primary", "send-16", t("Btn_Publish"), t("Office_BatchPublishTip"), drafts, () => run("publish", t("Btn_Publish"), drafts, {}));
-    mk("ordBatchPerformerBtn", "", "user-16", t("Office_BatchPerformer"), t("Office_BatchPerformerTip"), live, (b) => openPicker(b, performerOptions(), {
+    mk("ordBatchPerformerBtn", "", "user-16", t("Office_BatchPerformer"), t("Office_BatchPerformerTip"), live, (b) => openPicker(b, performerOptions(ctx.rows && ctx.rows()), {
       alignRight: true, label: t("Office_BatchPerformerTip"),
       onPick: (x) => run("patch-fields", t("Office_BatchPerformer"), live, {
         ask: true, group: "edit", message: t(live.some(published) ? "Office_BatchPerformerPublishedConfirm" : "Office_BatchPerformerConfirm", x.label, live.length), fields: { performer_username: x.value, performer_display_name: x.label }

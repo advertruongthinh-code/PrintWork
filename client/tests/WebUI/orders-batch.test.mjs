@@ -236,3 +236,36 @@ test("another view can bring its own rows, result anchor and no compact group", 
   assert.ok(got.top < 200, "opens at its own anchor: " + got.top);
   assert.equal(got.compact, false);
 });
+
+test("leaving Orders empties its batch bar, so the calendar's buttons are the only ones, and coming back draws it again", async () => {
+  await app.open({ rows: 200, actor: "mgr-1" });
+  await pick("draft");
+  const n = await selected();
+  assert.ok(n > 1);
+  await app.click('[data-tab="calendar"]');
+  await app.until(() => app.eval("document.querySelectorAll('#calAgendaTbody tr[data-oid]').length > 1"), "month");
+  await app.until(() => app.eval("document.querySelectorAll('#ordersBatchActions button').length === 0"), "bar emptied");
+  await app.eval("(document.getElementById('agendaList').focus(), true)");
+  await app.key("a", { ctrl: true });
+  await app.until(() => app.eval("document.querySelectorAll('#calBatchActions button').length > 2"), "calendar bar");
+  assert.equal(await app.eval("document.querySelectorAll('#ordBatchPerformerBtn').length"), 1);
+  await app.click('[data-tab="orders"]');
+  await app.until(() => app.eval("document.querySelectorAll('#ordersBatchActions button').length > 2"), "bar back");
+  assert.equal(await selected(), n);
+});
+
+test("the operators offered for a batch include one known only to the view that owns the bar", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  const offered = await app.eval(`(async () => {
+    const { createBatchBar } = await import("/js/views/orders-batch.js");
+    const { store } = await import("/js/core/store.js");
+    const rows = store.rows.filter((r) => r.status === "draft").slice(0, 2).map((r) => Object.assign({}, r));
+    Object.assign(rows[0], { performer_username: "only.here", performer: "Only Here" });
+    const bar = document.body.appendChild(document.createElement("div"));
+    createBatchBar({ bar, table: { selected: [], select() {} }, wrap: document.body, rows: () => rows, reload() {}, isManager: () => true, locked: () => false }).render(rows.map((r) => r.id));
+    bar.querySelector("#ordBatchPerformerBtn").click();
+    const known = store.rows.find((r) => r.performer_username).performer;
+    return [["Only Here", known].map((x) => document.getElementById("sharedPopover").textContent.includes(x)), store.rows.some((r) => r.performer_username === "only.here")];
+  })()`);
+  assert.deepEqual(offered, [[true, true], false]);
+});

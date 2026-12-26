@@ -257,9 +257,10 @@ export function openPicker(anchor, options, o) {
 }
 
 // No route lists operators, so the choices are the operators of the loaded orders; any other AD account can be typed.
-export function performerOptions() {
+// more: rows of a view beside the table, whose operators the loaded period may lack.
+export function performerOptions(more = []) {
   const seen = new Map();
-  store.rows.forEach((r) => { if (r.performer_username && !seen.has(r.performer_username)) seen.set(r.performer_username, r.performer || r.performer_username); });
+  store.rows.concat(more).forEach((r) => { if (r.performer_username && !seen.has(r.performer_username)) seen.set(r.performer_username, r.performer || r.performer_username); });
   return Array.from(seen, ([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, "vi"));
 }
 export const activePrinters = () => ((store.catalogs && store.catalogs.printers) || []).filter((p) => p.active !== false);

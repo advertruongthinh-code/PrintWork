@@ -2,15 +2,20 @@
 import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, dueIso, addDays, mondayOf, fmtDate, fmtShort, fmtArea, time12, normalizeSearch, STATUS_META } from "../core/store.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import { setNotice, partialNotice } from "../core/notice-bar.js";
+import { showToast } from "../core/confirm-modal.js";
+import { createSimpleTable } from "../core/simple-table.js";
+import { bindSplitter, bindPaneDrag, syncSplit, sideBySide, restoreChip } from "../core/pane-splitter.js";
+import { saveLayout } from "../core/ui-layout.js";
+import { onEscape } from "../core/clear-key.js";
+import { createBatchBar } from "./orders-batch.js";
 
 const DOW = ["Office_Dow_Mon", "Office_Dow_Tue", "Office_Dow_Wed", "Office_Dow_Thu", "Office_Dow_Fri", "Office_Dow_Sat", "Office_Dow_Sun"];
 // Widths as the mockup's default auto-fit renders them at 1440 px.
 const AGENDA = [["time", "Office_Col_Time", 90], ["code", "Col_Code", 108], ["customer", "Col_Customer", 196], ["printer", "Col_Printer", 109], ["status", "Col_Status", 136], ["area", "Col_AreaM2", 133, true]];
-const AGENDA_SORT = { time: (r) => r.due_sort, code: (r) => r.code, customer: (r) => r.customer || "", printer: (r) => r.printer || "", status: (r) => Object.keys(STATUS_META).indexOf(r.status), area: (r) => r.area_sort || 0 };
 const unprinted = (r) => r.status === "ready" || r.status === "sync";
 
 export function initCalendar(app) {
-  let mode = "month";
+  const pane = { mode: "month", split_dir: "top", left_size: null, hidden: "none" }; // calendar_layout; first pane: the month, second: the agenda
   let year = +store.todayIso.slice(0, 4);
   let month = +store.todayIso.slice(5, 7) - 1;
   let dates = new Set([store.todayIso]);
@@ -18,14 +23,15 @@ export function initCalendar(app) {
   let printerFilter = null;
   let statusFilter = null;
   let query = "";
-  let agendaSort = null; // {key, dir}
   // The calendar reads its own All set (by delivery day), independent of the table's statistics period (spec item 13).
   let rows = [];
   let loaded = false;
   let byDay = new Map();
   let loadGen = 0;
   let generation = null; // Core snapshot the rows came from
+  let opening = false;
   const selected = () => app.views.inspector.currentIds();
+  const picked = new Set(); // the selected orders the agenda shows; its table changes it in place
 
   async function load() {
     const gen = ++loadGen;
@@ -50,6 +56,8 @@ export function initCalendar(app) {
     byDay.forEach((list) => list.sort((a, b) => a.due_sort - b.due_sort));
     loaded = true;
     render();
+    if (selected().length > 1) show(selected().filter((id) => rows.some((r) => r.id === id)), { passive: true });
+    selectFirst();
   }
 
   function heat(mm2) {
@@ -63,6 +71,7 @@ export function initCalendar(app) {
     if (list.length === 1) return fmtDate(list[0]);
     const contiguous = list.every((d, i) => i === 0 || addDays(list[i - 1], 1) === d);
     if (contiguous) return t("Office_DateRangeDays", fmtShort(list[0]), fmtDate(list[list.length - 1]), list.length);
+    if (list.length <= 3) return t("Office_DatesFewFormat", list.length, list.map(fmtShort).join(", "));
     return t("Office_DatesSelected", list.length, fmtShort(list[0]), fmtShort(list[list.length - 1]));
   }
 
@@ -144,64 +153,26 @@ export function initCalendar(app) {
     sum.appendChild(c2);
 
     const multi = sel.length > 1;
-    const agendaRows = counted.slice().sort((a, b) => a.due_sort - b.due_sort);
-    if (agendaSort) {
-      const f = AGENDA_SORT[agendaSort.key];
-      const dir = agendaSort.dir === "asc" ? 1 : -1;
-      agendaRows.sort((a, b) => { const x = f(a); const y = f(b); return (typeof x === "number" ? x - y : String(x).localeCompare(String(y), "vi")) * dir; });
-    }
-    const head = clear($("calAgendaThead"));
-    const table = $("calAgendaTable");
-    table.setAttribute("role", "grid"); // rows are selectable
-    table.setAttribute("aria-label", datesLabel(sel));
-    let cg = table.querySelector("colgroup");
-    if (!cg) { cg = document.createElement("colgroup"); table.insertBefore(cg, table.firstChild); }
-    clear(cg);
-    const tr = el("tr");
-    let sumW = 0;
-    AGENDA.forEach(([key, labelKey, w, right]) => {
-      const col = document.createElement("col");
-      col.style.setProperty("width", w + "px");
-      cg.appendChild(col);
-      sumW += w;
-      const th = el("th", right ? "align-right" : "");
-      th.dataset.colKey = key;
-      const inner = el("div", "th-inner");
-      inner.appendChild(el("span", "th-label", t(labelKey)));
-      const fb = el("button", "col-filter-btn" + (agendaSort && agendaSort.key === key ? " active" : ""));
-      fb.type = "button";
-      fb.dataset.agendaSort = key;
-      fb.dataset.tip = t("Office_AgendaSort", t(labelKey));
-      fb.setAttribute("aria-label", fb.dataset.tip);
-      if (agendaSort && agendaSort.key === key) th.setAttribute("aria-sort", agendaSort.dir === "asc" ? "ascending" : "descending");
-      fb.appendChild(ico(agendaSort && agendaSort.key === key ? (agendaSort.dir === "asc" ? "sort-asc" : "sort-desc") : "funnel", 13));
-      inner.appendChild(fb);
-      th.appendChild(inner);
-      tr.appendChild(th);
-    });
-    const fillW = Math.max(0, $("agendaList").clientWidth - sumW);
-    const fc = document.createElement("col");
-    fc.style.setProperty("width", fillW + "px");
-    cg.appendChild(fc);
-    table.style.setProperty("width", sumW + fillW + "px");
-    tr.appendChild(el("th", "gh-fill-col"));
-    head.appendChild(tr);
+    const timeText = (r) => (multi ? fmtShort(dueIso(r)) + " " : "") + time12(r.due_sort * 1000);
+    const text = { time: timeText, code: (r) => r.code, customer: (r) => r.customer || "", printer: (r) => r.printer || "", status: (r) => t(STATUS_META[r.status].key), area: (r) => r.area || "" };
+    const sort = { time: (r) => r.due_sort, status: (r) => Object.keys(STATUS_META).indexOf(r.status), area: (r) => r.area_sort || 0 };
+    $("calAgendaTable").setAttribute("aria-label", datesLabel(sel));
+    picked.clear();
+    selected().forEach((id) => picked.add(id));
+    const agendaRows = agenda.rows(AGENDA.map(([key, labelKey, width, right]) => ({ key, label: t(labelKey), width, right, text: text[key], sort: sort[key] })), counted.slice().sort((a, b) => a.due_sort - b.due_sort));
     const body = clear($("calAgendaTbody"));
     if (!agendaRows.length) {
-      const er = el("tr");
+      const er = el("tr", "pw-empty-row");
       const td = el("td", "pw-empty-cell", t(multi ? "Office_AgendaEmptyMulti" : "Office_AgendaEmpty"));
       td.colSpan = AGENDA.length + 1;
       er.appendChild(td);
       body.appendChild(er);
     }
     agendaRows.forEach((r) => {
-      const on = selected().indexOf(r.id) >= 0;
-      const row = el("tr", on ? "selected" : "");
+      const row = el("tr");
       row.dataset.oid = String(r.id);
       row.tabIndex = 0;
-      row.setAttribute("aria-selected", String(on));
-      const timeText = (multi ? fmtShort(dueIso(r)) + " " : "") + time12(r.due_sort * 1000);
-      row.appendChild(el("td", "num " + (isOverdue(r, store.todayIso) ? "cell-overdue" : "cell-secondary"), timeText));
+      row.appendChild(el("td", "num " + (isOverdue(r, store.todayIso) ? "cell-overdue" : "cell-secondary"), timeText(r)));
       row.appendChild(el("td", "cell-code num", r.code));
       row.appendChild(el("td", "cell-primary", r.customer || ""));
       row.appendChild(el("td", "cell-secondary", r.printer || ""));
@@ -212,6 +183,7 @@ export function initCalendar(app) {
       row.appendChild(el("td", "gh-fill-spacer"));
       body.appendChild(row);
     });
+    agenda.done();
   }
 
   function renderWeek() {
@@ -287,18 +259,18 @@ export function initCalendar(app) {
   }
 
   function render() {
-    const week = mode === "week";
+    const week = pane.mode === "week";
     // Rebuilding the grid keeps the keyboard on the same day, order or filter.
     const at = document.activeElement;
     const mine = (n) => $("view-calendar").contains(n) || $("tb-calendar").contains(n);
-    const key = at && mine(at) ? ["iso", "oid", "calPr", "calSt", "agendaSort"].filter((k) => at.dataset[k]).map((k) => "[data-" + k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()) + '="' + at.dataset[k] + '"]')[0] : null;
+    const key = at && mine(at) ? ["iso", "oid", "calPr", "calSt"].filter((k) => at.dataset[k]).map((k) => "[data-" + k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()) + '="' + at.dataset[k] + '"]')[0] : null;
     $("calSearchWrap").classList.toggle("hidden", !week);
     $("calStatusFilters").classList.toggle("hidden", !week);
     $("calMonthView").classList.toggle("hidden", week);
     $("calWeekView").classList.toggle("hidden", !week);
     document.querySelectorAll("#calModeSeg [data-cal-mode]").forEach((b) => {
-      b.classList.toggle("active", b.dataset.calMode === mode);
-      b.setAttribute("aria-pressed", String(b.dataset.calMode === mode));
+      b.classList.toggle("active", b.dataset.calMode === pane.mode);
+      b.setAttribute("aria-pressed", String(b.dataset.calMode === pane.mode));
     });
     $("calPrevBtn").dataset.tip = t(week ? "Office_PrevWeek" : "Calendar_PrevPeriod");
     $("calNextBtn").dataset.tip = t(week ? "Office_NextWeek" : "Calendar_NextPeriod");
@@ -307,68 +279,154 @@ export function initCalendar(app) {
     $("calPrinterChipText").textContent = printerFilter ? t("Office_CalendarFilter", printerFilter) : "";
     chip.setAttribute("aria-label", printerFilter ? t("Office_CalendarFilterClear", printerFilter) : "");
     if (week) renderWeek(); else renderMonth();
+    syncBatch();
     const back = key && Array.from(document.querySelectorAll(key)).find(mine);
     if (back) back.focus();
   }
 
-  async function selectOrder(id, opts) {
+  // Shows these orders in the inspector and marks them here; the user may keep an order with unsaved input instead.
+  async function show(ids, opts) {
     const was = selected().join();
-    await app.views.inspector.showFor([id], opts);
-    if (selected().join() !== was) render(); // a redraw on the second click would take the node away before its dblclick
+    await app.views.inspector.showFor(ids, Object.assign({ rows }, opts));
+    if (selected().join() !== was) render(); // a redraw on the second click would take the card away before its dblclick
   }
   function pinOrder(id) {
     app.pinInspector();
-    selectOrder(id);
+    show([id]);
   }
-  // Mockup: choosing days moves the inspector to their first order unless the shown one is among them.
+  // Mockup syncCalOrdersSelectionForDates: orders on other days are dropped, then the first order of the days takes their place.
   function followDates() {
-    const dayRows = [];
-    sortedDates().forEach((iso) => dayRows.push(...(byDay.get(iso) || [])));
-    if (dayRows.length && !dayRows.some((r) => selected().indexOf(r.id) >= 0)) selectOrder(dayRows[0].id, { passive: true });
+    const list = sortedDates().flatMap((iso) => byDay.get(iso) || []).filter(ofPrinter).map((r) => r.id);
+    const keep = selected().filter((id) => list.indexOf(id) >= 0);
+    show(keep.length ? keep : list.slice(0, 1), { passive: true });
+  }
+  // Opening the tab with nothing selected starts at the first order of the day.
+  function selectFirst() {
+    if (opening && !selected().length) followDates();
+    opening = false;
+  }
+  // A filter that hides some of the selected orders takes them out of the selection.
+  function refilter() {
+    render();
+    if (picked.size && picked.size < selected().length) show(Array.from(picked), { passive: true });
   }
 
-  $("calDaysGrid").addEventListener("keydown", (e) => {
-    const move = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
-    const iso = e.target.dataset.iso;
-    if (!move || !iso) return;
-    e.preventDefault();
-    const to = addDays(iso, move);
-    if (to.slice(0, 7) !== iso.slice(0, 7)) { step(move > 0 ? 1 : -1); }
-    const b = $("calDaysGrid").querySelector('[data-iso="' + to + '"]');
-    if (!b) return;
-    $("calDaysGrid").querySelectorAll('[tabindex="0"]').forEach((n) => { n.tabIndex = -1; });
-    b.tabIndex = 0;
-    b.focus();
-  });
-  $("calDaysGrid").addEventListener("click", (e) => {
-    const b = e.target.closest(".cal-day[data-iso]");
-    if (!b) return;
-    const iso = b.dataset.iso;
-    if (e.shiftKey && dateAnchor) {
-      const [a, z] = [dateAnchor, iso].sort();
-      dates = new Set();
-      for (let d = a; d <= z; d = addDays(d, 1)) dates.add(d);
-    } else if (e.ctrlKey || e.metaKey) {
-      if (dates.has(iso) && dates.size > 1) dates.delete(iso); else dates.add(iso);
-      dateAnchor = iso;
-    } else {
-      dates = new Set([iso]);
-      dateAnchor = iso;
+  // ---------- Agenda: table, selection, batch actions ----------
+  const agenda = createSimpleTable({
+    wrap: $("agendaList"), table: $("calAgendaTable"), redraw: refilter, app, tableId: "calendar-agenda",
+    select: {
+      set: picked, id: (r) => r.id, main: true, open: (r) => pinOrder(r.id),
+      // The rows stay: a redraw on the first press would take the row away before its dblclick.
+      async changed() {
+        syncBatch();
+        await app.views.inspector.showFor(Array.from(picked), { rows });
+        if (picked.size !== selected().length || selected().some((id) => !picked.has(id))) render();
+      }
     }
+  });
+  $("calAgendaTable").setAttribute("role", "grid"); // rows are selectable
+  const batch = createBatchBar({
+    bar: $("calBatchActions"), table: { get selected() { return Array.from(picked); }, select: (ids) => show(ids) }, wrap: $("agendaList"),
+    rows: () => rows, anchor: $("calModeSeg"), reload: load, isManager: () => store.user.role === "manager", locked: () => false
+  });
+  function syncBatch() {
+    const on = app.layout.tab === "calendar" && pane.mode === "month" && store.user.role !== "operator" && picked.size > 1;
+    batch.render(on ? Array.from(picked) : []);
+    $("calBottomBar").classList.toggle("hidden", !on);
+  }
+  new ResizeObserver(syncBatch).observe($("view-calendar")); // leaving the tab empties the bar: Orders has the same button ids
+
+  // ---------- Days: click, drag box, keyboard ----------
+  const grid = $("calDaysGrid");
+  const daysShown = () => Array.from(grid.querySelectorAll("[data-iso]"), (n) => n.dataset.iso);
+  function pickDays(list) {
+    dates = new Set(list);
     render();
     followDates();
+  }
+  // From the anchor to iso, inside the month on screen.
+  function rangeTo(iso) {
+    const shown = daysShown();
+    if (shown.indexOf(dateAnchor) < 0) dateAnchor = iso;
+    const [a, z] = [dateAnchor, iso].sort();
+    return shown.filter((d) => d >= a && d <= z);
+  }
+  const toggled = (list) => { const out = new Set(dates); list.forEach((d) => { if (!out.delete(d)) out.add(d); }); return out; };
+  let dragged = false;
+  grid.addEventListener("click", (e) => {
+    const b = e.target.closest(".cal-day[data-iso]");
+    if (!b || dragged) return;
+    const iso = b.dataset.iso;
+    const more = e.ctrlKey || e.metaKey;
+    if (e.shiftKey) { pickDays((more ? Array.from(dates) : []).concat(rangeTo(iso))); return; }
+    dateAnchor = iso;
+    const next = more ? toggled([iso]) : [iso];
+    pickDays(next.size === 0 ? dates : next); // at least one day stays
   });
-  // Enter or Space on a focused order works like a click.
-  $("view-calendar").addEventListener("keydown", (e) => {
+  grid.parentNode.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    const box = $("marqueeBox");
+    const base = dates;
+    let active = false;
+    let hits = [];
+    const move = (ev) => {
+      if (!active && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return;
+      active = true;
+      const [left, right] = [e.clientX, ev.clientX].sort((a, b) => a - b);
+      const [top, bottom] = [e.clientY, ev.clientY].sort((a, b) => a - b);
+      Object.entries({ display: "block", left: left + "px", top: top + "px", width: right - left + "px", height: bottom - top + "px" }).forEach(([k, v]) => box.style.setProperty(k, v));
+      hits = Array.from(grid.querySelectorAll("[data-iso]")).filter((n) => {
+        const r = n.getBoundingClientRect();
+        return r.right >= left && r.left <= right && r.bottom >= top && r.top <= bottom;
+      }).map((n) => n.dataset.iso);
+      const was = dates;
+      dates = base;
+      const next = e.ctrlKey || e.metaKey ? toggled(hits) : new Set((e.shiftKey ? Array.from(base) : []).concat(hits));
+      dates = was;
+      if (next.size && (next.size !== was.size || Array.from(next).some((d) => !was.has(d)))) pickDays(next);
+    };
+    const up = () => {
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", up);
+      box.style.setProperty("display", "none");
+      if (!active) return;
+      if (hits.length) dateAnchor = hits[hits.length - 1];
+      dragged = true; // the click that ends the drag is not one
+      setTimeout(() => { dragged = false; }, 0);
+    };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  });
+  grid.addEventListener("keydown", (e) => {
+    const shown = daysShown();
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      dateAnchor = shown[0];
+      pickDays(shown);
+      return;
+    }
+    const move = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    const at = shown.indexOf(e.target.dataset.iso);
+    if (!move || at < 0) return;
+    e.preventDefault();
+    const to = shown[Math.max(0, Math.min(shown.length - 1, at + move))];
+    if (!e.shiftKey) dateAnchor = to;
+    pickDays(rangeTo(to));
+    grid.querySelector('[data-iso="' + to + '"]').focus();
+  });
+  // With the agenda on screen its table hears Escape itself.
+  onEscape(() => { if (app.layout.tab === "calendar" && (pane.mode === "week" || pane.hidden === "second") && selected().length) show([]); });
+  // Enter or Space on a focused card works like a click; the agenda's table has its own keys.
+  $("calWeekView").addEventListener("keydown", (e) => {
     if ((e.key !== "Enter" && e.key !== " ") || !e.target.dataset.oid) return;
     e.preventDefault();
-    selectOrder(Number(e.target.dataset.oid));
+    show([Number(e.target.dataset.oid)]);
   });
   $("calDaySummary").addEventListener("click", (e) => {
     const b = e.target.closest("[data-cal-pr]");
     if (!b) return;
     printerFilter = printerFilter === b.dataset.calPr ? null : b.dataset.calPr;
-    render();
+    refilter();
   });
   function clearPrinter() {
     printerFilter = null;
@@ -377,24 +435,9 @@ export function initCalendar(app) {
   }
   $("calPrinterChip").addEventListener("click", clearPrinter);
   $("calPrinterChip").addEventListener("keydown", (e) => { if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); clearPrinter(); } });
-  $("calAgendaThead").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-agenda-sort]");
-    if (!b) return;
-    const key = b.dataset.agendaSort;
-    agendaSort = !agendaSort || agendaSort.key !== key ? { key, dir: "asc" } : agendaSort.dir === "asc" ? { key, dir: "desc" } : null;
-    render();
-  });
-  $("calAgendaTbody").addEventListener("click", (e) => {
-    const tr = e.target.closest("tr[data-oid]");
-    if (tr) selectOrder(Number(tr.dataset.oid));
-  });
-  $("calAgendaTbody").addEventListener("dblclick", (e) => {
-    const tr = e.target.closest("tr[data-oid]");
-    if (tr) pinOrder(Number(tr.dataset.oid));
-  });
   $("calWeekView").addEventListener("click", (e) => {
     const c = e.target.closest(".week-item[data-oid]");
-    if (c) selectOrder(Number(c.dataset.oid));
+    if (c) show([Number(c.dataset.oid)]);
   });
   $("calWeekView").addEventListener("dblclick", (e) => {
     const c = e.target.closest(".week-item[data-oid]");
@@ -406,9 +449,14 @@ export function initCalendar(app) {
     statusFilter = statusFilter === b.dataset.calSt ? null : b.dataset.calSt;
     render();
   });
-  document.querySelectorAll("#calModeSeg [data-cal-mode]").forEach((b) => b.addEventListener("click", () => { mode = b.dataset.calMode; render(); }));
+  document.querySelectorAll("#calModeSeg [data-cal-mode]").forEach((b) => b.addEventListener("click", () => {
+    pane.mode = b.dataset.calMode;
+    render();
+    syncPanes();
+    savePanes();
+  }));
   const step = (n) => {
-    if (mode === "week") {
+    if (pane.mode === "week") {
       const d = addDays(sortedDates()[0] || store.todayIso, n * 7);
       dates = new Set([d]);
       dateAnchor = d;
@@ -423,16 +471,21 @@ export function initCalendar(app) {
   };
   $("calPrevBtn").addEventListener("click", () => step(-1));
   $("calNextBtn").addEventListener("click", () => step(1));
+  function goToday() {
+    dateAnchor = store.todayIso;
+    year = +dateAnchor.slice(0, 4);
+    month = +dateAnchor.slice(5, 7) - 1;
+    pickDays([dateAnchor]);
+  }
   $("calMonthBtn").addEventListener("click", (e) => {
     e.stopPropagation();
     const ym = year + "-" + String(month + 1).padStart(2, "0");
     openCalendar(e.currentTarget, ym + "-01", (v) => {
-      if (!v) return;
       year = +v.slice(0, 4);
       month = +v.slice(5, 7) - 1;
-      if (mode === "week") { dates = new Set([v.length === 7 ? v + "-01" : v]); dateAnchor = sortedDates()[0]; }
+      if (pane.mode === "week") { dateAnchor = v + "-01"; dates = new Set([dateAnchor]); }
       render();
-    }, { todayIso: store.todayIso, mode: mode === "month" ? "month" : "day" });
+    }, { todayIso: store.todayIso, mode: "month", quickLabel: t(pane.mode === "month" ? "Calendar_Today" : "Office_ThisWeek"), onQuick: goToday });
   });
   const search = $("calSearch");
   search.addEventListener("input", () => {
@@ -441,6 +494,72 @@ export function initCalendar(app) {
     render();
   });
   $("calSearchClear").addEventListener("click", () => { search.value = ""; query = ""; $("calSearchClear").classList.add("hidden"); render(); });
+
+  // ---------- Panes: size, side, hidden (mockup syncTabSplitLayouts) ----------
+  const [view, left, bar] = [$("calMonthView"), $("calLeft"), $("calSplitter")];
+  const savePanes = () => saveLayout("calendar", () => ({ patch: { calendar_layout: Object.assign({}, pane) } }));
+  const axis = () => (sideBySide(pane.split_dir) ? "width" : "height");
+  function syncPanes() {
+    syncSplit(view, bar, pane.split_dir);
+    ["width", "height"].forEach((k) => left.style.removeProperty(k)); // without a size the stylesheet's own applies
+    if (pane.left_size && pane.hidden === "none") left.style.setProperty(axis(), pane.left_size + "px");
+    [[left, "first"], [$("calAgenda"), "second"]].forEach(([n, which]) => {
+      n.classList.toggle("pw-pane-hidden", pane.hidden === which);
+      n.classList.toggle("pw-pane-expanded", pane.hidden !== which && pane.hidden !== "none");
+    });
+    bar.classList.toggle("hidden", pane.hidden !== "none");
+    const chips = clear($("calRestorePanes"));
+    if (pane.mode === "week" || pane.hidden === "none") return;
+    chips.appendChild(restoreChip(t(pane.hidden === "first" ? "Office_PaneShow_Calendar" : "Office_PaneShow_CalendarAgenda"), () => {
+      pane.hidden = "none";
+      syncPanes();
+      savePanes();
+      bar.focus(); // the chip is gone
+    }));
+  }
+  function hidePane(which) {
+    pane.hidden = which;
+    syncPanes();
+    savePanes();
+    showToast(t(which === "first" ? "Office_PaneHidden_Calendar" : "Office_PaneHidden_CalendarAgenda"));
+  }
+  // The height that shows the whole month and the whole summary beside it (mockup getCalFitHeight).
+  function fitHeight() {
+    const px = (n, k) => parseFloat(getComputedStyle(n)[k]) || 0;
+    const tall = (n) => px(n, "paddingTop") + px(n, "paddingBottom");
+    const month = grid.parentNode;
+    const names = grid.previousElementSibling;
+    const summary = $("calDaySummary");
+    return Math.ceil(Math.max(120, tall(month) + names.offsetHeight + px(names, "marginBottom") + grid.offsetHeight,
+      tall(summary) + Math.max(...Array.from(summary.querySelectorAll(".day-sum-col"), (n) => n.offsetHeight))));
+  }
+  bindSplitter(bar, t("Office_ResizeCalendar"), () => {
+    const across = sideBySide(pane.split_dir);
+    const total = Math.max(260, Math.round(view.getBoundingClientRect()[axis()] - 1));
+    const [min, far] = across ? [260, 320] : [180, 168];
+    const max = Math.max(min + 40, total - far);
+    return {
+      side: pane.split_dir, pane: left, min, max, normal: across ? 316 : Math.min(max, fitHeight()),
+      get: () => Math.round(left.getBoundingClientRect()[axis()]),
+      set: (v) => { pane.left_size = v; left.style.setProperty(axis(), v + "px"); },
+      commit: savePanes,
+      hide: () => hidePane("first"),
+      other: { pane: $("calAgenda"), min: far, total, hide: () => hidePane("second") }
+    };
+  });
+  bindPaneDrag(left, view, true, (dir) => {
+    if (sideBySide(dir) !== sideBySide(pane.split_dir)) pane.left_size = null; // a width is no height
+    pane.split_dir = dir;
+    syncPanes();
+    savePanes();
+  });
+  function applyLayout(saved) {
+    Object.assign(pane, saved && saved.calendar_layout);
+    syncPanes();
+  }
+  applyLayout(app.savedLayout);
+  store.on("layout", (saved) => { applyLayout(saved); if (app.layout.tab === "calendar") render(); });
+
   // Off screen the set is only marked stale; opening the tab loads it again.
   function refresh(next) {
     if (!loaded || (next !== undefined && next === generation)) return;
@@ -459,7 +578,12 @@ export function initCalendar(app) {
   });
 
   return {
-    render: () => { if (!loaded) load(); render(); },
+    render: () => {
+      opening = true;
+      if (!loaded) load();
+      render();
+      if (loaded) selectFirst();
+    },
     refresh
   };
 }
