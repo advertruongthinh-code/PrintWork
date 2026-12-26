@@ -65,6 +65,7 @@ namespace PrintWork.Core.Services
         private readonly HashSet<string> _freshSeen = new(StringComparer.Ordinal);
         private SeenAckOutboxService? _seenAcks;
         private bool _acksPaused;
+        private bool _receivedUnanswered;
 
         private Guid? _deploymentId;
         private long? _sessionId;
@@ -156,7 +157,7 @@ namespace PrintWork.Core.Services
                 _receivedAnswered.Clear();
                 _freshSeen.Clear();
                 _seenAcks = new SeenAckOutboxService(_configStore, deploymentId, trimmedUsername, deviceId);
-                _acksPaused = false;
+                _acksPaused = _receivedUnanswered = false;
             }
 
             if (!string.IsNullOrWhiteSpace(workshopUncRoot))
@@ -204,7 +205,7 @@ namespace PrintWork.Core.Services
 
         public bool HasWaitingAcks
         {
-            get { lock (_stateLock) { return _acksPaused || _seenAcks?.Items.Count > 0; } }
+            get { lock (_stateLock) { return _acksPaused || _receivedUnanswered || _seenAcks?.Items.Count > 0; } }
         }
 
         public void UpdateObservedOrders(IEnumerable<ObservedWorkshopOrder> orders, bool probeImmediately = true)
@@ -228,6 +229,7 @@ namespace PrintWork.Core.Services
                 _urgentAlertOrderIds.Clear();
                 _receivedAnswered.Clear();
                 _seenAcks = null;
+                _acksPaused = _receivedUnanswered = false;
             }
 
             outbox?.Suspend();
@@ -255,9 +257,11 @@ namespace PrintWork.Core.Services
             }
         }
 
+        /// <summary><paramref name="ackBoard"/> loads and keeps the pending orders, then acks them: "received" means that this PC has them.</summary>
         public async Task<WorkshopStreamReadyResult> OnStreamReadyAsync(
             string username,
             long? alertThroughEventId,
+            Func<Task>? ackBoard = null,
             CancellationToken ct = default)
         {
             var result = new WorkshopStreamReadyResult();
@@ -304,7 +308,14 @@ namespace PrintWork.Core.Services
             if (outbox is not null)
             {
                 await FlushSeenAcksAsync(ct).ConfigureAwait(false);
-                await AckPendingOrdersAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    await (ackBoard?.Invoke() ?? Task.CompletedTask).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+                {
+                    _configStore.LogWarning($"Pending orders could not be read for the delivery ack: {LogText(ex)}");
+                }
             }
 
             // Flush valid queued completions before advancing the alert mark; non-auth/non-mismatch errors do not block alerts.
@@ -637,7 +648,7 @@ namespace PrintWork.Core.Services
             SeenResult seen = verifiedDetail.MyDelivery is MyDelivery mine
                 ? await AckSeenAsync(order, mine, sessionId, offline, ct).ConfigureAwait(false)
                 : await _api.MarkSeenAsync(order.Id, expectedFileVersion, ct).ConfigureAwait(false);
-            if (!seen.IgnoredStale)
+            if (!offline && !seen.IgnoredStale) // a saved copy may be older than what the alert is about
             {
                 lock (_stateLock)
                 {
@@ -725,10 +736,6 @@ namespace PrintWork.Core.Services
         {
             List<DeliveryAckItem> sent = rows.Where(o => o.Status == "pending" && o.MyDelivery is { State: "sent" })
                 .Select(o => AckItem(o.Id, o.MyDelivery!, DeliveryAckItem.Received)).ToList();
-            if (sent.Count == 0)
-            {
-                return;
-            }
             long? sessionId;
             lock (_stateLock) { sessionId = _sessionId; }
             await _ackGate.WaitAsync(ct).ConfigureAwait(false);
@@ -747,28 +754,14 @@ namespace PrintWork.Core.Services
             }
             finally
             {
-                _ackGate.Release();
-            }
-        }
-
-        private async Task AckPendingOrdersAsync(CancellationToken ct)
-        {
-            try
-            {
-                string? cursor = null;
-                do
+                lock (_stateLock)
                 {
-                    OrderListResponse page = await _api.ListOrdersAsync(
-                        new OrderListQuery { Status = "pending", Limit = OrderSnapshotStore.PageLimit, Cursor = cursor }, ct).ConfigureAwait(false);
-                    await AckReceivedAsync(page.Items, ct).ConfigureAwait(false);
-                    // An older server knows no deliveries: one page tells.
-                    cursor = page.Items.Any(o => o.DeliverySeq is not null) ? page.NextCursor : null;
+                    if (_sessionId == sessionId)
+                    {
+                        _receivedUnanswered = sent.Any(i => !_receivedAnswered.Contains(i.DeliveryId));
+                    }
                 }
-                while (cursor is not null);
-            }
-            catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
-            {
-                _configStore.LogWarning($"Pending orders could not be read for the delivery ack: {LogText(ex)}");
+                _ackGate.Release();
             }
         }
 
@@ -794,7 +787,7 @@ namespace PrintWork.Core.Services
             List<DeliveryAckResult> results;
             try
             {
-                results = (await _api.AckDeliveriesAsync(items, ct).ConfigureAwait(false)).Results;
+                results = ((await _api.AckDeliveriesAsync(items, ct).ConfigureAwait(false)).Results ?? new()).Where(r => r is not null).ToList();
             }
             catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
             {

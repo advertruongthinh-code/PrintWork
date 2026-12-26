@@ -118,17 +118,20 @@ namespace PrintWork.Core.Tests
                 new() { ClientOpId = "op-1", Username = "in01", OrderId = 9, ExpectedRevision = 1, ExpectedFileVersion = 1, SyncState = OfflineOutboxItem.SyncStatePending },
             });
             f.Attach();
-            await f.Service.OnStreamReadyAsync("in01", 10);
-            Assert.Equal(new[] { "me", "list", "ack received", "complete" }, f.Calls);
+            await f.Service.MarkSeenAsync(Opened(2), "in01", 1, offline: true);
+            f.Fail = _ => StubHttpHandler.JsonResponse(HttpStatusCode.InternalServerError, "{}");
+            await f.Service.OnStreamReadyAsync("in01", 10, () => f.Service.AckReceivedAsync(f.Rows));
+            Assert.Equal(new[] { "me", "ack seen", "ack received", "complete" }, f.Calls);
+            Assert.True(f.Service.HasWaitingAcks);
 
             f.Calls.Clear();
-            f.Fail = _ => StubHttpHandler.JsonResponse(HttpStatusCode.NotFound, "{}");
-            WorkshopStreamReadyResult ready = await f.Service.OnStreamReadyAsync("in01", 12);
-            Assert.Equal(new[] { "me", "list", "ack received", "alerts" }, f.Calls);
+            WorkshopStreamReadyResult ready = await f.Service.OnStreamReadyAsync("in01", 12, () => throw new HttpRequestException("away"));
+            Assert.Equal(new[] { "me", "ack seen", "alerts" }, f.Calls);
             Assert.Equal(new long[] { 5 }, ready.NewUrgentOrderIds);
         }
 
         [Theory]
+        [InlineData(401, "invalid_token")]
         [InlineData(403, "network_zone_forbidden")]
         [InlineData(409, "deployment_mismatch")]
         [InlineData(426, "client_upgrade_required")]
@@ -164,6 +167,97 @@ namespace PrintWork.Core.Tests
             f.Bridge.OnFallbackPoll();
             await BridgeFixture.WaitAsync(() => f.Data.Orders.Single(o => o.Id == 8).MyDelivery!.State == "received", "ack of the poll");
             Assert.All(f.Http.Bodies("POST /api/deliveries/ack"), b => Assert.DoesNotContain("seen", b));
+        }
+
+        [Fact]
+        public async Task Reconnecting_tells_received_when_this_PC_has_saved_the_order_and_before_the_completions()
+        {
+            using var f = new BridgeFixture();
+            f.SignIn("op-1");
+            JsonElement board = await f.SendAsync("GET", "workshop/board", null, 200);
+            JsonElement card = board.GetProperty("rows").EnumerateArray().First(r => r.GetProperty("status").GetString() is "ready" or "sync" && r.GetProperty("id").GetInt64() != 2);
+            f.Away = true;
+            await f.SendAsync("POST", $"orders/{card.GetProperty("id").GetInt64()}/complete", new { expected_revision = card.GetProperty("revision").GetInt64() }, 200);
+            f.Away = false;
+            Give(f.Data, 2);
+            var saved = new List<bool>();
+            f.Reply = r =>
+            {
+                if (r.RequestUri.AbsolutePath == "/api/deliveries/ack")
+                {
+                    saved.Add(f.Store.LoadOrdersCache(BridgeFixture.Deployment, "an.nv").Items!.Any(o => o.MyDelivery?.DeliveryId == "d-2"));
+                }
+                return null;
+            };
+            f.Http.Clear();
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready" });
+            Assert.True(Assert.Single(saved));
+            Assert.Equal(new[] { "POST /api/deliveries/ack", "POST /api/orders/batch/complete" }, f.Http.Paths("POST "));
+        }
+
+        [Fact]
+        public async Task Changing_between_stream_and_poll_repeats_no_mark()
+        {
+            using var f = new BridgeFixture(d => Give(d, 2));
+            f.SignIn("op-1");
+            var ready = new ServerEventMessage { Type = "stream_ready" };
+            await f.Bridge.HandleServerEventAsync(ready);
+            await f.SendAsync("POST", "orders/2/seen", new { expected_file_version = 1, delivery_id = "d-2" }, 200);
+            f.Bridge.OnFallbackPoll();
+            await f.Bridge.HandleServerEventAsync(ready);
+            f.Bridge.OnFallbackPoll();
+            await f.Bridge.HandleServerEventAsync(ready);
+            Assert.Equal(new[] { "received", "seen" }, f.Http.Bodies("POST /api/deliveries/ack").Select(b => Read<DeliveryAckRequest>(b).Items.Single().Milestone));
+        }
+
+        // ---- another try -----------------------------------------------------------------------------------------------
+
+        [Theory]
+        [InlineData(502, "x")]
+        [InlineData(403, "network_zone_forbidden")]
+        public async Task An_ack_that_failed_goes_out_again_after_15_s_with_one_try_waiting_at_most(int status, string code)
+        {
+            using var f = new BridgeFixture(d => { Give(d, 2); Give(d, 3); });
+            f.SignIn("op-1");
+            f.Reply = r => r.RequestUri.AbsolutePath == "/api/deliveries/ack"
+                ? StubHttpHandler.JsonResponse((HttpStatusCode)status, "{\"error_code\":\"" + code + "\",\"message\":\"x\"}")
+                : null;
+            await f.SendAsync("GET", "workshop/board", null, 200);
+            await BridgeFixture.WaitAsync(() => f.Retries.Count == 1, "first wait");
+            await f.SendAsync("POST", "orders/2/seen", new { expected_file_version = 1, delivery_id = "d-2" }, 200);
+            Assert.Single(f.Retries);
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed", OrderIds = new List<long> { 2 } });
+            await f.Workshop.FlushSeenAcksAsync(); // acks go one after the other: those of the steps above are over
+
+            f.Http.Clear();
+            f.Retries[0].SetResult(true);
+            await BridgeFixture.WaitAsync(() => f.Retries.Count == 2, "second wait");
+            string[] sent = f.Http.All().ToArray();
+            Assert.True(sent.Length is 2 or 3, string.Join(", ", sent)); // the session and at most one ack of each kind: no rows, no catalogs
+
+            f.Reply = null;
+            f.Retries[1].SetResult(true);
+            await BridgeFixture.WaitAsync(() => !f.Workshop.HasWaitingAcks, "acks");
+            Assert.Equal("seen", f.Data.Orders.Single(o => o.Id == 2).MyDelivery!.State);
+            Assert.Equal("received", f.Data.Orders.Single(o => o.Id == 3).MyDelivery!.State);
+            Assert.Equal(2, f.Retries.Count);
+        }
+
+        [Fact]
+        public async Task Signing_out_ends_the_wait_and_a_poll_takes_its_place()
+        {
+            using var f = new BridgeFixture(d => Give(d, 2));
+            f.SignIn("op-1");
+            f.Reply = r => r.RequestUri.AbsolutePath == "/api/deliveries/ack" ? StubHttpHandler.JsonResponse(HttpStatusCode.BadGateway, "{}") : null;
+            await f.SendAsync("GET", "workshop/board", null, 200);
+            await BridgeFixture.WaitAsync(() => f.Retries.Count == 1, "first wait");
+            f.Bridge.OnFallbackPoll();
+            await BridgeFixture.WaitAsync(() => f.Retries.Count == 2, "wait after the poll");
+            Assert.True(f.Retries[0].Task.IsCanceled);
+
+            f.ClearLogin();
+            Assert.True(f.Retries[1].Task.IsCanceled);
+            Assert.False(f.Workshop.HasWaitingAcks);
         }
 
         // ---- seen ----------------------------------------------------------------------------------------------------
@@ -221,6 +315,82 @@ namespace PrintWork.Core.Tests
             Assert.Equal((seen, stale), (result!.SeenAt is not null, result.IgnoredStale));
             Assert.False(f.Service.HasWaitingAcks);
             Assert.Equal(stale, f.Service.UrgentAlertOrderIds.Contains(1));
+        }
+
+        [Fact]
+        public async Task A_mark_without_an_answer_of_its_own_stays()
+        {
+            using var f = new Server();
+            await f.Service.MarkSeenAsync(Opened(1), "in01", 1, offline: true);
+            f.Fail = _ => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"results\":null}");
+            Assert.Null((await f.Service.MarkSeenAsync(Opened(2), "in01", 1))!.SeenAt);
+            f.Fail = _ => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"results\":[null,{\"delivery_id\":\"d-1\",\"milestone\":\"seen\",\"status\":\"applied\"}]}");
+            await f.Service.FlushSeenAcksAsync();
+            f.Fail = null;
+            await f.Service.FlushSeenAcksAsync();
+            Assert.Equal(new[] { "d-1,d-2", "d-1,d-2", "d-2" }, f.Acks.Select(a => string.Join(",", a.Select(i => i.DeliveryId))));
+
+            f.Fail = _ => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"results\":[]}");
+            await f.Service.AckReceivedAsync(new[] { Row(3) });
+            Assert.True(f.Service.HasWaitingAcks);
+        }
+
+        [Fact]
+        public async Task Marks_leave_in_batches_of_50_and_stop_when_another_person_signs_in()
+        {
+            using var f = new Server();
+            for (int i = 1; i <= 60; i++)
+            {
+                await f.Service.MarkSeenAsync(Opened(i), "in01", 1, offline: true);
+            }
+            f.Fail = _ =>
+            {
+                f.Api.SetBearerToken("tok2", DeploymentId, 2);
+                f.Service.AttachScope(DeploymentId, 2, "in02");
+                return null;
+            };
+            await f.Service.FlushSeenAcksAsync();
+            Assert.Equal(50, Assert.Single(f.Acks).Count);
+
+            // The late answer belonged to nobody: the first person's marks are all there and go out again.
+            f.Fail = null;
+            f.Acks.Clear();
+            f.Api.SetBearerToken("tok", DeploymentId, 1);
+            f.Attach();
+            await f.Service.FlushSeenAcksAsync();
+            Assert.Equal(new[] { 50, 10 }, f.Acks.Select(a => a.Count));
+        }
+
+        [Theory]
+        [InlineData(400, "validation_failed")]
+        [InlineData(403, "delivery_device_mismatch")]
+        [InlineData(403, "forbidden_role")]
+        public async Task A_refused_mark_is_dropped_and_logged(int status, string code)
+        {
+            using var f = new Server();
+            f.Fail = _ => StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                "{\"results\":[{\"delivery_id\":\"d-1\",\"milestone\":\"seen\",\"status\":\"rejected\",\"status_code\":" + status + ",\"error_code\":\"" + code + "\"}]}");
+            await f.Service.MarkSeenAsync(Opened(1), "in01", 1);
+            Assert.False(f.Service.HasWaitingAcks);
+            Assert.Contains($"Delivery ack rejected: seen {status} {code}", f.Log());
+        }
+
+        [Fact]
+        public async Task A_revoked_session_keeps_its_marks_until_the_same_person_signs_in_again()
+        {
+            using var f = new Server();
+            f.Fail = _ => StubHttpHandler.JsonResponse(HttpStatusCode.Unauthorized, "{\"error_code\":\"session_revoked\",\"message\":\"x\"}");
+            await f.Service.MarkSeenAsync(Opened(1), "in01", 1);
+            await f.Service.FlushSeenAcksAsync();
+            Assert.Single(f.Acks);
+
+            f.Fail = null;
+            f.Service.DetachScope();
+            f.Api.SetBearerToken("tok2", DeploymentId, 2);
+            f.Service.AttachScope(DeploymentId, 2, "in01");
+            await f.Service.FlushSeenAcksAsync();
+            Assert.Equal((2, true), (f.Acks.Count, f.Acks.Last().Single().QueuedOffline));
+            Assert.False(f.Service.HasWaitingAcks);
         }
 
         private const string Good = "{\"delivery_id\":\"d-1\",\"order_id\":1,\"delivery_seq\":1,\"file_version\":1,\"milestone\":\"seen\"}";
@@ -283,13 +453,15 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public async Task Waiting_marks_belong_to_one_person_and_one_PC()
+        public async Task Waiting_marks_belong_to_one_person_one_PC_and_one_deployment()
         {
             using var f = new Server();
             Assert.Null((await f.Service.MarkSeenAsync(Opened(1), "in01", 1, offline: true))!.SeenAt);
             Assert.Empty(f.Acks);
 
             f.Service.AttachScope(DeploymentId, 1, "in02");
+            Assert.False(f.Service.HasWaitingAcks);
+            f.Service.AttachScope(Guid.NewGuid(), 1, "in01");
             Assert.False(f.Service.HasWaitingAcks);
             ClientConfig config = f.Store.LoadConfig();
             string device = config.DeviceId;
@@ -310,27 +482,93 @@ namespace PrintWork.Core.Tests
             using var f = new Server();
             f.Rows.Add(Row(2));
             await f.Service.MarkSeenAsync(Opened(1), "in01", 1, offline: true);
-            await f.Service.OnStreamReadyAsync("in01", 10);
-            Assert.Equal(new[] { "me", "ack seen", "list", "ack received" }, f.Calls);
+            await f.Service.OnStreamReadyAsync("in01", 10, () => f.Service.AckReceivedAsync(f.Rows));
+            Assert.Equal(new[] { "me", "ack seen", "ack received" }, f.Calls);
             Assert.True(f.Acks[0].Single().QueuedOffline);
         }
 
-        [Fact]
-        public async Task Opening_an_order_without_a_connection_is_told_later_by_the_poll()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)] // another PC finished it meanwhile: this PC's mark is still taken, once
+        public async Task Opening_an_order_without_a_connection_is_told_later_by_the_poll(bool doneMeanwhile)
         {
             using var f = new BridgeFixture(d => Give(d, 2));
             f.SignIn("op-1");
             await f.SendAsync("GET", "workshop/board", null, 200);
             f.Data.Orders.Single(o => o.Id == 2).SeenAt = null;
             f.Away = true;
-            JsonElement kept = await f.SendAsync("POST", "orders/2/seen", new { expected_file_version = 1 }, 200);
+            JsonElement kept = await f.SendAsync("POST", "orders/2/seen", new { expected_file_version = 1, delivery_id = "d-2" }, 200);
             Assert.Equal(JsonValueKind.Null, kept.GetProperty("seen_at").ValueKind);
 
             f.Away = false;
+            f.Data.Orders.Single(o => o.Id == 2).Status = doneMeanwhile ? "done" : "pending";
             f.Bridge.OnFallbackPoll();
-            await BridgeFixture.WaitAsync(() => f.Data.Orders.Single(o => o.Id == 2).MyDelivery!.SeenAt is not null, "seen of the poll");
+            await BridgeFixture.WaitAsync(() => !f.Workshop.HasWaitingAcks, "seen of the poll");
+            f.Bridge.OnFallbackPoll();
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready" });
+            Assert.Single(f.Http.Bodies("POST /api/deliveries/ack"), b => b.Contains("\"seen\""));
             Assert.True(f.Data.Orders.Single(o => o.Id == 2).MyDelivery!.SeenQueuedOffline);
             Assert.Empty(f.Http.Paths("POST /api/orders/2/seen"));
+        }
+
+        [Theory]
+        [InlineData(2, 200, 0)] // waiting to be printed, with a mark that can wait
+        [InlineData(3, 200, 0)] // seen on this PC before the alert came
+        [InlineData(5, 502, 0)] // finished as far as this PC knows
+        [InlineData(999, 502, 0)] // not on this board
+        [InlineData(999, 403, 403)] // refused for the network, not for the order
+        public async Task An_alert_outlives_an_order_opened_without_the_server(long id, int answer, int refused)
+        {
+            using var f = new BridgeFixture(d =>
+            {
+                Give(d, 2);
+                Give(d, 3);
+                d.Orders.Single(o => o.Id == 3).MyDelivery!.SeenAt = 5;
+            });
+            f.SignIn("op-1");
+            await f.SendAsync("GET", "workshop/board", null, 200);
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "order_urgent_alert", OrderId = id, EventId = 40, AlertKind = "printer_changed" });
+            f.Reply = _ => refused == 0 ? throw new HttpRequestException("away")
+                : StubHttpHandler.JsonResponse((HttpStatusCode)refused, "{\"error_code\":\"network_zone_forbidden\",\"message\":\"x\"}");
+            object shown = id < 5 ? new { expected_file_version = 1, delivery_id = "d-" + id } : new { expected_file_version = 1 };
+            await f.SendAsync("POST", $"orders/{id}/seen", shown, answer);
+            Assert.Contains(id, f.Workshop.UrgentAlertOrderIds);
+
+            f.Reply = null;
+            await f.SendAsync("POST", $"orders/{id}/seen", shown, id == 999 ? 404 : 200);
+            Assert.DoesNotContain(id, f.Workshop.UrgentAlertOrderIds);
+        }
+
+        [Fact]
+        public async Task A_wave_that_was_not_on_screen_is_neither_marked_nor_is_its_alert_over()
+        {
+            using var f = new BridgeFixture(d => Give(d, 2));
+            f.SignIn("op-1");
+            await f.SendAsync("GET", "workshop/board", null, 200);
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "order_urgent_alert", OrderId = 2, EventId = 40, AlertKind = "printer_changed" });
+            MyDelivery now = f.Data.Orders.Single(o => o.Id == 2).MyDelivery!;
+            (now.DeliveryId, now.DeliverySeq) = ("d-2b", 2);
+            foreach (string status in new[] { "done", "pending" })
+            {
+                f.Data.Orders.Single(o => o.Id == 2).Status = status;
+                foreach (object shown in new object[] { new { expected_file_version = 1, delivery_id = "d-2" }, new { expected_file_version = 1 } })
+                {
+                    Assert.True((await f.SendAsync("POST", "orders/2/seen", shown, 200)).GetProperty("ignored_stale").GetBoolean());
+                }
+            }
+            Assert.DoesNotContain(f.Http.Bodies("POST /api/deliveries/ack"), b => b.Contains("\"seen\""));
+            Assert.Contains(2, f.Workshop.UrgentAlertOrderIds);
+
+            // A new wave between this PC's reading and its mark: the server says so.
+            var current = new { expected_file_version = 1, delivery_id = "d-2b" };
+            f.Reply = r => r.RequestUri.AbsolutePath == "/api/deliveries/ack"
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"results\":[{\"delivery_id\":\"d-2b\",\"milestone\":\"seen\",\"status\":\"ignored_stale\",\"ignored_stale\":true}]}")
+                : null;
+            await f.SendAsync("POST", "orders/2/seen", current, 200);
+            Assert.Contains(2, f.Workshop.UrgentAlertOrderIds);
+            f.Reply = null;
+            await f.SendAsync("POST", "orders/2/seen", current, 200);
+            Assert.DoesNotContain(2, f.Workshop.UrgentAlertOrderIds);
         }
 
         [Fact]
@@ -338,13 +576,14 @@ namespace PrintWork.Core.Tests
         {
             using var f = new BridgeFixture(d => Give(d, 2));
             f.SignIn("op-1");
+            f.Data.Orders.Single(o => o.Id == 2).SeenAt = 5; // by another PC
             await f.SendAsync("GET", "workshop/board", null, 200);
             await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "order_urgent_alert", OrderId = 2, EventId = 40, AlertKind = "file_replaced" });
             Assert.Contains(2, f.Workshop.UrgentAlertOrderIds);
 
-            JsonElement reply = await f.SendAsync("POST", "orders/2/seen", new { expected_file_version = 1 }, 200);
+            JsonElement reply = await f.SendAsync("POST", "orders/2/seen", new { expected_file_version = 1, delivery_id = "d-2" }, 200);
             Assert.NotEqual(JsonValueKind.Null, reply.GetProperty("seen_at").ValueKind);
-            await f.SendAsync("POST", "orders/2/seen", new { expected_file_version = 1 }, 200);
+            await f.SendAsync("POST", "orders/2/seen", new { expected_file_version = 1, delivery_id = "d-2" }, 200);
 
             Assert.Single(f.Http.Bodies("POST /api/deliveries/ack"), b => b.Contains("\"seen\""));
             Assert.False(f.Data.Orders.Single(o => o.Id == 2).MyDelivery!.SeenQueuedOffline);
@@ -430,8 +669,10 @@ namespace PrintWork.Core.Tests
             public List<OrderListItemResponse> Rows { get; } = new();
             public List<string> Calls { get; } = new();
             public List<List<DeliveryAckItem>> Acks { get; } = new();
-            public Func<HttpRequestMessage, HttpResponseMessage>? Fail { get; set; }
+            public Func<HttpRequestMessage, HttpResponseMessage?>? Fail { get; set; }
             public string Status { get; set; } = "applied";
+
+            public string Log() => string.Concat(Directory.GetFiles(_folder.Path, "*.log", SearchOption.AllDirectories).Select(File.ReadAllText));
 
             public void Attach() => Service.AttachScope(DeploymentId, 1, "in01");
 

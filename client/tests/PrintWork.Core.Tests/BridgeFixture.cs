@@ -42,7 +42,7 @@ namespace PrintWork.Core.Tests
             var alerts = new AlertCatchUpService(Api);
             Workshop = new WorkshopDeliveryService(Api, Store, Probe, alerts);
             Bridge = new OfficeBridge(Api, Store, () => _actor, alerts, new OfficeDuplicateBatchService(Api, Store), _thumbs,
-                DesktopLocalizationProvider.Instance, Native, () => Now, (_, _) => Task.CompletedTask, Workshop);
+                DesktopLocalizationProvider.Instance, Native, () => Now, DelayAsync, Workshop);
             Native.WatchedRoot = _ => Folder.Path;
             Api.SessionInvalidated += (_, _) => Bridge.OnSessionInvalidated();
             Bridge.Push += (name, data) =>
@@ -68,6 +68,23 @@ namespace PrintWork.Core.Tests
         public bool DocumentAlive { get; set; } = true;
         public bool Away { get; set; }
         public Func<HttpRequestMessage, HttpResponseMessage?>? Reply { get; set; }
+        /// <summary>Every 15 s wait before an ack goes out again; the test ends it. Shorter waits are over at once.</summary>
+        public List<TaskCompletionSource<bool>> Retries { get; } = new();
+
+        private Task DelayAsync(TimeSpan span, CancellationToken ct)
+        {
+            if (span < TimeSpan.FromSeconds(15))
+            {
+                return Task.CompletedTask;
+            }
+            var turn = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ct.Register(() => turn.TrySetCanceled());
+            lock (Retries)
+            {
+                Retries.Add(turn);
+            }
+            return turn.Task;
+        }
 
         public string OutboxPath(string username) => Store.GetOfflineOutboxPath(Deployment, username);
 
