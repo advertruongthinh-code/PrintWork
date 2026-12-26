@@ -996,16 +996,18 @@ test("a double click writes once: retiring and renaming a material, restoring, a
   await twice("prNewWidth");
   await app.eval("(document.getElementById('ppNewName').value = 'Twice', true)");
   await twice("ppNewName");
-  await new Promise((r) => setTimeout(r, 500));
+  await app.until(async () => (await sent("POST", "/catalogs/")).length >= 2, "both added");
+  await new Promise((r) => setTimeout(r, 400));
   assert.equal((await sent("POST", "/catalogs/printers")).length, 1);
   assert.equal((await sent("POST", "/catalogs/post-processes")).length, 1);
 
   // A retired printer is restored with one request.
   await app.control({ mutateCatalog: { kind: "printers", id: 2, active: false }, event: "catalog.updated" });
-  await app.until(() => app.eval("document.querySelector('#prTbody tr[data-pr-id=\"2\"] .badge-ready') === null"), "retired by another user");
   await app.click('#prTbody tr[data-pr-id="2"] td:first-child');
+  await app.until(() => app.eval("document.getElementById('prBatchRestoreBtn').getClientRects().length > 0"), "retired by another user, picked");
   await app.eval("(document.getElementById('prBatchRestoreBtn').click(), document.getElementById('prBatchRestoreBtn').click(), true)");
-  await new Promise((r) => setTimeout(r, 700));
+  await app.until(async () => (await sent("PATCH", "/printers/2")).length > 0, "restored");
+  await new Promise((r) => setTimeout(r, 400));
   assert.equal((await sent("PATCH", "/printers/2")).length, 1);
   assert.equal(await panel(), "");
 });
