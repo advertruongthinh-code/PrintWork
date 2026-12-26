@@ -1,16 +1,15 @@
 // "Lenh san xuat" view: 20-column windowed table, GitHub-style filter bar (gh-filter-engine.js), scope, columns, batch bar, export.
-import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, loadOrders, scopeBounds, fmtDate, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, STATUS_META } from "../core/store.js";
+import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, loadOrders, scopeBounds, fmtDate, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, STATUS_META, nasLabel, zoneLabel } from "../core/store.js";
 import { createTable } from "../core/table-controller.js";
 import { openPopover, closePopover, popoverOpen, popItem, popTitle, popSep, showToast } from "../core/confirm-modal.js";
 import { setNotice, partialNotice } from "../core/notice-bar.js";
-import { openMenu, announce } from "../core/popover-menu.js";
+import { openMenu } from "../core/popover-menu.js";
 import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
-import { ORDER_FILTER_FIELDS, compile, serialize } from "../gh-filter-engine.js";
 import { createBatchBar } from "./orders-batch.js";
 import { createRowEditor } from "./orders-edit.js";
-import { openFilterEditor } from "./orders-filter-editor.js";
-import { openColumnMenu, openGroupMenu, openColumnPicker, norm } from "./orders-menus.js";
+import { createFilterBar } from "./filter-bar.js";
+import { openColumnMenu, openGroupMenu, openColumnPicker } from "./orders-menus.js";
 
 // Mockup DEFAULT_ORDERS_COLS (order, widths, default visibility).
 const COLS = [
@@ -24,42 +23,20 @@ const COLS = [
 ];
 const READ_ONLY = new Set(["code", "version", "area", "doneAt", "assignee", "ds923", "ds918", "seenAt", "zone"]);
 const LABEL_KEY = Object.fromEntries(COLS.map((c) => [c[0], c[1]]));
-export const colLabel = (key) => t(LABEL_KEY[key] || key);
+const colLabel = (key) => t(LABEL_KEY[key] || key);
 // The header names the area unit; the filter bar and the menus use the plain column name.
 const headLabel = (c) => (c.key === "area" ? t("Office_AreaColUnit", colLabel("area"), areaUnitText()) : colLabel(c.key));
-const ZONE_KEYS = { office_lan: "Zone_office_lan", workshop_lan: "Zone_workshop_lan", external_internet: "Zone_external_internet" };
-const NAS_KEYS = { in_dropzone: "Nas_in_dropzone", syncing: "Nas_syncing", ready: "Nas_ready", cleaned_or_missing: "Nas_cleaned_or_missing", probe_unavailable: "Nas_probe_unavailable" };
-export const nasLabel = (v) => (v && NAS_KEYS[v] ? t(NAS_KEYS[v]) : v || "\u2014");
-export const zoneLabel = (v) => (v && ZONE_KEYS[v] ? t(ZONE_KEYS[v]) : v || "\u2014");
 const SCOPES = ["today", "current_week", "current_month", "current_quarter", "all_server"];
 const SCOPE_KEYS = { today: "FilterOp_Today", current_week: "Office_Scope_Week", current_month: "Office_Scope_Month", current_quarter: "Office_Scope_Quarter", all_server: "Filter_All", custom: "Office_Scope_Custom" };
-const ERR_KEYS = ["bad_escape", "bad_operator", "invalid_date", "invalid_number", "invalid_range", "invalid_value", "missing_value", "unclosed_quote", "unknown_field", "unquoted_paren"];
-
-// Distinct filter values of one field with their row counts (raw keys, as the filter engine compares them).
-function valueCounts(colKey) {
-  const counts = new Map();
-  store.rows.forEach((r) => {
-    const v = colKey === "version" ? "v" + r.version_sort : r[colKey];
-    (Array.isArray(v) ? v : [v]).forEach((x) => { if (x !== null && x !== undefined && x !== "") counts.set(String(x), (counts.get(String(x)) || 0) + 1); });
-  });
-  return counts;
-}
-const valueLabel = (colKey, v) => (colKey === "status" && STATUS_META[v] ? t(STATUS_META[v].key) : colKey === "zone" ? zoneLabel(v) : colKey === "ds923" || colKey === "ds918" ? nasLabel(v) : colKey === "version" && /^\d+$/.test(v) ? "v" + v : v);
-
 export function initOrders(app) {
   const cols = COLS.map(([key, , width, visible, frozen, right]) => ({ key, width, visible, frozen: Boolean(frozen), right: Boolean(right) }));
   const isManager = () => store.user && store.user.role === "manager";
   if (!isManager()) cols.splice(cols.findIndex((c) => c.key === "zone"), 1);
-  let tokens = [];
   let scope = "current_week";
   let custom = null;
   let shown = null; // {scope, custom} of the rows on screen
   let loadError = "";
   let selected = [];
-  let acActions = [];
-  let acIdx = -1;
-  const input = $("ordersSearch");
-  const box = $("ordersFilterBox");
 
   const wrap = $("ordersTableWrap");
   const statusKeys = Object.keys(STATUS_META);
@@ -69,7 +46,7 @@ export function initOrders(app) {
     rowId: (r) => r.id,
     label: headLabel,
     gridLabel: t("Tab_Orders"),
-    filteredKeys: () => new Set(tokens.filter((tk) => tk.kind === "field").map((tk) => tk.colKey)),
+    filteredKeys: () => filter.filteredKeys(),
     readOnlyCols: READ_ONLY,
     emptyText: () => loadError || t("Office_EmptyOrders"),
     sortValue: (r, key) => {
@@ -101,9 +78,9 @@ export function initOrders(app) {
       if (editor.canEdit(row)) editor.start(row, READ_ONLY.has(colKey) ? "customer" : colKey);
     },
     onHeaderMenu: (col, btn) => openColumnMenu(menus, col, btn),
-    onColumnFilter: (col, btn) => openColumnFilter(col, btn),
+    onColumnFilter: (col, btn) => filter.openColumnFilter(col, btn),
     onGroupMenu: (group, btn) => openGroupMenu(menus, group, btn),
-    onSort: syncBarButtons,
+    onSort: () => filter.syncBarButtons(),
     onLayout: () => saveLayout(),
     onBeforeChange: () => editor.commit()
   });
@@ -113,20 +90,20 @@ export function initOrders(app) {
     onSaved: (id) => app.views.inspector.touched([id]), // the row itself came with the answer
     onStale: (id) => { reload(); app.views.inspector.touched([id]); }
   });
-  const batch = createBatchBar({ bar: $("ordersBatchActions"), table, wrap, reload, isManager, locked: () => notApplied });
+  const batch = createBatchBar({ bar: $("ordersBatchActions"), table, wrap, reload, isManager, locked: () => filter.notApplied });
   const menus = {
     table, cols, wrap, label: (c) => colLabel(c.key),
-    openFilter: (col, btn) => openColumnFilter(col, btn),
+    openFilter: (col, btn) => filter.openColumnFilter(col, btn),
     saveLayout: () => saveLayout(),
     setVisible: (c, on) => {
       table.setVisible(c.key, on);
-      setTokens(tokens); // free text searches the visible columns only
+      filter.refresh(); // free text searches the visible columns only
     },
     resetColumns: () => {
       defaultColumns();
       table.render();
       table.autoFit();
-      setTokens(tokens);
+      filter.refresh();
       saveLayout();
     }
   };
@@ -156,7 +133,7 @@ export function initOrders(app) {
       fitted = true;
     }
     table.render();
-    setTokens(tokens); // free text searches the visible columns only
+    filter.refresh(); // free text searches the visible columns only
     fitOnce();
   }
   let fitted = false;
@@ -232,408 +209,12 @@ export function initOrders(app) {
   }
 
   // ---------- Filtering ----------
-  // People search and see the labels; the engine maps them to the row's keys.
-  const labels = {
-    status: Object.fromEntries(statusKeys.map((k) => [k, t(STATUS_META[k].key)])),
-    zone: Object.fromEntries(Object.keys(ZONE_KEYS).map((k) => [k, zoneLabel(k)])),
-    ds923: Object.fromEntries(Object.keys(NAS_KEYS).map((k) => [k, nasLabel(k)])),
-    ds918: Object.fromEntries(Object.keys(NAS_KEYS).map((k) => [k, nasLabel(k)]))
-  };
-  const compileOpts = () => ({ todayIso: store.todayIso, actor: store.user, labels, visibleFields: cols.filter((c) => c.visible).map((c) => c.key) });
-  const compileFilter = (query) => compile(query, compileOpts());
-  let compiled = compileFilter("");
-  const matchAt = (i) => compiled.matches(store.rows[i]);
-  function applyFilter(newRows) {
-    if (newRows) table.setRows(store.rows, matchAt); else table.setMatch(matchAt);
-    box.dataset.resultCount = String(table.view.length);
-    syncExportBadge();
-  }
-  function setTokens(next) {
-    tokens = next;
-    compiled = compileFilter(serialize(tokens));
-    renderChips();
-    applyFilter(false);
-  }
-
-  function showFilterError(code, offset) {
-    box.classList.add("is-error");
-    box.dataset.errorCode = code;
-    box.dataset.errorOffset = String(offset);
-    const msg = t(ERR_KEYS.indexOf(code) >= 0 ? "Office_FilterErr_" + code : "Office_FilterErr_invalid_value");
-    const line = el("div", "gh-filter-err");
-    line.id = "ordersFilterError";
-    line.setAttribute("role", "alert");
-    line.appendChild(ico("ban", 13));
-    line.appendChild(el("span", null, t("Office_FilterErrAt", msg, offset + 1)));
-    openPopover(box, line, { minWidth: box.offsetWidth, markAnchor: false });
-  }
-  // From a refused query until it is fixed or dropped the table still shows the condition before it: nothing may leave on it.
-  let notApplied = false;
-  function setNotApplied(on) {
-    if (on === notApplied) return;
-    notApplied = on;
-    setNotice("orders-filter", on ? { tab: "orders", danger: true, text: t("Office_FilterNotApplied") } : null);
-    syncExportBadge();
-    batch.render(selected);
-  }
-  function clearFilterError() {
-    box.classList.remove("is-error");
-    delete box.dataset.errorCode;
-    delete box.dataset.errorOffset;
-  }
-
-  // Commits the typed text: whole query (chips + input) recompiles; error offset is reported within the input.
-  function commitInput() {
-    const typed = input.value.trim();
-    if (!typed) { setNotApplied(false); closePopover(); return; }
-    const head = serialize(tokens);
-    const res = compileFilter(head ? head + " " + typed : typed);
-    if (!res.ok) {
-      const base = head ? head.length + 1 : 0;
-      const raw = input.value;
-      const lead = raw.length - raw.trimStart().length;
-      showFilterError(res.code, Math.max(0, res.offset - base + lead));
-      setNotApplied(true);
-      return;
-    }
-    clearFilterError();
-    setNotApplied(false);
-    input.value = "";
-    closePopover();
-    setTokens(res.tokens);
-  }
-
-  function renderChips() {
-    const host = clear($("ordersFilterChips"));
-    tokens.forEach((tk, idx) => {
-      if (tk.kind === "op") {
-        const b = el("button", "gh-fchip-op", tk.op);
-        b.type = "button";
-        b.dataset.tip = t("Office_ToggleAndOr");
-        b.addEventListener("click", (e) => {
-          e.stopPropagation();
-          const next = tokens.slice();
-          next[idx] = Object.assign({}, tk, { op: tk.op === "AND" ? "OR" : "AND" });
-          setTokens(next);
-        });
-        host.appendChild(b);
-        return;
-      }
-      const chip = el("span", tk.kind === "plain" ? "gh-fchip-text" : "gh-fchip");
-      chip.dataset.chipIdx = String(idx);
-      if (tk.kind === "plain") chip.appendChild(el("span", null, "\"" + tk.value + "\""));
-      else {
-        if (tk.mod) chip.appendChild(el("span", "gh-fchip-mod mod-" + tk.mod, t(tk.mod === "neg" ? "Office_Exclude" : tk.mod === "no" ? "Office_NoData" : "Office_HasData")));
-        const colEl = el("span", "gh-fchip-col");
-        colEl.appendChild(ico("f-" + tk.colKey, 11));
-        colEl.appendChild(el("span", null, colLabel(tk.colKey)));
-        chip.appendChild(colEl);
-        const op = tk.values.length && tk.values[0].op && tk.values[0].op !== "=" && tk.values[0].op !== ".." ? tk.values[0].op : "";
-        if (op) chip.appendChild(el("span", "gh-fchip-expr", op));
-        if (tk.values.length) {
-          const vals = el("span", "gh-fchip-vals");
-          tk.values.forEach((v, i) => {
-            if (i) vals.appendChild(el("span", "gh-fchip-sep", ","));
-            const text = serialize([{ kind: "field", mod: "", fieldToken: "", valueType: tk.valueType, values: [v] }]).slice(1);
-            const shown = op && text.indexOf(op) === 0 ? text.slice(op.length) : text;
-            // A typed key ("draft") reads as its label; the query keeps the key.
-            const label = v.mode === "exact" ? valueLabel(tk.colKey, v.value) : v.mode === "contains" && labels[tk.colKey] && labels[tk.colKey][norm(v.value)];
-            vals.appendChild(el("span", /^@/.test(shown) ? "gh-fchip-const" : null, label || shown));
-          });
-          chip.appendChild(vals);
-        }
-      }
-      const x = el("button", "gh-fchip-x");
-      x.type = "button";
-      x.dataset.tip = t("Office_RemoveCondition");
-      x.setAttribute("aria-label", t("Office_RemoveCondition"));
-      x.appendChild(ico("x", 11, 2));
-      x.addEventListener("click", (e) => { e.stopPropagation(); removeToken(idx); });
-      chip.appendChild(x);
-      let clickTimer = 0;
-      if (tk.kind === "field") {
-        chip.dataset.tip = t("Office_ChipTip");
-        chip.addEventListener("click", (e) => {
-          e.stopPropagation();
-          clearTimeout(clickTimer);
-          if (e.detail < 2) clickTimer = setTimeout(() => editFilter(tk.colKey, idx, chip, input), 190); // a double click edits the text instead
-        });
-      }
-      chip.addEventListener("dblclick", (e) => {
-        e.stopPropagation();
-        clearTimeout(clickTimer);
-        input.value = serialize([tk]) + (input.value ? " " + input.value : "");
-        removeToken(idx);
-        input.focus();
-      });
-      host.appendChild(chip);
-    });
-    input.placeholder = t(tokens.length ? "Office_FilterAddPlaceholder" : "Office_FilterPlaceholder");
-    $("ordersSearchClear").classList.toggle("hidden", !tokens.length && !input.value);
-    syncBarButtons();
-  }
-  function syncBarButtons() {
-    $("ordersClearSorts").classList.toggle("hidden", !table.sorts.length);
-    clearGroup.classList.toggle("hidden", !table.groupBy);
-  }
-  function removeToken(idx) {
-    const next = tokens.slice();
-    next.splice(idx, 1);
-    // Drop operators left dangling at the edges or doubled.
-    const clean = next.filter((tk, i, arr) => tk.kind !== "op" || (i > 0 && i < arr.length - 1 && arr[i - 1].kind !== "op"));
-    setTokens(clean);
-  }
-
-  // ---------- Suggestions (three modes of the mockup: no:/has:, field values, operators + fields) ----------
-  const allowedFields = () => {
-    const vis = new Set(cols.filter((c) => c.visible).map((c) => c.key));
-    return ORDER_FILTER_FIELDS.filter((f) => vis.has(f.colKey) && (!f.managerOnly || isManager()));
-  };
-  function acRow(iconNode, label, syntax, act, trailing) {
-    const b = el("button", "gh-ac-row");
-    b.type = "button";
-    b.dataset.acI = String(acActions.length);
-    b.id = "ordersAc" + acActions.length;
-    b.setAttribute("role", "option");
-    b.tabIndex = -1; // the input keeps the focus and names the current row
-    acActions.push(act);
-    const left = el("span", "gh-ac-left");
-    if (iconNode) left.appendChild(iconNode);
-    left.appendChild(el("span", null, label));
-    b.appendChild(left);
-    if (syntax) b.appendChild(el("span", "ce-mode-var", syntax));
-    if (trailing !== undefined) b.appendChild(el("span", "num pop-item-count", String(trailing)));
-    b.addEventListener("mousedown", (e) => e.preventDefault());
-    b.addEventListener("click", (e) => { e.stopPropagation(); act(); });
-    return b;
-  }
-  function dot(status) {
-    const d = el("span", "gh-ac-dot");
-    d.style.setProperty("background", "var(" + (STATUS_META[status] ? STATUS_META[status].ink : "--ink-muted") + ")");
-    return d;
-  }
-  function openSuggestions() {
-    const raw = input.value;
-    const caret = input.selectionStart === null ? raw.length : input.selectionStart;
-    const before = raw.slice(0, caret);
-    let start = 0;
-    let q = false;
-    for (let i = 0; i < before.length; i++) {
-      if (before[i] === "\"") q = !q;
-      else if (!q && /\s/.test(before[i])) start = i + 1;
-    }
-    const cur = before.slice(start);
-    const prefix = raw.slice(0, start);
-    const suffix = raw.slice(caret);
-    const replace = (text) => {
-      input.value = prefix + text + suffix;
-      const pos = start + text.length;
-      input.setSelectionRange(pos, pos);
-      input.focus();
-      openSuggestions();
-    };
-    const fields = allowedFields();
-    acActions = [];
-    acIdx = -1;
-    const nodes = [];
-    const mSpec = cur.match(/^(no|has):(\S*)$/i);
-    const mVal = cur.match(/^(-?)([a-z0-9_]+):((?:(?:=?"[^"]*"|[^\s,]+)\s*,\s*)*)("[^"]*|[^\s",]*)$/i);
-    if (mSpec) {
-      const mod = mSpec[1].toLowerCase();
-      const p = norm(mSpec[2]);
-      nodes.push(popTitle(t(mod === "no" ? "Office_NoData" : "Office_HasData")));
-      const list = el("div", "gh-ac-scroll pw-ac-260");
-      fields.filter((f) => !p || norm(colLabel(f.colKey)).includes(p) || f.token.includes(p))
-        .forEach((f) => list.appendChild(acRow(ico("f-" + f.colKey, 15), colLabel(f.colKey), mod + ":" + f.token, () => replace(mod + ":" + f.token + " "))));
-      nodes.push(list);
-    } else if (mVal && fields.some((f) => f.token === mVal[2].toLowerCase())) {
-      const neg = mVal[1] === "-";
-      const f = fields.find((x) => x.token === mVal[2].toLowerCase());
-      const prevRaw = mVal[3] || "";
-      const partial = norm((mVal[4] || "").replace(/^"/, ""));
-      const prev = new Set(prevRaw.split(",").map((x) => norm(x.replace(/["=]/g, "").trim())).filter(Boolean));
-      // A name is picked whole: "Decal 30" must not bring "Decal 300", and brackets need the quotes. Keys and versions are whole already.
-      const exact = (v) => (labels[f.colKey] || f.colKey === "version" ? v : "=\"" + v.replace(/[\\"]/g, "\\$&") + "\"");
-      const pick = (v, space) => replace((neg ? "-" : "") + f.token + ":" + prevRaw + v + (space === false ? "" : " "));
-      const presets = [];
-      if (f.meRoles && store.user && f.meRoles.indexOf(store.user.role) >= 0) presets.push([ico("user-check", 15), t("Office_Me", store.user.display_name || store.user.username), "@me", () => pick("@me")]);
-      if (f.valueType === "date") {
-        presets.push([ico("calendar", 15), t("Office_TodayWithDate", fmtDate(store.todayIso)), "@today", () => pick("@today")]);
-        presets.push([ico("calendar", 15), t("Office_Scope_Week"), "@week", () => pick("@week")]);
-        presets.push([ico("calendar", 15), t("Office_Overdue"), "<@today", () => pick("<@today")]);
-        presets.push([ico("move-horizontal", 15), t("FilterOp_Last7Days"), ">=@today-7", () => pick(">=@today-7")]);
-        presets.push([ico("move-horizontal", 15), t("Office_Next7Days"), "@today..@today+7", () => pick("@today..@today+7")]);
-      } else if (f.valueType === "number") {
-        [[">10", "hash"], [">=15", "hash"], ["<10", "hash"], ["<=20", "hash"], ["10..30", "move-horizontal"]]
-          .forEach(([sym, ic]) => presets.push([ico(ic, 15), sym, sym, () => pick(sym)]));
-      } else if (f.valueType === "text") {
-        presets.push([ico("text", 15), t("Office_Wildcard"), "*", () => pick("*", false)]);
-      }
-      if (!prev.size) {
-        presets.push([ico("circle-slash", 15), t("Office_NoData"), "no:" + f.token, () => replace("no:" + f.token + " ")]);
-        presets.push([ico("type", 15), t("Office_HasData"), "has:" + f.token, () => replace("has:" + f.token + " ")]);
-      }
-      const counts = f.showValueList ? valueCounts(f.colKey) : new Map();
-      const vals = Array.from(counts.keys()).filter((v) => !prev.has(norm(v)) && (!partial || norm(v).includes(partial) || norm(valueLabel(f.colKey, v)).includes(partial)))
-        .sort((a, b) => String(valueLabel(f.colKey, a)).localeCompare(String(valueLabel(f.colKey, b)), "vi"));
-      const shownPresets = presets.filter((p) => !partial || norm(p[1]).includes(partial) || String(p[2]).toLowerCase().includes(partial));
-      const title = popTitle((neg ? t("Office_Exclude") + " \u00b7 " : "") + colLabel(f.colKey));
-      nodes.push(title);
-      const valRows = vals.map((v) => acRow(f.colKey === "status" ? dot(v) : ico("f-" + f.colKey, 15), valueLabel(f.colKey, v), null, () => pick(exact(v)), counts.get(v)));
-      const presetRows = shownPresets.map((p) => acRow(p[0], p[1], p[2], p[3]));
-      if (presetRows.length && valRows.length) {
-        const pinned = el("div", "gh-ac-pinned");
-        presetRows.forEach((n) => pinned.appendChild(n));
-        nodes.push(pinned, popSep());
-      }
-      const rows = presetRows.length && valRows.length ? valRows : presetRows.concat(valRows);
-      if (rows.length) {
-        const sc = el("div", "gh-ac-scroll " + (presetRows.length && valRows.length ? "pw-ac-180" : "pw-ac-240"));
-        rows.forEach((n) => sc.appendChild(n));
-        nodes.push(sc);
-      } else nodes.push(el("div", "pw-ac-hint", t("Office_EnterToFilter", mVal[4] || "")));
-    } else {
-      const m = cur.match(/^(-?)([^\s:]*)$/);
-      const neg = Boolean(m && m[1]);
-      const p = norm(m ? m[2] : "");
-      const prevWord = prefix.trim().split(/\s+/).pop().toUpperCase();
-      const hasPrev = (tokens.length && tokens[tokens.length - 1].kind !== "op" && !prefix.trim()) || (prefix.trim() && prevWord !== "AND" && prevWord !== "OR");
-      if (!neg && !p) {
-        const ops = el("div", "gh-ac-pinned");
-        if (hasPrev) {
-          ops.appendChild(acRow(ico("circle-plus", 15), t("Office_OpAnd"), "AND", () => replace("AND ")));
-          ops.appendChild(acRow(ico("circle-slash", 15), t("Office_OpOr"), "OR", () => replace("OR ")));
-        }
-        ops.appendChild(acRow(ico("circle-minus", 15), t("Office_Exclude"), "-", () => replace("-")));
-        ops.appendChild(acRow(ico("ban", 15), t("Office_NoData"), "no:", () => replace("no:")));
-        ops.appendChild(acRow(ico("type", 15), t("Office_HasData"), "has:", () => replace("has:")));
-        nodes.push(ops, popSep());
-      }
-      const sc = el("div", "gh-ac-scroll pw-ac-240");
-      fields.filter((f) => !p || norm(colLabel(f.colKey)).includes(p) || f.token.includes(p))
-        .forEach((f) => sc.appendChild(acRow(ico("f-" + f.colKey, 15), colLabel(f.colKey), (neg ? "-" : "") + f.token + ":", () => replace((neg ? "-" : "") + f.token + ":"))));
-      if (sc.childNodes.length) nodes.push(sc);
-      else if (cur) nodes.push(el("div", "pw-ac-hint", t("Office_EnterToFilter", cur)));
-    }
-    const pop = $("sharedPopover");
-    openPopover(box, nodes, {
-      markAnchor: false,
-      onClose: () => {
-        delete pop.dataset.popKind;
-        pop.removeAttribute("role");
-        pop.removeAttribute("aria-label");
-        input.setAttribute("aria-expanded", "false");
-        input.removeAttribute("aria-activedescendant");
-      },
-      place: (pop) => {
-        const r = box.getBoundingClientRect();
-        pop.style.setProperty("min-width", "296px");
-        pop.style.setProperty("left", Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + "px");
-        pop.style.setProperty("top", r.bottom + 4 + "px");
-      }
-    });
-    pop.dataset.popKind = "filter-ac";
-    pop.setAttribute("role", "listbox");
-    pop.setAttribute("aria-label", t("Office_FilterPlaceholder"));
-    input.setAttribute("aria-expanded", "true");
-    announce(t("Office_SuggestCount", acActions.length));
-  }
-  function setAcFocus(i) {
-    const rowsEls = $("sharedPopover").querySelectorAll(".gh-ac-row");
-    if (!rowsEls.length) return;
-    acIdx = (i + rowsEls.length) % rowsEls.length;
-    rowsEls.forEach((n, k) => n.classList.toggle("is-focus", k === acIdx));
-    rowsEls.forEach((n, k) => n.setAttribute("aria-selected", String(k === acIdx)));
-    input.setAttribute("aria-activedescendant", rowsEls[acIdx].id);
-    rowsEls[acIdx].scrollIntoView({ block: "nearest" });
-  }
-  const acOpen = () => popoverOpen() && $("sharedPopover").dataset.popKind === "filter-ac";
-
-  input.addEventListener("focus", () => { if (!popoverOpen()) openSuggestions(); });
-  input.addEventListener("input", () => {
-    clearFilterError();
-    if (!input.value) setNotApplied(false);
-    $("ordersSearchClear").classList.toggle("hidden", !tokens.length && !input.value);
-    openSuggestions();
+  const filter = createFilterBar({
+    id: "orders", tab: "orders", table, wrap, cols, label: colLabel, rows: () => store.rows,
+    notApplied: t("Office_FilterNotApplied"),
+    onFilter: syncExportBadge,
+    onNotApplied: () => { syncExportBadge(); batch.render(selected); }
   });
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      if (!acOpen()) openSuggestions();
-      setAcFocus(acIdx + (e.key === "ArrowDown" ? 1 : -1));
-    } else if (e.key === "Enter" || e.key === "Tab") {
-      if (acOpen() && acIdx >= 0) {
-        e.preventDefault();
-        const rowEl = $("sharedPopover").querySelectorAll(".gh-ac-row")[acIdx];
-        acActions[Number(rowEl.dataset.acI)]();
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        commitInput();
-      } else if (acOpen()) closePopover(); // Tab goes on to the next control
-    } else if (e.key === "Escape") {
-      // Esc cancels the uncommitted text and hands focus back to the table.
-      e.preventDefault();
-      e.stopPropagation();
-      input.value = "";
-      clearFilterError();
-      setNotApplied(false);
-      closePopover();
-      $("ordersSearchClear").classList.toggle("hidden", !tokens.length);
-      $("ordersTableWrap").focus({ preventScroll: true });
-    } else if (e.key === "Backspace" && !input.value && tokens.length) {
-      e.preventDefault();
-      removeToken(tokens.length - 1);
-    }
-  });
-  box.addEventListener("mousedown", (e) => {
-    if (e.target === input || e.target.closest(".gh-bar-actions") || e.target.closest(".gh-fchip-x, .gh-fchip-op, .gh-fchip")) return;
-    e.preventDefault();
-    input.focus();
-    openSuggestions();
-  });
-  $("ordersSearchClear").addEventListener("click", (e) => {
-    e.stopPropagation();
-    input.value = "";
-    clearFilterError();
-    setNotApplied(false);
-    closePopover();
-    setTokens([]);
-  });
-  $("ordersClearSorts").addEventListener("click", (e) => { e.stopPropagation(); table.clearSorts(); });
-  const clearGroup = el("button", "gh-bar-clear-btn hidden");
-  clearGroup.type = "button";
-  clearGroup.id = "ordersClearGroup";
-  clearGroup.dataset.tip = t("Office_ClearGroup");
-  clearGroup.setAttribute("aria-label", clearGroup.dataset.tip);
-  clearGroup.appendChild(ico("list-x", 13));
-  clearGroup.addEventListener("click", (e) => { e.stopPropagation(); table.setGroup(null); });
-  $("ordersClearSorts").parentNode.insertBefore(clearGroup, $("ordersClearSorts"));
-  $("ordersFilterExpandBtn").addEventListener("click", (e) => {
-    e.stopPropagation();
-    const on = !box.classList.contains("is-expanded");
-    box.classList.toggle("is-expanded", on);
-    e.currentTarget.classList.toggle("active", on);
-    e.currentTarget.setAttribute("aria-expanded", String(on));
-  });
-
-  // ---------- Header menu, columns, scope ----------
-  // The funnel edits the column's condition in the bar, or adds one; there is no second, hidden filter state.
-  function openColumnFilter(col, anchor) {
-    const at = tokens.findIndex((tk) => tk.kind === "field" && tk.colKey === col.key);
-    editFilter(col.key, at, anchor, wrap);
-  }
-  function editFilter(colKey, at, anchor, returnTo) {
-    const field = ORDER_FILTER_FIELDS.find((x) => x.colKey === colKey);
-    openFilterEditor(anchor, {
-      field, returnTo,
-      label: colLabel(colKey),
-      token: at >= 0 ? tokens[at] : null,
-      values: Array.from(field.showValueList ? valueCounts(colKey) : [], ([value, count]) => ({ value, count, label: valueLabel(colKey, value) })).sort((a, b) => a.label.localeCompare(b.label, "vi")),
-      compileOpts: compileOpts(),
-      onApply: (tk) => setTokens(at >= 0 ? tokens.map((x, i) => (i === at ? tk : x)) : tokens.length ? tokens.concat([{ kind: "op", op: "AND" }, tk]) : [tk]),
-      onRemove: () => removeToken(at)
-    });
-  }
   $("ordersColsBtn").setAttribute("aria-expanded", "false");
   $("ordersColsBtn").addEventListener("click", (e) => { e.stopPropagation(); openColumnPicker(menus, e.currentTarget); });
 
@@ -694,8 +275,8 @@ export function initOrders(app) {
     badgeEl.textContent = String(n);
     badgeEl.classList.toggle("hidden", n <= 0);
     const btn = $("exportOrdersBtn");
-    btn.disabled = notApplied || !store.loadId || !table.view.length;
-    btn.dataset.tip = t(notApplied ? "Office_ExportFilterError" : store.loadId ? (table.view.length ? "Office_ExportTip" : "Office_ExportEmpty") : store.truncated ? "Office_ExportTruncated" : "Office_ExportUnsynced");
+    btn.disabled = filter.notApplied || !store.loadId || !table.view.length;
+    btn.dataset.tip = t(filter.notApplied ? "Office_ExportFilterError" : store.loadId ? (table.view.length ? "Office_ExportTip" : "Office_ExportEmpty") : store.truncated ? "Office_ExportTruncated" : "Office_ExportUnsynced");
   }
   $("exportOrdersBtn").addEventListener("click", async () => {
     const view = table.view;
@@ -738,7 +319,7 @@ export function initOrders(app) {
   // The engine normalizes each cell on first use (50-95 ms for 2,000 rows), so that happens in idle slices, not under the first keystroke.
   function warmFilter() {
     const rows = store.rows;
-    const probe = compileFilter("\"\u0001\"");
+    const probe = filter.compile("\"\u0001\"");
     let at = 0;
     const slice = (idle) => {
       if (rows !== store.rows) return;
@@ -750,20 +331,16 @@ export function initOrders(app) {
   store.on("rows", () => {
     loadError = "";
     partialNotice("orders", store, reload);
-    applyFilter(true);
+    filter.apply(true);
     batch.render(selected);
     warmFilter();
     fitOnce();
   });
 
-  store.on("today", () => {
-    compiled = compileFilter(serialize(tokens)); // @today and @week
-    reload();
-  });
+  store.on("today", reload);
   store.on("units", () => table.render());
   store.on("layout", applyLayout);
   setScope({ scope, custom });
-  renderChips();
   applyLayout(app.savedLayout);
   batch.syncDuplicates();
   return {

@@ -1,5 +1,5 @@
 // Column funnel of the mockup (openFilterChipEditor): include / exclude / empty / not empty, then a value list, number, date or text form.
-// It only builds filter tokens; parsing, matching and chips stay in gh-filter-engine.js and orders-view.js.
+// It only builds filter tokens; parsing, matching and chips stay in gh-filter-engine.js and filter-bar.js.
 import { t, el, ico, clear, store, fmtDate, addDays, STATUS_META } from "../core/store.js";
 import { closePopover } from "../core/confirm-modal.js";
 import { openMenu } from "../core/popover-menu.js";

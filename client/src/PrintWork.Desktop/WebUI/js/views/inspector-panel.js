@@ -1,11 +1,10 @@
 // "Chi tiet lenh": preview + SMB open on top, Info / History tabs below, editable fields, footer actions and Save.
 // Each selection loads GET /local/api/orders/{id}; a response is applied only while id, session and request generation still
 // match. Edits live in a draft over the loaded revision: a newer server revision is compared with it, never overwritten.
-import { API, $, t, el, ico, clear, call, isStale, errorText, store, badge, fmtDate, fmtDateTime, fmtShort, fmtAreaUnit, units, dimFromMm, dimToMm, orderImageUrl, time12, isoFromMs, addDays, loadCatalogs, isOverdue } from "../core/store.js";
+import { API, $, t, el, ico, clear, call, isStale, errorText, store, badge, fmtDate, fmtDateTime, fmtShort, fmtAreaUnit, units, dimFromMm, dimToMm, orderImageUrl, time12, isoFromMs, addDays, loadCatalogs, isOverdue, nasLabel, zoneLabel } from "../core/store.js";
 import { requestConfirm, showToast, openPopover, closePopover, popItem, popTitle, popSep, REASON_LABEL } from "../core/confirm-modal.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import * as fields from "../core/order-fields.js";
-import { nasLabel, zoneLabel } from "./orders-view.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 function svgEl(tag, attrs) {

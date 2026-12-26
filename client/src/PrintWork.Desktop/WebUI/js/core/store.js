@@ -203,6 +203,10 @@ export const STATUS_META = {
   done: { key: "Status_done", cls: "badge-done", ink: "--st-done-ink" },
   cancelled: { key: "Status_cancelled", cls: "badge-cancelled", ink: "--st-cancel-ink" }
 };
+export const ZONE_KEYS = { office_lan: "Zone_office_lan", workshop_lan: "Zone_workshop_lan", external_internet: "Zone_external_internet" };
+export const NAS_KEYS = { in_dropzone: "Nas_in_dropzone", syncing: "Nas_syncing", ready: "Nas_ready", cleaned_or_missing: "Nas_cleaned_or_missing", probe_unavailable: "Nas_probe_unavailable" };
+export const nasLabel = (v) => (v && NAS_KEYS[v] ? t(NAS_KEYS[v]) : v || "\u2014");
+export const zoneLabel = (v) => (v && ZONE_KEYS[v] ? t(ZONE_KEYS[v]) : v || "\u2014");
 export function badge(status) {
   const m = STATUS_META[status] || STATUS_META.draft;
   const b = el("span", "badge " + m.cls);

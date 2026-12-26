@@ -1,17 +1,15 @@
 // Monthly Reports view (Lat 3a, spec items 14-15): KPI strip, operator & printer area charts,
 // 4-way split snapshot history, read-only GitHub-filtered live table, month finalize, CSV/XLSX exports.
-import { $, t, el, ico, clear, call, errorText, store, fmtDate, fmtDateTime, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, badge } from "../core/store.js";
+import { $, t, el, ico, clear, call, errorText, store, fmtDateTime, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, badge, zoneLabel } from "../core/store.js";
 import { createTable } from "../core/table-controller.js";
 import { createSimpleTable } from "../core/simple-table.js";
 import { glyph } from "../core/popover-menu.js";
-import { openPopover, closePopover, popoverOpen, popItem, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
+import { openPopover, closePopover, popoverOpen, popItem, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { setNotice } from "../core/notice-bar.js";
 import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
-import { ORDER_FILTER_FIELDS, compile, serialize } from "../gh-filter-engine.js";
-import { openFilterEditor } from "./orders-filter-editor.js";
-import { openColumnMenu, openGroupMenu, openColumnPicker, norm } from "./orders-menus.js";
-import { zoneLabel } from "./orders-view.js";
+import { createFilterBar, filterBarNode } from "./filter-bar.js";
+import { openColumnMenu, openGroupMenu, openColumnPicker } from "./orders-menus.js";
 
 const EP = {
   monthly: (ym) => "/local/api/reports/monthly?year_month=" + encodeURIComponent(ym),
@@ -39,8 +37,6 @@ const READ_ONLY = new Set(REPORT_COLS.map((c) => c[0]));
 const LABEL_KEY = Object.fromEntries(REPORT_COLS.map((c) => [c[0], c[1]]));
 const colLabel = (key) => t(LABEL_KEY[key] || key);
 const headLabel = (c) => (c.key === "area" ? t("Office_AreaColUnit", colLabel("area"), areaUnitText()) : colLabel(c.key));
-const ZONE_KEYS = { office_lan: "Zone_office_lan", workshop_lan: "Zone_workshop_lan", external_internet: "Zone_external_internet" };
-const ERR_KEYS = ["bad_escape", "bad_operator", "invalid_date", "invalid_number", "invalid_range", "invalid_value", "missing_value", "unclosed_quote", "unknown_field", "unquoted_paren"];
 const SPLIT_DIRS = ["bottom", "right", "top", "left"];
 
 // Pure chart grouping matching LiveReportExportService.BuildOperatorAreaStats / BuildPrinterAreaStats:
@@ -116,41 +112,7 @@ function ensureDom() {
   if (tb && !$("repMonthlyToolbar")) {
     const bar = el("div", "rep-monthly-toolbar");
     bar.id = "repMonthlyToolbar";
-    const fbox = el("div", "gh-filter-box");
-    fbox.id = "repItemsFilterBox";
-    fbox.dataset.popTrigger = "1";
-    const scroll = el("div", "gh-filter-chips-scroll");
-    scroll.id = "repItemsFilterChipsScroll";
-    const chips = el("span", "pw-contents");
-    chips.id = "repItemsFilterChips";
-    const inp = el("input", "gh-filter-chip-input");
-    inp.id = "repItemsSearch";
-    inp.type = "text";
-    inp.autocomplete = "off";
-    inp.spellcheck = false;
-    inp.placeholder = t("Office_FilterPlaceholder");
-    inp.setAttribute("aria-label", t("Office_FilterPlaceholder"));
-    scroll.appendChild(chips);
-    scroll.appendChild(inp);
-    const acts = el("div", "gh-bar-actions");
-    const mkBarBtn = (id, iconName, tipKey, extraCls, hidden) => {
-      const b = el("button", "gh-bar-clear-btn" + (extraCls ? " " + extraCls : "") + (hidden ? " hidden" : ""));
-      b.type = "button";
-      b.id = id;
-      b.dataset.tip = t(tipKey);
-      b.setAttribute("aria-label", t(tipKey));
-      b.appendChild(ico(iconName, 13));
-      return b;
-    };
-    acts.appendChild(mkBarBtn("repItemsClearGroup", "list-x", "Office_ClearGroup", "", true));
-    acts.appendChild(mkBarBtn("repItemsClearSorts", "arrow-up-down", "Office_ClearSorts", "", true));
-    acts.appendChild(mkBarBtn("repItemsSearchClear", "funnel-x", "Office_ClearFilters", "", true));
-    const expBtn = mkBarBtn("repItemsFilterExpandBtn", "maximize-2", "Office_ExpandFilter", "gh-bar-expand-btn", false);
-    expBtn.setAttribute("aria-expanded", "false");
-    acts.appendChild(expBtn);
-    fbox.appendChild(scroll);
-    fbox.appendChild(acts);
-    bar.appendChild(fbox);
+    bar.appendChild(filterBarNode("repItems"));
 
     const grp = el("div", "toolbar-group");
     const nav = el("div", "date-nav-pill");
@@ -366,14 +328,8 @@ export function initReports(app) {
   let reconciliation = "not_finalized";
   let selectedSnapId = null;
   let selectedIds = [];
-  let tokens = [];
-  let filterError = false;
-  let acActions = [];
-  let acIdx = -1;
   const layoutState = { snapOpen: true, splitDir: "bottom", snapSize: 192 };
 
-  const input = $("repItemsSearch");
-  const box = $("repItemsFilterBox");
   const wrap = $("repItemsTableWrap");
 
   // ---------- Live Items Table (read-only) ----------
@@ -427,7 +383,7 @@ export function initReports(app) {
     rowId: (r) => r.id,
     label: headLabel,
     gridLabel: t("Tab_Reports"),
-    filteredKeys: () => new Set(tokens.filter((tk) => tk.kind === "field").map((tk) => tk.colKey)),
+    filteredKeys: () => filter.filteredKeys(),
     readOnlyCols: READ_ONLY,
     hideLocks: true,
     emptyText: () => loadError || t("Office_EmptyOrders"),
@@ -451,23 +407,23 @@ export function initReports(app) {
       if (app && app.views && app.views.inspector) app.views.inspector.showFor([row.id], { pinned: true });
     },
     onHeaderMenu: (col, btn) => openColumnMenu(menus, col, btn),
-    onColumnFilter: (col, btn) => openColumnFilter(col, btn),
+    onColumnFilter: (col, btn) => filter.openColumnFilter(col, btn),
     onGroupMenu: (group, btn) => openGroupMenu(menus, group, btn),
-    onSort: syncBarButtons,
+    onSort: () => filter.syncBarButtons(),
     onLayout: () => saveTableLayout(),
     onBeforeChange: () => {}
   });
 
   const menus = {
     table, cols, wrap, label: (c) => colLabel(c.key),
-    openFilter: (col, btn) => openColumnFilter(col, btn),
+    openFilter: (col, btn) => filter.openColumnFilter(col, btn),
     saveLayout: () => saveTableLayout(),
-    setVisible: (c, on) => { table.setVisible(c.key, on); setTokens(tokens); },
+    setVisible: (c, on) => { table.setVisible(c.key, on); filter.refresh(); },
     resetColumns: () => {
       defaultColumns();
       table.render();
       table.autoFit();
-      setTokens(tokens);
+      filter.refresh();
       saveTableLayout();
     }
   };
@@ -513,7 +469,7 @@ export function initReports(app) {
     if (Array.isArray(saved) && saved.length) fitted = true;
     syncSplitLayout();
     table.render();
-    setTokens(tokens);
+    filter.refresh();
     fitOnce();
   }
   let fitted = false; // like the Orders table: content widths once, unless the user saved their own
@@ -524,366 +480,12 @@ export function initReports(app) {
   }
 
   // ---------- GitHub Filter Bar ----------
-  const allowedKeys = () => cols.map((c) => c.key);
-  const visibleKeys = () => cols.filter((c) => c.visible).map((c) => c.key);
-  const labels = { zone: Object.fromEntries(Object.keys(ZONE_KEYS).map((k) => [k, zoneLabel(k)])) };
-  const compileOpts = () => ({
-    todayIso: store.todayIso,
-    actor: store.user,
-    labels,
-    allowedFields: allowedKeys(),
-    visibleFields: visibleKeys()
+  const filter = createFilterBar({
+    id: "repItems", tab: "reports", table, wrap, cols, label: colLabel, rows: () => rows,
+    notApplied: t("Rep_FilterNotApplied"),
+    onFilter: syncActionButtons,
+    onNotApplied: syncActionButtons
   });
-  let compiled = compile("", compileOpts());
-  const matchAt = (i) => compiled.matches(rows[i]);
-
-  function applyFilter(newRows) {
-    if (newRows) table.setRows(rows, matchAt);
-    else table.setMatch(matchAt);
-    box.dataset.resultCount = String(table.view.length);
-    syncActionButtons();
-  }
-  function setTokens(next) {
-    tokens = next;
-    compiled = compile(serialize(tokens), compileOpts());
-    renderChips();
-    applyFilter(false);
-  }
-  function valueCounts(colKey) {
-    const counts = new Map();
-    rows.forEach((r) => {
-      const v = r[colKey];
-      (Array.isArray(v) ? v : [v]).forEach((x) => {
-        if (x !== null && x !== undefined && x !== "") counts.set(String(x), (counts.get(String(x)) || 0) + 1);
-      });
-    });
-    return counts;
-  }
-  const valueLabel = (colKey, v) => (colKey === "zone" ? zoneLabel(v) : colKey === "status" ? t("Status_done") : v);
-
-  function showFilterError(code, offset) {
-    filterError = true;
-    box.classList.add("is-error");
-    box.dataset.errorCode = code;
-    box.dataset.errorOffset = String(offset);
-    syncActionButtons();
-    const msg = t(ERR_KEYS.indexOf(code) >= 0 ? "Office_FilterErr_" + code : "Office_FilterErr_invalid_value");
-    const line = el("div", "gh-filter-err");
-    line.id = "repItemsFilterError";
-    line.setAttribute("role", "alert");
-    line.appendChild(ico("ban", 13));
-    line.appendChild(el("span", null, t("Office_FilterErrAt", msg, offset + 1)));
-    openPopover(box, line, { minWidth: box.offsetWidth, markAnchor: false });
-  }
-  function clearFilterError() {
-    filterError = false;
-    box.classList.remove("is-error");
-    delete box.dataset.errorCode;
-    delete box.dataset.errorOffset;
-    syncActionButtons();
-  }
-  function commitInput() {
-    const typed = input.value.trim();
-    if (!typed) { closePopover(); return; }
-    const head = serialize(tokens);
-    const res = compile(head ? head + " " + typed : typed, compileOpts());
-    if (!res.ok) {
-      const base = head ? head.length + 1 : 0;
-      const lead = input.value.length - input.value.trimStart().length;
-      showFilterError(res.code, Math.max(0, res.offset - base + lead));
-      return;
-    }
-    clearFilterError();
-    input.value = "";
-    closePopover();
-    setTokens(res.tokens);
-  }
-  function removeToken(idx) {
-    const next = tokens.slice();
-    next.splice(idx, 1);
-    const clean = next.filter((tk, i, arr) => tk.kind !== "op" || (i > 0 && i < arr.length - 1 && arr[i - 1].kind !== "op"));
-    setTokens(clean);
-  }
-  function syncBarButtons() {
-    if ($("repItemsClearSorts")) $("repItemsClearSorts").classList.toggle("hidden", !table.sorts.length);
-    if ($("repItemsClearGroup")) $("repItemsClearGroup").classList.toggle("hidden", !table.groupBy);
-  }
-  function renderChips() {
-    const host = clear($("repItemsFilterChips"));
-    tokens.forEach((tk, idx) => {
-      if (tk.kind === "op") {
-        const b = el("button", "gh-fchip-op", tk.op);
-        b.type = "button";
-        b.dataset.tip = t("Office_ToggleAndOr");
-        b.addEventListener("click", (e) => {
-          e.stopPropagation();
-          const next = tokens.slice();
-          next[idx] = Object.assign({}, tk, { op: tk.op === "AND" ? "OR" : "AND" });
-          setTokens(next);
-        });
-        host.appendChild(b);
-        return;
-      }
-      const chip = el("span", tk.kind === "plain" ? "gh-fchip-text" : "gh-fchip");
-      chip.dataset.chipIdx = String(idx);
-      if (tk.kind === "plain") chip.appendChild(el("span", null, "\"" + tk.value + "\""));
-      else {
-        if (tk.mod) chip.appendChild(el("span", "gh-fchip-mod mod-" + tk.mod, t(tk.mod === "neg" ? "Office_Exclude" : tk.mod === "no" ? "Office_NoData" : "Office_HasData")));
-        const colEl = el("span", "gh-fchip-col");
-        colEl.appendChild(ico("f-" + tk.colKey, 11));
-        colEl.appendChild(el("span", null, colLabel(tk.colKey)));
-        chip.appendChild(colEl);
-        const op = tk.values.length && tk.values[0].op && tk.values[0].op !== "=" && tk.values[0].op !== ".." ? tk.values[0].op : "";
-        if (op) chip.appendChild(el("span", "gh-fchip-expr", op));
-        if (tk.values.length) {
-          const vals = el("span", "gh-fchip-vals");
-          tk.values.forEach((v, i) => {
-            if (i) vals.appendChild(el("span", "gh-fchip-sep", ","));
-            const text = serialize([{ kind: "field", mod: "", fieldToken: "", valueType: tk.valueType, values: [v] }]).slice(1);
-            const shown = op && text.indexOf(op) === 0 ? text.slice(op.length) : text;
-            vals.appendChild(el("span", /^@/.test(shown) ? "gh-fchip-const" : null, v.mode === "exact" ? valueLabel(tk.colKey, v.value) : shown));
-          });
-          chip.appendChild(vals);
-        }
-      }
-      const x = el("button", "gh-fchip-x");
-      x.type = "button";
-      x.dataset.tip = t("Office_RemoveCondition");
-      x.setAttribute("aria-label", t("Office_RemoveCondition"));
-      x.appendChild(ico("x", 11, 2));
-      x.addEventListener("click", (e) => { e.stopPropagation(); removeToken(idx); });
-      chip.appendChild(x);
-      let clickTimer = 0;
-      if (tk.kind === "field") {
-        chip.dataset.tip = t("Office_ChipTip");
-        chip.addEventListener("click", (e) => {
-          e.stopPropagation();
-          clearTimeout(clickTimer);
-          if (e.detail < 2) clickTimer = setTimeout(() => editFilter(tk.colKey, idx, chip, input), 190);
-        });
-      }
-      chip.addEventListener("dblclick", (e) => {
-        e.stopPropagation();
-        clearTimeout(clickTimer);
-        input.value = serialize([tk]) + (input.value ? " " + input.value : "");
-        removeToken(idx);
-        input.focus();
-      });
-      host.appendChild(chip);
-    });
-    input.placeholder = t(tokens.length ? "Office_FilterAddPlaceholder" : "Office_FilterPlaceholder");
-    if ($("repItemsSearchClear")) $("repItemsSearchClear").classList.toggle("hidden", !tokens.length && !input.value);
-    syncBarButtons();
-  }
-
-  const allowedFields = () => {
-    const vis = new Set(visibleKeys());
-    return ORDER_FILTER_FIELDS.filter((f) => vis.has(f.colKey) && (!f.managerOnly || isManager()));
-  };
-  function acRow(iconNode, label, syntax, act, trailing) {
-    const b = el("button", "gh-ac-row");
-    b.type = "button";
-    b.dataset.acI = String(acActions.length);
-    acActions.push(act);
-    const left = el("span", "gh-ac-left");
-    if (iconNode) left.appendChild(iconNode);
-    left.appendChild(el("span", null, label));
-    b.appendChild(left);
-    if (syntax) b.appendChild(el("span", "ce-mode-var", syntax));
-    if (trailing !== undefined) b.appendChild(el("span", "num pop-item-count", String(trailing)));
-    b.addEventListener("mousedown", (e) => e.preventDefault());
-    b.addEventListener("click", (e) => { e.stopPropagation(); act(); });
-    return b;
-  }
-  function openSuggestions() {
-    const raw = input.value;
-    const caret = input.selectionStart === null ? raw.length : input.selectionStart;
-    const before = raw.slice(0, caret);
-    let start = 0;
-    let q = false;
-    for (let i = 0; i < before.length; i++) {
-      if (before[i] === "\"") q = !q;
-      else if (!q && /\s/.test(before[i])) start = i + 1;
-    }
-    const cur = before.slice(start);
-    const prefix = raw.slice(0, start);
-    const suffix = raw.slice(caret);
-    const replace = (text) => {
-      input.value = prefix + text + suffix;
-      const pos = start + text.length;
-      input.setSelectionRange(pos, pos);
-      input.focus();
-      openSuggestions();
-    };
-    const fields = allowedFields();
-    acActions = [];
-    acIdx = -1;
-    const nodes = [];
-    const mSpec = cur.match(/^(no|has):(\S*)$/i);
-    const mVal = cur.match(/^(-?)([a-z0-9_]+):((?:(?:"[^"]*"|[^\s,]+)\s*,\s*)*)("[^"]*|[^\s",]*)$/i);
-    if (mSpec) {
-      const mod = mSpec[1].toLowerCase();
-      const p = norm(mSpec[2]);
-      nodes.push(popTitle(t(mod === "no" ? "Office_NoData" : "Office_HasData")));
-      const list = el("div", "gh-ac-scroll pw-ac-260");
-      fields.filter((f) => !p || norm(colLabel(f.colKey)).includes(p) || f.token.includes(p))
-        .forEach((f) => list.appendChild(acRow(ico("f-" + f.colKey, 15), colLabel(f.colKey), mod + ":" + f.token, () => replace(mod + ":" + f.token + " "))));
-      nodes.push(list);
-    } else if (mVal && fields.some((f) => f.token === mVal[2].toLowerCase())) {
-      const neg = mVal[1] === "-";
-      const f = fields.find((x) => x.token === mVal[2].toLowerCase());
-      const prevRaw = mVal[3] || "";
-      const partial = norm((mVal[4] || "").replace(/^"/, ""));
-      const prev = new Set(prevRaw.split(",").map((x) => norm(x.replace(/"/g, "").trim())).filter(Boolean));
-      const quote = (v) => (/[\s,"]/.test(v) ? "\"" + v.replace(/"/g, "\\\"") + "\"" : v);
-      const pick = (v, space) => replace((neg ? "-" : "") + f.token + ":" + prevRaw + quote(v) + (space === false ? "" : " "));
-      const presets = [];
-      if (f.meRoles && store.user && f.meRoles.indexOf(store.user.role) >= 0) presets.push([ico("user-check", 15), t("Office_Me", store.user.display_name || store.user.username), "@me", () => pick("@me")]);
-      if (f.valueType === "date") {
-        presets.push([ico("calendar", 15), t("Office_TodayWithDate", fmtDate(store.todayIso)), "@today", () => pick("@today")]);
-        presets.push([ico("calendar", 15), t("Office_Scope_Week"), "@week", () => pick("@week")]);
-        presets.push([ico("move-horizontal", 15), t("FilterOp_Last7Days"), ">=@today-7", () => pick(">=@today-7")]);
-      } else if (f.valueType === "number") {
-        [[">5", "hash"], [">=10", "hash"], ["<10", "hash"], ["5..20", "move-horizontal"]]
-          .forEach(([sym, ic]) => presets.push([ico(ic, 15), sym, sym, () => pick(sym)]));
-      } else if (f.valueType === "text") {
-        presets.push([ico("text", 15), t("Office_Wildcard"), "*", () => pick("*", false)]);
-      }
-      if (!prev.size) {
-        presets.push([ico("circle-slash", 15), t("Office_NoData"), "no:" + f.token, () => replace("no:" + f.token + " ")]);
-        presets.push([ico("type", 15), t("Office_HasData"), "has:" + f.token, () => replace("has:" + f.token + " ")]);
-      }
-      const counts = f.showValueList ? valueCounts(f.colKey) : new Map();
-      const vals = Array.from(counts.keys())
-        .filter((v) => !prev.has(norm(v)) && (!partial || norm(v).includes(partial) || norm(valueLabel(f.colKey, v)).includes(partial)))
-        .sort((a, b) => String(valueLabel(f.colKey, a)).localeCompare(String(valueLabel(f.colKey, b)), "vi"));
-      const shownPresets = presets.filter((p) => !partial || norm(p[1]).includes(partial) || String(p[2]).toLowerCase().includes(partial));
-      nodes.push(popTitle((neg ? t("Office_Exclude") + " \u00b7 " : "") + colLabel(f.colKey)));
-      const valRows = vals.map((v) => acRow(ico("f-" + f.colKey, 15), valueLabel(f.colKey, v), null, () => pick(v), counts.get(v)));
-      const presetRows = shownPresets.map((p) => acRow(p[0], p[1], p[2], p[3]));
-      if (presetRows.length && valRows.length) {
-        const pinned = el("div", "gh-ac-pinned");
-        presetRows.forEach((n) => pinned.appendChild(n));
-        nodes.push(pinned, popSep());
-      }
-      const listRows = presetRows.length && valRows.length ? valRows : presetRows.concat(valRows);
-      if (listRows.length) {
-        const sc = el("div", "gh-ac-scroll " + (presetRows.length && valRows.length ? "pw-ac-180" : "pw-ac-240"));
-        listRows.forEach((n) => sc.appendChild(n));
-        nodes.push(sc);
-      } else nodes.push(el("div", "pw-ac-hint", t("Office_EnterToFilter", mVal[4] || "")));
-    } else {
-      const m = cur.match(/^(-?)([^\s:]*)$/);
-      const neg = Boolean(m && m[1]);
-      const p = norm(m ? m[2] : "");
-      const prevWord = prefix.trim().split(/\s+/).pop().toUpperCase();
-      const hasPrev = (tokens.length && tokens[tokens.length - 1].kind !== "op" && !prefix.trim()) || (prefix.trim() && prevWord !== "AND" && prevWord !== "OR");
-      if (!neg && !p) {
-        const ops = el("div", "gh-ac-pinned");
-        if (hasPrev) {
-          ops.appendChild(acRow(ico("circle-plus", 15), t("Office_OpAnd"), "AND", () => replace("AND ")));
-          ops.appendChild(acRow(ico("circle-slash", 15), t("Office_OpOr"), "OR", () => replace("OR ")));
-        }
-        ops.appendChild(acRow(ico("circle-minus", 15), t("Office_Exclude"), "-", () => replace("-")));
-        ops.appendChild(acRow(ico("ban", 15), t("Office_NoData"), "no:", () => replace("no:")));
-        ops.appendChild(acRow(ico("type", 15), t("Office_HasData"), "has:", () => replace("has:")));
-        nodes.push(ops, popSep());
-      }
-      const sc = el("div", "gh-ac-scroll pw-ac-240");
-      fields.filter((f) => !p || norm(colLabel(f.colKey)).includes(p) || f.token.includes(p))
-        .forEach((f) => sc.appendChild(acRow(ico("f-" + f.colKey, 15), colLabel(f.colKey), (neg ? "-" : "") + f.token + ":", () => replace((neg ? "-" : "") + f.token + ":"))));
-      if (sc.childNodes.length) nodes.push(sc);
-      else if (cur) nodes.push(el("div", "pw-ac-hint", t("Office_EnterToFilter", cur)));
-    }
-    openPopover(box, nodes, {
-      markAnchor: false,
-      place: (pop) => {
-        const r = box.getBoundingClientRect();
-        pop.style.setProperty("min-width", "296px");
-        pop.style.setProperty("left", Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + "px");
-        pop.style.setProperty("top", r.bottom + 4 + "px");
-      }
-    });
-    $("sharedPopover").dataset.popKind = "rep-filter-ac";
-  }
-  const acOpen = () => popoverOpen() && $("sharedPopover").dataset.popKind === "rep-filter-ac";
-  function setAcFocus(i) {
-    const rowsEls = $("sharedPopover").querySelectorAll(".gh-ac-row");
-    if (!rowsEls.length) return;
-    acIdx = (i + rowsEls.length) % rowsEls.length;
-    rowsEls.forEach((n, k) => n.classList.toggle("is-focus", k === acIdx));
-    rowsEls[acIdx].scrollIntoView({ block: "nearest" });
-  }
-  function openColumnFilter(col, anchor) {
-    const at = tokens.findIndex((tk) => tk.kind === "field" && tk.colKey === col.key);
-    editFilter(col.key, at, anchor, wrap);
-  }
-  function editFilter(colKey, at, anchor, returnTo) {
-    const field = ORDER_FILTER_FIELDS.find((x) => x.colKey === colKey);
-    if (!field) return;
-    openFilterEditor(anchor, {
-      field, returnTo,
-      label: colLabel(colKey),
-      token: at >= 0 ? tokens[at] : null,
-      values: Array.from(field.showValueList ? valueCounts(colKey) : [], ([value, count]) => ({ value, count, label: valueLabel(colKey, value) }))
-        .sort((a, b) => a.label.localeCompare(b.label, "vi")),
-      compileOpts: compileOpts(),
-      onApply: (tk) => setTokens(at >= 0 ? tokens.map((x, i) => (i === at ? tk : x)) : tokens.length ? tokens.concat([{ kind: "op", op: "AND" }, tk]) : [tk]),
-      onRemove: () => removeToken(at)
-    });
-  }
-
-  input.addEventListener("focus", () => { if (!popoverOpen()) openSuggestions(); });
-  input.addEventListener("input", () => {
-    clearFilterError();
-    if ($("repItemsSearchClear")) $("repItemsSearchClear").classList.toggle("hidden", !tokens.length && !input.value);
-    openSuggestions();
-  });
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      if (!acOpen()) openSuggestions();
-      setAcFocus(acIdx + (e.key === "ArrowDown" ? 1 : -1));
-    } else if (e.key === "Enter" || e.key === "Tab") {
-      if (acOpen() && acIdx >= 0) {
-        e.preventDefault();
-        const rowEl = $("sharedPopover").querySelectorAll(".gh-ac-row")[acIdx];
-        acActions[Number(rowEl.dataset.acI)]();
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        commitInput();
-      }
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      input.value = "";
-      clearFilterError();
-      closePopover();
-      if ($("repItemsSearchClear")) $("repItemsSearchClear").classList.toggle("hidden", !tokens.length);
-      wrap.focus({ preventScroll: true });
-    } else if (e.key === "Backspace" && !input.value && tokens.length) {
-      e.preventDefault();
-      removeToken(tokens.length - 1);
-    }
-  });
-  box.addEventListener("mousedown", (e) => {
-    if (e.target === input || e.target.closest(".gh-bar-actions") || e.target.closest(".gh-fchip-x, .gh-fchip-op, .gh-fchip")) return;
-    e.preventDefault();
-    input.focus();
-    openSuggestions();
-  });
-  if ($("repItemsSearchClear")) $("repItemsSearchClear").addEventListener("click", (e) => { e.stopPropagation(); input.value = ""; clearFilterError(); closePopover(); setTokens([]); });
-  if ($("repItemsClearSorts")) $("repItemsClearSorts").addEventListener("click", (e) => { e.stopPropagation(); table.clearSorts(); });
-  if ($("repItemsClearGroup")) $("repItemsClearGroup").addEventListener("click", (e) => { e.stopPropagation(); table.setGroup(null); });
-  if ($("repItemsFilterExpandBtn")) {
-    $("repItemsFilterExpandBtn").addEventListener("click", (e) => {
-      e.stopPropagation();
-      const on = !box.classList.contains("is-expanded");
-      box.classList.toggle("is-expanded", on);
-      e.currentTarget.classList.toggle("active", on);
-      e.currentTarget.setAttribute("aria-expanded", String(on));
-    });
-  }
   if ($("repItemsColsBtn")) {
     $("repItemsColsBtn").addEventListener("click", (e) => { e.stopPropagation(); openColumnPicker(menus, e.currentTarget); });
   }
@@ -1149,15 +751,15 @@ export function initReports(app) {
       expBadge.textContent = String(selectedIds.length);
       expBadge.classList.toggle("hidden", selectedIds.length <= 0);
     }
-    const canLive = Boolean(loadId) && !loading && table.view.length > 0 && !filterError;
+    const canLive = Boolean(loadId) && !loading && table.view.length > 0 && !filter.notApplied;
     const snapTarget = selectedSnapshot() || (reports.length ? reports[0] : null);
     if ($("repExportBtn")) $("repExportBtn").disabled = !canLive && !snapTarget;
     if ($("repFinalizeBtn")) $("repFinalizeBtn").disabled = loading || !loadId || finalizing.has(shownMonth) || unsure.has(shownMonth);
   }
 
   async function exportLive(format) {
-    if (!loadId || !table.view.length || filterError) {
-      showToast(t("Office_ExportEmpty"));
+    if (!loadId || !table.view.length || filter.notApplied) {
+      showToast(t(filter.notApplied ? "Office_ExportFilterError" : "Office_ExportEmpty"));
       return;
     }
     const orderIds = table.view.map((r) => r.id);
@@ -1194,7 +796,7 @@ export function initReports(app) {
     $("repExportBtn").addEventListener("click", (e) => {
       e.stopPropagation();
       if (popoverOpen() && e.currentTarget.classList.contains("is-open")) { closePopover(); return; }
-      const canLive = Boolean(loadId) && !loading && table.view.length > 0 && !filterError;
+      const canLive = Boolean(loadId) && !loading && table.view.length > 0 && !filter.notApplied;
       const snap = selectedSnapshot() || (reports.length ? reports[0] : null);
       const xlsxItem = popItem(t("Rep_ExportLiveXlsx"), { onClick: () => { closePopover(); exportLive("xlsx"); } });
       const csvItem = popItem(t("Rep_ExportLiveCsv"), { onClick: () => { closePopover(); exportLive("csv"); } });
@@ -1330,7 +932,7 @@ export function initReports(app) {
     renderKpis();
     renderCharts();
     renderSnapshots();
-    applyFilter(true);
+    filter.apply(true);
     fitOnce();
     syncActionButtons();
   }
@@ -1364,7 +966,6 @@ export function initReports(app) {
   initSplitControls();
   setMonthLabel(yearMonth);
   syncSplitLayout();
-  renderChips();
   if (app && app.savedLayout) applyLayout(app.savedLayout);
 
   return {

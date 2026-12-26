@@ -2,13 +2,12 @@
 // - Printers & Materials + Post-Processes split view (manager & coordinator), column filters, compatibility popover, batch bar, 409 compare
 // - System Sessions (manager only): active sessions by zone, single/batch/all revoke
 // - AD Role Mapping (manager only, office_lan): >=1 manager guard, broad SID guard, zone-aware confirm, 409 conflict compare & drift handling
-import { $, t, el, ico, clear, call, errorText, store, fmtDateTime, loadCatalogs } from "../core/store.js";
+import { $, t, el, ico, clear, call, errorText, store, fmtDateTime, loadCatalogs, zoneLabel } from "../core/store.js";
 import { createSimpleTable } from "../core/simple-table.js";
 import { openPopover, closePopover, popoverOpen, popItem, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { setNotice } from "../core/notice-bar.js";
 import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
 import { norm } from "./orders-menus.js";
-import { zoneLabel } from "./orders-view.js";
 import { glyph } from "../core/popover-menu.js";
 
 const EP = {

@@ -132,6 +132,7 @@ namespace PrintWork.Core.Contracts
         public const string RepFinalizeDone = "Rep_FinalizeDone";
         public const string RepFinalizeUnknown = "Rep_FinalizeUnknown";
         public const string RepFinalizeNotWritten = "Rep_FinalizeNotWritten";
+        public const string RepFilterNotApplied = "Rep_FilterNotApplied";
         public const string AdminSessionRevokeFailed = "Admin_SessionRevokeFailed";
         public const string AdminDeleteManyConfirm = "Admin_DeleteManyConfirm";
         public const string AdminDeleteManyHard = "Admin_DeleteManyHard";
@@ -248,6 +249,7 @@ namespace PrintWork.Core.Contracts
         public const string AdminNewMaterial = "Admin_NewMaterial";
         public const string AdminAddMaterial = "Admin_AddMaterial";
         public const string ArchListTabTip = "Arch_ListTabTip";
+        public const string ArchFilterNotApplied = "Arch_FilterNotApplied";
         public const string ArchLoadFailed = "Arch_LoadFailed";
         public const string TabReports = "Tab_Reports";
         public const string TabAdmin = "Tab_Admin";

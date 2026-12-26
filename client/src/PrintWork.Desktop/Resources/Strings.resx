@@ -1228,6 +1228,7 @@
     <value>Đã chốt báo cáo tháng {0} (Rev {1}).</value>
   </data>
   <data name="Rep_FinalizeNotWritten" xml:space="preserve"><value>Tháng {0} chưa có bản chốt mới sau lần mất kết nối. Có thể chốt lại.</value></data>
+  <data name="Rep_FilterNotApplied" xml:space="preserve"><value>Bộ lọc này chưa áp dụng, bảng vẫn theo điều kiện trước. Xuất số liệu hiện hành tạm khóa.</value></data>
   <data name="Admin_SessionRevokeFailed" xml:space="preserve"><value>Không thu hồi được {0} phiên: {1}. Danh sách đã tải lại, hãy kiểm tra trước khi thử lại.</value></data>
   <data name="Admin_DeleteManyConfirm" xml:space="preserve"><value>Xóa hoặc ngừng dùng {0} mục đã chọn?</value></data>
   <data name="Admin_DeleteManyHard" xml:space="preserve"><value>Các mục bị xóa hẳn, không khôi phục được: {0}.</value></data>
@@ -1538,4 +1539,5 @@
   <data name="Admin_NewMaterial" xml:space="preserve"><value>Thêm vật liệu mới...</value></data>
   <data name="Admin_AddMaterial" xml:space="preserve"><value>Thêm</value></data>
   <data name="Arch_ListTabTip" xml:space="preserve"><value>Danh sách gói lưu trữ</value></data>
+  <data name="Arch_FilterNotApplied" xml:space="preserve"><value>Bộ lọc này chưa áp dụng, bảng vẫn theo điều kiện trước.</value></data>
 </root>
