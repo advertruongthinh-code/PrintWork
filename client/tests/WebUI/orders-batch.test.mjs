@@ -10,7 +10,7 @@ after(async () => { if (app) await app.close(); });
 const rows = async () => (await app.orders()).rows;
 const batches = async () => (await app.control({})).writes.filter((w) => w.path.includes("/batch/"));
 const confirmDialog = async () => {
-  await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "confirm");
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "confirm");
   await app.click("#pwConfirmCard .btn-primary, #pwConfirmCard .btn-danger");
 };
 const sentBatches = (n) => app.until(async () => { const b = await batches(); return b.length === n ? b : null; }, n + " batch requests");
@@ -141,7 +141,7 @@ test("duplicating orders of a waiting batch needs a second, explicit yes", async
     await state("duplicate");
     const first = await app.until(message, "first question");
     await app.click("#pwConfirmCard .btn-primary");
-    await app.until(async () => { const m = await message(); return m && m !== first; }, "second question");
+    await app.until(async () => { const m = await message(); return m && m !== first && app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"); }, "second question");
     assert.equal((await batches()).length, before + 1);
     if (!yes) {
       await app.key("Escape");

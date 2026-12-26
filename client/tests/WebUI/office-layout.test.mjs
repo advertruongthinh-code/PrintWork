@@ -31,7 +31,7 @@ test("signing out asks about unsaved input, tells Core and leaves the page", asy
   await app.type("chua luu");
   const logout = async () => { await app.click("#roleBtn"); await app.eval("(document.querySelectorAll('#sharedPopover .gh-menu-item')[1].click(), true)"); };
   await logout();
-  await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "question");
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "question");
   await app.key("Escape");
   assert.equal((await app.control({})).writes.length, 0);
   await logout();

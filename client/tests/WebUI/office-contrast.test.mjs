@@ -54,7 +54,7 @@ for (const theme of ["light", "dark"]) {
     await app.click("#rpTab-history");
     await look("history");
     await app.click('[data-act="delete"]');
-    await app.until(() => app.eval("Boolean(document.querySelector('#pwConfirmCard .btn-danger'))"), "dialog");
+    await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement) && Boolean(document.querySelector('#pwConfirmCard .btn-danger'))"), "dialog");
     await look("dialog");
     await app.key("Escape");
     await app.click("#ordersSearchClear");

@@ -15,6 +15,12 @@ const gone = (key) => app.until(async () => (await notice(key)) === null, "no no
 const scope = async (id) => { await app.click("#ordersScopeBtn"); await app.click('#sharedPopover [data-scope="' + id + '"]'); };
 const loadedScope = (id) => app.until(async () => (await app.eval("document.getElementById('ordersTableWrap').dataset.loadedScope")) === id, "scope " + id);
 const count = () => app.eval("Number(document.getElementById('ordersFilterBox').dataset.resultCount)");
+const filter = async (query, n) => {
+  await app.click("#ordersSearch");
+  await app.type(query);
+  await app.key("Enter");
+  await app.until(async () => (await count()) === n, query + " leaves " + n);
+};
 const exportOff = () => app.eval("document.getElementById('exportOrdersBtn').disabled");
 
 test("a failed period change keeps the old label over the old rows, locks the export and can be retried", async () => {
@@ -38,7 +44,7 @@ test("while another period loads, the rows of the old one cannot be exported", a
   await app.open({ rows: 200 });
   await app.control({ faults: { load: { delay_ms: 600 } } });
   await scope("current_month");
-  assert.equal(await exportOff(), true);
+  await app.until(exportOff, "locked while it loads");
   await loadedScope("current_month");
   assert.equal(await exportOff(), false);
 });
@@ -96,7 +102,7 @@ test("urgent alerts wait in one line until opened or closed; the change of this 
   await gone("alerts");
   // Cancel the open order here, then the server tells every office about it.
   await app.click("#rpFooter .btn-danger-ghost");
-  await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "confirm");
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "confirm");
   await app.click("#pwConfirmCard .btn-danger");
   await app.until(async () => (await app.control({})).writes.some((w) => w.path.endsWith("/cancel")), "cancelled");
   await push("order_urgent_alert", { order_id: ready[1].id, alert_kind: "order_cancelled", event_id: 7 });
@@ -191,10 +197,7 @@ test("a batch delete event takes its orders out of the table and closes the open
 test("an empty table cannot be exported", async () => {
   await app.open({ rows: 60 });
   assert.equal(await exportOff(), false);
-  await app.click("#ordersSearch");
-  await app.type("khong-co-lenh-nay");
-  await app.key("Enter");
-  assert.equal(await count(), 0);
+  await filter("khong-co-lenh-nay", 0);
   assert.equal(await exportOff(), true);
 });
 
@@ -245,9 +248,7 @@ test("an urgent alert stays in sight above every other line on a small window", 
 test("a colleague's alert is shown for an order this page was refused to change", async () => {
   await app.open({ rows: 60, actor: "mgr-1" });
   const ready = (await app.orders()).rows.filter((r) => r.status === "ready");
-  await app.click("#ordersSearch");
-  await app.type("trang_thai:ready");
-  await app.key("Enter");
+  await filter("trang_thai:ready", ready.length);
   await app.eval("(document.getElementById('ordersTableWrap').focus(), true)");
   await app.key("ArrowDown");
   await app.key("a", { ctrl: true });
@@ -262,9 +263,7 @@ test("a colleague's alert is shown for an order this page was refused to change"
 
   // The event overtakes the refusal of a single cancel.
   await app.open({ rows: 60, actor: "mgr-1" });
-  await app.click("#ordersSearch");
-  await app.type("ma_lenh:" + ready[2].code);
-  await app.key("Enter");
+  await filter("ma_lenh:" + ready[2].code, 1);
   await app.click('#ordersTbody tr[data-id="' + ready[2].id + '"] td[data-col-key="customer"]');
   await app.click("#rpFooter .btn-danger-ghost");
   await app.control({ faults: { save: { status: 409, error_code: "revision_conflict", times: 1, delay_ms: 600 } } });
@@ -277,9 +276,13 @@ test("a colleague's alert is shown for an order this page was refused to change"
 test("a file dropped on the page is ignored: neither the Office nor the sign-in page gives way to it", async () => {
   const file = fileURLToPath(import.meta.url);
   const drop = async () => {
-    await app.eval("(window.qaHere = true, window.addEventListener('drop', (e) => { window.qaDrop = e.defaultPrevented; }), true)");
+    await app.eval("(window.qaHere = true, window.qaOver = 0, window.addEventListener('dragover', () => { window.qaOver++; }), window.addEventListener('drop', (e) => { window.qaDrop = e.defaultPrevented; }), true)");
     const data = { items: [], files: [file], dragOperationsMask: 1 };
-    for (const type of ["dragEnter", "dragOver", "drop"]) await app.page.send("Input.dispatchDragEvent", { type, x: 600, y: 300, data });
+    const send = (type) => app.page.send("Input.dispatchDragEvent", { type, x: 600, y: 300, data });
+    await send("dragEnter");
+    // As a real drag does: Chrome turns a drop into a leave until the page has answered a dragover.
+    await app.until(async () => { await send("dragOver"); return app.eval("window.qaOver > 1"); }, "the drag is over the page");
+    await send("drop");
     await app.until(() => app.eval("window.qaDrop !== undefined"), "the drop reached the page");
     assert.deepEqual(await app.eval("[window.qaHere === true, window.qaDrop, location.protocol]"), [true, true, "http:"]);
   };
