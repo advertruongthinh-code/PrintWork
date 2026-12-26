@@ -103,7 +103,7 @@ function resetOffice(dataset, actorId, theme, url) {
     orders: dataset === "fixture" ? fixture.orders.map((o) => Object.assign({}, o)) : office2000.map((o) => Object.assign({}, o)),
     today: dataset === "fixture" ? fixture.todayIso : "2026-12-16",
     generation: 1,
-    faults: { catalogs: Boolean(url) && url.searchParams.has("catalogsDown") },
+    faults: { catalogs: Boolean(url) && url.searchParams.has("catalogsDown"), settings: Boolean(url) && url.searchParams.has("settingsDown") },
     duplicates: [],
     update: url && url.searchParams.has("update") ? { state: url.searchParams.get("update"), min_supported_version: "0.9.0", latest_version: "0.9.2", can_retry: true } : {},
     writes: [],
@@ -415,6 +415,7 @@ async function api(req, res, path, url) {
   if (path === "/local/api/update/start") return send(res, 200, Object.assign(updateStatus(), { state: "preparing", progress_percent: 42, can_exit: false }));
   if (path === "/local/api/update/check" || path === "/local/api/update/exit") return send(res, 200, updateStatus());
   if (path === "/local/api/auth/resume") return send(res, 200, { status: "unauthenticated" });
+  if (path === "/local/api/settings" && office.faults.settings) return send(res, 503, { error_code: "server_unavailable", message: "Err_server_unavailable" });
   if (path === "/local/api/settings" && req.method === "GET") return send(res, 200, settings);
   if (path === "/local/api/settings" && req.method === "PUT") {
     const body = await readBody(req);
