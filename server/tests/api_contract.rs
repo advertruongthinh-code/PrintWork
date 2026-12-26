@@ -601,6 +601,8 @@ async fn run_scenario() -> Contract {
         let order = format!("/api/orders/{id}");
         let steps = [
             ("publish", json!({})),
+            ("ack", json!({})),
+            ("", json!({ "customer_name": "Khach 0" })),
             ("", json!({ "performer_username": "in02" })),
             ("", json!({ "performer_username": "in01" })),
             ("seen", json!({})),
@@ -619,6 +621,28 @@ async fn run_scenario() -> Contract {
         ];
         let mut reopened = false;
         for (action, extra) in steps {
+            if action == "ack" {
+                // Read before any milestone; one bad item shows the fields only a rejection has.
+                let stats = "/api/order-statistics?from=2020-01-01&through=2020-12-31";
+                for uri in ["/api/orders", order.as_str(), stats] {
+                    c.call(who, "GET", uri, Value::Null).await;
+                }
+                c.call(&printer, "GET", "/api/orders", Value::Null).await;
+                let detail = c.call(&printer, "GET", &order, Value::Null).await;
+                let mine = &detail["my_delivery"];
+                let lost = with(
+                    &ack_item(id, mine, "seen"),
+                    json!({ "delivery_id": "lost" }),
+                );
+                let items = [
+                    ack_item(id, mine, "received"),
+                    ack_item(id, mine, "seen"),
+                    lost,
+                ];
+                let body = json!({ "items": items });
+                c.call(&printer, "POST", "/api/deliveries/ack", body).await;
+                continue;
+            }
             if action == "seen" {
                 for version in [0, 1] {
                     let body = json!({ "expected_file_version": version });
@@ -652,6 +676,12 @@ async fn run_scenario() -> Contract {
                     must(std::fs::remove_file(&source), "drop source file");
                 }
             }
+            // The printer completes once too: only the workshop gets `my_delivery`.
+            let who = if action == "complete" && id == min_manual && reopened {
+                &printer
+            } else {
+                who
+            };
             reopened |= action == "reopen";
             rev = c.call(who, method, &uri, body).await["order"]["revision"].clone();
             if action == "publish" {
@@ -770,35 +800,44 @@ async fn run_scenario() -> Contract {
     .await;
 
     // An order with only the required fields that nobody opened and the workshop NAS was not probed for.
-    let body = with(&min, json!({ "file_rel_path": "Khach/min.tif" }));
-    let unseen = c.call(&boss, "POST", "/api/orders", body).await;
-    let order = format!("/api/orders/{}", id_of(&unseen["order"]));
-    let mut rev = unseen["order"]["revision"].clone();
-    for (method, action, extra) in [
-        ("POST", "/publish", json!({})),
-        ("POST", "/complete", json!({})),
-        (
-            "PATCH",
-            "/done-at",
-            json!({ "done_at": DONE_AT, "reason_code": null }),
-        ),
-        ("POST", "/reopen", json!({})),
-        (
-            "POST",
-            "/replace-file",
-            json!({ "dropzone_rel_path": "v4.tif" }),
-        ),
-        ("PATCH", "", json!({ "received_date": "2020-01-03" })),
-        ("POST", "/cancel", json!({})),
-    ] {
-        let mut body = with(&with(&reason, json!({ "expected_revision": rev })), extra);
-        if let Some(body) = body.as_object_mut() {
-            body.retain(|_, value| !value.is_null());
+    // Completed by the office, by the printer, and for a printer signed in nowhere, so without a delivery.
+    for (performer, completes) in [("in01", &boss), ("in01", &printer), ("in02", &boss)] {
+        let body = with(
+            &min,
+            json!({ "file_rel_path": "Khach/min.tif", "performer_username": performer }),
+        );
+        let unseen = c.call(&boss, "POST", "/api/orders", body).await;
+        let order = format!("/api/orders/{}", id_of(&unseen["order"]));
+        let mut rev = unseen["order"]["revision"].clone();
+        for (method, action, extra) in [
+            ("POST", "/publish", json!({})),
+            ("POST", "/complete", json!({})),
+            (
+                "PATCH",
+                "/done-at",
+                json!({ "done_at": DONE_AT, "reason_code": null }),
+            ),
+            ("POST", "/reopen", json!({})),
+            (
+                "POST",
+                "/replace-file",
+                json!({ "dropzone_rel_path": "v4.tif" }),
+            ),
+            ("PATCH", "", json!({ "received_date": "2020-01-03" })),
+            ("POST", "/cancel", json!({})),
+        ] {
+            let mut body = with(&with(&reason, json!({ "expected_revision": rev })), extra);
+            if let Some(body) = body.as_object_mut() {
+                body.retain(|_, value| !value.is_null());
+            }
+            let who = if action == "/complete" {
+                completes
+            } else {
+                &boss
+            };
+            let reply = c.call(who, method, &format!("{order}{action}"), body).await;
+            rev = reply["order"]["revision"].clone();
         }
-        let reply = c
-            .call(&boss, method, &format!("{order}{action}"), body)
-            .await;
-        rev = reply["order"]["revision"].clone();
     }
 
     // Each batch call has one success, one stale draft and one missing order.

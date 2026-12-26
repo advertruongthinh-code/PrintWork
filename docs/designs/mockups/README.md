@@ -13,6 +13,7 @@
 | Tệp / Bề mặt | Phạm vi màn hình và trạng thái | Ghi chú đối chiếu |
 | --- | --- | --- |
 | [printwork-client-v2-office-mockup.html](printwork-client-v2-office-mockup.html) | **Văn phòng (`manager`, `coordinator`):** Lệnh sản xuất (20 cột, bộ lọc nâng cao kiểu GitHub, Khay nhập file in, Chi tiết lệnh), Lịch giao (Tháng nhiều ngày + Tuần 7 cột), Báo cáo & Đóng gói (`Chốt báo cáo tháng`, `Đóng sổ & Lưu trữ (ZIP)`), Danh mục (`Máy in & Vật liệu`, `Gia công`, `Phiên hệ thống`, `Ánh xạ AD`). **Xưởng (`operator`):** Kanban 4 cột và Lịch giao. | Tab `Thống kê lệnh sản xuất` cũ đã hợp nhất vào nút khoảng thời gian trên thanh công cụ `Lệnh sản xuất`. Chức năng `Đóng sổ & Lưu trữ (ZIP)` phụ thuộc API Server ở wave sau (kiểm tra năng lực Server trước khi kích hoạt thật). |
+| [printwork-client-v2-delivery-mockup.html](printwork-client-v2-delivery-mockup.html) | **Lệnh tới xưởng (Văn phòng, ADR #211):** khối trong thẻ Thông tin của Chi tiết lệnh với các trạng thái chờ máy xưởng, đã gửi, đã nhận `1/2` và `2/2`, đã xem, gửi bù, đợt giao mới, đã hoàn thành, xem trước nâng cấp; cột `Lệnh tới xưởng` ẩn mặc định trong bảng Lệnh sản xuất. | Chủ dự án duyệt phương án A ngày 2026-12-25. Thanh chọn trạng thái ở đầu trang và hai mục "Phương án B" chỉ để xem mẫu, không dựng vào ứng dụng. Phần còn lại của trang chép từ bản Office. |
 | [printwork-client-v2-login-mockup.html](printwork-client-v2-login-mockup.html) | **Đăng nhập & Cài đặt tuyến:** 1 shell cố định `440 × 454 px`, chuyển qua lại giữa Đăng nhập và Cài đặt máy chủ (`endpoints`), cụm 3 chế độ Sáng/Tối/Hệ thống, khe thông báo cố định chiều cao. | Kích thước trong HTML là `440 × 454 px` (thay số đo cũ `440 × 416 px` khi đối chiếu hình ảnh). Không chứa mật khẩu điền sẵn. |
 | [printwork-deployer-v2-mockup.html](printwork-deployer-v2-mockup.html) | **Deployer v2:** Tổng quan DS923+, Phiên bản & Triển khai (6 pha), Phân quyền AD, Dữ liệu & Sao lưu, Nâng cao, hộp thoại Đổi NAS. | Đã đồng bộ nút chính Sáng/Tối, bẫy phím `Tab` và nút Hủy theo chuẩn Office; chỉ dùng dữ liệu giả minh họa. |
 | Bề mặt kế thừa theo [DESIGN.md](../../../DESIGN.md) | Hộp thoại cập nhật bắt buộc HTTP `426`, màn hình trợ giúp ngoại tuyến `F1`, thông báo mất mạng / bị từ chối vùng mạng (`403 network_zone_forbidden`). | Chưa tách tệp HTML riêng trong đợt mockup này; khi triển khai phải dùng đúng token, hộp thoại modal và nút chuẩn của `DESIGN.md`. |
@@ -26,7 +27,7 @@
 | Cập nhật và trợ giúp | Khi HTTP 426 chặn làm việc, kiểm tra tải, lỗi xác minh và thử lại. Kiểm tra F1 khi mất mạng, thông báo và lệnh mở lại từ khay hệ thống. |
 | Deployer | Xác nhận khóa máy chủ SSH, lỗi quyền thư mục, triển khai thử, khôi phục bản sao, quay lui và xác nhận thao tác xóa. Hiển thị đúng NAS, tác động và đường hủy trước thao tác quan trọng. |
 
-Các trạng thái này là danh sách để rà soát. Ba tệp HTML chưa minh họa hết các trường hợp. Với phần chưa có mẫu, dùng cấu trúc gần nhất trong Office và ghi rõ phần cần duyệt khi bổ sung thiết kế.
+Các trạng thái này là danh sách để rà soát. Các tệp HTML chưa minh họa hết các trường hợp. Với phần chưa có mẫu, dùng cấu trúc gần nhất trong Office và ghi rõ phần cần duyệt khi bổ sung thiết kế.
 
 ## 3. Ranh giới với hộp thoại hệ điều hành Windows
 
