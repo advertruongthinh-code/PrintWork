@@ -793,10 +793,8 @@ export function initInspector(app) {
       // Owner's rule: publishing never asks, completing asks only who owes a reason. The rest asks everyone.
       const ok = action === "publish" || (action === "complete" && !opts.reason) ? {} : await requestConfirm({ message: askText(action, ord.code, cancelFirst), danger: opts.danger, reasonGroup: opts.group, requireReason: Boolean(opts.reason) });
       if (!ok || !detail || detail.order.id !== ord.id) return;
-      if (detail.order.revision !== ord.revision) { // the answer was about an older state: ask about the one now on screen, if it still allows this
+      if (detail.order.revision !== ord.revision) { // the answer was about an older state, and a new question here could be answered unread
         showToast(t("Office_OrderChangedReview", ord.code));
-        const now = $("rpFooter").querySelector('[data-act="' + action + '"]');
-        if (now) now.click();
         return;
       }
       // The workshop and the copy get what is on screen, so unsaved edits go in first.
@@ -810,7 +808,7 @@ export function initInspector(app) {
       const one = res.ok && Array.isArray(res.data.results) ? res.data.results[0] : null;
       if (!res.ok || (one && one.status !== "completed")) {
         showToast(errorText(one ? { status: 409, data: { error_code: one.error_code } } : res));
-        if (one || isStale(res)) refresh();
+        refresh(); // changed or deleted by someone else, or done here although the answer got lost
         return;
       }
       showToast(DONE_TEXT[action](now.code));
@@ -963,7 +961,13 @@ export function initInspector(app) {
     currentIds: () => ids.slice(),
     // Event touched these IDs (null = reconnect); refresh or drop the open detail.
     touched(changed, deleted) {
-      if (ids.length !== 1 || source.load) return;
+      if (source.load) return;
+      if (deleted && ids.length > 1) {
+        const left = ids.filter((id) => changed.map(String).indexOf(String(id)) < 0);
+        if (left.length < ids.length) showFor(left, { rows: source.rows, passive: true });
+        return;
+      }
+      if (ids.length !== 1) return;
       if (changed && changed.map(String).indexOf(String(ids[0])) < 0) return;
       if (deleted) gone(t("Office_OrderRemoved")); else refresh();
     }

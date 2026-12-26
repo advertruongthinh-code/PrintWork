@@ -1,5 +1,5 @@
 // Server link, urgent alerts and updates on the Office page (spec items 9, 12). Each one stays until it is over or the user acts on it.
-import { API, $, t, call, errorText, orderName, store, loadCatalogs } from "../core/store.js";
+import { API, $, t, call, errorText, lookUp, orderName, store, loadCatalogs } from "../core/store.js";
 import { setNotice } from "../core/notice-bar.js";
 import { showToast } from "../core/confirm-modal.js";
 import { createUpdateView, softUpdateFromHello } from "./update-view.js";
@@ -49,7 +49,7 @@ export function createStatusNotices(app) {
   }
 
   // ---------- Urgent alerts: one line, the newest first ----------
-  let alerts = []; // {id, kind}
+  let alerts = []; // {id, kind, name, asked, exists}
   const own = new Map(); // "kind:order id" -> {until, held}, from sending the change to its alert
   store.on("write", (w) => {
     const m = /^\/local\/api\/orders\/(\d+|batch)\/([a-z-]+)$/.exec(w.path);
@@ -71,19 +71,31 @@ export function createStatusNotices(app) {
     if (mark && mark.until === Infinity) { mark.held = true; return; }
     own.delete(kind + ":" + id);
     if ((mark && Date.now() < mark.until) || !ALERT_TEXT[kind]) return;
-    alerts = [{ id, kind }].concat(alerts.filter((a) => a.id !== id || a.kind !== kind));
+    const row = store.rows.find((r) => r.id === id); // now: an order that was deleted has none at the next redraw
+    alerts = [{ id, kind, name: row ? orderName(row) : "", exists: true }].concat(alerts.filter((a) => a.id !== id || a.kind !== kind));
     renderAlerts();
   }
+  async function look(a) {
+    a.asked = true;
+    const { exists, name } = await lookUp(a.id);
+    a.name = name || a.name;
+    a.exists = a.exists && exists;
+    renderAlerts();
+  }
+  ["orders_changed", "order_deleted"].forEach((evt) => store.on(evt, (d) => {
+    const changed = [].concat(d.order_ids || d.order_id);
+    alerts.filter((a) => a.asked && changed.indexOf(a.id) >= 0).forEach(look);
+  }));
   store.on("opened", (o) => { alerts = alerts.filter((a) => a.id !== o.id); renderAlerts(); });
   function renderAlerts() {
     if (!alerts.length) { setNotice("alerts", null); return; }
-    const { id, kind } = alerts[0];
-    const row = store.rows.find((r) => r.id === id);
+    const { id, kind, name, asked, exists } = alerts[0];
+    if (!asked) look(alerts[0]);
     const next = () => { alerts.shift(); renderAlerts(); };
     setNotice("alerts", {
-      danger: true, text: (row ? orderName(row) : "#" + id) + ": " + ALERT_TEXT[kind](),
+      danger: true, text: (name ? name + ": " : "") + ALERT_TEXT[kind](),
       detail: alerts.length > 1 ? t("Office_AlertMore", alerts.length - 1) : "",
-      actions: [[t("HiddenAlert_ViewNow"), () => { next(); app.pinInspector(); app.views.inspector.showFor([id]); }], [t("Btn_Close"), next]]
+      actions: (exists ? [[t("HiddenAlert_ViewNow"), () => { next(); app.pinInspector(); app.views.inspector.showFor([id]); }]] : []).concat([[t("Btn_Close"), next]])
     });
   }
 

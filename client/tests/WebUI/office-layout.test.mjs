@@ -282,10 +282,11 @@ test("Enter confirms from the reason field, the first reason is the one of the m
   await app.open({ rows: 60 });
   const ask = (cfg) => app.eval("import('/js/core/confirm-modal.js').then((m) => { window.answer = undefined; m.requestConfirm(" + JSON.stringify(cfg) + ").then((r) => { window.answer = r; }); return true; })");
   const focused = () => app.until(() => app.eval("document.activeElement.classList.contains('confirm-reason-pick')"), "reason field focused");
+  const enter = async () => { await new Promise((r) => setTimeout(r, 500)); await app.key("Enter"); }; // sooner it would be the second half of the Enter before
   for (const [reasonGroup, first] of [["cancel_delete", "data_entry_correction"], ["reopen", "customer_file_updated"], ["complete", "data_entry_correction"]]) {
     await ask({ message: "?", requireReason: true, reasonGroup });
     await focused();
-    await app.key("Enter");
+    await enter();
     await app.until(() => app.eval("window.answer !== undefined"), "answered");
     assert.equal(await app.eval("window.answer.reason_code"), first);
   }
@@ -295,7 +296,7 @@ test("Enter confirms from the reason field, the first reason is the one of the m
   assert.equal(await has("#sharedPopover .pop-item.active svg"), true, "the chosen reason carries a check");
   await app.eval("(Array.from(document.querySelectorAll('#sharedPopover .pop-item')).pop().click(), true)");
   await app.type("...");
-  await app.key("Enter");
+  await enter();
   assert.equal(await has("#pwConfirmCard .confirm-reason-err:not(.hidden)"), true);
   await app.key("Escape");
   const asks = await app.eval("import('/js/core/confirm-modal.js').then((m) => [m.askText('cancel', 'PW-1'), m.askText('cancel', 3), m.askText('complete', 'PW-1'), m.askText('soft-delete', 3), m.askText('soft-delete', 3, 2)])");

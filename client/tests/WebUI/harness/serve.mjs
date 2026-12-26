@@ -494,6 +494,7 @@ const server = http.createServer(async (req, res) => {
       const o = office.orders.find((x) => x.id === c.order.id);
       Object.assign(o, c.order, { revision: (o.revision || 1) + 1 });
     }
+    if (c.remove) office.orders = office.orders.filter((o) => o.id !== c.remove); // deleted by another user
     if (c.catalogs_down !== undefined) office.faults.catalogs = c.catalogs_down;
     if (c.fill_drafts) office.orders.filter((o) => !o.published_at).forEach((o) => { // ready to publish; the generated drafts have no operator
       Object.assign(o, { performer_username: "an.nv", performer_display_name: "An", received_date: o.received_date || office.today });

@@ -167,7 +167,7 @@ test("The coordinator gives a reason to complete and none to publish", async () 
   assert.deepEqual((await writes()).map((w) => w.path.split("/").pop()), ["publish"]);
 });
 
-test("An order that changes while the question is open is shown and asked about again", async () => {
+test("An order that changes while the question is open is shown, and the user presses the action again", async () => {
   await boot("coord-1");
   const { id } = await openRow("ready");
   await clickSelector(page, "#rpFooter [data-act=cancel]");
@@ -177,7 +177,10 @@ test("An order that changes while the question is open is shown and asked about 
   await press(page, "Enter");
   await sleep(200);
   assert.deepEqual(await writes(), []);
+  assert.equal(await page.eval(q("#pwConfirmModal") + ".classList.contains('hidden')"), true);
+  await clickSelector(page, "#rpFooter [data-act=cancel]");
   await dialogOpen();
+  await sleep(500); // sooner it would be the second half of a double Enter
   await press(page, "Enter");
   await waitFor("Boolean(" + q("#rpHeaderTitle .badge-cancelled") + ")", "cancelled");
   assert.equal((await writes()).length, 1);

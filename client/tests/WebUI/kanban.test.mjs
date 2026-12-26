@@ -562,8 +562,16 @@ test("an alert the filter hides is still announced and can be brought back", asy
   await app.key("Enter");
   await app.until(async () => !(await app.eval("document.querySelector('" + card(r.id) + "').classList.contains('is-urgent')")), "dealt with");
   // An order that is no longer on the list.
-  await app.control({ urgent: [999999], workshop: true });
-  await shows("kanban-gone");
+  const [there, deleted] = (await board("ready")).filter((x) => x.id !== r.id);
+  await app.control({ urgent: [deleted.id], remove: deleted.id, workshop: true });
+  assert.ok((await shows("kanban-gone")).includes(deleted.code));
+  const only = async (key) => app.until(async () => (await app.eval("Array.from(document.querySelectorAll('[data-notice=kanban-gone] button')).map((b) => b.textContent).join()")) === (await tr(key)), key);
+  await only("Btn_Close"); // deleted: nothing to look at
+  await app.click('[data-notice="kanban-gone"] button');
+  assert.equal(await notice("kanban-gone"), null);
+  await app.control({ urgent: [there.id], order: { id: there.id, performer_username: "someone.else" }, faults: { [there.id]: { status: 503, error_code: "server_unavailable" } }, workshop: true }); // no answer about it
+  assert.ok((await shows("kanban-gone")).includes(there.code));
+  await only("HiddenAlert_ViewNow");
 });
 
 test("offline: a dragged card waits, survives closing the app and goes out when the server answers", async () => {

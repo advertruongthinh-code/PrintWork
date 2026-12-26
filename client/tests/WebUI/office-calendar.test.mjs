@@ -278,6 +278,26 @@ test("pressing the order a day shows by itself counts as opening it", async () =
   await app.until(async () => (await seen()).join() === String(at.id), "seen");
 });
 
+test("orders deleted in the agenda leave the panel, also when another tab was opened before the answer", async () => {
+  await openMonth({ actor: "mgr-1" });
+  const all = (await app.orders()).rows;
+  const ids = (await oids()).filter((id) => all.find((r) => String(r.id) === id).status !== "draft").slice(0, 2);
+  await app.click('#calAgendaTbody [data-oid="' + ids[0] + '"]');
+  await app.click('#calAgendaTbody [data-oid="' + ids[1] + '"]', { ctrl: true });
+  await app.until(async () => /\b2\b/.test(await panel()), "panel of two");
+  await app.eval("(() => { const run = window.fetch; window.fetch = async (url, o) => { if (/soft-delete$/.test(String(url))) await new Promise((r) => { window.release = r; }); return run(url, o); }; return true; })()");
+  await app.click("#calBatchActions #ordBatchStateBtn");
+  await app.click('#sharedPopover [data-batch="soft-delete"]');
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "question");
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(() => app.eval("Boolean(window.release)"), "on its way");
+  await app.click('[data-tab="archives"]');
+  await app.eval("(window.release(), true)");
+  await app.until(async () => (await app.orders()).rows.length === all.length - 2, "deleted");
+  await app.click('[data-tab="orders"]');
+  await app.until(async () => !/\b2\b/.test(await panel()), "panel lets go");
+});
+
 test("a calendar that finishes loading after it was left leaves the other tab's detail alone", async () => {
   await app.open({ rows: 200 });
   await app.eval("(() => { const run = window.fetch; window.fetch = async (url, o) => { const res = await run(url, o); if (/\\/local\\/api\\/orders(\\?|$)/.test(String(url))) await new Promise((r) => { window.release = r; }); return res; }; return true; })()");

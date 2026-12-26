@@ -1064,7 +1064,7 @@
   <data name="Office_OpOr" xml:space="preserve"><value>Hoặc</value></data>
   <data name="Office_OpenFileExt" xml:space="preserve"><value>Mở tệp ({0})</value></data>
   <data name="Office_OrderRemoved" xml:space="preserve"><value>Lệnh đang xem đã bị xóa.</value></data>
-  <data name="Office_OrderChangedReview" xml:space="preserve"><value>Lệnh {0} vừa được cập nhật. Hãy xem lại trước khi xác nhận.</value></data>
+  <data name="Office_OrderChangedReview" xml:space="preserve"><value>Lệnh {0} vừa được cập nhật nên thao tác chưa thực hiện. Hãy xem lại rồi bấm lại.</value></data>
   <data name="Office_OtherDate" xml:space="preserve"><value>Ngày khác...</value></data>
   <data name="Office_Overdue" xml:space="preserve"><value>Quá hạn (trước hôm nay)</value></data>
   <data name="Office_PathOutsideRoot" xml:space="preserve"><value>Đường dẫn phải nằm trong {0}.</value></data>

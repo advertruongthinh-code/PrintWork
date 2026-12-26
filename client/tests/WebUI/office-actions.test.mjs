@@ -55,6 +55,8 @@ test("the panel offers soft delete for every published order and a cancelled dra
 });
 
 const ask = (key, ...args) => app.eval("import('/js/core/store.js').then((m) => m.t(" + [key, ...args].map((x) => JSON.stringify(x)).join(", ") + "))");
+const toast = () => app.eval("document.getElementById('toastMsg').textContent");
+const closed = () => app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden')");
 const deletes = async () => (await writes()).filter((w) => w.path.endsWith("/soft-delete"));
 test("deleting says that an order not cancelled yet is cancelled first, and only then asks the server to do so", async () => {
   await app.open({ rows: 60 });
@@ -75,7 +77,7 @@ test("deleting says that an order not cancelled yet is cancelled first, and only
   assert.equal(await app.eval("Boolean(document.querySelector('[data-notice=alerts]'))"), false);
 });
 
-test("an order that changes while the question is open is asked about again, never deleted on the old answer", async () => {
+test("an order that changes while the question is open is neither deleted on the old answer nor asked about by itself", async () => {
   await app.open({ rows: 60, actor: "mgr-1" });
   const row = (await rows()).find((r) => r.status === "ready");
   await app.control({ order: { id: row.id, status: "cancelled" }, event: "local.refresh", data: { scope: "orders", generation: 50 } });
@@ -86,11 +88,61 @@ test("an order that changes while the question is open is asked about again, nev
   await app.until(() => app.eval("Boolean(document.querySelector('#rpHeaderTitle .badge-ready'))"), "the panel follows");
   const { revision } = (await rows()).find((r) => r.id === row.id);
   await app.click("#pwConfirmCard .btn-danger");
-  await app.until(async () => (await dialog()) === (await ask("Office_AskSoftDeleteOpenFormat", row.code)), "asked again, about the new state");
+  await app.until(async () => (await toast()) === (await ask("Office_OrderChangedReview", row.code)), "told");
+  assert.equal(await closed(), true);
+  await app.click('#rpFooter [data-act="soft-delete"]');
+  assert.equal(await dialog(), await ask("Office_AskSoftDeleteOpenFormat", row.code));
   assert.equal((await deletes()).length, 0);
   await app.click("#pwConfirmCard .btn-danger");
   await app.until(async () => (await deletes()).length === 1, "sent");
   assert.deepEqual([(await deletes())[0].body.cancel_first, (await deletes())[0].body.expected_revision], [true, revision]);
+});
+
+const later = (ms) => new Promise((r) => setTimeout(r, ms));
+for (const action of ["soft-delete", "cancel"]) {
+  test("a double click or a double Enter never answers a question nobody has read: " + action, async () => {
+    await app.open({ rows: 60, actor: "mgr-1" });
+    const row = (await rows()).find((r) => r.status === "ready");
+    const button = '#rpFooter [data-act="' + action + '"]';
+    const sent = async () => (await writes()).filter((w) => w.path.endsWith("/" + action)).length;
+    // The order changes while the question is open; the user double-clicks or double-presses the answer.
+    for (const answer of [() => app.dblclick("#pwConfirmCard .btn-danger"), async () => { await app.key("Enter"); await later(120); await app.key("Enter"); }]) {
+      await openOrder(row); // the second click falls on the table behind the question
+      await later(600); // the Enter of the filter is not half of this answer
+      await app.click(button);
+      await dialog();
+      const { revision } = (await rows()).find((r) => r.id === row.id);
+      await app.control({ order: { id: row.id, note: "changed " + revision }, event: "orders_changed", data: { order_id: row.id } });
+      await app.until(() => app.eval("document.getElementById('rpNoteInput').value === 'changed " + revision + "'"), "the panel follows");
+      await answer();
+      await later(300);
+      assert.deepEqual([await sent(), await closed()], [0, true]);
+    }
+    await openOrder(row);
+    await later(600);
+    // Two presses on the button itself: the second one does not answer, a later one does.
+    await app.eval("(document.querySelector('" + button + "').focus(), true)");
+    await app.key("Enter");
+    await dialog();
+    await app.key("Enter");
+    await later(600);
+    assert.deepEqual([await sent(), await closed()], [0, false]);
+    await app.key("Enter");
+    await app.until(async () => (await sent()) === 1, "answered");
+  });
+}
+
+test("a refused or unanswered deletion of an order that is gone empties the panel", async () => {
+  for (const [status, error_code, action] of [[404, "order_not_found", "cancel"], [500, "internal_error", "soft-delete"]]) {
+    await app.open({ rows: 60, actor: "mgr-1" });
+    const row = (await rows()).find((r) => r.status === "ready");
+    await openOrder(row);
+    await app.control({ remove: row.id, faults: { save: { status, error_code, times: 1 } } });
+    await app.click('#rpFooter [data-act="' + action + '"]');
+    await dialog();
+    await app.click("#pwConfirmCard .btn-danger");
+    await app.until(() => app.eval("!document.getElementById('rpFooter')"), "panel empty after " + status);
+  }
 });
 
 test("an order that stopped being cancelled unseen is refused, not deleted", async () => {
