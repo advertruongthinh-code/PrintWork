@@ -110,7 +110,7 @@ export function createBatchBar(ctx) {
     }
     if (action === "duplicate") syncDuplicates();
     busy = false;
-    table.select(all.filter((r) => outcome.get(r.id).state !== "ok").map((r) => r.id));
+    table.select(table.selected.filter((id) => !outcome.has(id) || outcome.get(id).state !== "ok")); // the user may have picked others meanwhile
     report(label, all, outcome, stopText);
     ctx.reload();
   }

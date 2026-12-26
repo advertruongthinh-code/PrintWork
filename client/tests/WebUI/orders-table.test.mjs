@@ -454,3 +454,38 @@ test("Ctrl+A takes the rows in sight, the same from the grid and from a toolbar 
   assert.ok(seen > 0 && seen < 60);
   assert.equal(await pickedFrom("ordersColsBtn"), seen);
 });
+
+test("the hidden Orders table leaves the panel of another tab alone, and the panel follows it again when it opens", async () => {
+  await app.open({ rows: 2000 });
+  const shown = () => app.eval("(document.getElementById('rpHeaderTitle') || { textContent: '' }).textContent");
+  const pick = async (i) => {
+    await app.click("#ordersTbody tr[data-row-idx='" + i + "']");
+    const [id, code] = await app.eval("(() => { const n = document.querySelector('#ordersTbody tr.selected'); return [Number(n.dataset.id), n.querySelector('.cell-code').textContent]; })()");
+    await app.until(async () => (await shown()).includes(code), "in the panel");
+    return { id, code };
+  };
+  const openOther = async (not) => {
+    await app.click('[data-tab="calendar"]');
+    await app.until(() => app.eval("document.querySelectorAll('#calAgendaTbody tr[data-oid]').length > 2"), "agenda"); // 2,000 rows: today has some
+    const oid = await app.eval("Array.from(document.querySelectorAll('#calAgendaTbody tr[data-oid]'), (n) => n.dataset.oid).find((x) => x !== '" + not + "')");
+    await app.click('#calAgendaTbody tr[data-oid="' + oid + '"]');
+    const { code } = (await app.orders()).rows.find((r) => String(r.id) === oid);
+    await app.until(async () => (await shown()).includes(code) && app.eval("Boolean(document.getElementById('rpNoteInput'))"), "the other order");
+    return code;
+  };
+  const a = await pick(3);
+  const b = await openOther(a.id);
+  await app.click("#rpNoteInput");
+  await app.type("Ghi chu dang go");
+  await app.control({ event: "order_deleted", data: { order_id: a.id } });
+  await app.until(() => app.eval("import('/js/core/store.js').then((m) => !m.store.rows.some((r) => r.id === " + a.id + "))"), "gone from the table");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(await app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden')"), true);
+  assert.ok((await shown()).includes(b));
+
+  await app.open({ rows: 2000 });
+  const c = await pick(4);
+  await openOther(c.id);
+  await app.click('[data-tab="orders"]');
+  await app.until(async () => (await shown()).includes(c.code), "the panel is back on the selected row");
+});

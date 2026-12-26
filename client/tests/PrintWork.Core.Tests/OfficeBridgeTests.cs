@@ -748,6 +748,26 @@ namespace PrintWork.Core.Tests
             Assert.Empty(_http.All());
         }
 
+        [Fact]
+        public async Task Files_dropped_before_another_sign_in_are_not_announced_to_the_next_person()
+        {
+            bool switched = false;
+            _http.Gate = r =>
+            {
+                if (!switched && r.Method == HttpMethod.Post && r.RequestUri.AbsolutePath == "/api/dropzone/files")
+                {
+                    switched = true;
+                    SignIn("manager", session: 2);
+                }
+                return Task.CompletedTask;
+            };
+            string root = _store.LoadConfig().OfficeDropzoneUncRoot;
+            await _bridge.DropAsync(new[] { root + @"\2026\a.tif" });
+            Assert.True(switched);
+            await WaitForPushAsync("local.refresh", scope: "dropzone"); // the shared tray still changed
+            Assert.DoesNotContain(_pushed, p => p.Name == "local.tray_added");
+        }
+
         // ---- images --------------------------------------------------------------------------------------------------
 
         [Fact]

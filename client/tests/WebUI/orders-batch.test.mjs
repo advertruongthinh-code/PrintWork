@@ -176,6 +176,28 @@ test("an order cancelled in the question and reopened meanwhile is kept and name
   assert.equal((await rows()).some((r) => r.id === reopened.id), true);
 });
 
+test("a selection made while a batch runs is kept, only the confirmed orders leave it", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  const row = (i) => "#ordersTbody tr[data-row-idx='" + i + "']";
+  const ids = () => app.eval("Array.from(document.querySelectorAll('#ordersTbody tr.selected'), (n) => Number(n.dataset.id))");
+  const at = (i) => app.eval("Number(document.querySelector(\"" + row(i) + "\").dataset.id)");
+  const hold = () => app.eval("(() => { const run = window.fetch; window.fetch = async (url, o) => { if (String(url).includes('/batch/')) { window.fetch = run; await new Promise((r) => { window.release = r; }); } return run(url, o); }; return true; })()");
+  await app.click(row(0));
+  await app.click(row(1), { ctrl: true });
+  await app.click(row(2), { ctrl: true });
+  const [first, other] = [await at(0), await at(5)];
+  await hold();
+  await state("duplicate");
+  await confirmDialog();
+  await app.until(() => app.eval("Boolean(window.release)"), "running");
+  await app.click(row(5));
+  await app.click(row(0), { ctrl: true });
+  assert.deepEqual((await ids()).sort(), [first, other].sort());
+  await app.eval("(window.release(), true)");
+  await app.until(async () => (await rows()).length === 63, "duplicated");
+  await app.until(async () => (await ids()).join() === String(other), "the new choice stays, without the confirmed order");
+});
+
 const dup = (n) => "document.querySelectorAll('[data-notice^=dup-op]').length === " + n;
 const batchOf = (id, status, ids, last_error) => ({ batch_op_id: id, status, created_at_ms: Date.parse("2026-12-16T09:00:00+07:00"), source_order_ids: ids, last_error: last_error || null, retry_count: 1 });
 
