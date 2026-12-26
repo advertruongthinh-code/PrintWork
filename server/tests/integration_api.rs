@@ -1991,6 +1991,9 @@ async fn live_report_rows_carry_file_version_and_expected_delivery() {
     };
 
     let (_, view) = h.call_json("GET", &report_uri, Some(&coord), None).await;
+    let operator = h.login("in01").await;
+    let (status, _) = h.call_json("GET", &report_uri, Some(&operator), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let row1 = live_row(&view, &o1);
     assert_eq!(row1["file_version"], 2);
     assert_eq!(row1["expected_delivery_at"], 1_795_300_000);
@@ -2024,11 +2027,27 @@ async fn live_report_rows_carry_file_version_and_expected_delivery() {
     let frozen = frozen_rows();
     assert_eq!(frozen.len(), 2);
     let mut current = done[0].clone();
-    for action in ["reopen", "replace-file", "complete"] {
+    for action in ["reopen", "replace-file"] {
         current = report_order_action(&h, &coord, &current, action, "r1_v3.tif").await;
     }
+    let (status, current) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{o1}"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": current["order"]["revision"],
+                "expected_delivery_at": 1_795_400_000,
+                "reason_code": "data_entry_correction"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{current}");
+    report_order_action(&h, &coord, &current, "complete", "").await;
     let (_, view) = h.call_json("GET", &report_uri, Some(&coord), None).await;
-    assert_eq!(live_row(&view, &o1)["file_version"], 3);
+    let row1 = live_row(&view, &o1);
+    assert_eq!(row1["file_version"], 3);
+    assert_eq!(row1["expected_delivery_at"], 1_795_400_000);
     assert_eq!(frozen_rows(), frozen);
     for total in ["total_orders", "total_area_mm2"] {
         assert_eq!(view["reports"][0][total], closed["report"][total]);
