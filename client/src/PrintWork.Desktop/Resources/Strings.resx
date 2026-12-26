@@ -941,6 +941,7 @@
   <data name="Err_not_found" xml:space="preserve"><value>Không tìm thấy mục được yêu cầu.</value></data>
   <data name="Err_not_implemented" xml:space="preserve"><value>Chức năng này chưa có trong phiên bản hiện tại.</value></data>
   <data name="Err_method_not_allowed" xml:space="preserve"><value>Thao tác này không được hỗ trợ.</value></data>
+  <data name="Update_Timeout" xml:space="preserve"><value>Máy chủ ngừng trả lời nên chưa cập nhật được. Hãy thử lại.</value></data>
   <data name="Update_HandoffFailed" xml:space="preserve"><value>Chưa chuyển được sang bản mới. PrintWork vẫn chạy bản hiện tại; hãy thử lại.</value></data>
   <data name="Settings_NetworkFolders" xml:space="preserve"><value>Thư mục mạng</value></data>
   <data name="Settings_OfficeSanXuatUnc" xml:space="preserve"><value>Đường dẫn SMB SanXuat (Văn phòng)</value></data>

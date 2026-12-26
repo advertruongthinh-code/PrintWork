@@ -1,0 +1,341 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using PrintWork.Core.Contracts;
+using PrintWork.Core.Services;
+using PrintWork.Desktop;
+using PrintWork.Desktop.Services;
+using Xunit;
+
+namespace PrintWork.Core.Tests
+{
+    /// <summary>Which server a version check and a package download reach, and how they end when it goes silent.</summary>
+    public sealed class UpdateRouteTests : IDisposable
+    {
+        private const string Deployment = "77dd6a1d-342f-4ae7-a534-b27334063f13";
+        private const string Other = "fb96629e-184d-49ab-ac56-52d26d921e54";
+        private readonly TempDirScope _tmp = new();
+        private readonly List<string> _asked = new();
+        private readonly LocalConfigStore _store;
+
+        public UpdateRouteTests()
+        {
+            _store = new LocalConfigStore(Path.Combine(_tmp.Path, "data"));
+            Directory.CreateDirectory(Path.Combine(_tmp.Path, "app"));
+            File.WriteAllText(Path.Combine(_tmp.Path, "app", "PrintWork.Desktop.exe"), "x");
+        }
+
+        public void Dispose() => _tmp.Dispose();
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task A_faster_server_of_another_deployment_is_not_asked_while_a_matching_one_answers(bool dataRouteLost)
+        {
+            using ApiClient api = Api(path => null);
+            var updates = new UpdateService(api, _store);
+            await api.RefreshRoutesAsync();
+            if (dataRouteLost)
+            {
+                api.MarkDeploymentMismatch(new Uri("https://good.example.test"));
+            }
+
+            UpdateEvaluationResult result = await updates.CheckForUpdatesAsync();
+
+            Assert.Equal(UpdateEvaluationStatus.SoftUpdateAvailable, result.Status);
+            Assert.False(updates.IsMandatoryLocked);
+            Assert.Equal(new[] { "good /api/version" }, _asked);
+        }
+
+        [Fact]
+        public async Task A_server_of_another_deployment_is_left_as_soon_as_a_matching_one_answers_again()
+        {
+            bool goodIsDown = true;
+            using ApiClient api = Api(path => null, id => id == "good" && goodIsDown);
+            await api.RefreshRoutesAsync();
+            Assert.Null(api.Routes.State.ActiveDataEndpoint);
+            goodIsDown = false;
+
+            Assert.Equal("1.1.0", (await api.GetVersionAsync()).LatestVersion);
+        }
+
+        [Theory]
+        [InlineData(true, "failed", "fast /api/version, good /api/version, good /api/updates/PrintWork.zip")]
+        [InlineData(false, "optional_available", "fast /api/version, good /api/version")]
+        public async Task A_route_chosen_during_a_check_of_another_one_is_asked_afterwards(bool start, string end, string asked)
+        {
+            using var inVersion = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            using ApiClient api = Api(path =>
+            {
+                if (path == "fast /api/version")
+                {
+                    inVersion.Set();
+                    release.Wait(5000);
+                }
+                return null;
+            });
+            CoreBridgeBackend backend = Backend(api);
+            var seen = new List<string>();
+            backend.UpdateStatusChanged += s =>
+            {
+                lock (seen)
+                {
+                    seen.Add(s.State + " " + s.LatestVersion);
+                }
+            };
+            Task check = Task.Run(() => backend.CheckForUpdateAsync(CancellationToken.None, "fast"));
+            Assert.True(inVersion.Wait(5000));
+
+            _ = start ? backend.StartUpdate("good") : await backend.CheckForUpdateAsync(CancellationToken.None, "good");
+            release.Set();
+            await check;
+
+            await EndsIn(backend, end);
+            lock (_asked)
+            {
+                Assert.Equal(asked, string.Join(", ", _asked));
+            }
+            lock (seen)
+            {
+                Assert.DoesNotContain("optional_available 1.2.0", seen); // the answer of the other route
+            }
+        }
+
+        [Fact]
+        public async Task A_later_check_of_another_server_does_not_move_the_download()
+        {
+            using ApiClient api = Api(path => null);
+            var updates = new UpdateService(api, _store) { AppDirectory = Path.Combine(_tmp.Path, "app") };
+            ReleaseManifestResponse manifest = await api.GetVersionAsync(default, Route(api, "good"));
+            await api.GetVersionAsync(default, Route(api, "fast"));
+
+            await Assert.ThrowsAsync<ApiException>(() => updates.PreparePortableUpdateAsync(manifest)); // 404, there is no package
+
+            Assert.Equal("good /api/updates/PrintWork.zip", _asked.Last());
+        }
+
+        [Theory]
+        [InlineData("/api/version", false, "manifest_error")]
+        [InlineData("/api/version", true, "manifest_error")]
+        [InlineData("/api/updates/PrintWork.zip", false, "failed")]
+        [InlineData("/api/updates/PrintWork.zip", true, "failed")]
+        public async Task A_server_that_goes_silent_ends_the_update_with_a_timeout(string silentPath, bool afterSomeBytes, string end)
+        {
+            using var server = new SilentServer(silentPath, afterSomeBytes, Manifest("good"));
+            using var api = new ApiClient(_store, "1.0.0", server, Catalog());
+            api.VersionTimeLimit = TimeSpan.FromSeconds(2);
+            api.DownloadStallLimit = TimeSpan.FromSeconds(1);
+            CoreBridgeBackend backend = Backend(api);
+
+            backend.StartUpdate("good");
+
+            await EndsIn(backend, end);
+            Assert.Equal("Update_Timeout", backend.GetUpdateStatus().ErrorKey);
+        }
+
+        [Fact]
+        public async Task A_slow_download_that_keeps_moving_is_not_cut_off()
+        {
+            using var server = new SilentServer("/none", false, Manifest("good"), TimeSpan.FromMilliseconds(200));
+            using var api = new ApiClient(_store, "1.0.0", server, Catalog());
+            api.DownloadStallLimit = TimeSpan.FromSeconds(1);
+            string package = Path.Combine(_tmp.Path, "package.zip");
+
+            ReleaseManifestResponse manifest = await api.GetVersionAsync(default, Route(api, "good"));
+            await api.DownloadUpdateToFileAsync(manifest.DownloadUrl, package, endpoint: manifest.Endpoint);
+
+            Assert.Equal(10, new FileInfo(package).Length); // one byte each 200 ms, twice the limit in all
+        }
+
+        [Fact]
+        public async Task The_lock_with_a_manifest_that_cannot_be_read_names_the_error_and_offers_a_retry()
+        {
+            using ApiClient api = Api(path => path.EndsWith("/api/version") ? new HttpResponseMessage(HttpStatusCode.BadGateway) : null);
+            var updates = new UpdateService(api, _store);
+            var backend = new CoreBridgeBackend(api, _store, updates, () => null, () => { }, () => new string[0]);
+            await backend.CheckForUpdateAsync(CancellationToken.None);
+            Assert.Equal("manifest_error", backend.GetUpdateStatus().State);
+
+            updates.MarkUpgradeRequired();
+            Assert.Equal("required", backend.GetUpdateStatus().State);
+            Assert.Null(backend.GetUpdateStatus().ErrorKey); // the one of the earlier check
+
+            backend.StartUpdate();
+            for (int i = 0; i < 200 && backend.GetUpdateStatus().ErrorKey is null; i++)
+            {
+                await Task.Delay(25);
+            }
+            UpdateStatusView status = backend.GetUpdateStatus();
+            Assert.Equal("required Err_manifest_unavailable True", status.State + " " + status.ErrorKey + " " + status.CanRetry);
+        }
+
+        [Fact]
+        public async Task A_click_overtaken_by_the_lock_leaves_the_gate_waiting_and_nothing_running()
+        {
+            using var inVersion = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            using ApiClient api = Api(path =>
+            {
+                if (path == "good /api/version")
+                {
+                    inVersion.Set();
+                    release.Wait(5000);
+                }
+                return null;
+            });
+            var updates = new UpdateService(api, _store);
+            var backend = new CoreBridgeBackend(api, _store, updates, () => null, () => { }, () => new string[0]);
+            Task check = Task.Run(() => backend.CheckForUpdateAsync(CancellationToken.None));
+            Assert.True(inVersion.Wait(5000));
+
+            updates.MarkUpgradeRequired();
+            backend.StartUpdate();
+            release.Set();
+            await check;
+            await EndsIn(backend, "required");
+            await Task.Delay(300);
+
+            Assert.Equal("required", backend.GetUpdateStatus().State);
+            Assert.True(backend.GetUpdateStatus().CanRetry);
+            Assert.DoesNotContain(_asked, a => a.Contains("/api/updates/"));
+        }
+
+        [Theory]
+        [InlineData(true, false, "preparing", false)] // the download goes on without the window
+        [InlineData(true, false, "handing_off", false)]
+        [InlineData(true, false, "failed", true)]
+        [InlineData(true, false, "optional_available", true)]
+        [InlineData(true, true, "failed", false)] // a session, the gate or an installer took over
+        [InlineData(false, false, "failed", false)] // the window is still there
+        public void The_process_ends_with_the_sign_in_window_or_with_the_update_that_outlived_it(bool closed, bool stillNeeded, string state, bool ends) =>
+            Assert.Equal(ends, App.EndsAfterLoginClosed(closed, stillNeeded, state));
+
+        private static async Task EndsIn(CoreBridgeBackend backend, string state)
+        {
+            for (int i = 0; i < 400 && backend.GetUpdateStatus().State != state; i++)
+            {
+                await Task.Delay(25);
+            }
+            Assert.Equal(state, backend.GetUpdateStatus().State);
+        }
+
+        private CoreBridgeBackend Backend(ApiClient api) => new(api, _store,
+            new UpdateService(api, _store) { AppDirectory = Path.Combine(_tmp.Path, "app") }, () => null, () => { }, () => new string[0]);
+
+        private static TrustedEndpoint Route(ApiClient api, string id) => api.Routes.Endpoints.First(e => e.Id == id);
+
+        private ConfiguredEndpointCatalog Catalog()
+        {
+            string Entry(string id) => "{\"id\":\"" + id + "\",\"label\":\"" + id + "\",\"origin\":\"https://" + id + ".example.test\",\"expected_dns_name\":\"" +
+                id + ".example.test\",\"expected_deployment_id\":\"" + (id == "fast" ? Other : Deployment) + "\",\"pins\":[]}";
+            return new ConfiguredEndpointCatalog(TrustedEndpointCatalog.Parse(
+                "{\"catalog_version\":1,\"endpoints\":[" + Entry("good") + "," + Entry("stale") + "," + Entry("fast") + "]}"), _store);
+        }
+
+        private static string Manifest(string id) => "{\"latest_version\":\"" + (id == "stale" ? "9.0.0" : id == "fast" ? "1.2.0" : "1.1.0") +
+            "\",\"min_supported_version\":\"" + (id == "stale" ? "9.0.0" : "0.9.0") +
+            "\",\"filename\":\"PrintWork.zip\",\"download_url\":\"/api/updates/PrintWork.zip\",\"sha256\":\"00\",\"signature\":\"AA==\"}";
+
+        /// <summary>"stale" was confirmed as the deployment of "good", answers as another one now and is the first to answer. "fast" belongs to a third.</summary>
+        private ApiClient Api(Func<string, HttpResponseMessage?> answer, Func<string, bool>? isDown = null) => new(_store, "1.0.0", new StubHttpHandler((r, _) =>
+        {
+            string id = r.RequestUri!.Host.Split('.')[0];
+            string path = r.RequestUri.AbsolutePath;
+            if (id is not ("good" or "stale" or "fast") || isDown?.Invoke(id) == true)
+            {
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+            if (path == "/api/health")
+            {
+                Thread.Sleep(id == "stale" ? 0 : 150);
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + (id == "good" ? Deployment : Other) + "\"}");
+            }
+            lock (_asked)
+            {
+                _asked.Add(id + " " + path);
+            }
+            return answer(id + " " + path) ?? (path == "/api/version" ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, Manifest(id))
+                : StubHttpHandler.JsonResponse(HttpStatusCode.NotFound, "{}"));
+        }), Catalog());
+
+        /// <summary>The real network stack of net48 against a loopback server that keeps the connection open and says nothing more.</summary>
+        private sealed class SilentServer : DelegatingHandler
+        {
+            private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+            private readonly string _silentPath;
+            private readonly bool _afterSomeBytes;
+            private readonly string _manifest;
+            private readonly TimeSpan _pause;
+            private readonly List<TcpClient> _open = new();
+
+            public SilentServer(string silentPath, bool afterSomeBytes, string manifest, TimeSpan pause = default) : base(new HttpClientHandler { UseProxy = false })
+            {
+                (_silentPath, _afterSomeBytes, _manifest, _pause) = (silentPath, afterSomeBytes, manifest, pause);
+                _listener.Start();
+                _ = Task.Run(async () =>
+                {
+                    while (true)
+                    {
+                        TcpClient client = await _listener.AcceptTcpClientAsync();
+                        lock (_open)
+                        {
+                            _open.Add(client);
+                        }
+                        _ = Task.Run(() => AnswerAsync(client.GetStream()));
+                    }
+                });
+            }
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            {
+                request.RequestUri = new Uri("http://127.0.0.1:" + ((IPEndPoint)_listener.LocalEndpoint).Port + request.RequestUri!.AbsolutePath);
+                return base.SendAsync(request, ct);
+            }
+
+            private async Task AnswerAsync(NetworkStream stream)
+            {
+                using var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, leaveOpen: true);
+                string path = (await reader.ReadLineAsync()).Split(' ')[1];
+                while (!string.IsNullOrEmpty(await reader.ReadLineAsync()))
+                {
+                }
+                string body = path == "/api/health" ? "{\"deployment_id\":\"" + Deployment + "\"}" : path == "/api/version" ? _manifest : "0123456789";
+                if (path == _silentPath && !_afterSomeBytes)
+                {
+                    return;
+                }
+                await WriteAsync("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " + body.Length + "\r\n\r\n");
+                if (path == _silentPath)
+                {
+                    await WriteAsync(body.Substring(0, 3));
+                    return;
+                }
+                foreach (string part in _pause == default || !path.StartsWith("/api/updates/") ? new[] { body } : body.Select(c => c.ToString()).ToArray())
+                {
+                    await WriteAsync(part);
+                    await Task.Delay(_pause);
+                }
+
+                Task WriteAsync(string text) => stream.WriteAsync(Encoding.ASCII.GetBytes(text), 0, text.Length);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                _listener.Stop();
+                lock (_open)
+                {
+                    _open.ForEach(c => c.Close());
+                }
+                base.Dispose(disposing);
+            }
+        }
+    }
+}

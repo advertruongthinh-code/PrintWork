@@ -504,10 +504,11 @@ namespace PrintWork.Core.Services
 
                 EndpointProbeResult[] probes = endpoints.Select((endpoint, i) =>
                     observed[i] ?? new EndpointProbeResult(endpoint, null, null)).ToArray();
-                var reachable = probes.Where(probe => probe.RoundtripMs.HasValue &&
-                    probe.Endpoint.ExpectedDeploymentId != Guid.Empty).OrderBy(probe => probe.RoundtripMs);
-                TrustedEndpoint? update = reachable.FirstOrDefault(probe => probe.Endpoint == requested)?.Endpoint ??
-                    reachable.FirstOrDefault()?.Endpoint;
+                // A server that answers as another deployment may still bring an update, but only when no matching one answers.
+                TrustedEndpoint? update = data ?? probes.Where(probe => probe.RoundtripMs.HasValue &&
+                        probe.Endpoint.ExpectedDeploymentId != Guid.Empty)
+                    .OrderByDescending(probe => probe.DeploymentMatches).ThenByDescending(probe => probe.Endpoint == requested)
+                    .ThenBy(probe => probe.RoundtripMs).FirstOrDefault()?.Endpoint;
                 ct.ThrowIfCancellationRequested();
                 var result = new ActiveEndpointState(data, update, Array.AsReadOnly(probes));
                 bool changed;

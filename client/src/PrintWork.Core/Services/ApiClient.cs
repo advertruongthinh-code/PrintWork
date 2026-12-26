@@ -56,7 +56,6 @@ namespace PrintWork.Core.Services
         private readonly ConcurrentDictionary<TrustedEndpoint, byte> _untrustedRoots = new();
         private readonly bool _fixtureTransport;
         private readonly HttpMessageHandler? _handler;
-        private TrustedEndpoint? _manifestEndpoint;
         private SessionContext? _session;
         private PinnedRoute? _pinnedRoute;
         private readonly object _recoveryLock = new();
@@ -201,7 +200,6 @@ namespace PrintWork.Core.Services
             _pendingLanCertificates.Clear();
             _untrustedRoots.Clear();
             Volatile.Write(ref _pinnedRoute, null);
-            Volatile.Write(ref _manifestEndpoint, null);
             Routes.ResetCatalogState();
             return true;
         }
@@ -451,7 +449,10 @@ namespace PrintWork.Core.Services
         }
 
         /// <summary><paramref name="chosen"/>: ask this route and no other, and only when it is confirmed and answers as the confirmed deployment.</summary>
-        public async Task<ReleaseManifestResponse> GetVersionAsync(CancellationToken ct = default, TrustedEndpoint? chosen = null)
+        public Task<ReleaseManifestResponse> GetVersionAsync(CancellationToken ct = default, TrustedEndpoint? chosen = null)
+            => WithinAsync(VersionTimeLimit, ct, (limit, stalled) => UnlessAsync(stalled, ReadVersionAsync(chosen, limit.Token)));
+
+        private async Task<ReleaseManifestResponse> ReadVersionAsync(TrustedEndpoint? chosen, CancellationToken ct)
         {
             if (_fixtureTransport)
             {
@@ -463,12 +464,43 @@ namespace PrintWork.Core.Services
             {
                 throw RouteUnavailable();
             }
-            TrustedEndpoint endpoint = chosen ?? Routes.State.ActiveUpdateEndpoint ??
+            // Without a data route look again: the update route of an earlier look may belong to another deployment.
+            TrustedEndpoint endpoint = chosen ?? Routes.State.ActiveDataEndpoint ??
                 (await RefreshRoutesAsync(ct)).ActiveUpdateEndpoint ?? throw RouteUnavailable();
             using var req = BuildRequest(HttpMethod.Get, "/api/version", null, endpoint.Origin);
             ReleaseManifestResponse manifest = await SendJsonAsync<ReleaseManifestResponse>(req, ct);
-            Volatile.Write(ref _manifestEndpoint, endpoint);
+            manifest.Endpoint = endpoint;
             return manifest;
+        }
+
+        /// <summary>Test hooks. The second one is the longest pause without a byte: slow workshop PCs get all the time they need.</summary>
+        internal TimeSpan VersionTimeLimit { get; set; } = DefaultRequestTimeout;
+        internal TimeSpan DownloadStallLimit { get; set; } = TimeSpan.FromSeconds(60);
+
+        /// <summary>Ends in a TimeoutException when the limit passes; the work may move the limit on.</summary>
+        private static async Task<T> WithinAsync<T>(TimeSpan time, CancellationToken ct, Func<CancellationTokenSource, Task, Task<T>> work)
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            Task stalled = Task.Delay(Timeout.Infinite, limit.Token);
+            limit.CancelAfter(time);
+            try
+            {
+                return await work(limit, stalled);
+            }
+            catch (Exception ex) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                throw new TimeoutException("The server stopped answering.", ex);
+            }
+        }
+
+        /// <summary>net48 does not cancel a response body that is being read, so a stalled one is left behind, not waited for.</summary>
+        private static async Task<T> UnlessAsync<T>(Task stalled, Task<T> work)
+        {
+            if (await Task.WhenAny(work, stalled) != work)
+            {
+                await stalled; // throws
+            }
+            return await work;
         }
 
         private const long MaxUpdateDownloadBytes = 100L * 1024 * 1024;
@@ -477,7 +509,8 @@ namespace PrintWork.Core.Services
             string downloadUrl,
             string destinationPath,
             IProgress<double>? progress = null,
-            CancellationToken ct = default)
+            CancellationToken ct = default,
+            TrustedEndpoint? endpoint = null)
         {
             if (string.IsNullOrEmpty(downloadUrl) ||
                 !downloadUrl.StartsWith("/api/updates/", StringComparison.Ordinal) ||
@@ -499,11 +532,21 @@ namespace PrintWork.Core.Services
                 throw new InvalidDataException("Invalid update installer path.");
             }
 
-            TrustedEndpoint? endpoint = null;
-            if (!_fixtureTransport)
+            if (!_fixtureTransport && (endpoint is null || !Routes.Endpoints.Contains(endpoint)))
             {
-                endpoint = Volatile.Read(ref _manifestEndpoint) ?? throw RouteUnavailable();
+                throw RouteUnavailable();
             }
+            await WithinAsync(DownloadStallLimit, ct, async (limit, stalled) =>
+            {
+                await DownloadUpdateCoreAsync(downloadUrl, destinationPath, progress, endpoint, limit, stalled);
+                return true;
+            });
+        }
+
+        private async Task DownloadUpdateCoreAsync(string downloadUrl, string destinationPath, IProgress<double>? progress,
+            TrustedEndpoint? endpoint, CancellationTokenSource limit, Task stalled)
+        {
+            CancellationToken ct = limit.Token;
             using var req = BuildRequest(HttpMethod.Get, downloadUrl, null, endpoint?.Origin);
             using HttpResponseMessage resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!resp.IsSuccessStatusCode)
@@ -527,8 +570,9 @@ namespace PrintWork.Core.Services
             byte[] buffer = new byte[81920];
             long copied = 0;
             int read;
-            while ((read = await src.ReadAsync(buffer, 0, buffer.Length, ct)) > 0)
+            while ((read = await UnlessAsync(stalled, src.ReadAsync(buffer, 0, buffer.Length, ct))) > 0)
             {
+                limit.CancelAfter(DownloadStallLimit);
                 copied += read;
                 if (copied > MaxUpdateDownloadBytes)
                 {

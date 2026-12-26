@@ -966,6 +966,7 @@ namespace PrintWork.Core.Contracts
         public const string ErrorDuplicatePendingUnreadable = "Err_duplicate_pending_unreadable";
         public const string ErrorDuplicateInProgress = "Err_duplicate_in_progress";
         public const string BatchDuplicateRepeatConfirm = "Batch_DuplicateRepeatConfirm";
+        public const string UpdateTimeout = "Update_Timeout";
         public const string UpdateHandoffFailed = "Update_HandoffFailed";
         public const string SettingsNetworkFolders = "Settings_NetworkFolders";
         public const string SettingsOfficeSanXuatUnc = "Settings_OfficeSanXuatUnc";

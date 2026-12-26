@@ -246,6 +246,45 @@ test("a check that finds a required update opens its own screen", async () => {
   await page.close();
 });
 
+test("a required update whose manifest cannot be read says so and can be tried again", async () => {
+  const page = await browser.open("required-down", { ready: "document.activeElement.classList.contains('btn-primary')" });
+  const gate = () => page.run(() => {
+    const q = (s) => document.querySelector("#updateView " + s);
+    return [q(".form-err").textContent, Boolean(q(".upd-progress-label").offsetParent), q(".btn-primary").textContent, q(".btn-primary").disabled];
+  });
+  const ready = await gate();
+  assert.deepEqual([ready[0], ready[1], ready[3]], ["", true, false]);
+  for (let i = 0; i < 2; i++) {
+    await click(page, "#updateView .btn-primary");
+    await page.until("!document.querySelector('#updateView .form-err').textContent");
+    await page.until("document.querySelector('#updateView .form-err').textContent");
+    assert.deepEqual(await gate(), ["Ch\u01b0a \u0111\u1ecdc \u0111\u01b0\u1ee3c th\u00f4ng tin phi\u00ean b\u1ea3n t\u1eeb m\u00e1y ch\u1ee7.", false, "Th\u1eed l\u1ea1i", false]);
+  }
+  await page.close();
+});
+
+test("a message in the footer of Settings takes the place of the version text only", async () => {
+  for (const size of [undefined, { width: 220, height: 227 }]) {
+    const page = await browser.open("bad-folder", size);
+    await click(page, "#settingsBtn");
+    await click(page, "#saveSettingsBtn");
+    await page.until("document.getElementById('settingsMsg').textContent");
+    const at = await page.run(() => ["setUpdBtn", "settingsMsg", "saveSettingsBtn", "setUpdText"].map((id) => {
+      const n = document.getElementById(id), r = n.getBoundingClientRect();
+      return { shown: Boolean(n.offsetParent), left: r.left, right: r.right, top: r.top, bottom: r.bottom, cut: n.scrollWidth > n.clientWidth || n.scrollHeight > n.clientHeight + 1 };
+    }));
+    assert.deepEqual(at.map((b) => b.shown), [true, true, true, false], JSON.stringify(at));
+    at.slice(0, 3).forEach((b, i, all) => {
+      assert.ok(!b.cut && b.left >= 0 && b.right <= (size ? 220 : 440), JSON.stringify(at));
+      assert.ok(!i || all[i - 1].right <= b.left || all[i - 1].bottom <= b.top, JSON.stringify(at)); // side by side or below
+    });
+    await click(page, "#setUpdBtn");
+    await page.until("document.querySelector('#setUpdText.ok')");
+    assert.equal(await shown(page, "settingsView") && await page.run(() => Boolean(document.getElementById("setUpdText").offsetParent)), true);
+    await page.close();
+  }
+});
+
 test("a long version number leaves Save settings whole, also at 200 % zoom", async () => {
   for (const size of [undefined, { width: 220, height: 227 }]) {
     const page = await browser.open("soft-update-long", size);

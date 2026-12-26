@@ -62,9 +62,10 @@ namespace PrintWork.Core.Tests
             var mismatch = await Assert.ThrowsAsync<ApiException>(() => api.LoginAsync("in01", "fixture-password"));
             Assert.Equal("deployment_mismatch", mismatch.ErrorCode);
             Assert.Null(api.Routes.State.ActiveDataEndpoint);
-            Assert.Equal("1.2.0", (await api.GetVersionAsync()).LatestVersion);
+            ReleaseManifestResponse manifest = await api.GetVersionAsync();
+            Assert.Equal("1.2.0", manifest.LatestVersion);
             string download = Path.Combine(tmp.Path, "installer.exe");
-            await api.DownloadUpdateToFileAsync("/api/updates/printwork.exe", download);
+            await api.DownloadUpdateToFileAsync("/api/updates/printwork.exe", download, endpoint: manifest.Endpoint);
             Assert.Equal("installer fixture", File.ReadAllText(download));
         }
 

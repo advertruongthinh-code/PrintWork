@@ -47,6 +47,7 @@ namespace PrintWork.Desktop
         private long? _currentSessionId;
         private RememberedSession? _currentSession;
         private bool _isExitingForUpdate;
+        private bool _loginClosedUnderUpdate;
         private bool _isTransitioningWindow;
 
         private LocalConfigStore? _configStore;
@@ -409,16 +410,26 @@ namespace PrintWork.Desktop
                 _webWindows.WebWindowClosedByUser += () =>
                 {
                     // Closing the login window with no session ends the process (section 2 case b), but not under an update that is on its way.
-                    if (!_currentSessionId.HasValue && _activeWindow is null && !_isExitingForUpdate &&
-                        backend.GetUpdateStatus().State is not ("preparing" or "ready_to_handoff" or "handing_off"))
-                    {
-                        Shutdown(0);
-                    }
+                    _loginClosedUnderUpdate = !_currentSessionId.HasValue;
+                    EndAfterLoginClosed(backend.GetUpdateStatus().State);
                 };
+                // Under an update it ends when that did not go through, or a process without a window would stay.
+                backend.UpdateStatusChanged += status => Dispatcher.BeginInvoke(new Action(() => EndAfterLoginClosed(status.State)));
                 _webWindows.FilesDropped += files => _ = StageDroppedFilesAsync(backend.Office, files);
                 _webWindows.WebWindowFailed += failureKey => Dispatcher.BeginInvoke(new Action(() => FallBackToWpf(failureKey)));
             }
         }
+
+        private void EndAfterLoginClosed(string updateState)
+        {
+            if (EndsAfterLoginClosed(_loginClosedUnderUpdate, _currentSessionId.HasValue || _activeWindow is not null || _isExitingForUpdate, updateState))
+            {
+                Shutdown(0);
+            }
+        }
+
+        internal static bool EndsAfterLoginClosed(bool loginClosed, bool stillNeeded, string updateState) =>
+            loginClosed && !stillNeeded && updateState is not ("preparing" or "ready_to_handoff" or "handing_off");
 
         /// <summary>The page shows the new tray by itself; refused files and errors have no request to answer, so the tray icon tells.</summary>
         private async Task StageDroppedFilesAsync(OfficeBridge? office, IReadOnlyList<string> files)
@@ -917,6 +928,7 @@ namespace PrintWork.Desktop
         private void ShowWebWindow()
         {
             _wakeRequested = false;
+            _loginClosedUnderUpdate = false;
             if (_webWindows is null || _webWindows.TryOpen(out string? failureKey))
             {
                 return;
