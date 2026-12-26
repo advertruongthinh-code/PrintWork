@@ -152,7 +152,7 @@ test("one order is duplicated from its panel through the batch route, with the r
   assert.ok((await app.eval("document.getElementById('rpHeaderTitle').textContent")).includes(row.code)); // the panel stays on the order
   await app.control({ duplicates: [{ batch_op_id: "op-9", status: "pending", created_at_ms: Date.parse("2026-12-16T09:00:00+07:00"), source_order_ids: [row.id], last_error: null, retry_count: 0 }] });
   await duplicate();
-  await app.until(() => app.eval("Boolean(document.querySelector('#pwConfirmCard .btn-danger'))"), "repeat question");
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement) && Boolean(document.querySelector('#pwConfirmCard .btn-danger'))"), "repeat question");
   await app.key("Escape");
   assert.equal((await rows()).length, 61);
 });
@@ -190,5 +190,22 @@ test("batch operator and printer changes are confirmed for every role, with the 
       await app.key("Escape");
       await selectAll();
     }
+  }
+});
+
+test("every button of the order fits in the panel with its whole text", async () => {
+  await app.open({ rows: 60 });
+  const all = await rows();
+  for (const status of ["draft", "sync", "ready", "done", "cancelled"]) {
+    await openOrder(all.find((r) => r.status === status));
+    const cut = await app.eval(`(() => {
+      const edge = document.getElementById("rpFooter").getBoundingClientRect();
+      return Array.from(document.querySelectorAll("#rpFooter button")).filter((b) => {
+        const r = b.getBoundingClientRect();
+        const text = b.querySelector(".btn-txt");
+        return r.right > edge.right || r.left < edge.left || (text && text.scrollWidth > text.clientWidth);
+      }).map((b) => b.dataset.act || b.id);
+    })()`);
+    assert.deepEqual(cut, [], status);
   }
 });

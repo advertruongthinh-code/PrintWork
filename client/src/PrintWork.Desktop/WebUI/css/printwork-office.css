@@ -460,7 +460,7 @@ html[data-theme="dark"] .badge-excel { background: #1D8A4E; }
 .date-nav-mid:hover:not(:disabled) { background: var(--fill-ghost-hover); }
 .date-nav-mid-lead { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
 .w-open-file { width: 92px; }
-.w-footer-act { width: 112px; }
+.w-footer-act { flex: 0 1 112px; min-width: 0; padding: 0 8px; } /* gives way when a draft shows five buttons */
 .w-footer-save { width: 74px; }
 
 .toolbar .btn.adaptive-btn {
@@ -1297,7 +1297,7 @@ html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); c
 
 .rp-footer { border-top: 1px solid var(--border-hairline); background: var(--bg-sidebar); padding: 8px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
 .rp-footer-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.rp-footer-actions { display: flex; align-items: center; gap: 6px; }
+.rp-footer-actions { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
 
 /* Confirmation Modal Dialog (z-index 70: below .popover 80 & .pw-tooltip 95) */
 .pw-modal-backdrop {
