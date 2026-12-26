@@ -843,7 +843,7 @@ function applyUpdateStatus(s) {
     return;
   }
   if (state.view === "update") { showView("login"); syncSubmitState(); ui.username.focus(); }
-  if (state.userStartedUpdate && s.state === "failed") setMsg("error", t(s.error_key || "Update_Failed"));
+  if (state.userStartedUpdate && (s.state === "failed" || s.state === "manifest_error")) setMsg("error", t(s.error_key || "Update_Failed"));
   state.userStartedUpdate = false;
   syncUpdatePill();
 }

@@ -123,7 +123,7 @@ export function createStatusNotices(app) {
       if (!was) view.focus();
       return;
     }
-    if (started && s.state === "failed") showToast(t(s.error_key || "Update_Failed"));
+    if (started && (s.state === "failed" || s.state === "manifest_error")) showToast(t(s.error_key || "Update_Failed"));
     started = false;
     if (s.state === "optional_available") offer(s.latest_version);
     else if (s.state === "up_to_date") offer(null);

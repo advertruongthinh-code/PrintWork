@@ -173,6 +173,17 @@ test("starting an update keeps focus inside the update view", async () => {
   await page.close();
 });
 
+test("an optional update without a manifest returns to the login form and says why", async () => {
+  const page = await browser.open("soft-update-down");
+  await page.until("!document.getElementById('updatePill').classList.contains('hidden')");
+  await click(page, "#updatePill");
+  await page.until("!document.getElementById('pwModal').classList.contains('hidden')");
+  await click(page, "#pwModalCard .btn-primary");
+  await page.until("document.getElementById('formMsg').classList.contains('error') && document.getElementById('formMsg').textContent");
+  assert.equal(await page.run(() => document.getElementById("updateView").offsetParent), null);
+  await page.close();
+});
+
 test("at 200 % zoom the login view scrolls to a full-height server list and the submit button", async () => {
   const page = await browser.open("lan-ok", { width: 220, height: 227 });
   const measure = (selector) => page.run((s) => {

@@ -91,6 +91,65 @@ namespace PrintWork.Core.Tests
             Assert.Equal("NAS moi", shown.Routes[0].Label);
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task The_workshop_route_is_hidden_only_while_nothing_answers_there(bool answers)
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var catalog = new ConfiguredEndpointCatalog(TrustedEndpointCatalog.Parse("{\"catalog_version\":1,\"endpoints\":[]}"), store);
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((r, _) => answers && r.RequestUri.Host == "192.168.1.10"
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"77dd6a1d-342f-4ae7-a534-b27334063f13\"}")
+                : new HttpResponseMessage(HttpStatusCode.NotFound)), catalog);
+            var backend = new CoreBridgeBackend(api, store, new UpdateService(api, store), () => null, () => { }, () => new string[0]);
+
+            RouteView workshop = (await backend.GetRoutesAsync(CancellationToken.None)).Routes.Single(r => r.EndpointId == "lan-workshop");
+
+            // A first-time PC still has to confirm the server, so the user must see the route.
+            Assert.Equal(answers ? RouteStatus.PendingDeploymentConfirm : RouteStatus.Offline, workshop.Status);
+            Assert.Equal(!answers, workshop.Hidden);
+        }
+
+        [Theory]
+        [InlineData("1.1.0", "0.9.0", "checking preparing", "failed")]
+        [InlineData("1.0.0", "0.9.0", "checking", "up_to_date")]
+        [InlineData("1.1.0", "1.1.0", "checking required", "required")] // the gate of the 426 lock takes over, nothing starts by itself
+        [InlineData(null, null, "checking", "manifest_error")]
+        public async Task Update_now_after_a_reminder_of_the_server_reads_the_manifest_first(string? latest, string? min, string steps, string end)
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((r, _) => latest is not null && r.RequestUri.AbsolutePath == "/api/version"
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"latest_version\":\"" + latest + "\",\"min_supported_version\":\"" + min +
+                    "\",\"filename\":\"PrintWork.zip\",\"download_url\":\"/downloads/PrintWork.zip\",\"sha256\":\"00\",\"signature\":\"AA==\"}")
+                : new HttpResponseMessage(HttpStatusCode.NotFound)));
+            var updates = new UpdateService(api, store);
+            var backend = new CoreBridgeBackend(api, store, updates, () => null, () => { }, () => new string[0]);
+            updates.ObserveServerHello(new ServerHello("1.1.0", "0.9.0"));
+            Assert.Equal("optional_available", backend.GetUpdateStatus().State);
+            var seen = new List<string>();
+            backend.UpdateStatusChanged += s =>
+            {
+                lock (seen)
+                {
+                    seen.Add(s.State);
+                }
+            };
+
+            backend.StartUpdate();
+
+            for (int i = 0; i < 200 && backend.GetUpdateStatus().State != end; i++)
+            {
+                await Task.Delay(25);
+            }
+            Assert.Equal(end, backend.GetUpdateStatus().State);
+            lock (seen)
+            {
+                Assert.Equal((steps + " " + end).Split(' ').Distinct(), seen.Distinct());
+            }
+        }
+
         [Fact]
         public async Task First_login_on_office_lan_walks_certificate_deployment_then_credentials()
         {
@@ -494,6 +553,7 @@ namespace PrintWork.Core.Tests
                 "/api/health" => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + deployment + "\"}"),
                 "/api/auth/login" => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"token\":\"t\",\"session_id\":7,\"deployment_id\":\"" + deployment +
                     "\",\"expires_at\":1,\"actor\":{\"username\":\"ha.lt\",\"display_name\":\"QA\",\"role_code\":\"" + role + "\"}}"),
+                "/api/version" => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"latest_version\":\"1.1.0\",\"min_supported_version\":\"0.9.0\"}"),
                 _ => StubHttpHandler.JsonResponse(HttpStatusCode.NotFound, "{\"error_code\":\"not_found\",\"message\":\"x\"}"),
             }), catalog);
             RememberedSession? session = null;
@@ -543,6 +603,13 @@ namespace PrintWork.Core.Tests
             {
                 step = "credentials", endpoint_id = "trusted", offer_id = probe.GetProperty("offer_id").GetString(), username = "ha.lt", password = "fixture", remember = false,
             });
+
+            // Signing in checks for a new version, in the background.
+            for (int i = 0; i < 100 && backend.GetUpdateStatus().State != "optional_available"; i++)
+            {
+                await Task.Delay(20);
+            }
+            Assert.Equal("optional_available", backend.GetUpdateStatus().State);
 
             page = await http.GetStringAsync("/ui/" + window + "/");
             Assert.Equal(web, page.Contains("id=\"ordersTableWrap\""));
