@@ -73,6 +73,7 @@ export function openMenu(anchor, nodes, opts) {
     list[(next + list.length) % list.length].focus();
   };
   openPopover(anchor, nodes, Object.assign({}, o, {
+    focus: false, // set below, at once: a second, later focus would take the caret back from a fast typist
     onClose: () => {
       pop.removeEventListener("keydown", onKey);
       pop.removeAttribute("role");

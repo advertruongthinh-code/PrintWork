@@ -26,6 +26,12 @@ test("the period menu opens, moves and closes by keyboard and tells its state", 
   assert.equal(await attr("#ordersScopeBtn", "aria-expanded"), "false");
 });
 
+test("the column funnel opens with the caret in its text field", async () => {
+  await app.open({ rows: 60 });
+  await app.menuItem("printer", "funnel");
+  await new Promise((r) => setTimeout(r, 200)); // a late second focus would have come by now
+  assert.equal(await app.eval("document.activeElement.classList.contains('cf-input')"), true);
+});
 test("the filter bar is a combobox: count told, active suggestion named, Tab closes the list", async () => {
   await app.open({ rows: 60 });
   await app.click("#ordersSearch");
