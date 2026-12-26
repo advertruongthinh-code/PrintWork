@@ -52,11 +52,11 @@ Lấy `objectSid` trên DS923+ bằng SSH (cần `sudo`, và PATH của SSH khô
 ## Lệnh sản xuất
 
 - Mỗi lệnh có khách hàng, đúng một nhân viên phụ trách, ngày nhận, chiều dài, chiều rộng, số lượng, máy in, vật liệu và các post-process. Lệnh đã phát hành có đúng một file xuất in; lệnh nháp có thể chưa có file, và chưa phát hành được cho tới khi có file.
-- Người dùng nhập chiều dài và chiều rộng trước; số lượng, máy in, vật liệu chỉ mở sau khi hai trường này hợp lệ.
+- Khi tạo lệnh, số lượng, máy in và vật liệu mở sẵn, không phải nhập chiều dài và chiều rộng trước (chủ dự án chốt 2026-12-26).
 - Database lưu chiều dài và chiều rộng bằng mm; diện tích lưu bằng m², tính bằng `dài × rộng × số lượng / 1 000 000`, làm tròn 6 chữ số.
 - Mỗi lệnh lưu hai đơn vị hiển thị riêng: một cho dài rộng (mm, cm, m) và một cho diện tích (mm², cm², m²).
 - Máy in có chiều rộng tối đa; chiều dài không giới hạn vì dùng cuộn. Điều kiện vừa khổ là `min(dài, rộng) <= chiều rộng tối đa`, vì file xoay được.
-- Máy in và vật liệu lọc lẫn nhau: chọn máy in thì chỉ hiện vật liệu máy đó in được; chọn vật liệu trước thì chỉ hiện máy in phù hợp khổ và in được vật liệu đó. Đổi kích thước làm máy in không còn vừa khổ thì báo lỗi tại field.
+- Chọn máy in thì chỉ hiện vật liệu máy đó in được; chọn vật liệu không lọc máy in, mọi máy in đang dùng vẫn hiện. Đổi sang máy in không in được vật liệu đang chọn thì vật liệu để trống và người dùng chọn lại, không tự thay loại khác (chủ dự án chốt 2026-12-26). Đổi kích thước làm máy in không còn vừa khổ thì báo lỗi tại field.
 - Post-process là danh mục riêng, một lệnh chọn được nhiều mục.
 - Không có component; mỗi lệnh một file. Không tách kích thước từ tên file, không đọc metadata.
 - PrintWork không đọc nội dung hay metadata bên trong file (pixel, độ phân giải, dung lượng) để điền thông số đơn, nhưng theo dõi sự tồn tại của file trên thư mục `SanXuat` do từng máy cấu hình và tiếp nhận file từ Dropzone (riêng ảnh xem trước JPEG `<= 320 px` do sidecar cô lập tạo theo mục [Ảnh xem trước (Đợt 3)](#ảnh-xem-trước-đợt-3) bên dưới). Đường dẫn lưu tương đối so với gốc `SanXuat` (Văn phòng: `\\10.0.0.10\SanXuat`; Xưởng: `\\192.168.1.10\SanXuat`).
@@ -189,7 +189,7 @@ Một gói **Portable duy nhất (`PrintWork-Portable-<ver>-x64.zip`)** giải n
 - Sau đăng nhập, client chọn shell theo role: quản lý và điều phối viên vào shell văn phòng, nhân viên in vào shell xưởng.
 - Shell văn phòng: tạo và phát hành lệnh, xem lịch sử, chốt báo cáo, export, Settings.
 - Shell xưởng: danh sách lệnh, chi tiết, mở đường dẫn, đổi trạng thái.
-- Chạy ẩn dưới khay, giữ kênh đẩy (SSE hoặc WebSocket); bật tắt thông báo theo máy.
+- Chạy ẩn dưới khay, giữ kênh đẩy (SSE hoặc WebSocket). Thông báo luôn hiện, không có nút tắt theo máy (chủ dự án chốt 2026-12-26).
 - **Kiểm tra cập nhật phiên bản mới:** client gọi `GET /api/version` khi khởi động, sau khi đăng nhập, khi người dùng bấm kiểm tra trong Settings và ở màn hình cập nhật bắt buộc (HTTP `426`); không hỏi định kỳ theo thời gian (chủ dự án duyệt 2026-12-25); thay vào đó mỗi lần nối SSE `/api/events`, Server gửi trước tiên sự kiện `server.hello` kèm `latest_version` và `min_supported_version`, client so với bản đang chạy để nhắc bản mới (Server chỉ đổi phiên bản khi triển khai lại, lúc đó mọi luồng SSE rớt và nối lại). Server trả `latest_version`, `min_supported_version`, `download_url`, `sha256`, `signature`, `release_notes`. Dưới `min_supported_version` thì bắt buộc cập nhật (khóa thao tác ghi); còn lại chỉ nhắc mềm để không gián đoạn in ấn. Luôn kiểm khớp `SHA-256` và chữ ký `RSA-SHA256` trước khi giải nén gói Portable `.zip` mới, thay thế tệp trong thư mục đang chạy và khởi động lại; không ép khởi động lại máy xưởng đang chạy RIP.
 - **Kiến trúc Client v2 (Embedded Web UI, ADR #128):** Dải phiên bản phát triển là `0.x.x` lấy từ `VERSION`. Lõi C# `.NET Framework 4.8` (`PrintWork.Core`) giữ phiên máy chủ, mở SMB, xuất Excel, kiểm chữ ký cập nhật và quản lý khay; Embedded Web UI trên `127.0.0.1` (WebView2 trên Win10/11, Chrome 109 `--app=` trên Win7 x64) chỉ gọi thao tác được phép. Giữ dò 3 tuyến mạng (văn phòng mặc định hiển thị 2 tuyến về DS923+); giữ WPF tới khi đạt mốc gỡ 3b. Chức năng đóng sổ/lưu trữ ZIP trên bản thật vẫn chờ wave Server riêng (xem [printwork-client-v2-webui.md](designs/printwork-client-v2-webui.md)).
 - Một phiên bản chạy tại một thời điểm; mở lần hai thì đưa cửa sổ cũ lên.

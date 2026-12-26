@@ -6467,6 +6467,12 @@
       showToast(`Kích thước vượt quá khổ tối đa (${prObj.maxWidthMm} mm) của máy ${prObj.name}`);
       return;
     }
+    if (!draft.material && (o.version > 0 || o.material)) {
+      showToast(MATERIAL_UNFIT);
+      const matPick = edTr.querySelector('[data-edit-field="material"]');
+      if (matPick) matPick.focus();
+      return;
+    }
     const matObj = MATERIALS.find((m) => m.name === draft.material);
     if (matObj && draft.printer && !matObj.printers.includes(draft.printer)) {
       showToast(`Vật liệu ${draft.material} không tương thích với máy ${draft.printer}`);
@@ -6815,11 +6821,11 @@
               if (f === "printer") {
                 const matPick = edTr.querySelector('[data-edit-field="material"]');
                 if (matPick) {
-                  const compat = MATERIALS.filter((m) => m.active && m.printers.includes(nextVal));
-                  if (matPick.dataset.val && compat.length && !compat.some((m) => m.name === matPick.dataset.val)) {
-                    matPick.dataset.val = compat[0].name;
+                  if (matPick.dataset.val && !takesMaterial(nextVal, matPick.dataset.val)) {
+                    matPick.dataset.val = "";
                     const mSpan = matPick.querySelector(".pw-cell-pick-val span");
-                    if (mSpan) mSpan.textContent = compat[0].name;
+                    if (mSpan) mSpan.textContent = "";
+                    showToast(MATERIAL_UNFIT);
                   }
                 }
               }
@@ -6853,6 +6859,10 @@
     return rows;
   }
 
+  // A material the new printer cannot take is emptied, never replaced: the user chooses again.
+  const MATERIAL_UNFIT = "Vật liệu này không tương thích với máy in đã chọn.";
+  const takesMaterial = (printer, material) => MATERIALS.some((m) => m.active && m.name === material && m.printers.includes(printer));
+  const materialEmptied = (o) => { const saved = ORDERS.find((x) => x.id === o.id); return !o.material && (o.version > 0 || Boolean(saved && saved.material)); };
   // What the server wants before it publishes: every one of these filled in, and a file.
   function missingToPublish(o) {
     return [[o.customer, "Khách hàng"], [o.performer, "Thợ in"], [o.received, "Ngày nhận"], [o.printer, "Máy in"], [o.material, "Vật liệu in"], [o.widthMm && o.heightMm, "Kích thước"], [o.qty, "Số lượng"], [o.relPath, "Tệp in"]]
@@ -6952,14 +6962,13 @@
         }
         const applyPr = (r) => {
           const actor = state.role === "manager" ? "Quản lý sản xuất - Phạm Minh" : "Lê Thu Hà";
-          const compat = MATERIALS.filter((m) => m.active && m.printers.includes(nextPr));
-          targets.forEach((o) => {
+          const held = targets.filter((o) => o.material && !takesMaterial(nextPr, o.material)); // refused one by one, as the server does
+          targets.filter((o) => !held.includes(o)).forEach((o) => {
             o.printer = nextPr;
-            if (o.material && compat.length && !compat.some((m) => m.name === o.material)) o.material = compat[0].name;
             o.updated = Date.now();
             if (o.version > 0) o.events.unshift(`Đổi máy in ${nextPr} · ${actor} (${state.role === "manager" ? "manager_override" : r})`);
           });
-          showToast("Đã đổi máy in hàng loạt"); renderAll();
+          showToast(held.length ? `Thành công ${targets.length - held.length} mục, lỗi ${held.length} mục. ${held.map((o) => `${o.code}: ${MATERIAL_UNFIT}`).join(" ")}` : "Đã đổi máy in hàng loạt"); renderAll();
         };
         requestConfirm({ host: hostKey, actionKey: "batch_printer", reasonGroup: "change_printer", message: `Đổi máy in sang "${nextPr}" cho ${targets.length} lệnh đã chọn?`, danger: false, requireReason: isCoord && targets.some((o) => o.version > 0), allowSuppress: false, onConfirm: applyPr });
       });
@@ -9591,7 +9600,7 @@
             <span class="prop-label">Vật liệu in</span>
             ${ro ? `<span class="prop-val-static">${esc(o.material)}</span>` : `<button class="prop-val-btn" id="rpMaterialBtn" data-pop-trigger="1"><span>${esc(o.material)}</span>${ICON_CHEVRON}</button>`}
           </div>
-          ${need("Vật liệu in")}
+          ${need("Vật liệu in") || (!ro && materialEmptied(o) ? `<div class="prop-error">${MATERIAL_UNFIT}</div>` : "")}
           <div class="prop-row prop-row-stack">
             <span class="prop-label">Kích thước &amp; SL</span>
             ${ro ? `<span class="prop-val-static num">${dispW} × ${dispH} ${state.displayDimUnit} · SL ${o.qty}</span>` : `
@@ -9702,8 +9711,7 @@
         openPopover($("rpPrinterBtn"), PRINTERS.filter((p) => p.active).map((p) => `<button class="pop-item ${o.printer === p.name ? "active" : ""}" data-val="${esc(p.name)}"><span>${esc(p.name)} (${p.width})</span></button>`).join(""));
         pop.querySelectorAll("[data-val]").forEach((b) => b.onclick = () => {
           o.printer = b.dataset.val;
-          const compat = MATERIALS.filter((m) => m.active && m.printers.includes(o.printer));
-          if (o.material && compat.length && !compat.some((m) => m.name === o.material)) o.material = compat[0].name;
+          if (o.material && !takesMaterial(o.printer, o.material)) { o.material = ""; showToast(MATERIAL_UNFIT); }
           state.panelDirty = true; closePopover(); renderInspector();
         });
       };
@@ -9800,6 +9808,7 @@
       const doneDay = parseDoneAtIso(o.doneAt);
       if (perms.canEditDoneAt && (!doneDay || doneDay < o.received || doneDay > TODAY)) { showToast("Thời điểm hoàn thành phải từ ngày nhận đến thời điểm hiện tại."); return; }
       if (o.version > 0 && !o.customer.trim()) { showToast("Vui lòng nhập tên khách hàng"); return; }
+      if (materialEmptied(o)) { showToast(MATERIAL_UNFIT); $("rpMaterialBtn").focus(); return; }
       const doSave = (r) => {
         const t = ORDERS.find((x) => x.id === state.selectedOrderId);
         if (t) {
