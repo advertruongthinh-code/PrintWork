@@ -92,8 +92,7 @@ test("assign an operator from the list; change printer lists the active printers
   const [sent] = await sentBatches(1);
   assert.equal(sent.path.split("/").pop(), "patch-fields");
   assert.deepEqual([sent.body.performer_username, sent.body.performer_display_name, sent.body.reason_code], [...pickedName, null]);
-  await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result]').length > 0"), "first batch done"); // the server refuses two of the drafts, so there is a list
-  await app.key("Escape");
+  await app.until(() => app.eval("document.getElementById('toastMsg').textContent !== ''"), "first batch done"); // an old pair does not stop the other fields, so no list
   await pick("ready");
   await app.until(() => app.eval("(() => { const b = document.getElementById('ordBatchPrinterBtn'); return Boolean(b) && !b.disabled; })()"), "bar of the second selection");
   await app.click("#ordBatchPrinterBtn");

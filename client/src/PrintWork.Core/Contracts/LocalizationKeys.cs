@@ -1087,6 +1087,7 @@ namespace PrintWork.Core.Contracts
         public const string OfficeLast7Days = "Office_Last7Days";
         public const string OfficeLoading = "Office_Loading";
         public const string OfficeMaterial = "Office_Material";
+        public const string OfficeMaterialKept = "Office_MaterialKept";
         public const string OfficeMaterialRetired = "Office_MaterialRetired";
         public const string OfficeMe = "Office_Me";
         public const string OfficeMonthShortFormat = "Office_MonthShortFormat";

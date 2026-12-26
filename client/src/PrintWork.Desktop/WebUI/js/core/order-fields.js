@@ -12,7 +12,8 @@ export function fits(printerId, materialId) {
   return !m || !m.material_ids || m.material_ids.indexOf(materialId) >= 0;
 }
 export const materialsFor = (printerId) => catalog("materials").filter((m) => m.active !== false && fits(printerId, m.id));
-const whyEmptied = (materialId) => t(catalog("materials").some((m) => m.id === materialId && m.active === false) ? "Office_MaterialRetired" : "Err_material_incompatible");
+const retired = (materialId) => catalog("materials").some((m) => m.id === materialId && m.active === false);
+const whyEmptied = (materialId) => t(retired(materialId) ? "Office_MaterialRetired" : "Err_material_incompatible");
 // A material the new printer cannot take, or one out of use, is emptied, never replaced: the user chooses again.
 // The printer the form already has changes nothing: the server accepts an old pair as it is.
 export function withPrinter(printerId, form) {
@@ -64,19 +65,19 @@ export function problems(published, base, form) {
   if (form.due !== null && form.received && isoFromMs(form.due * 1000) < form.received) p.due = t("Office_DueBeforeReceived");
   // The server keeps the old value for a missing number, so an emptied field must not look saved.
   ["width", "height", "qty"].forEach((k) => { if (!positive(form[k]) && (published || moved(k))) p[k] = t("Office_SizeInvalid"); });
-  if (!form.material && (published || base.material)) p.material = whyEmptied(base.material); // likewise a material emptied by withPrinter
+  if (!form.material && published) p.material = whyEmptied(base.material); // only a draft may be without one
   const pr = catalog("printers").find((x) => x.id === form.printer);
   const narrow = Math.min(Number(form.width), Number(form.height));
   if (!p.width && !p.height && pr && pr.max_width_mm && narrow > pr.max_width_mm) p.width = t("Office_WidthExceeds", narrow, pr.name, pr.max_width_mm);
-  // As the server: a published order keeps an old pair until one side of it changes.
-  if ((!published || moved("printer") || moved("material")) && form.printer && form.material && !fits(form.printer, form.material)) p.material = t("Err_material_incompatible");
+  // As the server: an old pair stays until one side of it changes.
+  if ((moved("printer") || moved("material")) && form.printer && form.material && !fits(form.printer, form.material)) p.material = t("Err_material_incompatible");
   return p;
 }
 
 // What the server wants before it publishes: every one of these filled in, and a file. path: the file of the order as text.
 export function publishProblems(base, form) {
   const p = problems(true, base, form);
-  if (!fits(form.printer, form.material)) p.material = t("Err_material_incompatible"); // also a pair nobody touched: the catalog may have changed
+  if (retired(form.material) || !fits(form.printer, form.material)) p.material = whyEmptied(form.material); // also a pair nobody touched: the catalog may have changed
   ["performer", "received", "printer", "material"].forEach((k) => { if (!form[k]) p[k] = t("Office_PublishRequired", t(FIELDS[k][0])); });
   if (!form.path) p.path = t("Office_PublishFile");
   return p;
@@ -99,22 +100,26 @@ const PATCH = {
   note: (v) => ({ notes: v.note }),
   path: (v) => ({ manual_file_rel_path: v.relPath })
 };
-// [method, url, body, keys] in the order the server accepts. A published order changes its printer on its own route.
+// [method, url, body, keys] in the order the server accepts. A published order changes its printer on its own route,
+// with a new material in the same request, so that the server checks only the new pair.
 export function saveRequests(id, published, base, form, keys) {
-  const apart = published && keys.indexOf("printer") >= 0;
+  // The printer may be the saved one again, changed by someone else; the server refuses a material alone on this route.
+  if (published && form.printer === base.printer) keys = keys.filter((k) => k !== "printer");
+  const apart = published && keys.indexOf("printer") >= 0 ? keys.filter((k) => k === "printer" || k === "material") : [];
   const out = [];
-  const fields = keys.filter((k) => PATCH[k] && !(apart && k === "printer"));
+  const fields = keys.filter((k) => PATCH[k] && apart.indexOf(k) < 0);
   if (fields.length) out.push(["PATCH", API.order(id), Object.assign({}, ...fields.map((k) => PATCH[k](form))), fields]);
-  if (apart) {
+  if (apart.length) {
     const pr = catalog("printers").find((x) => x.id === form.printer) || {};
-    const takesSaved = fits(form.printer, base.material) && !(pr.max_width_mm && Math.min(Number(base.width), Number(base.height)) > pr.max_width_mm);
-    // The server checks printer, material and size after each request, so the printer goes first only if it takes the saved values.
-    out[takesSaved ? "unshift" : "push"](["POST", API.orderAction(id, "change-printer"), { printer_id: form.printer }, ["printer"]]);
+    // The server checks the size after each request, so the printer goes first only if it takes the saved one.
+    const tooWide = pr.max_width_mm && Math.min(Number(base.width), Number(base.height)) > pr.max_width_mm;
+    out[tooWide ? "push" : "unshift"](["POST", API.orderAction(id, "change-printer"), Object.assign({}, ...apart.map((k) => PATCH[k](form))), apart]);
   }
   if (keys.indexOf("doneAt") >= 0) out.push(["PATCH", API.orderAction(id, "done-at"), { done_at: form.doneAt }, ["doneAt"]]);
   return out;
 }
 // One after the other, each on the revision the one before returned; onSaved(detail, keys) after each. The refused answer, or null.
+// An older server keeps the saved material without a word: that answer comes back too, as a change that was not saved.
 export async function sendRequests(list, revision, reason, onSaved) {
   let at = revision;
   for (const [method, url, body, keys] of list) {
@@ -122,6 +127,7 @@ export async function sendRequests(list, revision, reason, onSaved) {
     if (!res.ok) return res;
     at = res.data.order.revision;
     onSaved(res.data, keys);
+    if (body.material_id !== undefined && (res.data.order.material_id || null) !== body.material_id) return Object.assign({}, res, { data: { message: "Office_MaterialKept" } });
   }
   return null;
 }

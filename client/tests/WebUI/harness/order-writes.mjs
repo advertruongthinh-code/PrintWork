@@ -41,7 +41,8 @@ export function writeBatch(orders, route, body, role) {
 }
 
 // Returns null when done, or an error response. o is changed in place.
-export function writeOrder(o, action, body, role) {
+// old: a server from before "a null material empties a draft" and "change-printer takes a material"; it ignores both.
+export function writeOrder(o, action, body, role, old) {
   if (role === "operator" && action !== "complete") return fail(403, "forbidden_role");
   if (body.expected_revision !== (o.revision || 1)) return fail(409, "revision_conflict");
   const published = Boolean(o.published_at);
@@ -50,21 +51,28 @@ export function writeOrder(o, action, body, role) {
   const fits = (printer, material) => !printer || !material || PRINTER_MATERIALS[printer - 1].material_ids.includes(material);
   const printerId = OFFICE_PRINTERS.indexOf(o.printer_name) + 1;
   const materialId = OFFICE_MATERIALS.indexOf(o.material_name) + 1;
+  const emptied = body.material_id === null && !old;
+  // The server checks the pair only when one side of it changes.
+  const unfit = (material) => (body.printer_id || printerId) !== printerId || material !== materialId ? !fits(body.printer_id || printerId, material) : false;
   if (action === "edit") {
     if (!pending) return fail(422, "order_immutable_in_status");
     if (published && body.printer_id !== undefined) return fail(422, "printer_change_forbidden_after_publish");
-    if (!fits(body.printer_id || printerId, body.material_id || materialId)) return fail(422, "material_incompatible");
+    if (published && emptied) return fail(400, "validation_failed");
+    if (unfit(emptied ? 0 : body.material_id || materialId)) return fail(422, "material_incompatible");
     const map = { customer_name: "customer_name", received_date: "received_date", expected_delivery_at: "expected_delivery_at", width_mm: "width_mm", height_mm: "length_mm", quantity: "quantity", notes: "note", performer_username: "performer_username", performer_display_name: "performer_display_name", manual_file_rel_path: "file_rel_path" };
     Object.keys(map).forEach((k) => { if (body[k] !== undefined) o[map[k]] = body[k]; });
     if (body.manual_file_rel_path) o.path_source_type = "manual";
     if (body.printer_id) o.printer_name = OFFICE_PRINTERS[body.printer_id - 1];
-    if (body.material_id) o.material_name = OFFICE_MATERIALS[body.material_id - 1];
+    if (body.material_id || emptied) o.material_name = OFFICE_MATERIALS[body.material_id - 1] || null;
     if (body.post_process_ids) o.post_process_names = body.post_process_ids.map((id) => OFFICE_POST[id - 1]);
     o.area_mm2 = o.width_mm * o.length_mm * o.quantity;
   } else if (action === "change-printer") {
     if (!pending || !published) return fail(422, "order_immutable_in_status");
-    if (!fits(body.printer_id, materialId)) return fail(422, "material_incompatible");
+    const next = (!old && body.material_id) || materialId;
+    if (body.printer_id === printerId && next !== materialId) return fail(400, "validation_failed"); // a material alone goes through PATCH
+    if (unfit(next)) return fail(422, "material_incompatible");
     o.printer_name = OFFICE_PRINTERS[body.printer_id - 1];
+    o.material_name = OFFICE_MATERIALS[next - 1] || null;
   } else if (action === "replace-file") {
     if (!pending || !published) return fail(422, "order_immutable_in_status");
     o.file_version++;

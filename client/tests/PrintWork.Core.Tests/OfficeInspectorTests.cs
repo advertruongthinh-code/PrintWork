@@ -21,6 +21,28 @@ namespace PrintWork.Core.Tests
             AssertDeliveryPatch(new BatchPatchFieldsRequest());
         }
 
+        [Fact]
+        public void AnEmptyMaterialIsNeverSentAsNullByTheWpfForms()
+        {
+            var detail = new OrderDetailViewModel(new TestLocalizationProvider());
+            detail.LoadDetail(new OrderDetailResponse
+            {
+                Order = new OrderRecord
+                {
+                    Id = 1, CustomerName = "Acme", Status = "pending", ReceivedDate = "2026-12-16", PrinterId = 1, MaterialId = 7,
+                    WidthMm = 1000, HeightMm = 1000, Quantity = 1, Revision = 3,
+                },
+            });
+            Assert.Equal(7L, detail.BuildPatchRequest(null, null, out _)!.MaterialId);
+            detail.SelectedMaterialId = null; // the server keeps the saved one, as before
+            OrderPatchRequest? patch = detail.BuildPatchRequest(null, null, out string? error);
+            Assert.True(patch is not null, error);
+            foreach (object request in new object[] { patch!, new OrderPatchRequest { MaterialId = null }, new BatchPatchFieldsRequest(), new ChangePrinterRequest(), new BatchChangePrinterRequest() })
+            {
+                Assert.DoesNotContain("material_id", JsonSerializer.Serialize(request, request.GetType(), ApiClient.JsonOptions));
+            }
+        }
+
         private static void AssertDeliveryPatch<T>(T request) where T : ExpectedDeliveryPatchRequest
         {
             using JsonDocument unchanged = JsonDocument.Parse(JsonSerializer.Serialize(request, ApiClient.JsonOptions));

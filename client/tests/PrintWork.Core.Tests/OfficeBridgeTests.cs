@@ -379,6 +379,34 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task A_null_material_empties_a_draft_only_and_a_printer_change_takes_a_material()
+        {
+            JsonElement draft = await FirstRowAsync("draft");
+            string path = "orders/" + Id(draft);
+            JsonElement emptied = await SendJsonAsync("PATCH", path, "{\"expected_revision\":" + Revision(draft) + ",\"material_id\":null}", 200);
+            Assert.Equal(JsonValueKind.Null, emptied.GetProperty("row").GetProperty("material").ValueKind);
+            await SendJsonAsync("PATCH", path, "{\"expected_revision\":" + (Revision(draft) + 1) + ",\"material_id\":2}", 200);
+            await SendJsonAsync("PATCH", path, "{\"expected_revision\":" + (Revision(draft) + 2) + ",\"notes\":\"x\"}", 200);
+            List<string> sent = _http.Bodies("PATCH /api/" + path);
+            Assert.Contains("\"material_id\":null", sent[0]);
+            Assert.Contains("\"material_id\":2", sent[1]);
+            Assert.DoesNotContain("material_id", sent[2]);
+
+            JsonElement ready = await FirstRowAsync("ready");
+            path = "orders/" + Id(ready);
+            await SendJsonAsync("PATCH", path, "{\"expected_revision\":" + Revision(ready) + ",\"material_id\":null,\"reason_code\":\"data_entry_correction\"}", 400);
+            string change = ",\"reason_code\":\"printer_load_balance\"";
+            JsonElement both = await SendJsonAsync("POST", path + "/change-printer", "{\"expected_revision\":" + Revision(ready) + ",\"printer_id\":2,\"material_id\":3" + change + "}", 200);
+            Assert.Equal(3, both.GetProperty("order").GetProperty("material_id").GetInt64());
+            JsonElement printer = await SendJsonAsync("POST", path + "/change-printer", "{\"expected_revision\":" + (Revision(ready) + 1) + ",\"printer_id\":3" + change + "}", 200);
+            Assert.Equal(3, printer.GetProperty("order").GetProperty("material_id").GetInt64());
+            await SendJsonAsync("POST", path + "/change-printer", "{\"expected_revision\":" + (Revision(ready) + 2) + ",\"printer_id\":3,\"material_id\":2" + change + "}", 400); // a material alone goes through PATCH
+            sent = _http.Bodies("POST /api/" + path + "/change-printer");
+            Assert.Contains("\"material_id\":3", sent[0]);
+            Assert.DoesNotContain("material_id", sent[1]);
+        }
+
+        [Fact]
         public async Task Create_duplicate_and_drafts_answer_201_and_deletes_answer_204()
         {
             Assert.Equal("QA", (await SendAsync("POST", "orders", new { customer_name = "QA", file_rel_path = "a/b.tif" }, 201))

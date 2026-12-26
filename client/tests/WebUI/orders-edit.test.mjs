@@ -175,26 +175,59 @@ const CATALOGS = {
   materials: [{ id: 1, name: "M1" }, { id: 5, name: "M5" }],
   printer_materials: [{ printer_id: 1, material_ids: [1] }, { printer_id: 2, material_ids: [1, 5] }]
 };
-test("printer and material change in the order the server accepts, and both editors share the limits", async () => {
+test("a printer that someone else has already changed to the same one leaves only the material to send, by PATCH", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  const ids = await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).slice(0, 17).map((tr) => Number(tr.dataset.id))");
+  const row = (await rowsBy("ready")).find((r) => ids.includes(r.id));
+  await app.control({ order: { id: row.id, printer_name: "Mimaki JV100", material_name: "Backlit", width_mm: 1000 } });
+  await edit(row.id, "printer");
+  for (const [field, id] of [["printer", 3], ["material", 2]]) {
+    await app.click('tr.row-editing [data-edit-field="' + field + '"]');
+    await app.click('#sharedPopover [data-pick="' + id + '"]');
+  }
+  await app.control({ order: { id: row.id, printer_name: "Roland VG3" } });
+  await app.click('tr.row-editing [data-edit-field="customer"]');
+  await app.key("Enter");
+  await app.until(() => app.eval("Boolean(document.getElementById('ordersConflict'))"), "conflict asked");
+  await app.click('#ordersConflict [data-conflict="mine"]');
+  const sent = await app.until(async () => { const w = await writes(); return w.length === 2 ? w : null; }, "both writes");
+  assert.deepEqual(sent.map((w) => [w.method, w.path.split("/").pop(), w.body.printer_id, w.body.material_id]), [["POST", "change-printer", 3, 2], ["PATCH", String(row.id), undefined, 2]]);
+});
+test("printer and material change together, before or after the size as the server accepts, and both editors share the limits", async () => {
   await app.open({ rows: 60 });
   const out = await app.eval(`(async () => {
     const f = await import("/js/core/order-fields.js");
     const { store } = await import("/js/core/store.js");
     store.catalogs = ${JSON.stringify(CATALOGS)};
     const base = f.valuesOf({ order: { customer_name: "A", printer_id: 1, material_id: 1, width_mm: 1500, height_mm: 900, quantity: 2, received_date: "2026-12-16" }, post_process_ids: [] });
-    const routes = (from, change) => { const form = Object.assign({}, from, change); return f.saveRequests(7, true, from, form, f.changedKeys(Object.keys(f.FIELDS), from, form)).map((r) => r[1].split("/").pop()); };
+    const routes = (from, change) => { const form = Object.assign({}, from, change); return f.saveRequests(7, true, from, form, f.changedKeys(Object.keys(f.FIELDS), from, form)).map((r) => [r[1].split("/").pop(), r[2], r[3]]); };
     const wide = Object.assign({}, base, { printer: 2, width: "2000", height: "1900" });
+    const draft = (from, change) => Object.keys(f.problems(false, from, Object.assign({}, from, change)));
+    const unfit = Object.assign({}, base, { material: 5 });
     return {
-      printerFirst: routes(base, { printer: 2, material: 5 }), // the old printer cannot take the new material
+      both: routes(base, { printer: 2, material: 5 }),
+      materialOnly: [routes(base, { material: 5 }), f.saveRequests(7, true, base, Object.assign({}, base, { material: 5 }), ["printer", "material"]).map((r) => r[0])],
+      emptied: [Object.keys(f.problems(true, base, Object.assign({}, base, { material: null }))), draft(base, { material: null })],
+      oldPair: [draft(unfit, { note: "x" }), draft(unfit, { printer: 2 }), draft(base, { material: 5 })],
+      retired: ((store.catalogs.materials[0].active = false), f.publishProblems(base, Object.assign({ path: "a" }, base, { performer: "p" })).material),
       sizeFirst: routes(wide, { printer: 1, width: "1500" }), // the new printer cannot take the old size
       bad: Object.keys(f.problems(true, base, Object.assign({}, base, { customer: " ", qty: "0", due: Date.parse("2026-12-15T10:00:00+07:00") / 1000, material: 5 }))),
       stale: ((pair) => Boolean(f.publishProblems(pair, pair).material))(Object.assign({}, base, { material: 5 })) // nobody touched it, the catalog changed
     };
   })()`);
-  assert.deepEqual(out, { printerFirst: ["change-printer", "7"], sizeFirst: ["7", "change-printer"], bad: ["customer", "due", "qty", "material"], stale: true });
+  assert.deepEqual(out, {
+    both: [["change-printer", { printer_id: 2, material_id: 5 }, ["printer", "material"]]],
+    materialOnly: [[["7", { material_id: 5 }, ["material"]]], ["PATCH"]], // also with a printer that is the saved one again
+    emptied: [["material"], []], // only a draft may be without one
+    oldPair: [[], [], ["material"]], // a pair nobody touched is no reason to hold the other fields
+    retired: MATERIAL_RETIRED,
+    sizeFirst: [["7", { width_mm: 1500 }, ["width"]], ["change-printer", { printer_id: 1 }, ["printer"]]],
+    bad: ["customer", "due", "qty", "material"], stale: true
+  });
 });
 
-test("a new printer keeps a material it takes and empties one it does not; the user chooses again before the save", async () => {
+const KEPT = "M\u00e1y ch\u1ee7 ch\u01b0a l\u01b0u thay \u0111\u1ed5i v\u1eadt li\u1ec7u. L\u1ec7nh v\u1eabn gi\u1eef v\u1eadt li\u1ec7u c\u0169.";
+test("a new printer keeps a material it takes and empties one it does not, and a draft is saved with it empty", async () => {
   await app.open({ rows: 60 });
   const row = await draftOnScreen();
   await app.control({ order: { id: row.id, printer_name: "Mimaki JV100", material_name: "Backlit", width_mm: 1000 } });
@@ -207,14 +240,26 @@ test("a new printer keeps a material it takes and empties one it does not; the u
   assert.equal(await text("material"), "");
   assert.equal(await app.eval("document.getElementById('toastMsg').textContent"), MATERIAL_UNFIT);
   await app.click('tr.row-editing [data-edit-field="customer"]');
-  await app.key("Enter"); // the server would keep the old material, so nothing is sent
-  await app.until(() => app.eval("Boolean(document.activeElement) && document.activeElement.dataset.editField === 'material'"), "led to the material");
-  assert.deepEqual(await writes(), []);
-  await choose("material", 2);
-  await app.click('tr.row-editing [data-edit-field="customer"]');
   await app.key("Enter");
   const sent = await app.until(async () => { const w = await writes(); return w.length ? w : null; }, "saved");
-  assert.deepEqual(sent.map((w) => [w.method, w.body.printer_id, w.body.material_id]), [["PATCH", 1, 2]]);
+  assert.deepEqual(sent.map((w) => [w.method, w.body.printer_id, w.body.material_id]), [["PATCH", 1, null]]);
+  const saved = (await rowsBy("draft")).find((r) => r.id === row.id);
+  assert.deepEqual([saved.printer, saved.material], ["Taimes T5", null]);
+});
+test("an older server keeps the material: the row shows it and says the change was not saved", async () => {
+  await app.open({ rows: 60 });
+  const row = await draftOnScreen();
+  await app.control({ faults: { old_server: true }, order: { id: row.id, printer_name: "Mimaki JV100", material_name: "Backlit", width_mm: 1000 } });
+  await edit(row.id, "printer");
+  for (const id of [1, 2]) { // away and back: the material stays empty, and the old server has no reason to refuse
+    await app.click('tr.row-editing [data-edit-field="printer"]');
+    await app.click('#sharedPopover [data-pick="' + id + '"]');
+  }
+  await app.click('tr.row-editing [data-edit-field="customer"]');
+  await app.key("Enter");
+  await app.until(async () => (await app.eval("document.getElementById('toastMsg').textContent")) === KEPT, "said");
+  assert.deepEqual((await writes()).map((w) => w.body.material_id), [null]);
+  await app.until(async () => (await app.eval("(document.querySelector('tr.row-editing [data-edit-field=\"material\"]') || {}).textContent")) === "Backlit", "what the server holds");
 });
 
 test("a retired material stays while the printer stays, and goes with its own words when the printer changes", async () => {
