@@ -67,8 +67,8 @@ export function problems(published, base, form) {
   if (form.due !== null && form.received && isoFromMs(form.due * 1000) < form.received) p.due = t("Office_DueBeforeReceived");
   // The server keeps the old value for a missing number, so an emptied field must not look saved.
   ["width", "height", "qty"].forEach((k) => { if (!positive(form[k]) && (published || moved(k))) p[k] = t("Office_SizeInvalid"); });
-  // Only a draft may be without one. After a conflict the saved material can be fine with this printer: then it is just missing.
-  if (!form.material && published) p.material = fits(form.printer, base.material) && !retired(base.material) ? t("Office_MaterialRequired") : whyEmptied(base.material);
+  // Only a draft may be without one. It is just missing when none was saved, or when the saved one is fine with this printer (after a conflict).
+  if (!form.material && published) p.material = !base.material || (fits(form.printer, base.material) && !retired(base.material)) ? t("Office_MaterialRequired") : whyEmptied(base.material);
   const pr = catalog("printers").find((x) => x.id === form.printer);
   const narrow = narrowOf(form);
   if (!p.width && !p.height && pr && pr.max_width_mm && narrow > pr.max_width_mm) p.width = t("Office_WidthExceeds", narrow, pr.name, pr.max_width_mm);
