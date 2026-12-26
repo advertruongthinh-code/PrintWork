@@ -1179,4 +1179,325 @@
   <data name="Err_duplicate_pending_unreadable" xml:space="preserve"><value>Không đọc được danh sách nhân bản đang chờ trên máy này nên chưa gửi gì. Hãy kiểm tra danh sách lệnh và báo quản trị.</value></data>
   <data name="Err_duplicate_in_progress" xml:space="preserve"><value>Lệnh đang có lượt nhân bản chưa xong hoặc chưa rõ kết quả nên chưa gửi thêm.</value></data>
   <data name="Batch_DuplicateRepeatConfirm" xml:space="preserve"><value>{0} lệnh đang có lượt nhân bản chưa xong hoặc chưa rõ kết quả. Nhân bản lần nữa có thể tạo lệnh trùng. Vẫn nhân bản?</value></data>
+  <data name="Rep_LiveTableLabel" xml:space="preserve">
+    <value>Bảng số liệu hiện hành tháng {0} (chỉ đọc)</value>
+  </data>
+  <data name="Rep_SelectedSnapBanner" xml:space="preserve">
+    <value>Đang xem bản chốt Rev {0} ({1} · {2} đơn · {3}). Bảng dưới là dữ liệu hiện hành của tháng.</value>
+  </data>
+  <data name="Rep_SnapHideTip" xml:space="preserve">
+    <value>Ẩn lịch sử chốt tháng</value>
+  </data>
+  <data name="Rep_SnapShowTip" xml:space="preserve">
+    <value>Hiện lịch sử chốt tháng</value>
+  </data>
+  <data name="Rep_SnapEmpty" xml:space="preserve">
+    <value>Chưa có bản chốt nào trong tháng này.</value>
+  </data>
+  <data name="Rep_SplitOrientation" xml:space="preserve">
+    <value>Đổi hướng chia khung</value>
+  </data>
+  <data name="Rep_PrevMonth" xml:space="preserve">
+    <value>Tháng trước</value>
+  </data>
+  <data name="Rep_NextMonth" xml:space="preserve">
+    <value>Tháng sau</value>
+  </data>
+  <data name="Rep_FinalizeDone" xml:space="preserve">
+    <value>Đã chốt báo cáo tháng {0} (Rev {1}).</value>
+  </data>
+  <data name="Rep_FinalizeUnknown" xml:space="preserve">
+    <value>Mất kết nối khi chốt tháng. Đang tải lại để kiểm tra — không tự chốt lại.</value>
+  </data>
+  <data name="Rep_ExportBtn" xml:space="preserve">
+    <value>Xuất báo cáo</value>
+  </data>
+  <data name="Rep_ExportLiveXlsx" xml:space="preserve">
+    <value>Xuất Excel dòng đang lọc (.xlsx)</value>
+  </data>
+  <data name="Rep_ExportLiveCsv" xml:space="preserve">
+    <value>Xuất CSV dòng đang lọc (UTF-8 BOM)</value>
+  </data>
+  <data name="Rep_ExportSnapXlsx" xml:space="preserve">
+    <value>Xuất Excel bản chốt Rev {0} (.xlsx)</value>
+  </data>
+  <data name="Rep_ExportCsvSaved" xml:space="preserve">
+    <value>Đã xuất CSV.</value>
+  </data>
+  <data name="Rep_NoSnapshotReconcile" xml:space="preserve">
+    <value>Chưa chốt · chưa đối soát</value>
+  </data>
+  <data name="Rep_TotalAreaCol" xml:space="preserve">
+    <value>Tổng {0}</value>
+  </data>
+  <data name="Rep_LoadFailed" xml:space="preserve">
+    <value>Chưa tải được báo cáo tháng {0}.</value>
+  </data>
+  <data name="Rep_RevFormat" xml:space="preserve">
+    <value>Rev {0}</value>
+  </data>
+  <data name="Rep_ChartOrdersCount" xml:space="preserve">
+    <value>{0} đơn</value>
+  </data>
+  <data name="Admin_PrintersMaterialsTitle" xml:space="preserve">
+    <value>Máy in &amp; Vật liệu</value>
+  </data>
+  <data name="Admin_PostProcessesShort" xml:space="preserve">
+    <value>Gia công</value>
+  </data>
+  <data name="Admin_CompatibleMaterials" xml:space="preserve">
+    <value>Vật liệu tương thích</value>
+  </data>
+  <data name="Admin_PickCompatibleMaterials" xml:space="preserve">
+    <value>Chọn vật liệu tương thích</value>
+  </data>
+  <data name="Admin_NoCompatibleMaterials" xml:space="preserve">
+    <value>Chưa gán vật liệu</value>
+  </data>
+  <data name="Admin_ShowInactive" xml:space="preserve">
+    <value>Hiện mục ngừng dùng</value>
+  </data>
+  <data name="Admin_DeleteOrArchive" xml:space="preserve">
+    <value>Xóa / Ngừng dùng</value>
+  </data>
+  <data name="Admin_Restore" xml:space="preserve">
+    <value>Khôi phục</value>
+  </data>
+  <data name="Admin_NewPrinterCode" xml:space="preserve">
+    <value>Mã máy...</value>
+  </data>
+  <data name="Admin_NewPrinterName" xml:space="preserve">
+    <value>Tên máy in...</value>
+  </data>
+  <data name="Admin_NewPostProcess" xml:space="preserve">
+    <value>+ Thêm gia công...</value>
+  </data>
+  <data name="Admin_PrinterRequired" xml:space="preserve">
+    <value>Nhập đầy đủ Mã máy và Tên máy in.</value>
+  </data>
+  <data name="Admin_PrinterAdded" xml:space="preserve">
+    <value>Đã thêm máy in {0}.</value>
+  </data>
+  <data name="Admin_PrinterUpdated" xml:space="preserve">
+    <value>Đã cập nhật máy in {0}.</value>
+  </data>
+  <data name="Admin_PostProcessAdded" xml:space="preserve">
+    <value>Đã thêm gia công {0}.</value>
+  </data>
+  <data name="Admin_PostProcessUpdated" xml:space="preserve">
+    <value>Đã cập nhật gia công {0}.</value>
+  </data>
+  <data name="Admin_MaterialAdded" xml:space="preserve">
+    <value>Đã tạo vật liệu {0}.</value>
+  </data>
+  <data name="Admin_MaterialUpdated" xml:space="preserve">
+    <value>Đã cập nhật vật liệu {0}.</value>
+  </data>
+  <data name="Admin_MatrixSaved" xml:space="preserve">
+    <value>Đã lưu vật liệu tương thích cho {0}.</value>
+  </data>
+  <data name="Admin_BatchDone" xml:space="preserve">
+    <value>Đã xử lý {0} mục danh mục.</value>
+  </data>
+  <data name="Admin_RestoredDone" xml:space="preserve">
+    <value>Đã khôi phục {0} mục danh mục.</value>
+  </data>
+  <data name="Admin_Rename" xml:space="preserve">
+    <value>Đổi tên</value>
+  </data>
+  <data name="Admin_EmptyPrinters" xml:space="preserve">
+    <value>Không có máy in phù hợp.</value>
+  </data>
+  <data name="Admin_EmptyMaterials" xml:space="preserve">
+    <value>Không tìm thấy vật liệu.</value>
+  </data>
+  <data name="Admin_EmptyPostProcesses" xml:space="preserve">
+    <value>Không có gia công phù hợp.</value>
+  </data>
+  <data name="Admin_ConflictServerVal" xml:space="preserve">
+    <value>Bản máy chủ mới nhất</value>
+  </data>
+  <data name="Admin_ConflictReapply" xml:space="preserve">
+    <value>Xác nhận áp dụng lại</value>
+  </data>
+  <data name="Admin_ConflictActionChanged" xml:space="preserve">
+    <value>Hành động xóa đã đổi từ "{0}" sang "{1}".</value>
+  </data>
+  <data name="Admin_DeleteActionHard" xml:space="preserve">
+    <value>Xóa hẳn</value>
+  </data>
+  <data name="Admin_DeleteActionArchive" xml:space="preserve">
+    <value>Lưu trữ</value>
+  </data>
+  <data name="Admin_ManagerOnly" xml:space="preserve">
+    <value>Chức năng này chỉ dành cho Quản lý sản xuất.</value>
+  </data>
+  <data name="Admin_SessionsEmpty" xml:space="preserve">
+    <value>Không có phiên hoạt động phù hợp.</value>
+  </data>
+  <data name="Admin_SessionCurrentBadge" xml:space="preserve">
+    <value>Phiên này</value>
+  </data>
+  <data name="Admin_SessionDevice" xml:space="preserve">
+    <value>Máy trạm</value>
+  </data>
+  <data name="Admin_SessionAccount" xml:space="preserve">
+    <value>Tài khoản</value>
+  </data>
+  <data name="Admin_SessionCannotRevokeSelf" xml:space="preserve">
+    <value>Không thể thu hồi phiên hiện tại.</value>
+  </data>
+  <data name="Admin_SessionRevokeConfirmOne" xml:space="preserve">
+    <value>Thu hồi phiên đăng nhập của {0} ({1})? Máy này sẽ phải đăng nhập lại ngay.</value>
+  </data>
+  <data name="Admin_SessionRevokeConfirmMany" xml:space="preserve">
+    <value>Thu hồi {0} phiên đăng nhập đã chọn? Các máy này sẽ phải đăng nhập lại ngay.</value>
+  </data>
+  <data name="Admin_SessionRevokeAllConfirm" xml:space="preserve">
+    <value>Thu hồi toàn bộ phiên đăng nhập đang hoạt động? Mọi máy trạm sẽ phải đăng nhập lại ngay.</value>
+  </data>
+  <data name="Admin_SessionRevokedCount" xml:space="preserve">
+    <value>Đã thu hồi {0} phiên đăng nhập.</value>
+  </data>
+  <data name="Admin_SessionsByZone" xml:space="preserve">
+    <value>Phiên hoạt động — Văn phòng: {0} · Xưởng: {1} · Internet ngoài: {2}</value>
+  </data>
+  <data name="Admin_AdMappingTitle" xml:space="preserve">
+    <value>Ánh xạ AD</value>
+  </data>
+  <data name="Admin_AdSidCol" xml:space="preserve">
+    <value>SID Windows (AD)</value>
+  </data>
+  <data name="Admin_AdKindCol" xml:space="preserve">
+    <value>Loại</value>
+  </data>
+  <data name="Admin_AdRoleCol" xml:space="preserve">
+    <value>Vai trò PrintWork</value>
+  </data>
+  <data name="Admin_AdDisplayCol" xml:space="preserve">
+    <value>Tên hiển thị AD</value>
+  </data>
+  <data name="Admin_AdKindGroup" xml:space="preserve">
+    <value>Nhóm AD</value>
+  </data>
+  <data name="Admin_AdKindUser" xml:space="preserve">
+    <value>Người dùng</value>
+  </data>
+  <data name="Admin_AdNewSidPlaceholder" xml:space="preserve">
+    <value>+ Thêm SID...</value>
+  </data>
+  <data name="Admin_AdNewDisplayPlaceholder" xml:space="preserve">
+    <value>Tài khoản / nhóm AD...</value>
+  </data>
+  <data name="Admin_AdUnsavedHint" xml:space="preserve">
+    <value>Chưa lưu role-mapping.json — đổi quyền sẽ thu hồi các phiên đang mở.</value>
+  </data>
+  <data name="Admin_AdDiscard" xml:space="preserve">
+    <value>Hoàn tác</value>
+  </data>
+  <data name="Admin_AdSave" xml:space="preserve">
+    <value>Lưu ánh xạ AD</value>
+  </data>
+  <data name="Admin_AdSavedLabelOnly" xml:space="preserve">
+    <value>Đã lưu tên hiển thị ánh xạ AD (không cần đăng nhập lại).</value>
+  </data>
+  <data name="Admin_AdNeedManager" xml:space="preserve">
+    <value>Phải giữ ít nhất 1 Quản lý sản xuất trong ánh xạ AD.</value>
+  </data>
+  <data name="Admin_AdInvalidSid" xml:space="preserve">
+    <value>SID không đúng định dạng (ví dụ: S-1-5-21-...).</value>
+  </data>
+  <data name="Admin_AdDuplicateSid" xml:space="preserve">
+    <value>SID này đã tồn tại trong bảng ánh xạ.</value>
+  </data>
+  <data name="Admin_AdBroadSid" xml:space="preserve">
+    <value>Không cho phép gán SID nhóm rộng ({0}).</value>
+  </data>
+  <data name="Admin_AdDisplayTooLong" xml:space="preserve">
+    <value>Tên hiển thị AD tối đa 128 ký tự và không chứa ký tự điều khiển.</value>
+  </data>
+  <data name="Admin_AdSaveConfirmZones" xml:space="preserve">
+    <value>Lưu ánh xạ AD sẽ thu hồi phiên đang hoạt động (Văn phòng: {0}, Xưởng: {1}, Internet ngoài: {2}). Hiện có {1} phiên xưởng — nên lưu ngoài ca in. Tiếp tục?</value>
+  </data>
+  <data name="Admin_AdSaveConfirmLabelOnly" xml:space="preserve">
+    <value>Lưu cập nhật tên hiển thị cho ánh xạ AD? Các phiên hiện tại vẫn được giữ nguyên.</value>
+  </data>
+  <data name="Admin_AdOfficeLanRequired" xml:space="preserve">
+    <value>Quản trị ánh xạ AD chỉ được phép qua mạng nội bộ Văn phòng (office_lan).</value>
+  </data>
+  <data name="Admin_AdConflictTitle" xml:space="preserve">
+    <value>Ánh xạ AD vừa thay đổi trên máy chủ. Hãy so sánh rồi xác nhận lại.</value>
+  </data>
+  <data name="Admin_AdNetworkUnknown" xml:space="preserve">
+    <value>Mất kết nối khi lưu ánh xạ AD. Không tự gửi lại — hãy đăng nhập lại và đọc lại bảng ánh xạ.</value>
+  </data>
+  <data name="Admin_AdSessionAgeWarn" xml:space="preserve">
+    <value>Phiên đăng nhập hiện tại đã quá 15 phút; máy chủ có thể từ chối lưu ánh xạ và yêu cầu đăng nhập lại.</value>
+  </data>
+  <data name="Admin_AdRemovedRows" xml:space="preserve">
+    <value>Đã xóa {0} dòng ánh xạ (bấm Lưu ánh xạ AD để áp dụng).</value>
+  </data>
+  <data name="Admin_AdAddedRow" xml:space="preserve">
+    <value>Đã thêm ánh xạ {0} (bấm Lưu ánh xạ AD để áp dụng).</value>
+  </data>
+  <data name="Admin_AdEmpty" xml:space="preserve">
+    <value>Chưa có mục ánh xạ AD nào.</value>
+  </data>
+  <data name="Admin_CatalogPermLost" xml:space="preserve">
+    <value>Quyền chỉnh sửa danh mục không còn hiệu lực. Hãy tải lại hoặc kiểm tra vai trò.</value>
+  </data>
+  <data name="Arch_ListTab" xml:space="preserve">
+    <value>Danh sách gói</value>
+  </data>
+  <data name="Arch_TabsAria" xml:space="preserve">
+    <value>Các gói lưu trữ đang mở</value>
+  </data>
+  <data name="Arch_CloseTab" xml:space="preserve">
+    <value>Đóng tab</value>
+  </data>
+  <data name="Arch_ReadOnlyTip" xml:space="preserve">
+    <value>Chỉ đọc — không sửa, không xóa</value>
+  </data>
+  <data name="Arch_WaitingTitle" xml:space="preserve">
+    <value>Đóng sổ &amp; Lưu trữ (ZIP) đang chờ máy chủ hỗ trợ</value>
+  </data>
+  <data name="Arch_WaitingBody" xml:space="preserve">
+    <value>Máy chủ hiện tại chưa bật API đóng sổ lưu trữ ZIP. Khi đợt nâng cấp lưu trữ được triển khai, màn hình này sẽ tự động kích hoạt.</value>
+  </data>
+  <data name="Arch_ColFile" xml:space="preserve">
+    <value>Tên gói ZIP</value>
+  </data>
+  <data name="Arch_ColRange" xml:space="preserve">
+    <value>Khoảng tháng</value>
+  </data>
+  <data name="Arch_ColCreatedAt" xml:space="preserve">
+    <value>Ngày đóng gói</value>
+  </data>
+  <data name="Arch_ColBy" xml:space="preserve">
+    <value>Người thực hiện</value>
+  </data>
+  <data name="Arch_ColSha" xml:space="preserve">
+    <value>SHA-256</value>
+  </data>
+  <data name="Arch_ShaValid" xml:space="preserve">
+    <value>Hợp lệ</value>
+  </data>
+  <data name="Arch_EmptyList" xml:space="preserve">
+    <value>Không có gói lưu trữ phù hợp.</value>
+  </data>
+  <data name="Arch_OpenSelected" xml:space="preserve">
+    <value>Mở xem</value>
+  </data>
+  <data name="Arch_DetailTitle" xml:space="preserve">
+    <value>Chi tiết lệnh lưu trữ (chỉ đọc)</value>
+  </data>
+  <data name="Arch_DetailEvents" xml:space="preserve">
+    <value>Sự kiện lưu trữ ({0})</value>
+  </data>
+  <data name="Arch_DetailNoOrder" xml:space="preserve">
+    <value>Chọn một lệnh trong gói lưu trữ để xem chi tiết chỉ đọc.</value>
+  </data>
+  <data name="Arch_LoadFailed" xml:space="preserve">
+    <value>Chưa tải được dữ liệu lưu trữ.</value>
+  </data>
 </root>

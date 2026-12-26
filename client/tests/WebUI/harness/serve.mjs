@@ -13,6 +13,7 @@ import { PRINTER_MATERIALS, PRINTER_WIDTH_MM, writeOrder, writeBatch } from "./o
 import * as workshop from "./workshop.mjs";
 import { projectOrders } from "../../../src/PrintWork.Desktop/WebUI/js/gh-filter-engine.js";
 import { projectOrder, generateOffice2000, detailFor, OFFICE_PRINTERS, OFFICE_MATERIALS, OFFICE_POST } from "./office-data.mjs";
+import { createAdminMock } from "./admin-data.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..", "..");
@@ -112,6 +113,7 @@ function resetOffice(dataset, actorId, theme, url) {
       { rel_path: "2026-11/OldFile_Poster_Cu.tif", size_bytes: 30408704, modified_at: Date.parse("2026-11-24T10:05:00+07:00"), state: "stale_gt_7d", attached_order_code: null, added_at: Date.parse("2026-11-24T10:06:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null }
     ]
   };
+  office.admin = createAdminMock(fixture, office, url);
   settings = { workshop_unc_root: "\\\\192.168.1.10\\SanXuat", office_dropzone_unc_root: "\\\\10.0.0.10\\XuatFile", office_sanxuat_unc_root: "\\\\10.0.0.10\\SanXuat", theme_mode: theme === "dark" ? "dark" : "light" };
 }
 
@@ -206,6 +208,10 @@ async function officeApi(req, res, path, url) {
       return send(res, 200, kept);
     }
     return send(res, 200, saved);
+  }
+  if (office.admin) {
+    const adminHandled = await office.admin.handle(req, res, path, url, send, readBody, push);
+    if (adminHandled !== null) return adminHandled;
   }
   if (path === "/local/api/catalogs") {
     const names = office.dataset === "fixture" ? null : { printers: OFFICE_PRINTERS, materials: OFFICE_MATERIALS, post_processes: OFFICE_POST };
@@ -440,6 +446,7 @@ const server = http.createServer(async (req, res) => {
     if (c.event === "session_revoked") office.signedOut = true;
     if (c.signed_out) Object.assign(office, { signedOut: true, noPage: true }); // the first load after it brings nothing
     if (c.drop_streams) streams.forEach((s) => s.destroy());
+    if (office.admin) office.admin.control(c);
     if (c.event) push(c.event, c.data);
     return send(res, 200, { writes: office.writes, loads: office.loads });
   }
