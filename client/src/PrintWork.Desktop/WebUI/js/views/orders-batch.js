@@ -5,7 +5,7 @@ import { API, $, t, el, ico, clear, call, errorText, store, fmtDateTime } from "
 import { missingToPublish } from "../core/order-fields.js";
 import { setNotice } from "../core/notice-bar.js";
 import { closePopover, showToast, requestConfirm, askText, popItem, popTitle, popSep } from "../core/confirm-modal.js";
-import { openMenu } from "../core/popover-menu.js";
+import { openMenu, announce } from "../core/popover-menu.js";
 import { activePrinters, printerLabel, performerOptions, openPicker } from "./orders-menus.js";
 
 const MAX_ITEMS = 50; // MAX_ORDER_BATCH_ITEMS of the server; Core splits only the duplicate route itself
@@ -20,7 +20,7 @@ function readOutcome(items, data) {
   return out;
 }
 
-// One line per order that a batch touched. lines: [{code, state, cls, text}]; o: {anchor, returnTo}
+// One line per order that a batch touched. lines: [{code, state, cls, text}]; o: {anchor, returnTo, from: what had the focus when the batch began}
 export function showOutcome(label, summary, lines, o) {
   const box = el("div", "orders-batch-result");
   box.appendChild(el("div", "pw-strong", summary));
@@ -37,8 +37,11 @@ export function showOutcome(label, summary, lines, o) {
   });
   box.appendChild(body);
   const title = t("Office_BatchResultTitle", label);
+  // The answer may take a while: whoever went on to type or to pick rows keeps the focus and hears of the result.
+  const moved = document.activeElement !== document.body && document.activeElement !== o.from;
+  if (moved) announce(title + ". " + summary);
   openMenu(o.anchor, [popTitle(title), box, popSep(), popItem(t("Btn_Close"), { onClick: closePopover })],
-    { role: "dialog", label: title, alignRight: true, minWidth: 340, markAnchor: false, returnTo: o.returnTo });
+    { role: "dialog", label: title, alignRight: true, minWidth: 340, markAnchor: false, returnTo: o.returnTo, focus: moved ? false : undefined });
 }
 
 // ctx: {bar, table, wrap, reload(), isManager(), locked()}, and for a view with its own rows: rows() (default store.rows),
@@ -73,6 +76,7 @@ export function createBatchBar(ctx) {
 
   async function run(action, label, picked, o) {
     if (busy || !picked.length) return;
+    const from = document.activeElement;
     // A menu opened before a reload still holds the old rows: send the revisions now on screen.
     const now = new Map(allRows().map((r) => [r.id, r]));
     const all = picked.map((r) => now.get(r.id) || r);
@@ -83,7 +87,7 @@ export function createBatchBar(ctx) {
     if (action === "soft-delete") all.filter((r) => r.status === "draft").forEach((r) => outcome.set(r.id, { state: "failed", text: t("Office_DeleteDraftHeld") }));
     const skipped = outcome.size;
     const list = all.filter((r) => !outcome.has(r.id));
-    if (!list.length) { report(label, all, outcome, null); return; }
+    if (!list.length) { report(label, all, outcome, null, from); return; }
     const uncancelled = action === "soft-delete" ? list.filter((r) => r.status !== "cancelled").length : 0;
     const needsReason = Boolean(o.group) && !ctx.isManager() && (action === "soft-delete" || list.some(published));
     let reason = { reason_code: null, reason_text: null };
@@ -111,11 +115,11 @@ export function createBatchBar(ctx) {
     if (action === "duplicate") syncDuplicates();
     busy = false;
     table.select(table.selected.filter((id) => !outcome.has(id) || outcome.get(id).state !== "ok")); // the user may have picked others meanwhile
-    report(label, all, outcome, stopText);
+    report(label, all, outcome, stopText, from);
     ctx.reload();
   }
 
-  function report(label, list, outcome, stopText) {
+  function report(label, list, outcome, stopText, from) {
     const of = (state) => list.filter((r) => outcome.get(r.id).state === state);
     const [ok, failed, pending] = [of("ok"), of("failed"), of("pending")];
     const summary = t("Msg_BatchSummaryFormat", ok.length, failed.length);
@@ -128,7 +132,7 @@ export function createBatchBar(ctx) {
       line(r, "pw-muted", t("Office_BatchResultPending") + (why ? " (" + why + ")" : ""));
     });
     ok.forEach((r) => line(r, "pw-muted", t("Office_BatchResultOk")));
-    showOutcome(label, summary, lines, { anchor: ctx.anchor || $("ordersBottomBar"), returnTo: ctx.wrap });
+    showOutcome(label, summary, lines, { anchor: ctx.anchor || $("ordersBottomBar"), returnTo: ctx.wrap, from });
   }
 
   function statusMenu(btn) {

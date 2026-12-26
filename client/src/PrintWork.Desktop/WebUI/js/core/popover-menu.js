@@ -41,7 +41,7 @@ export function menuItem(iconName, label, o) {
   return b;
 }
 
-// opts: openPopover options plus {role: "menu" | "dialog", arrows (dialog with a list), label, returnTo, focus}. Closing hands focus back to returnTo (default: anchor).
+// opts: openPopover options plus {role: "menu" | "dialog", arrows (dialog with a list), label, returnTo, focus (selector; false leaves it where it is)}. Closing hands focus back to returnTo (default: anchor).
 export function openMenu(anchor, nodes, opts) {
   const o = opts || {};
   const role = o.role || "menu";
@@ -89,7 +89,7 @@ export function openMenu(anchor, nodes, opts) {
   if (role === "menu") pop.querySelectorAll("button:not([role])").forEach((b) => b.setAttribute("role", "menuitem"));
   if (anchor.hasAttribute("aria-expanded")) anchor.setAttribute("aria-expanded", "true");
   pop.addEventListener("keydown", onKey);
-  const first = (o.focus && pop.querySelector(o.focus)) || pop.querySelector("button:not(:disabled), input");
+  const first = o.focus !== false && ((o.focus && pop.querySelector(o.focus)) || pop.querySelector("button:not(:disabled), input"));
   if (first) first.focus({ preventScroll: true });
   return pop;
 }
