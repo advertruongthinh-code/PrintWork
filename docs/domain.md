@@ -223,7 +223,8 @@ Một gói **Portable duy nhất (`PrintWork-Portable-<ver>-x64.zip`)** giải n
 - **bản giao**: một lần đẩy lệnh đã phát hành tới máy của nhân viên in.
 - **phiên bản báo cáo**: mỗi lần lập hoặc cập nhật báo cáo tháng tạo một bản mới, bản cũ giữ nguyên.
 - **đóng sổ**: gói dữ liệu một khoảng tháng ra khỏi database chính, mở lại để xem read-only.
-- **xóa hẳn**: xóa lệnh và event khỏi database; ảnh chụp báo cáo đã chốt vẫn còn.
+- **xóa hẳn**: gỡ bản ghi khỏi database. Chỉ áp dụng cho nháp chưa phát hành (dấu vết còn trong `deletion_audit_log`) và mục danh mục chưa được dùng.
+- **xóa lệnh**: ẩn lệnh đã phát hành khỏi mọi danh sách; dữ liệu, lịch sử và ảnh chụp báo cáo đã chốt vẫn còn, xem mục Xóa lệnh.
 - **mốc giao**: một trong ba dấu đã gửi, đã nhận, đã xem.
 - **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 - **SID (`objectSid`)**: mã định danh bất biến của tài khoản hoặc nhóm trong Active Directory, dạng `S-1-5-21-...`; đổi tên không làm đổi SID.

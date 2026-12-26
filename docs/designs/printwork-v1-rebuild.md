@@ -208,6 +208,7 @@ Từ Migration `0009_order_deliveries.sql` (ADR #211), bảng `order_deliveries`
 | `Hoàn thành` | `Đã phát hành` (mở lại) | Quản lý, Điều phối viên | Bắt buộc lý do (trừ Quản lý); xóa dấu hoàn thành và dấu đã xem, bật cờ sai lệch nếu tháng đã chốt, gửi cảnh báo xưởng |
 | `Hoàn thành` | `Đã hủy` | Quản lý, Điều phối viên | Bắt buộc lý do (trừ Quản lý); đưa tệp PrintWork vào `SanXuat/#recycle` nếu không dùng chung + bật cờ sai lệch nếu đã chốt |
 | `Đã hủy` | `Xóa mềm` | Quản lý, Điều phối viên | Trạng thái cuối không phục hồi/không sửa; lưu vết xóa mềm kèm lý do (trừ Quản lý) + bật cờ sai lệch nếu tháng đã chốt |
+| `Đã phát hành`, `Hoàn thành` | `Xóa mềm` | Quản lý, Điều phối viên | Chỉ khi client gửi `cancel_first`: Server hủy rồi xóa trong một giao dịch, theo mục Xóa lệnh của [domain.md](../domain.md) |
 
 #### Quy tắc bất biến miền
 
