@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using PrintWork.Desktop.Resources;
 using PrintWork.Desktop.Services;
 using Xunit;
 
@@ -89,6 +91,10 @@ namespace PrintWork.Core.Tests
             Assert.Contains("<meta name=\"pw-window\" content=\"" + s.Window + "\">", page.Body);
             Assert.Matches("<meta name=\"pw-csrf\" content=\"[0-9a-f]{64}\">", page.Body);
             Assert.Matches("<meta name=\"pw-document\" content=\"[0-9a-f]{32}\">", page.Body);
+            // The words for a page whose scripts are lost.
+            string words = WebUtility.HtmlDecode(page.Body);
+            Assert.Contains("<meta name=\"pw-load-failed\" content=\"" + DesktopLocalizationProvider.Instance.Get("Shell_ViewLoadFailed") + "\">", words);
+            Assert.Contains("<meta name=\"pw-reload\" content=\"" + DesktopLocalizationProvider.Instance.Get("Office_Reload") + "\">", words);
             Assert.Contains("<html data-theme=\"light\">", page.Body);
             _host.DarkTheme = () => true;
             Assert.Contains("<html data-theme=\"dark\">", (await SendAsync("GET /ui/" + s.Window + "/", "Host: " + HostHeader, s.CookieHeader)).Body);

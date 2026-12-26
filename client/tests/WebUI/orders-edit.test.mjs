@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { openOffice } from "./office-page.mjs";
 
 const MATERIAL_UNFIT = "V\u1eadt li\u1ec7u n\u00e0y kh\u00f4ng t\u01b0\u01a1ng th\u00edch v\u1edbi m\u00e1y in \u0111\u00e3 ch\u1ecdn.";
+const MATERIAL_RETIRED = "V\u1eadt li\u1ec7u n\u00e0y \u0111\u00e3 ng\u1eebng d\u00f9ng. H\u00e3y ch\u1ecdn v\u1eadt li\u1ec7u kh\u00e1c.";
 let app;
 before(async () => { app = await openOffice(); });
 after(async () => { if (app) await app.close(); });
@@ -214,6 +215,28 @@ test("a new printer keeps a material it takes and empties one it does not; the u
   await app.key("Enter");
   const sent = await app.until(async () => { const w = await writes(); return w.length ? w : null; }, "saved");
   assert.deepEqual(sent.map((w) => [w.method, w.body.printer_id, w.body.material_id]), [["PATCH", 1, 2]]);
+});
+
+test("a retired material stays while the printer stays, and goes with its own words when the printer changes", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  const ids = await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).slice(0, 17).map((tr) => Number(tr.dataset.id))");
+  const row = (await rowsBy("ready")).find((r) => ids.includes(r.id));
+  await app.control({ order: { id: row.id, printer_name: "Mimaki JV100", material_name: "Backlit", width_mm: 1000 } });
+  await edit(row.id, "printer");
+  await app.eval("import('/js/core/store.js').then(({ store }) => { store.catalogs.materials.find((m) => m.name === 'Backlit').active = false; return true; })");
+  const material = () => app.eval("document.querySelector('tr.row-editing [data-edit-field=\"material\"]').textContent");
+  const printer = async (id) => { await app.click('tr.row-editing [data-edit-field="printer"]'); await app.click('#sharedPopover [data-pick="' + id + '"]'); };
+  await printer(2); // the one it has
+  assert.equal(await material(), "Backlit");
+  await printer(3); // takes it, but the material is out of use
+  assert.equal(await material(), "");
+  const toast = () => app.eval("document.getElementById('toastMsg').textContent");
+  assert.equal(await toast(), MATERIAL_RETIRED);
+  await app.eval("(document.getElementById('toastMsg').textContent = '', true)");
+  await app.click('tr.row-editing [data-edit-field="customer"]');
+  await app.key("Enter");
+  await app.until(async () => (await toast()) === MATERIAL_RETIRED, "the same reason when the save is held");
+  assert.deepEqual(await writes(), []);
 });
 
 test("a draft that never had a material is saved without one when its printer changes", async () => {

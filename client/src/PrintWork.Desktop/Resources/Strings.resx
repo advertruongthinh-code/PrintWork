@@ -1057,6 +1057,7 @@
   <data name="Office_Last7Days" xml:space="preserve"><value>7 ngày qua</value></data>
   <data name="Office_Loading" xml:space="preserve"><value>Đang tải...</value></data>
   <data name="Office_Material" xml:space="preserve"><value>Vật liệu in</value></data>
+  <data name="Office_MaterialRetired" xml:space="preserve"><value>Vật liệu này đã ngừng dùng. Hãy chọn vật liệu khác.</value></data>
   <data name="Office_Me" xml:space="preserve"><value>Tôi ({0})</value></data>
   <data name="Office_MonthShortFormat" xml:space="preserve"><value>T{0}</value></data>
   <data name="Office_MonthYearFormat" xml:space="preserve"><value>Tháng {0}/{1}</value></data>

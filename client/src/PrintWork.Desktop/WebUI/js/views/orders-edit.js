@@ -127,7 +127,7 @@ export function createRowEditor(ctx) {
     printer: () => pick("printer", (b, label) => openPicker(b, activePrinters().map((p) => ({ value: p.id, label: printerLabel(p) })), {
       current: cur.form.printer, label,
       onPick: (x) => {
-        Object.assign(cur.form, withPrinter(x.value, cur.form.material));
+        Object.assign(cur.form, withPrinter(x.value, cur.form));
         resync();
       }
     })),

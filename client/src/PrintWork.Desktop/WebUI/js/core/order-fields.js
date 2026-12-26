@@ -12,11 +12,14 @@ export function fits(printerId, materialId) {
   return !m || !m.material_ids || m.material_ids.indexOf(materialId) >= 0;
 }
 export const materialsFor = (printerId) => catalog("materials").filter((m) => m.active !== false && fits(printerId, m.id));
-// A material the new printer cannot take is emptied, never replaced: the user chooses again.
-export function withPrinter(printerId, materialId) {
-  const kept = materialsFor(printerId).some((m) => m.id === materialId);
-  if (materialId && !kept) showToast(t("Err_material_incompatible"));
-  return { printer: printerId, material: kept ? materialId : null };
+const whyEmptied = (materialId) => t(catalog("materials").some((m) => m.id === materialId && m.active === false) ? "Office_MaterialRetired" : "Err_material_incompatible");
+// A material the new printer cannot take, or one out of use, is emptied, never replaced: the user chooses again.
+// The printer the form already has changes nothing: the server accepts an old pair as it is.
+export function withPrinter(printerId, form) {
+  if (printerId === form.printer) return {};
+  const kept = materialsFor(printerId).some((m) => m.id === form.material);
+  if (form.material && !kept) showToast(whyEmptied(form.material));
+  return { printer: printerId, material: kept ? form.material : null };
 }
 
 export function valuesOf(d) {
@@ -61,7 +64,7 @@ export function problems(published, base, form) {
   if (form.due !== null && form.received && isoFromMs(form.due * 1000) < form.received) p.due = t("Office_DueBeforeReceived");
   // The server keeps the old value for a missing number, so an emptied field must not look saved.
   ["width", "height", "qty"].forEach((k) => { if (!positive(form[k]) && (published || moved(k))) p[k] = t("Office_SizeInvalid"); });
-  if (!form.material && (published || base.material)) p.material = t("Err_material_incompatible"); // likewise a material emptied by withPrinter
+  if (!form.material && (published || base.material)) p.material = whyEmptied(base.material); // likewise a material emptied by withPrinter
   const pr = catalog("printers").find((x) => x.id === form.printer);
   const narrow = Math.min(Number(form.width), Number(form.height));
   if (!p.width && !p.height && pr && pr.max_width_mm && narrow > pr.max_width_mm) p.width = t("Office_WidthExceeds", narrow, pr.name, pr.max_width_mm);

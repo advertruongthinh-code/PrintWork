@@ -13,6 +13,8 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using PrintWork.Core.Contracts;
+using PrintWork.Desktop.Resources;
 
 namespace PrintWork.Desktop.Services
 {
@@ -677,11 +679,15 @@ namespace PrintWork.Desktop.Services
             string metas = "<meta name=\"pw-csrf\" content=\"" + _csrfToken + "\">" +
                 "<meta name=\"pw-window\" content=\"" + windowId + "\">" +
                 "<meta name=\"pw-document\" content=\"" + documentId + "\">" +
+                TextMeta("pw-load-failed", LocalizationKeys.ShellViewLoadFailed) + TextMeta("pw-reload", LocalizationKeys.OfficeReload) + // js/load-guard.js
                 (QaPages ? "<meta name=\"pw-qa\" content=\"1\">" : string.Empty) +
                 (QaToday is DateTime day ? "<meta name=\"pw-today\" content=\"" + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "\">" : string.Empty);
             text = text.Insert(head + "<head>".Length, metas).Replace("<html", "<html data-theme=\"" + (DarkTheme() ? "dark" : "light") + "\"");
             return new LocalResponse(200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(text));
         }
+
+        private static string TextMeta(string name, string key) =>
+            "<meta name=\"" + name + "\" content=\"" + WebUtility.HtmlEncode(DesktopLocalizationProvider.Instance.Get(key)) + "\">";
 
         private LocalResponse ServeStatic(string path)
         {

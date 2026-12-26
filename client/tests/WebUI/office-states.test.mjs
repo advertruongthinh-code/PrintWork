@@ -5,12 +5,12 @@ import { fileURLToPath } from "node:url";
 import { openOffice } from "./office-page.mjs";
 
 let app;
-let drop = false; // the next request that Fetch.enable stops is lost, as when Windows has no socket for it
+let drop = false; // the next request that Fetch.enable stops is lost, as when Windows has no socket for it; "all": every one until it is false again
 before(async () => {
   app = await openOffice();
   app.page.on("Fetch.requestPaused", ({ requestId }) => {
     app.page.send(drop ? "Fetch.failRequest" : "Fetch.continueRequest", drop ? { requestId, errorReason: "ConnectionFailed" } : { requestId });
-    drop = false;
+    if (drop !== "all") drop = false;
   });
 });
 after(async () => { if (app) await app.close(); });
@@ -45,6 +45,24 @@ for (const [name, path, lost, ready] of [
       await app.click(".pw-empty-state .btn");
       await app.until(() => app.eval("Boolean(" + ready + ")"), "the page after its reload");
     } finally { await app.page.send("Fetch.disable"); }
+  });
+}
+
+for (const [name, path, ready] of [
+  ["office", "/office/office2000-coord-1/?rows=20", "document.documentElement.dataset.pwBooted === '1'"],
+  ["sign-in", "/ui/lan-ok/", "document.getElementById('loginForm') && document.documentElement.classList.contains('pw-ready')"]
+]) {
+  test("the " + name + " page still says so when its texts are lost every time", async () => {
+    drop = "all";
+    await app.page.send("Fetch.enable", { patterns: [{ urlPattern: "*/local/i18n.js*" }] });
+    try {
+      await app.page.navigate(app.base + path);
+      const said = await app.until(() => text(".pw-empty-state[role=alert]"), "a word about the lost file");
+      assert.equal(said, "Ch\u01b0a m\u1edf \u0111\u01b0\u1ee3c m\u00e0n h\u00ecnh n\u00e0y. H\u00e3y n\u1ea1p l\u1ea1i trang.T\u1ea3i l\u1ea1i");
+      drop = false;
+      await app.click(".pw-empty-state .btn");
+      await app.until(() => app.eval("Boolean(" + ready + ")"), "the page after its reload");
+    } finally { drop = false; await app.page.send("Fetch.disable"); }
   });
 }
 
