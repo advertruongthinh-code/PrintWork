@@ -64,6 +64,33 @@ test("a second click on the draft button while the first one runs creates nothin
   assert.equal((await app.control({})).writes.filter((w) => w.path.endsWith("/batch-draft")).length, 1);
 });
 
+test("more than 5 files are asked about first, more than 100 make no drafts and are removed in parts", async () => {
+  await app.open({ rows: 60 });
+  await app.click("#toggleDropzoneBtn");
+  const fill = (n) => app.eval("import('/js/core/store.js').then((m) => (m.setTray(Array.from({ length: " + n + " }, (_, i) => Object.assign({}, m.store.dropzone[0], { rel_path: '2026-12/F' + i + '.tif', state: 'ready' }))), true))");
+  const all = async () => { await app.eval("(document.getElementById('dzList').focus(), true)"); await app.key("a", { ctrl: true }); };
+  const sent = async (end) => (await app.control({})).writes.filter((w) => w.path.endsWith(end));
+  const asked = () => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)");
+  await fill(6);
+  await all();
+  await app.click("#newOrderBtn");
+  await app.until(asked, "question");
+  await app.key("Escape");
+  await app.until(async () => !(await asked()), "closed");
+  assert.equal((await sent("/batch-draft")).length, 0);
+  await fill(101);
+  await all();
+  await app.click("#newOrderBtn");
+  await app.until(() => app.eval("document.getElementById('toastMsg').textContent.includes('101')"), "told");
+  assert.equal(await asked(), false);
+  assert.equal((await sent("/batch-draft")).length, 0);
+  await app.click("#dzDeleteBtn");
+  await app.until(asked, "question");
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => (await sent("/files/remove")).length === 2, "two parts");
+  assert.deepEqual((await sent("/files/remove")).map((w) => w.body.rel_paths.length), [100, 1]);
+});
+
 const picks = async () => (await app.control({})).writes.filter((w) => w.path.endsWith("/dropzone/pick")).length;
 test("the tray header has a button for the file picker: by Tab, one request per Enter, the double click stays", async () => {
   await app.open({ rows: 60 });
