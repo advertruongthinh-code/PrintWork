@@ -468,7 +468,9 @@ export function createAdminMock(fixture, office, url) {
       office.writes.push({ method: "POST", path });
       const open = state.sessions.filter((s) => !s.revoked_at);
       const n = open.length;
-      open.forEach(revoke);
+      open.forEach(revoke); // the manager's own session too, as the server does
+      office.signedOut = true;
+      setTimeout(() => push("session_revoked", {}), 20);
       return send(res, 200, { revoked_count: n });
     }
 

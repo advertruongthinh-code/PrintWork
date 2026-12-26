@@ -1302,6 +1302,9 @@
   <data name="Admin_PrinterRequired" xml:space="preserve">
     <value>Nhập đầy đủ Mã máy và Tên máy in.</value>
   </data>
+  <data name="Admin_PrinterWidthInvalid" xml:space="preserve">
+    <value>Khổ tối đa phải là số nguyên từ 100 đến 100000 mm.</value>
+  </data>
   <data name="Admin_PrinterAdded" xml:space="preserve">
     <value>Đã thêm máy in {0}.</value>
   </data>
@@ -1381,7 +1384,7 @@
     <value>Thu hồi {0} phiên đăng nhập đã chọn? Các máy này sẽ phải đăng nhập lại ngay.</value>
   </data>
   <data name="Admin_SessionRevokeAllConfirm" xml:space="preserve">
-    <value>Thu hồi toàn bộ phiên đăng nhập đang hoạt động? Mọi máy trạm sẽ phải đăng nhập lại ngay.</value>
+    <value>Thu hồi toàn bộ phiên đăng nhập đang hoạt động, gồm cả phiên của bạn? Mọi máy trạm và máy này sẽ phải đăng nhập lại ngay.</value>
   </data>
   <data name="Admin_SessionRevokedCount" xml:space="preserve">
     <value>Đã thu hồi {0} phiên đăng nhập.</value>

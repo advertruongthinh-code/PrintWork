@@ -683,7 +683,7 @@ Lát 0 là việc mức Nặng theo `AGENTS.md` §4: lập kế hoạch rủi ro
 
 Trên bản Desktop Release thật, `built-desktop` có thêm hai ca: thợ in hoàn thành một lệnh trên bảng; quản lý mở Báo cáo, Danh mục, Ánh xạ AD, Phiên, Kho lưu trữ có dữ liệu và không lỗi console, F1 không gọi ra ngoài máy, cột vừa kéo được ghi xuống đĩa dù trang đóng ngay.
 
-Hành vi chốt cùng đợt: nhấn Escape khi đang kéo đổi chỗ, kéo độ rộng cột hay kéo dòng trong menu Cột thì trở về như cũ và không ghi; bấm chọn lệnh ở Lịch giao Tuần không làm mất vị trí cuộn, nhấn đúp mở lại bảng Chi tiết; hộp vật liệu của máy in còn dấu tích chưa lưu thì mọi cách đóng (Escape, nút Đóng, bấm ra ngoài, đổi mục, đăng xuất) đều hỏi trước, chọn không thì hộp mở lại với dấu tích cũ; đăng xuất chờ lượt lưu bố cục đang chạy và lượt lưu cuối, mỗi lượt tối đa 1 giây.
+Hành vi chốt cùng đợt: nhấn Escape khi đang kéo đổi chỗ, kéo độ rộng cột hay kéo dòng trong menu Cột thì trở về như cũ và không ghi; bấm chọn lệnh ở Lịch giao Tuần không làm mất vị trí cuộn, nhấn đúp mở lại bảng Chi tiết; hộp vật liệu của máy in còn dấu tích chưa lưu thì mọi cách đóng (Escape, nút Đóng, bấm ra ngoài, đổi mục, đăng xuất) đều hỏi trước, chọn không thì hộp mở lại với dấu tích cũ; đăng xuất chờ lượt lưu bố cục đang chạy và lượt lưu cuối, mỗi lượt tối đa 1 giây; khổ tối đa của máy in là số nguyên từ 100 đến 100000 mm, bắt buộc khi thêm máy, sai thì báo lý do ngay dưới ô; Escape trong ô Danh mục trả giá trị cũ, không ghi; thu hồi toàn bộ phiên gồm cả phiên của người bấm, trang về Đăng nhập.
 
 #### Lát 3b · Gỡ WPF khỏi Desktop khi đạt cả hai mốc ở mục 16
 

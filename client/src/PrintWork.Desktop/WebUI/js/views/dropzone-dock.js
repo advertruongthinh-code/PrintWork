@@ -33,6 +33,8 @@ export function initDropzone(app) {
 
   const baseName = (p) => String(p || "").split(/[\\/]/).pop();
 
+  // The server refuses the whole batch for one file that cannot become a draft.
+  const usable = () => store.dropzone.filter((f) => sel.has(f.rel_path) && (f.state === "ready" || f.state === "stale_gt_7d")).map((f) => f.rel_path);
   function render() {
     const items = store.dropzone;
     const live = new Set(items.map((f) => f.rel_path));
@@ -49,11 +51,12 @@ export function initDropzone(app) {
     badgeEl.classList.toggle("hidden", items.length <= 0);
     $("dzIcoWrap").classList.toggle("has-badge", items.length > 0);
     const nb = $("newOrderBadge");
-    nb.textContent = String(sel.size);
-    nb.classList.toggle("hidden", sel.size <= 0);
-    $("newOrderIcoWrap").classList.toggle("has-badge", sel.size > 0);
+    const drafts = usable().length;
+    nb.textContent = String(drafts);
+    nb.classList.toggle("hidden", !drafts);
+    $("newOrderIcoWrap").classList.toggle("has-badge", drafts > 0);
     $("dzDeleteBtn").disabled = sel.size === 0;
-    $("newOrderBtn").dataset.tip = sel.size ? t("Office_CreateDraftsFromTray", sel.size) : t("Office_CreateDraftTip");
+    $("newOrderBtn").dataset.tip = drafts ? t("Office_CreateDraftsFromTray", drafts) : t("Office_CreateDraftTip");
     const list = clear($("dzList"));
     list.removeAttribute("aria-activedescendant");
     if (!items.length) {
@@ -170,8 +173,6 @@ export function initDropzone(app) {
   draftBtn.addEventListener("click", async () => {
     if (drafting) return;
     if (!sel.size) { showToast(t("Office_SelectTrayFiles")); return; }
-    // The server refuses the whole batch for one file that cannot become a draft.
-    const usable = () => store.dropzone.filter((f) => sel.has(f.rel_path) && (f.state === "ready" || f.state === "stale_gt_7d")).map((f) => f.rel_path);
     let paths = usable();
     if (paths.length > MAX_FILES) { showToast(t("Dropzone_BatchLimitExceeded", paths.length)); return; }
     if (paths.length > 5) {

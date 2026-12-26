@@ -407,16 +407,34 @@ export function initCatalogAdmin(app) {
       inp.defaultValue = inp.value;
       run(inp.value);
     };
-    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") take(); });
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") take();
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); inp.value = inp.defaultValue; }
+    });
     inp.addEventListener("focusout", () => { if (document.hasFocus()) take(); });
   }
   const putBack = (inp, value) => { inp.value = inp.defaultValue = String(value); };
+  // The reason under a cell whose text was refused, until something is typed there.
+  function refuse(inp, text) {
+    if (inp.hasAttribute("aria-invalid")) return;
+    const err = el("div", "cell-err", text);
+    err.id = "err-" + (inp.id || inp.dataset.prEdit);
+    err.setAttribute("role", "alert");
+    inp.setAttribute("aria-invalid", "true");
+    inp.setAttribute("aria-describedby", err.id);
+    inp.after(err);
+    inp.addEventListener("input", () => {
+      err.remove();
+      inp.removeAttribute("aria-invalid");
+      inp.removeAttribute("aria-describedby");
+    }, { once: true });
+  }
 
   // An inline cell of an existing row. find(id): the row as the store has it now, since the drawn one may be older;
-  // read(text): the value, or null for one that is not allowed; save(row, patch) resolves to true once written.
+  // read(text): the value, or null for one that is not allowed, with why() as the reason shown; save(row, patch) resolves to true once written.
   let saves = Promise.resolve(); // one after the other: the next save of a row needs the token the previous one leaves
   let saving = 0;
-  function inlineCell(inp, row, key, find, read, save) {
+  function inlineCell(inp, row, key, find, read, save, why) {
     let seen = row;
     const commit = async (text) => {
       const now = find(row.id);
@@ -428,6 +446,7 @@ export function initCatalogAdmin(app) {
       if (inp.value !== text) return; // the user types on
       if (!same) seen = find(row.id) || from; // refused: the cell shows what is stored
       putBack(inp, seen[key]);
+      if (v === null && why) refuse(inp, why());
     };
     onCommit(inp, (text) => {
       saving++;
@@ -435,6 +454,9 @@ export function initCatalogAdmin(app) {
     });
   }
   const nameOf = (text) => text.trim() || null;
+  // Of a new printer and of an edited one. The server takes up to 100000 (domain.rs, MAX_WIDTH_MM).
+  const widthOf = (text) => { const n = Number(text); return Number.isInteger(n) && n >= 100 && n <= 100000 ? n : null; };
+  const widthWhy = () => t("Admin_PrinterWidthInvalid");
 
   function toggleRowSelect(selSet, id, e, onRedraw) {
     if (e.target.closest("input, button")) return;
@@ -925,7 +947,7 @@ export function initCatalogAdmin(app) {
           inp.value = String(p.max_width_mm || 0);
           inp.dataset.prEdit = p.id + ":max_width_mm";
           inp.setAttribute("aria-label", t("Admin_PrinterMaxWidth") + " " + p.name);
-          inlineCell(inp, p, "max_width_mm", findPrinter, (text) => { const n = parseInt(text, 10); return n >= 100 ? n : null; }, patchPrinter);
+          inlineCell(inp, p, "max_width_mm", findPrinter, widthOf, patchPrinter, widthWhy);
           tdW.appendChild(inp);
         } else {
           tdW.className = "align-right num cell-secondary";
@@ -991,15 +1013,16 @@ export function initCatalogAdmin(app) {
       inW.id = "prNewWidth";
       inW.type = "number";
       inW.min = "100";
-      inW.placeholder = "3200";
+      inW.placeholder = t("Admin_PrinterWidthPlaceholder");
       inW.setAttribute("aria-label", t("Admin_PrinterMaxWidth"));
       tdW.appendChild(inW);
 
       const submitNew = async () => {
         const code = inCode.value.trim().toUpperCase();
         const name = inName.value.trim();
-        const w = parseInt(inW.value, 10) || 3200;
+        const w = widthOf(inW.value);
         if (!code || !name) { showToast(t("Admin_PrinterRequired")); return; }
+        if (w === null) { refuse(inW, widthWhy()); inW.focus(); return; }
         const res = await call("POST", EP.catalogCreate("printers"), { code, name, max_width_mm: w, sort_order: all.length + 1 });
         if (handlePermError(res)) return;
         if (!res.ok) { showToast(errorText(res)); return; }
@@ -1822,7 +1845,7 @@ export function initCatalogAdmin(app) {
     setSubTab,
     reload,
     applyLayout,
-    unsaved: () => saving > 0 || adDirty,
+    unsaved: () => saving > 0 || adDirty || Array.from($("view-catalog").querySelectorAll(".new-record-row input")).some((n) => n.value.trim()),
     asking: () => asking
   };
 }

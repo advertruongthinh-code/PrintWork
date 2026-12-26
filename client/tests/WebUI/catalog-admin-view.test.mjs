@@ -415,6 +415,8 @@ test("a half-typed new row keeps its text, caret and focus when another user's s
   await app.type("Bo goc");
   await app.click("#prNewCode");
   await app.type("MUT");
+  await app.click("#prNewWidth");
+  await app.type("1600");
   await app.click("#prNewName");
   await app.type("Mutoh");
   await app.key("ArrowLeft");
@@ -610,6 +612,71 @@ test("signing out while several printers are being deleted or restored asks firs
   await app.until(() => app.eval("document.getElementById('prBatchBar').classList.contains('hidden') && document.querySelectorAll('#prTbody tr[data-pr-id=\"1\"] .badge-draft, #prTbody tr[data-pr-id=\"2\"] .badge-draft').length === 2"), "both stored away, the batch over");
   await batch("PATCH", "#prBatchRestoreBtn", false);
   assert.equal((await sent("POST", "/auth/logout")).length, 0);
+});
+
+test("Escape in a cell of a printer or a finish puts the value back and sends nothing", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await app.eval("(window.__esc = 0, document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.__esc++; }), true)");
+  for (const at of [NAME1, WIDTH1, "[data-pp-edit]"]) {
+    const was = await app.eval("document.querySelector('" + at + "').value");
+    await into(at);
+    await app.type("999");
+    await app.key("Escape");
+    assert.equal(await typed(at), was);
+    await app.click("#prNewCode");
+  }
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await sent("PATCH", "/catalogs/")).length, 0);
+  assert.equal(await app.eval("window.__esc"), 0);
+});
+
+test("signing out asks about a half-typed new printer or finish", async () => {
+  await openCatalog("coord-1", "catalogs");
+  for (const id of ["prNewCode", "prNewWidth", "ppNewName"]) {
+    await app.click("#" + id);
+    await app.type("12");
+    await app.eval("(document.getElementById('roleBtn').click(), Array.from(document.querySelectorAll('#sharedPopover .gh-menu-item')).pop().click(), true)");
+    assert.match(await confirmText(), /\u0111\u0103ng xu\u1ea5t/);
+    await app.click("#pwConfirmCard .btn:not(.btn-danger)");
+    await app.eval("(document.getElementById('" + id + "').value = '', true)");
+  }
+  assert.equal((await sent("POST", "/auth/logout")).length, 0);
+});
+
+test("a printer width outside 100 to 100000 mm is refused with the reason at the field, new or edited", async () => {
+  await openCatalog("coord-1", "catalogs");
+  const why = (at) => app.eval("(() => { const n = document.querySelector('" + at + "'); const m = document.getElementById(n.getAttribute('aria-describedby') || '-'); return m && m.getClientRects().length && m.scrollWidth <= m.clientWidth ? n.getAttribute('aria-invalid') + ' ' + m.textContent : ''; })()");
+  await app.click("#prNewCode");
+  await app.type("MUTOH");
+  await app.click("#prNewName");
+  await app.type("Mutoh VJ");
+  for (const w of ["", "50", "100001"]) {
+    await app.eval("(document.getElementById('prNewWidth').value = '', true)");
+    await app.click("#prNewWidth");
+    if (w) await app.type(w);
+    assert.equal(await why("#prNewWidth"), ""); // typing takes the message away
+    await app.key("Enter");
+    assert.match(await why("#prNewWidth"), /^true .*100 .*100000 mm/, "width " + w);
+  }
+  assert.equal((await sent("POST", "/printers")).length, 0);
+  const was = await app.eval("document.querySelector('" + WIDTH1 + "').value");
+  for (const w of ["50", "100001"]) {
+    await into(WIDTH1);
+    await app.type(w);
+    await app.click("#prNewName"); // leaving the cell
+    await app.until(() => why(WIDTH1), "reason at the cell");
+    assert.equal(await app.eval("document.querySelector('" + WIDTH1 + "').value"), was);
+  }
+  assert.equal((await sent("PATCH", "/printers/")).length, 0);
+  assert.deepEqual(await lowText("#prTableWrap"), []);
+});
+
+test("revoking all sessions says that this one ends too, and lands on the sign-in page", async () => {
+  await openCatalog("mgr-1", "sessions");
+  await app.click("#sesRevokeAllBtn");
+  assert.match(await confirmText(), /phi\u00ean c\u1ee7a b\u1ea1n/);
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(() => app.eval("document.readyState === 'complete' && Boolean(document.getElementById('loginForm')) && !document.getElementById('mainNav')"), "sign-in page");
 });
 
 test("a postponed redraw does not eat the click that ends the typing", async () => {

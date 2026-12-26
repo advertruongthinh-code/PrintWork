@@ -96,6 +96,21 @@ test("only files that can become drafts are counted, asked about and sent", asyn
   assert.deepEqual(await draftSizes(), [100]);
 });
 
+test("the badge and the tip of the draft button count only files that can become drafts", async () => {
+  const shown = () => app.eval("[document.getElementById('newOrderBadge').textContent, document.getElementById('newOrderBadge').classList.contains('hidden'), document.getElementById('newOrderBtn').dataset.tip, document.getElementById('dzDeleteBtn').disabled]");
+  await openTray();
+  await fill(2, 3);
+  await all();
+  const [count, hidden, tip] = await shown();
+  assert.deepEqual([count, hidden], ["2", false]);
+  assert.match(tip, /2/);
+  await fill(0, 3);
+  await all();
+  const none = await shown();
+  assert.deepEqual([none[0], none[1], none[3]], ["0", true, false]); // they can still be removed
+  assert.doesNotMatch(none[2], /\d/);
+});
+
 test("files that leave the tray while the question is open are not sent", async () => {
   await openTray();
   await fill(8);

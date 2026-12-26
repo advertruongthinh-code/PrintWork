@@ -158,6 +158,7 @@ namespace PrintWork.Core.Contracts
         public const string AdminNewPrinterName = "Admin_NewPrinterName";
         public const string AdminNewPostProcess = "Admin_NewPostProcess";
         public const string AdminPrinterRequired = "Admin_PrinterRequired";
+        public const string AdminPrinterWidthInvalid = "Admin_PrinterWidthInvalid";
         public const string AdminPrinterAdded = "Admin_PrinterAdded";
         public const string AdminPrinterUpdated = "Admin_PrinterUpdated";
         public const string AdminPostProcessAdded = "Admin_PostProcessAdded";

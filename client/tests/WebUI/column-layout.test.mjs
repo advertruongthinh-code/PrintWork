@@ -64,6 +64,7 @@ test("Escape on a pressed row of the column picker closes it, and moving on star
   await app.mouse("mouseMoved", at);
   await app.mouse("mousePressed", at);
   await app.key("Escape");
+  assert.equal(await app.eval("document.getElementById('sharedPopover').classList.contains('open')"), false);
   await app.mouse("mouseMoved", { x: at.x, y: at.y + 60 });
   assert.equal(await app.eval("document.querySelector('.dnd-ghost')"), null);
   await app.mouse("mouseReleased", { x: at.x, y: at.y + 60 });

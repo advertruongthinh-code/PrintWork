@@ -324,8 +324,14 @@ namespace PrintWork.Core.Tests
             await f.SendAsync("DELETE", "catalogs/materials/1?expected_token=x", null, 400);
             Assert.Equal("archived", Text(await f.SendAsync("DELETE", delete + "archived", null, 200), "action"));
             Assert.False(Named(await f.SendAsync("GET", "catalogs", null, 200), "materials", 1).GetProperty("active").GetBoolean());
+            // The token covers the active state: the one read before the hide is out of date.
+            Assert.Equal("revision_conflict", await f.ErrorAsync("PATCH", "catalogs/materials/1", new { expected_token = Text(material, "read_token"), active = true }, 409));
+            material = Named(await f.SendAsync("GET", "catalogs", null, 200), "materials", 1);
             Assert.True((await f.SendAsync("PATCH", "catalogs/materials/1", new { expected_token = Text(material, "read_token"), active = true }, 200))
                 .GetProperty("active").GetBoolean());
+            JsonElement printer = Named(await f.SendAsync("GET", "catalogs", null, 200), "printers", 1);
+            await f.SendAsync("DELETE", "catalogs/printers/1?expected_token=" + Text(printer, "read_token") + "&expected_action=archived", null, 200);
+            Assert.False(Named(await f.SendAsync("GET", "catalogs", null, 200), "printers", 1).GetProperty("active").GetBoolean());
             Assert.Equal("catalog_item_not_found", await f.ErrorAsync("PATCH", "catalogs/materials/999", new { expected_token = "x" }, 404));
             f.DocumentAlive = false;
             f.Http.Clear();
@@ -382,7 +388,10 @@ namespace PrintWork.Core.Tests
             JsonElement batch = await f.SendAsync("POST", "admin/sessions/batch-revoke", new { session_ids = new[] { 101, 102, 999 } }, 200);
             Assert.Equal(new[] { "revoked", "already_revoked" }, Items(batch, "succeeded").Select(s => Text(s, "outcome")));
             Assert.Equal(404, Items(batch, "failed").Single().GetProperty("status_code").GetInt32());
-            Assert.Equal(2, (await f.SendAsync("POST", "admin/sessions/revoke-all", null, 200)).GetProperty("revoked_count").GetInt32());
+            // The manager's own session goes too, so the next request ends it here.
+            Assert.Equal(3, (await f.SendAsync("POST", "admin/sessions/revoke-all", null, 200)).GetProperty("revoked_count").GetInt32());
+            await f.SendAsync("GET", "admin/sessions", null, 401);
+            Assert.Single(f.Pushed("session_revoked"));
         }
 
         private static object Mapping(JsonElement current, string label, bool addCoordinator = false)

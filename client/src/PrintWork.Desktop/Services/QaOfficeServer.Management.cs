@@ -95,6 +95,10 @@ namespace PrintWork.Desktop.Services
         /// <summary>Null when the path is not a management route.</summary>
         private HttpResponseMessage? Management(string method, string[] path, Dictionary<string, string> query, JsonObject body)
         {
+            if (_sessions.Any(s => s.Id == _me.SessionId && s.RevokedAt is not null))
+            {
+                throw new BridgeException(401, "session_revoked");
+            }
             switch (method + " " + string.Join("/", path))
             {
                 case "GET reports/monthly":
@@ -108,7 +112,7 @@ namespace PrintWork.Desktop.Services
                 case "GET admin/sessions":
                     return Json(200, new SessionsListResponse { Items = _sessions });
                 case "POST admin/sessions/revoke-all":
-                    return Json(200, new RevokeAllResponse { RevokedCount = _sessions.Count(s => s.Id != _me.SessionId && Revoke(s)) });
+                    return Json(200, new RevokeAllResponse { RevokedCount = _sessions.Count(Revoke) });
                 case "POST admin/sessions/batch-revoke":
                     var batch = new BatchRevokeSessionsResponse();
                     foreach (long id in body["session_ids"]!.AsArray().Select(n => (long)n!))
@@ -249,7 +253,7 @@ namespace PrintWork.Desktop.Services
             }
             if (path[1] == "printers")
             {
-                return CatalogItem(method, id, _data.Printers, p => p.Id, p => p.ReadToken, p => p.DeleteAction, p => p.Active = false, query, body, p =>
+                return CatalogItem(method, id, _data.Printers, p => p.Id, p => p.ReadToken, p => p.DeleteAction, p => (p.Active, p.ReadToken) = (false, NextToken()), query, body, p =>
                 {
                     CreateCatalogPayload input = body.Deserialize<CreateCatalogPayload>()!;
                     p.Id = p.Id == 0 ? _data.Printers.Max(x => x.Id) + 1 : p.Id;
@@ -267,7 +271,7 @@ namespace PrintWork.Desktop.Services
                 });
             }
             List<SimpleCatalogRecord> list = path[1] == "materials" ? _data.Materials : _data.PostProcesses;
-            return CatalogItem(method, id, list, m => m.Id, m => m.ReadToken, m => m.DeleteAction, m => m.Active = false, query, body, m =>
+            return CatalogItem(method, id, list, m => m.Id, m => m.ReadToken, m => m.DeleteAction, m => (m.Active, m.ReadToken) = (false, NextToken()), query, body, m =>
             {
                 CreateCatalogPayload input = body.Deserialize<CreateCatalogPayload>()!;
                 m.Id = m.Id == 0 ? list.Select(x => x.Id).DefaultIfEmpty().Max() + 1 : m.Id;
