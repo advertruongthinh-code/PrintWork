@@ -21,6 +21,12 @@ export function saveLayout(part, body) {
 }
 export const flushLayout = () => Promise.all(Array.from(waiting.keys(), send));
 window.addEventListener("pagehide", flushLayout);
+// Signing out: a save under way lands before the last one, but one that hangs holds neither step longer than a second.
+export async function finishLayout() {
+  const second = () => new Promise((r) => setTimeout(r, 1000));
+  await Promise.race([saving, second()]);
+  await Promise.race([flushLayout(), second()]);
+}
 
 // Defaults for every part; a save still waiting would bring the old layout back.
 export function resetLayout() {

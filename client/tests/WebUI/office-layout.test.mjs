@@ -81,6 +81,29 @@ test("a slow save never lands after a newer one or after the reset", async () =>
   assert.equal((await saved()).sidebar_mode, undefined);
 });
 
+test("signing out waits for a layout save under way, but not for one that hangs", async () => {
+  const mode = () => app.eval("import('/js/core/store.js').then((m) => m.call('GET', m.API.uiLayout)).then((r) => r.data.sidebar_mode)");
+  const logout = () => app.eval("(document.getElementById('roleBtn').click(), Array.from(document.querySelectorAll('#sharedPopover .gh-menu-item')).pop().click(), true)");
+  const gone = () => app.until(async () => (await app.control({})).writes.some((w) => w.path.endsWith("/auth/logout")), "signed out");
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  await app.open({ rows: 60 });
+  await app.control({ faults: { slow_layout: { delay_ms: 700 } } });
+  await app.click("#sidebarToggleBtn");
+  await pause(300); // "slim" is on its way
+  await app.eval("(document.getElementById('sidebarToggleBtn').click(), true)");
+  await logout();
+  await gone();
+  await pause(900);
+  await app.open({ rows: 60, keepLayout: true });
+  assert.notEqual(await mode(), "slim");
+  await app.control({ faults: { slow_layout: { delay_ms: 7000 } } });
+  await app.eval("(document.getElementById('sidebarToggleBtn').click(), true)");
+  const from = Date.now();
+  await logout();
+  await gone();
+  assert.ok(Date.now() - from < 4000, "signed out after " + (Date.now() - from) + " ms");
+});
+
 test("signing out also asks while a row is being edited or an unsaved row waits", async () => {
   await app.open({ rows: 60, actor: "mgr-1" });
   const logout = async () => { await app.eval("(document.getElementById('roleBtn').click(), Array.from(document.querySelectorAll('#sharedPopover .gh-menu-item')).pop().click(), true)"); };

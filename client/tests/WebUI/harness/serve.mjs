@@ -212,8 +212,9 @@ async function officeApi(req, res, path, url) {
   }
   if (path === "/local/api/orders" && req.method === "GET") return send(res, 200, listResponse(office.orders, true));
   if (path === "/local/api/ui-layout") {
+    const account = office.actor.username; // a slow save can end after the sign-out
     // Kept per account across page loads, as LocalConfigStore does.
-    const saved = layouts.get(office.actor.username) || { display_dim_unit: "mm", display_area_unit: "m2", ...PANE_DEFAULTS, tables: {} };
+    const saved = layouts.get(account) || { display_dim_unit: "mm", display_area_unit: "m2", ...PANE_DEFAULTS, tables: {} };
     if (req.method === "PUT") {
       if (req.headers["x-printwork-document"] !== documentId()) return send(res, 409, { error_code: "stale_window", message: "Err_stale_window" });
       const body = await readBody(req);
@@ -225,7 +226,7 @@ async function officeApi(req, res, path, url) {
       const slow = office.faults.slow_layout; // the first save only, as on a busy PC
       if (slow) { delete office.faults.slow_layout; await new Promise((r) => setTimeout(r, slow.delay_ms)); }
       if (body.table_id) saved.tables[body.table_id] = patch; else known.forEach((k) => { saved[k] = patch[k]; });
-      layouts.set(office.actor.username, saved);
+      layouts.set(account, saved);
     } else if (req.method === "DELETE") {
       const kept = { display_dim_unit: saved.display_dim_unit, display_area_unit: saved.display_area_unit, ...PANE_DEFAULTS, tables: {} };
       layouts.set(office.actor.username, kept);

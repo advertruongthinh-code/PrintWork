@@ -241,8 +241,8 @@ const notice = (key) => app.eval("(document.querySelector('[data-notice=\"" + ke
 const sent = async (method, part) => (await app.control({})).writes.filter((w) => w.method === method && w.path.includes(part));
 const confirmText = () => app.until(() => app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden') ? '' : document.getElementById('pwConfirmMsg').textContent"), "confirm");
 const panel = () => app.eval("(() => { const p = document.getElementById('catConflictPanel'); return p.classList.contains('hidden') ? '' : p.textContent; })()");
-async function openCompat() {
-  await openCatalog("coord-1", "catalogs");
+async function openCompat(actor) {
+  await openCatalog(actor || "coord-1", "catalogs");
   await app.click('#prTbody [data-pr-compat="1"]');
   await app.until(() => app.eval("Boolean(document.getElementById('pcNewMatName'))"), "compat popover");
   return app.eval("Array.from(document.querySelectorAll('[data-pc-chk]')).reduce((o, c) => { o[c.checked ? 'on' : 'off'].push(Number(c.dataset.pcChk)); return o; }, { on: [], off: [] })");
@@ -286,11 +286,67 @@ test("closing the popover of materials without saving keeps the printer as it wa
   await app.click("#pcAddMatBtn");
   await app.until(() => app.eval("document.getElementById('pcList').textContent.includes('Decal 3M')"), "material created");
   await app.click("#pcCancelBtn");
+  await confirmText();
+  await app.click("#pwConfirmCard .btn-danger");
   assert.equal(await cell(), was);
   assert.equal((await sent("PUT", "/materials")).length, 0);
   await app.click('[data-pr-compat="1"]');
   await app.until(() => app.eval("Boolean(document.getElementById('pcList'))"), "open again");
   assert.deepEqual(await app.eval("[document.querySelector('[data-pc-chk=\"" + off[0] + "\"]').checked, document.getElementById('pcList').textContent.includes('Decal 3M')]"), [false, true]);
+});
+
+test("ticks not saved are asked about however the popover closes, and stay when the answer is no", async () => {
+  const { off } = await openCompat("mgr-1");
+  const tick = '[data-pc-chk="' + off[0] + '"]';
+  const open = () => app.eval("document.getElementById('sharedPopover').classList.contains('open')");
+  const tab = () => app.eval("document.querySelector('#mainPane > section:not(.hidden)').id");
+  const kept = () => app.until(() => app.eval("Boolean(document.querySelector('#sharedPopover.open [data-pc-chk]')) && document.querySelector('" + tick + "').checked"), "popover back with its tick");
+  const asks = async () => assert.match(await confirmText(), /t\u01b0\u01a1ng th\u00edch ch\u01b0a l\u01b0u/);
+  const no = "#pwConfirmCard .btn:not(.btn-danger)";
+  await app.click(tick);
+  await app.click(tick); // back as it was: nothing to lose
+  await app.key("Escape");
+  assert.deepEqual([await open(), await app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden')")], [false, true]);
+  await app.click('[data-pr-compat="1"]');
+  await app.click(tick);
+  await app.key("Escape");
+  await asks();
+  await app.click(no);
+  await kept();
+  await app.click("#prTbody tr[data-pr-id=\"3\"] td.cell-code"); // outside
+  await asks();
+  await app.clickAt({ x: 5, y: 5 }); // beside the dialog: also a no
+  await kept();
+  for (const to of ['[data-tab="orders"]', '[data-sub="sessions"]']) {
+    await app.click("#mainNav " + to);
+    await asks();
+    await app.click(no);
+    await kept();
+    assert.deepEqual([await tab(), await app.eval("Boolean(document.querySelector('#prTbody tr[data-pr-id]').offsetParent)")], ["view-catalog", true]);
+  }
+  // Sign out by keyboard, both steps before the question is drawn: one question, and a no ends it.
+  await app.eval("(document.getElementById('roleBtn').click(), Array.from(document.querySelectorAll('#sharedPopover .gh-menu-item')).pop().click(), true)");
+  await asks();
+  await app.click(no);
+  await kept();
+  assert.equal((await sent("POST", "/auth/logout")).length, 0);
+  // Yes: the click that asked still does its work.
+  await app.click('#mainNav [data-tab="orders"]');
+  await asks();
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => (await tab()) === "view-orders", "Orders");
+  assert.equal(await open(), false);
+  assert.equal((await sent("PUT", "/materials")).length, 0);
+});
+
+test("the ticks of a printer stay when saving them fails after the popover was closed", async () => {
+  const { off } = await openCompat();
+  await app.click('[data-pc-chk="' + off[0] + '"]');
+  await app.eval("(() => { const f = window.fetch; window.fetch = (u, o) => (o && o.method === 'PUT' && String(u).includes('/materials') ? new Promise((r) => setTimeout(() => r(new Response('{}', { status: 500 })), 400)) : f(u, o)); return true; })()");
+  await app.click("#pcSaveBtn");
+  await app.key("Escape");
+  assert.equal(await app.eval("document.getElementById('sharedPopover').classList.contains('open') || !document.getElementById('pwConfirmModal').classList.contains('hidden')"), false);
+  await app.until(() => app.eval("Boolean(document.querySelector('#sharedPopover.open [data-pc-chk=\"" + off[0] + "\"]')) && document.querySelector('[data-pc-chk=\"" + off[0] + "\"]').checked"), "popover back with its tick");
 });
 
 test("the minus of a material asks before it deletes, and the popover returns with its ticks", async () => {
@@ -533,6 +589,26 @@ test("signing out asks while a catalog save is on its way or AD edits are unsave
   await logout();
   assert.match(await confirmText(), /ch\u01b0a l\u01b0u/);
   await app.key("Escape");
+  assert.equal((await sent("POST", "/auth/logout")).length, 0);
+});
+
+test("signing out while several printers are being deleted or restored asks first", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await app.control({ faults: { catalogDelay: 700 } });
+  const batch = async (method, button, confirm) => {
+    const before = (await sent(method, "/printers/")).length;
+    await app.click('#prTbody tr[data-pr-id="1"] td.cell-code');
+    await app.click('#prTbody tr[data-pr-id="2"] td.cell-code', { ctrl: true });
+    await app.click(button);
+    if (confirm) { await confirmText(); await app.click("#pwConfirmCard .btn-danger"); }
+    await app.eval("(document.getElementById('roleBtn').click(), Array.from(document.querySelectorAll('#sharedPopover .gh-menu-item')).pop().click(), true)");
+    assert.match(await confirmText(), /\u0111\u0103ng xu\u1ea5t/);
+    await app.click("#pwConfirmCard .btn:not(.btn-danger)");
+    await app.until(async () => (await sent(method, "/printers/")).length === before + 2, "both " + method);
+  };
+  await batch("DELETE", "#prBatchDelBtn", true);
+  await app.until(() => app.eval("document.getElementById('prBatchBar').classList.contains('hidden') && document.querySelectorAll('#prTbody tr[data-pr-id=\"1\"] .badge-draft, #prTbody tr[data-pr-id=\"2\"] .badge-draft').length === 2"), "both stored away, the batch over");
+  await batch("PATCH", "#prBatchRestoreBtn", false);
   assert.equal((await sent("POST", "/auth/logout")).length, 0);
 });
 

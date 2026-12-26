@@ -450,6 +450,7 @@ export function initCatalogAdmin(app) {
   }
 
   // ---------- Printer-Material Compatibility Popover ----------
+  let asking = null; // while the ticks a closed popover left unsaved are asked about: resolves to true when they are dropped
   // kept: {base, token, draft, showInactive} of the popover a confirm dialog closed.
   function openCompatPopover(anchor, printer, kept) {
     if (!printer) return;
@@ -461,10 +462,27 @@ export function initCatalogAdmin(app) {
     const draftIds = kept ? kept.draft : new Set(base);
     let searchQ = "";
     let showInactive = Boolean(kept && kept.showInactive);
-    let dirty = Array.from(draftIds).some((id) => !base.has(id)) || Array.from(base).some((id) => !draftIds.has(id));
+    let settled = false; // the ticks are being saved, or the popover comes back by itself: closing it asks nothing
+    const dirty = () => draftIds.size !== base.size || Array.from(draftIds).some((id) => !base.has(id));
     let editingMatId = null;
 
     const wrap = el("div", "pw-compat-pop");
+
+    // After the event under way: the press that closed a dialog would close the popover again.
+    const reopen = () => setTimeout(() => {
+      const at = document.querySelector('[data-pr-compat="' + printer.id + '"]');
+      if (at) openCompatPopover(at, printer, { base, token, draft: draftIds, showInactive });
+    });
+    function askDrop() {
+      if (settled || !dirty() || !canEditCatalog()) return;
+      // Closed by a mouse press: the question waits for its click, so that a click on another view still counts.
+      const released = held ? new Promise((r) => ["pointerup", "pointercancel"].forEach((n) => document.addEventListener(n, () => setTimeout(r), { once: true, capture: true }))) : Promise.resolve();
+      asking = released.then(() => requestConfirm({ message: t("Admin_UnsavedCompatConfirm"), danger: true })).then((yes) => {
+        asking = null;
+        if (!yes) reopen();
+        return Boolean(yes);
+      });
+    }
 
     // After this popover's own write: the ticks not saved yet move onto the materials the server has now.
     function rebase() {
@@ -480,6 +498,7 @@ export function initCatalogAdmin(app) {
 
     async function saveMatrix(forcedIds) {
       const matIds = Array.from(forcedIds || draftIds).sort((a, b) => a - b);
+      settled = true;
       const res = await call("PUT", EP.printerMaterials(printer.id), { material_ids: matIds, expected_token: token });
       if (handlePermError(res)) return;
       if (res.status === 409) {
@@ -498,7 +517,12 @@ export function initCatalogAdmin(app) {
         });
         return;
       }
-      if (!res.ok) { showToast(errorText(res)); return; }
+      if (!res.ok) {
+        showToast(errorText(res));
+        settled = false;
+        if (!wrap.isConnected) reopen(); // closed meanwhile
+        return;
+      }
       await loadCatalogs();
       closePopover();
       renderPrintersPane();
@@ -532,11 +556,13 @@ export function initCatalogAdmin(app) {
 
     async function toggleMaterialActive(mat) {
       if (mat.active) {
+        settled = true;
         const done = await deleteCatalogItems("materials", [mat], new Set(), renderPrintersPane); // its dialog closes this popover
-        if (conflictState || permLost || subTab !== "catalogs") return;
+        settled = false;
+        if (conflictState) { askDrop(); return; }
+        if (permLost || subTab !== "catalogs") return;
         if (done) rebase();
-        const at = document.querySelector('[data-pr-compat="' + printer.id + '"]');
-        if (at) openCompatPopover(at, printer, { base, token, draft: draftIds, showInactive });
+        reopen();
         return;
       } else {
         const res = await call("PATCH", EP.catalogItem("materials", mat.id), { expected_token: mat.read_token, active: true });
@@ -637,8 +663,7 @@ export function initCatalogAdmin(app) {
           cb.disabled = !editable;
           cb.addEventListener("change", () => {
             if (cb.checked) draftIds.add(m.id); else draftIds.delete(m.id);
-            dirty = true;
-            if ($("pcSaveBtn")) $("pcSaveBtn").disabled = false;
+            if ($("pcSaveBtn")) $("pcSaveBtn").disabled = !dirty();
           });
           lbl.appendChild(cb);
           const name = el("span", "pw-compat-name", m.name);
@@ -692,7 +717,6 @@ export function initCatalogAdmin(app) {
           await loadCatalogs();
           rebase();
           if (res.data && res.data.id) draftIds.add(res.data.id);
-          dirty = true;
           addInp.value = "";
           showToast(t("Admin_MaterialAdded", nm));
           draw();
@@ -714,7 +738,7 @@ export function initCatalogAdmin(app) {
         const saveBtn = el("button", "btn btn-primary pw-btn-26", t("Btn_SaveShort"));
         saveBtn.type = "button";
         saveBtn.id = "pcSaveBtn";
-        saveBtn.disabled = !dirty;
+        saveBtn.disabled = !dirty();
         saveBtn.addEventListener("click", () => saveMatrix());
         foot.appendChild(saveBtn);
       }
@@ -722,7 +746,7 @@ export function initCatalogAdmin(app) {
     }
 
     draw();
-    openPopover(anchor, wrap, { minWidth: 368, focus: true });
+    openPopover(anchor, wrap, { minWidth: 368, focus: true, onClose: askDrop });
   }
 
   // ---------- Catalog Mutations with 409 Conflict Comparison ----------
@@ -787,26 +811,29 @@ export function initCatalogAdmin(app) {
     const ok = await requestConfirm({ message: msg, danger: true });
     let done = 0;
     if (!ok) return done;
-    for (const item of items) {
-      const act = item.delete_action || "archived";
-      const res = await call("DELETE", EP.catalogDelete(kind, item.id, item.read_token, act));
-      if (handlePermError(res)) return done;
-      if (res.status === 409) {
-        await loadCatalogs();
-        const fresh = itemsOf(kind).find((x) => x.id === item.id);
-        redraw();
-        showConflict({
-          title: fresh && fresh.delete_action !== act ? t("Admin_ConflictActionChanged", delActionText(act), delActionText(fresh.delete_action)) : t("Admin_CatalogConflict"),
-          rows: [[item.name, fresh ? delActionText(fresh.delete_action) : "\u2014", delActionText(act)]],
-          onReapply: () => { if (fresh) deleteCatalogItems(kind, [fresh], selSet, redraw); },
-          onDiscard: () => redraw()
-        });
-        return done;
+    saving++; // signing out now would leave the rest undone
+    try {
+      for (const item of items) {
+        const act = item.delete_action || "archived";
+        const res = await call("DELETE", EP.catalogDelete(kind, item.id, item.read_token, act));
+        if (handlePermError(res)) return done;
+        if (res.status === 409) {
+          await loadCatalogs();
+          const fresh = itemsOf(kind).find((x) => x.id === item.id);
+          redraw();
+          showConflict({
+            title: fresh && fresh.delete_action !== act ? t("Admin_ConflictActionChanged", delActionText(act), delActionText(fresh.delete_action)) : t("Admin_CatalogConflict"),
+            rows: [[item.name, fresh ? delActionText(fresh.delete_action) : "\u2014", delActionText(act)]],
+            onReapply: () => { if (fresh) deleteCatalogItems(kind, [fresh], selSet, redraw); },
+            onDiscard: () => redraw()
+          });
+          return done;
+        }
+        if (!res.ok) { showToast(errorText(res)); break; }
+        done++;
+        selSet.delete(item.id);
       }
-      if (!res.ok) { showToast(errorText(res)); break; }
-      done++;
-      selSet.delete(item.id);
-    }
+    } finally { saving--; }
     await loadCatalogs();
     redraw();
     if (done) showToast(t("Admin_BatchDone", done));
@@ -815,25 +842,28 @@ export function initCatalogAdmin(app) {
 
   async function restoreCatalogItems(kind, items, selSet, redraw) {
     let done = 0;
-    for (const item of items) {
-      const res = await call("PATCH", EP.catalogItem(kind, item.id), { expected_token: item.read_token, active: true });
-      if (handlePermError(res)) return;
-      if (res.status === 409) {
-        await loadCatalogs();
-        const fresh = itemsOf(kind).find((x) => x.id === item.id);
-        redraw();
-        showConflict({
-          title: t("Admin_CatalogConflict"),
-          rows: [[item.name, fresh && fresh.active ? t("Admin_StateOn") : t("Admin_StateOff"), t("Admin_StateOn")]],
-          onReapply: () => { if (fresh && !fresh.active) restoreCatalogItems(kind, [fresh], selSet, redraw); },
-          onDiscard: () => redraw()
-        });
-        return;
+    saving++; // signing out now would leave the rest undone
+    try {
+      for (const item of items) {
+        const res = await call("PATCH", EP.catalogItem(kind, item.id), { expected_token: item.read_token, active: true });
+        if (handlePermError(res)) return;
+        if (res.status === 409) {
+          await loadCatalogs();
+          const fresh = itemsOf(kind).find((x) => x.id === item.id);
+          redraw();
+          showConflict({
+            title: t("Admin_CatalogConflict"),
+            rows: [[item.name, fresh && fresh.active ? t("Admin_StateOn") : t("Admin_StateOff"), t("Admin_StateOn")]],
+            onReapply: () => { if (fresh && !fresh.active) restoreCatalogItems(kind, [fresh], selSet, redraw); },
+            onDiscard: () => redraw()
+          });
+          return;
+        }
+        if (!res.ok) { showToast(errorText(res)); break; }
+        done++;
+        selSet.delete(item.id);
       }
-      if (!res.ok) { showToast(errorText(res)); break; }
-      done++;
-      selSet.delete(item.id);
-    }
+    } finally { saving--; }
     await loadCatalogs();
     redraw();
     if (done) showToast(t("Admin_RestoredDone", done));
@@ -1792,6 +1822,7 @@ export function initCatalogAdmin(app) {
     setSubTab,
     reload,
     applyLayout,
-    unsaved: () => saving > 0 || adDirty
+    unsaved: () => saving > 0 || adDirty,
+    asking: () => asking
   };
 }

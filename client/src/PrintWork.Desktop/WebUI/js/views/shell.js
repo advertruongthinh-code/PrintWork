@@ -3,7 +3,7 @@ import { API, $, t, el, clear, call, ico, errorText, store, units, loadDropzone,
 import { initOverlayScrollbars } from "../core/overlay-scrollbars.js";
 import { initTooltips, closePopover, popoverOpen, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { openMenu, menuItem } from "../core/popover-menu.js";
-import { saveLayout, flushLayout, resetLayout } from "../core/ui-layout.js";
+import { saveLayout, finishLayout, resetLayout } from "../core/ui-layout.js";
 import { closeCalendar } from "../core/pw-calendar-widget.js";
 import { openUnitsPopover, syncUnitsLabel } from "./orders-menus.js";
 import { initOrders } from "./orders-view.js";
@@ -365,14 +365,20 @@ function openView(id, app) {
   if (!opening[id]) opening[id] = LAZY_VIEWS[id]().then((mount) => { views[id] = mount(app); return views[id]; });
   return opening[id];
 }
+// Closes the popover. Set when that asks about ticks of Catalog not saved: resolves to false when they are kept.
+function closeAsking() {
+  closePopover();
+  return views.catalog && views.catalog.asking();
+}
 async function switchTab(app, tab, sub) {
+  const asking = closeAsking();
+  if (asking && !(await asking)) return;
   layout.tab = tab;
   layout.sub = sub || "";
   document.querySelectorAll("#subbarHost > .toolbar").forEach((n) => n.classList.toggle("hidden", n.id !== "tb-" + tab));
   syncSubbar();
   document.querySelectorAll("#mainPane > section").forEach((n) => n.classList.toggle("hidden", n.id !== "view-" + tab));
   $("pwNotices").dataset.tab = tab;
-  closePopover();
   syncNav();
   syncDocks();
   // The inspector keeps the selected order across tabs; the calendar highlights the same one.
@@ -485,10 +491,11 @@ function openAccountMenu(btn, app) {
     showToast(t("Office_LayoutResetDone"));
   };
   const logout = async () => {
-    closePopover();
+    const asking = closeAsking();
+    if (asking && !(await asking)) return;
     if ((app.views.inspector.dirty() || ["orders", "catalog"].some((id) => app.views[id] && app.views[id].unsaved())) && !(await requestConfirm({ message: t("Office_LogoutDirty"), danger: true }))) return;
     if (app.views.kanban && app.views.kanban.pending() && !(await requestConfirm({ message: t("Msg_LogoutPendingOutboxConfirm"), danger: true }))) return;
-    await flushLayout();
+    await finishLayout();
     const res = await call("POST", API.logout);
     if (res.ok) endSession(); else showToast(errorText(res));
   };
