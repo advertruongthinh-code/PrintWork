@@ -1,6 +1,6 @@
 // Test-only mock of the Desktop loopback host for Web UI QA screenshots. Not shipped.
 // Usage: node client/tests/WebUI/harness/serve.mjs [port, 0 = any]  then open http://127.0.0.1:<port>/ui/<scenario>/
-// Scenarios: slow-routes (GET routes waits for /qa/release; /qa/hold starts holding in any scenario), mockup, lan-ok, lan-confirm, cert-mismatch, soft-update, update-required, update-progress.
+// Scenarios: slow-routes (GET routes waits for /qa/release; /qa/hold starts holding in any scenario), mockup, lan-ok, lan-confirm, cert-mismatch, bad-folder (a stored SMB root is broken), soft-update, update-required, update-progress.
 // Office (Lat 2): /office/<dataset>-<actor>/?theme=light|dark with dataset office2000 (OfficeQaDataset seed 20261225)
 // or fixture (client/tests/fixtures/gh-filter-orders-fixture.json) and actor mgr-1 | coord-1 | op-1. Port 0 picks a free port.
 // Same wire shapes as NativeBridgeController; the dictionary is read from the real Strings.resx.
@@ -71,6 +71,7 @@ function resetScenario(name, theme) {
   if (name === "cert-mismatch") Object.assign(routes[0], { status: "lan_cert_mismatch", latency_ms: null });
   revision = 1;
   settings = { workshop_unc_root: "\\\\192.168.1.10\\SanXuat", office_dropzone_unc_root: "\\\\10.0.0.10\\XuatFile", office_sanxuat_unc_root: "\\\\10.0.0.10\\SanXuat", theme_mode: theme };
+  if (name === "bad-folder") settings.office_sanxuat_unc_root = "\\\\10.0.0.10";
 }
 
 function updateStatus() {
@@ -434,6 +435,9 @@ async function api(req, res, path, url) {
   if (path === "/local/api/settings" && req.method === "PUT") {
     const body = await readBody(req);
     if (!["light", "dark", "auto"].includes(body.theme_mode)) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
+    // As Core does: a root must stay on a NAS host it already knows.
+    const roots = (s) => [s.workshop_unc_root, s.office_dropzone_unc_root, s.office_sanxuat_unc_root].map((r) => r.split("\\")[2]);
+    if (roots(body).some((h) => !["10.0.0.10", "192.168.1.10", ...roots(settings)].includes(h))) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
     settings = body;
     return send(res, 200, settings);
   }
