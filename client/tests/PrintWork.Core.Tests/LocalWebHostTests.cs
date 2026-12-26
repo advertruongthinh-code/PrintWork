@@ -89,6 +89,9 @@ namespace PrintWork.Core.Tests
             Assert.Contains("<meta name=\"pw-window\" content=\"" + s.Window + "\">", page.Body);
             Assert.Matches("<meta name=\"pw-csrf\" content=\"[0-9a-f]{64}\">", page.Body);
             Assert.Matches("<meta name=\"pw-document\" content=\"[0-9a-f]{32}\">", page.Body);
+            Assert.Contains("<html data-theme=\"light\">", page.Body);
+            _host.DarkTheme = () => true;
+            Assert.Contains("<html data-theme=\"dark\">", (await SendAsync("GET /ui/" + s.Window + "/", "Host: " + HostHeader, s.CookieHeader)).Body);
             string csp = page.Header("Content-Security-Policy");
             Assert.Contains("default-src 'self'", csp);
             Assert.Contains("frame-ancestors 'none'", csp);

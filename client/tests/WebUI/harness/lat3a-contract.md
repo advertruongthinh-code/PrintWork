@@ -160,7 +160,7 @@ Trước khi cho sửa, trang nên cảnh báo khi phiên hiện tại đã quá
 
 ## 6. Trợ giúp
 
-`GET /local/api/help?screen=<id>&role=<role>` trả `{initial_chapter_id, chapters: [{id, title, screens, sections: [{heading, body, bullets}]}]}`, chỉ gồm chương của vai trò. `screen`: `login`, `settings`, `office-orders`, `office-reports`, `office-admin`, `workshop`, `help`. `role` khác vai trò của phiên: `403`. Màn hình của vai trò khác thì `initial_chapter_id` là chương đầu được đọc. Chưa đăng nhập chỉ đọc được `login` và `settings`, nếu không `401`.
+`GET /local/api/help?screen=<id>&role=<role>` trả `{initial_chapter_id, chapters: [{id, title, screens, sections: [{heading, body, bullets}]}]}`, chỉ gồm chương của vai trò. `screen`: `login`, `settings`, `office-orders`, `office-reports`, `office-admin`, `office-system`, `workshop`, `help`. `role` khác vai trò của phiên: `403`. Màn hình của vai trò khác thì `initial_chapter_id` là chương đầu được đọc. Chưa đăng nhập chỉ đọc được `login` và `settings`, nếu không `401`.
 
 ## 7. Sự kiện trên `/local/api/lifecycle/stream`
 
