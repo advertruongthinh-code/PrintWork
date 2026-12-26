@@ -29,9 +29,11 @@ export const hasValidCustomReason = (text) => (String(text || "").trim().match(/
 // ---------- Popover ----------
 let popAnchor = null;
 let popOnClose = null;
+let popFocus = 0;
 export function closePopover() {
   const pop = $("sharedPopover");
   if (!pop || !pop.classList.contains("open")) return;
+  clearTimeout(popFocus); // on a busy PC it would fire into the next popover and take the caret from the field being typed in
   pop.classList.remove("open");
   clear(pop);
   pop.style.removeProperty("width");
@@ -71,7 +73,7 @@ export function openPopover(anchor, content, opts) {
   popAnchor = anchor;
   popOnClose = o.onClose || null;
   // On a busy PC the timer can fire after the user already went to a field of the popover.
-  if (o.focus) setTimeout(() => { if (pop.contains(document.activeElement)) return; const n = pop.querySelector(".pop-item.active") || focusables(pop)[0]; if (n) n.focus(); }, 0);
+  if (o.focus) popFocus = setTimeout(() => { if (pop.contains(document.activeElement)) return; const n = pop.querySelector(".pop-item.active") || focusables(pop)[0]; if (n) n.focus(); }, 0);
   if (anchor && o.markAnchor !== false) anchor.classList.add("is-open");
   if (o.place) {
     o.place(pop);
