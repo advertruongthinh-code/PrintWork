@@ -135,6 +135,8 @@ namespace PrintWork.Desktop.Services
 
         public static bool Exists(IntPtr hwnd) => IsWindow(hwnd);
 
+        public static bool IsMinimized(IntPtr hwnd) => IsIconic(hwnd);
+
         public static bool IsHung(IntPtr hwnd) => IsHungAppWindow(hwnd);
 
         public static void SetResizable(IntPtr hwnd, bool resizable)

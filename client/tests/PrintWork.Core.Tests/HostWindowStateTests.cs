@@ -4,9 +4,12 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -136,6 +139,84 @@ namespace PrintWork.Core.Tests
             });
         }
 
+        [Fact]
+        public void Closing_the_chrome_window_is_told_and_a_window_that_takes_its_place_is_not_a_close()
+        {
+            OnHiddenDesktop((windows, store, host) =>
+            {
+                int closed = 0;
+                windows.WebWindowClosedByUser += () => closed++;
+                windows.WatchBrowser(store.BaseDirectory, new HashSet<IntPtr>());
+                using (new FakeChrome(store.BaseDirectory))
+                {
+                    Look(windows, store, 3);
+                }
+                Look(windows, store, 2);
+                Assert.Equal(0, closed);
+                using (var next = new FakeChrome(store.BaseDirectory))
+                {
+                    Look(windows, store, 5);
+                    Assert.Equal(SignInPage(HostWindowNative.DpiOf(next.Window) / 96.0), next.Page);
+                    Assert.Equal(0, closed);
+                }
+                Look(windows, store, 6); // the watch ends with it
+                Assert.Equal(1, closed);
+
+                // Opened again by the program while the old window is still there: that one is no longer looked at.
+                HashSet<IntPtr> old;
+                using (new FakeChrome(store.BaseDirectory))
+                {
+                    windows.WatchBrowser(store.BaseDirectory, new HashSet<IntPtr>());
+                    Look(windows, store, 3);
+                    old = HostWindowNative.BrowserWindows(store.BaseDirectory);
+                    windows.WatchBrowser(store.BaseDirectory, old);
+                    windows.LookAtBrowser(store.BaseDirectory, old);
+                }
+                for (int i = 0; i < 12; i++)
+                {
+                    windows.LookAtBrowser(store.BaseDirectory, old);
+                }
+                Assert.Equal(1, closed);
+            });
+        }
+
+        [Fact]
+        public void A_minimized_chrome_window_is_not_on_screen()
+        {
+            OnHiddenDesktop((windows, store, host) =>
+            {
+                windows.SwitchPage(main: true); // ends the pages open so far
+                using HttpClient page = OpenPage(host);
+                using var chrome = new FakeChrome(store.BaseDirectory);
+                windows.WatchBrowser(store.BaseDirectory, new HashSet<IntPtr>());
+                Look(windows, store, 5);
+                Assert.True(windows.OnScreen);
+                ShowWindow(chrome.Window, 6);
+                Look(windows, store, 1);
+                Assert.False(windows.OnScreen);
+                ShowWindow(chrome.Window, 9);
+                Look(windows, store, 1);
+                Assert.True(windows.OnScreen);
+            });
+        }
+
+        /// <summary>A page with its lifecycle stream, which is what the host calls an open page.</summary>
+        private static HttpClient OpenPage(LocalWebHost host)
+        {
+            host.Start();
+            var http = new HttpClient { BaseAddress = new Uri(host.Origin) };
+            string window = host.RegisterWindow();
+            Task.Run(async () =>
+            {
+                string html = await http.GetStringAsync(host.CreateBootUrl(window));
+                string document = Regex.Match(html, "<meta name=\"pw-document\" content=\"([0-9a-f]+)\">").Groups[1].Value;
+                http.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
+                await http.GetStreamAsync(LocalWebHost.LifecycleStreamPath + "?window=" + window + "&document=" + document);
+            }).GetAwaiter().GetResult();
+            Assert.True(host.HasOpenPage);
+            return http;
+        }
+
         private static Size SignInPage(double scale) =>
             new((int)Math.Round(HostWindowManager.LoginCssWidth * scale), (int)Math.Round(HostWindowManager.LoginCssHeight * scale));
 
@@ -160,7 +241,8 @@ namespace PrintWork.Core.Tests
                     Assert.True(SetThreadDesktop(desktop)); // before the first window: nothing may reach the screen of the user
                     using var tmp = new TempDirScope();
                     var store = new LocalConfigStore(tmp.Path);
-                    using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+                    using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()),
+                        new Dictionary<string, byte[]> { ["login.html"] = Encoding.UTF8.GetBytes("<html><head></head></html>") }, string.Empty);
                     using var windows = new HostWindowManager(host, store, devTools: false);
                     test(windows, store, host);
                 }
