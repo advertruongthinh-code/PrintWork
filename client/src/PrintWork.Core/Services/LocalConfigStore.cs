@@ -132,6 +132,7 @@ namespace PrintWork.Core.Services
         public const string DefaultAreaUnit = "m2";
         public const string DefaultKanbanGroupBy = "none";
         public const string DefaultKanbanSortBy = "updated_at";
+        public const string DefaultKanbanCardMode = "full";
         public const string SortAscending = "asc";
         public const string SortDescending = "desc";
 
@@ -168,6 +169,14 @@ namespace PrintWork.Core.Services
 
         [JsonPropertyName("kanban_sort_direction")]
         public string KanbanSortDirection { get; set; } = SortDescending;
+
+        /// <summary>Kind of every card on the Web board; full when missing, as in a file written before this field.</summary>
+        [JsonPropertyName("kanban_card_mode")]
+        public string KanbanCardMode { get; set; } = DefaultKanbanCardMode;
+
+        /// <summary>Cards with a kind of their own, the one changed last at the end.</summary>
+        [JsonPropertyName("kanban_card_modes")]
+        public List<CardModeEntry> KanbanCardModes { get; set; } = new();
 
         /// <summary>Column layout of the Web UI tables by table_id; the WPF grids keep using <see cref="ColumnLayouts"/>.</summary>
         [JsonPropertyName("tables")]
@@ -209,11 +218,27 @@ namespace PrintWork.Core.Services
         [JsonPropertyName("catalog_layout")]
         public CatalogPaneLayout CatalogLayout { get; set; } = CatalogPaneLayout.Default;
 
+        public static bool IsCardMode(string? value) => value is "full" or "compact" or "header";
         public static bool IsSidebarMode(string? value) => value is "open" or "slim" or "shut";
         public static bool IsSidebarWidth(double value) => value is >= 232.0 and <= 360.0;
         public static bool IsInspectorWidth(double value) => value is >= 300.0 and <= 540.0;
         public static bool IsDropzoneHeight(double value) => PaneLayouts.IsSize(value) && value >= 136.0;
         public static bool IsSidebarGroups(List<string>? value) => value is not null && value.Count <= 2 && value.All(g => g is "reports" or "catalog");
+    }
+
+    /// <summary>The kind the operator gave one card of the Web board.</summary>
+    public sealed class CardModeEntry
+    {
+        public const int MaxEntries = 200;
+
+        [JsonPropertyName("order_id")]
+        public long OrderId { get; set; }
+
+        [JsonPropertyName("mode")]
+        public string? Mode { get; set; }
+
+        [JsonIgnore]
+        public bool IsValid => OrderId > 0 && UiPreferences.IsCardMode(Mode);
     }
 
     /// <summary>Shared checks of the Web split panes. A side is where the first pane stands; the page fits a size to its window when it opens.</summary>
@@ -825,6 +850,12 @@ namespace PrintWork.Core.Services
             prefs.KanbanPinnedOrderIds = NormalizeIdList(prefs.KanbanPinnedOrderIds, 200);
             prefs.KanbanCollapsedColumns = NormalizeIdList(prefs.KanbanCollapsedColumns, 50);
             prefs.KanbanCollapsedGroups = NormalizeIdList(prefs.KanbanCollapsedGroups, 200);
+            prefs.KanbanCardMode = UiPreferences.IsCardMode(prefs.KanbanCardMode) ? prefs.KanbanCardMode : UiPreferences.DefaultKanbanCardMode;
+            // The oldest go first; of two entries for one order the later one counts.
+            List<CardModeEntry> own = (prefs.KanbanCardModes ?? new List<CardModeEntry>()).Where(m => m is { IsValid: true })
+                .Reverse().GroupBy(m => m.OrderId).Select(g => g.First()).Take(CardModeEntry.MaxEntries).ToList();
+            own.Reverse();
+            prefs.KanbanCardModes = own;
         }
 
         private static string NormalizeChoice(string? value, string fallback, params string[] allowed)

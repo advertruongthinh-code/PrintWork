@@ -42,6 +42,19 @@ try {
     // Down to the end, where the next cards of the column are drawn, then once more over the whole column.
     const all = Number(document.querySelector("[data-col=ready] .col-count").textContent);
     for (let i = 0; i < N; i++) await timed("grow", () => { if (body.childElementCount === all) $("kanbanSortDirBtn").click(); body.scrollTop = body.scrollHeight; body.dispatchEvent(new Event("scroll")); });
+    // The kind of the whole board, first with that column drawn to its end, then with a page of each column.
+    // The board settles in between, as for a person: cards near the view are drawn some frames later.
+    const settle = async () => { for (let f = 0; f < 6; f++) await frame(); };
+    const kind = (i) => document.querySelectorAll("#kanbanCardModeSeg button")[(i + 1) % 3].click();
+    while (body.childElementCount < all) { body.scrollTop = body.scrollHeight; body.dispatchEvent(new Event("scroll")); await frame(); }
+    body.scrollTop = body.scrollHeight / 2;
+    body.dispatchEvent(new Event("scroll"));
+    await frame();
+    for (let i = 0; i < N; i++) { await settle(); await timed("kindall", () => kind(i)); }
+    if (body.childElementCount !== all) throw new Error("kindall was measured on a part of the column");
+    $("kanbanSortDirBtn").click();
+    await frame();
+    for (let i = 0; i < N; i++) { await settle(); await timed("kind", () => kind(i)); }
     return out;
   })()`);
   const p95 = (a) => a.slice().sort((x, y) => x - y)[Math.ceil(0.95 * a.length) - 1];

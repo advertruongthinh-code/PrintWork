@@ -248,6 +248,8 @@ for (const actor of ["mgr-1", "coord-1"]) for (const other of [false, true]) {
     await keepMine();
     await app.until(() => app.eval("Boolean(document.activeElement) && document.activeElement.dataset.editField === 'material'"), "led to the material");
     assert.equal((await writes()).length, 1); // the one that met the newer version
+    // The other person's pair is fine, so the reason is only that the material is missing.
+    assert.equal(await app.eval("document.getElementById('toastMsg').textContent"), other ? MATERIAL_UNFIT : "L\u1ec7nh \u0111\u00e3 ph\u00e1t h\u00e0nh ph\u1ea3i c\u00f3 v\u1eadt li\u1ec7u in.");
     await choose("material", 2);
     await enter();
     if (actor === "coord-1") {
@@ -273,6 +275,27 @@ test("a reason that was given is not asked again after a conflict", async () => 
   const sent = await app.until(async () => { const w = await writes(); return w.length === 2 ? w : null; }, "sent again");
   assert.ok(sent[0].body.reason_code);
   assert.equal(sent[1].body.reason_code, sent[0].body.reason_code);
+});
+test("a reason for the printer is not reused when a conflict leaves only the other fields", async () => {
+  await app.open({ rows: 60 });
+  const ids = await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).slice(0, 17).map((tr) => Number(tr.dataset.id))");
+  const row = (await rowsBy("ready")).find((r) => ids.includes(r.id));
+  await app.control({ order: { id: row.id, printer_name: "Mimaki JV100", width_mm: 1000, received_date: "2026-12-16", expected_delivery_at: null } });
+  await edit(row.id, "customer");
+  await retype("Khach D");
+  await choose("printer", 3);
+  await app.control({ order: { id: row.id, printer_name: "Roland VG3" } });
+  await enter();
+  await app.until(asked, "reason for the printer");
+  await app.click("#pwConfirmCard .btn-primary");
+  await keepMine();
+  await app.until(asked, "reason for the edit");
+  assert.equal((await writes()).length, 1);
+  await app.click("#pwConfirmCard .btn-primary");
+  const sent = await app.until(async () => { const w = await writes(); return w.length === 2 ? w : null; }, "sent again");
+  assert.deepEqual([sent[1].method, sent[1].body.customer_name, "printer_id" in sent[1].body], ["PATCH", "Khach D", false]);
+  assert.ok(sent[1].body.reason_code);
+  assert.notEqual(sent[1].body.reason_code, sent[0].body.reason_code);
 });
 test("a conflict whose newer version cannot be read keeps the typed text, unless the order is gone", async () => {
   for (const [status, error_code, kept] of [[503, "server_unavailable", true], [404, "order_not_found", false]]) {

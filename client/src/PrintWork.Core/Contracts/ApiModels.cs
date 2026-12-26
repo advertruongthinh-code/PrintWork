@@ -1875,6 +1875,10 @@ namespace PrintWork.Core.Contracts
 
     public class RoleMappingResponse
     {
+        /// <summary>True when a save signs out only the people whose role it changes; an older server sends nothing and signs out everyone.</summary>
+        [JsonPropertyName("revokes_changed_only")]
+        public bool? RevokesChangedOnly { get; set; }
+
         [JsonPropertyName("schema_version")]
         public int SchemaVersion { get; set; }
 

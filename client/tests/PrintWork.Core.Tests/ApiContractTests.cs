@@ -70,13 +70,13 @@ namespace PrintWork.Core.Tests
             ["POST /api/admin/sessions/revoke-all"] = typeof(RevokeAllResponse),
             ["POST /api/admin/sessions/batch-revoke"] = typeof(BatchRevokeSessionsResponse),
             ["GET /api/admin/diagnostics"] = typeof(AdminDiagnosticsResponse),
+            ["GET /api/admin/role-mapping"] = typeof(RoleMappingResponse),
+            ["PUT /api/admin/role-mapping"] = typeof(PutRoleMappingResponse),
         };
 
         // Contracts whose body the client does not read, with the reason.
         private static readonly Dictionary<string, string> Unread = new(StringComparer.Ordinal)
         {
-            ["GET /api/admin/role-mapping"] = "no client screen yet (Client v2, slice 3)",
-            ["PUT /api/admin/role-mapping"] = "no client screen yet (Client v2, slice 3)",
         };
 
         // Declared by the client but in no response, with the reason.
@@ -88,6 +88,8 @@ namespace PrintWork.Core.Tests
             ["ReportSnapshotItem.expected_delivery_at"] = "sent once the server part of #210 is merged; then drop this line",
             ["MonthlyReportRecord.kind"] = "sent once the closing history of #210 is merged; then drop this line",
             ["MonthlyReportRecord.changed_orders"] = "sent once the closing history of #210 is merged; then drop this line",
+            ["RoleMappingResponse.revokes_changed_only"] = "sent once the selective sign-out of #210 is merged; then drop this line",
+            ["PutRoleMappingResponse.revokes_changed_only"] = "only the GET says it",
             ["AdminSettingsPayload.monthly_auto_close"] = "sent once the closing history of #210 is merged; then drop this line",
             ["OrderRecord.delivery_seq"] = "sent once the delivery milestones of #211 are merged; then drop this line",
             ["OrderRecord.last_dispatched_at"] = "sent once the delivery milestones of #211 are merged; then drop this line",

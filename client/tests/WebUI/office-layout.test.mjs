@@ -123,6 +123,8 @@ test("signing out waits for a layout save under way, but not for one that hangs"
   const mode = () => app.eval("import('/js/core/store.js').then((m) => m.call('GET', m.API.uiLayout)).then((r) => r.data.sidebar_mode)");
   const logout = () => app.eval("(document.getElementById('roleBtn').click(), Array.from(document.querySelectorAll('#sharedPopover .gh-menu-item')).pop().click(), true)");
   const gone = () => app.until(async () => (await app.control({})).writes.some((w) => w.path.endsWith("/auth/logout")), "signed out");
+  // The harness gives the sign-in page to the next load after a sign-out: that must be this page leaving, not the one a test opens.
+  const left = () => app.until(() => app.eval("document.readyState === 'complete' && Boolean(document.getElementById('loginForm'))"), "sign-in page");
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
   await app.open({ rows: 60 });
   await app.control({ faults: { slow_layout: { delay_ms: 700 } } });
@@ -131,6 +133,7 @@ test("signing out waits for a layout save under way, but not for one that hangs"
   await app.eval("(document.getElementById('sidebarToggleBtn').click(), true)");
   await logout();
   await gone();
+  await left();
   await pause(900);
   await app.open({ rows: 60, keepLayout: true });
   assert.notEqual(await mode(), "slim");
@@ -140,6 +143,7 @@ test("signing out waits for a layout save under way, but not for one that hangs"
   await logout();
   await gone();
   assert.ok(Date.now() - from < 4000, "signed out after " + (Date.now() - from) + " ms");
+  await left();
 });
 
 test("signing out also asks while a row is being edited or an unsaved row waits", async () => {

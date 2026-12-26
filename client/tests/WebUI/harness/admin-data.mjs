@@ -518,7 +518,7 @@ export function createAdminMock(fixture, office, url) {
       const zone = office.faults.roleMappingZone;
       if (office.faults.roleMappingDelay) await new Promise((r) => setTimeout(r, office.faults.roleMappingDelay));
       if (zone === 403) return send(res, 403, { error_code: "network_zone_forbidden", message: "Err_network_zone_forbidden" });
-      return send(res, 200, state.roleMapping());
+      return send(res, 200, Object.assign(state.roleMapping(), office.faults.roleMappingRevokesAll ? {} : { revokes_changed_only: true }));
     }
     if (path === "/local/api/admin/role-mapping" && req.method === "PUT") {
       if (!isMgr || office.faults.adminPerm === 403) return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
@@ -540,20 +540,23 @@ export function createAdminMock(fixture, office, url) {
         if (BROAD_EXACT.has(up) || BROAD_DOMAIN_RE.test(up)) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
       }
       const nextHash = permHash(next);
-      const reauth = nextHash !== rmHash;
-      const revoked = reauth ? state.sessions.filter((s) => !s.revoked_at).length : 0;
+      // An older server (faults.roleMappingRevokesAll) signs everyone out. The present one keeps the saver and whoever keeps their role;
+      // the sessions here have no SIDs, so a changed entry stands for everyone of its old role.
+      const changed = nextHash !== rmHash;
+      const reauth = changed && Boolean(office.faults.roleMappingRevokesAll);
+      const lost = rmEntries.filter((o) => !next.some((e) => permHash([e]) === permHash([o]))).map((o) => o.role);
+      const hit = reauth ? state.sessions.filter((s) => !s.revoked_at)
+        : live().filter((s) => s.id !== state.currentSessionId && lost.includes(s.role_code));
       rmEntries = next.map((e) => ({ sid: e.sid, kind: e.kind, role: e.role, display_name_snapshot: e.display_name_snapshot || null }));
       rmRev = sha(JSON.stringify(rmEntries) + "-" + (state.tokSeq++));
       rmHash = nextHash;
       rmUpdated = "2026-12-16T03:00:00Z";
-      if (reauth) {
-        if (!office.faults.keepSessionAfterReauth) {
-          state.sessions.filter((s) => !s.revoked_at).forEach(revoke);
-          office.signedOut = true;
-          setTimeout(() => push("session_revoked", { reason: "role_mapping_changed" }), 20);
-        }
+      if (!reauth || !office.faults.keepSessionAfterReauth) hit.forEach(revoke);
+      if (reauth && !office.faults.keepSessionAfterReauth) {
+        office.signedOut = true;
+        setTimeout(() => push("session_revoked", { reason: "role_mapping_changed" }), 20);
       }
-      return send(res, 200, Object.assign(state.roleMapping(), { reauth_required: reauth, sessions_revoked: revoked }));
+      return send(res, 200, Object.assign(state.roleMapping(), { reauth_required: reauth, sessions_revoked: hit.length }));
     }
 
     // ----- Archives (manager & coordinator) -----

@@ -247,6 +247,7 @@ export function initCatalogAdmin(app) {
   let adDirty = false;
   let adNewer = null; // a mapping read since, taken at the next redraw without unsaved edits
   let adLoaded = false;
+  let adChangedOnly = false; // the server signs out only the people a save changes; one without the field signs out everyone
   let adZoneBlocked = false;
   let adDriftBlocked = false;
   let adGen = 0;
@@ -1287,6 +1288,7 @@ export function initCatalogAdmin(app) {
     adDriftBlocked = false;
     setNotice("admin-zone", null);
     setNotice("admin-drift", null);
+    adChangedOnly = res.data.revokes_changed_only === true;
     noteSession(sesRes);
     setNotice("admin-session-age", tooOldToSave() ? { tab: "catalog", text: t("Admin_AdSessionAgeWarn") } : null);
     if (rebase) {
@@ -1322,7 +1324,9 @@ export function initCatalogAdmin(app) {
     noteSession(await call("GET", EP.sessions));
     if (refuseOldSave()) return;
     const ok = await requestConfirm({
-      message: permDelta ? t("Admin_AdSaveConfirmZones", activeByZone.office_lan || 0, activeByZone.workshop_lan || 0, activeByZone.external_internet || 0) : t("Admin_AdSaveConfirmLabelOnly"),
+      message: !permDelta ? t("Admin_AdSaveConfirmLabelOnly")
+        : adChangedOnly ? t("Admin_AdSaveConfirmChangedOnly")
+          : t("Admin_AdSaveConfirmZones", activeByZone.office_lan || 0, activeByZone.workshop_lan || 0, activeByZone.external_internet || 0),
       danger: permDelta
     });
     if (!ok || refuseOldSave()) return; // the dialog may have stood open past the limit
@@ -1372,7 +1376,7 @@ export function initCatalogAdmin(app) {
     } else adNewer = res.data;
     clearConflict();
     // When reauth_required is true, the host/SSE delivers a single session_revoked transition; do not toast or retry.
-    if (!res.data.reauth_required) showToast(t("Admin_AdSavedLabelOnly"));
+    if (!res.data.reauth_required) showToast(permDelta || res.data.sessions_revoked > 0 ? t("Admin_AdSavedRights", res.data.sessions_revoked || 0) : t("Admin_AdSavedLabelOnly"));
     renderAdMapping();
   }
 
@@ -1614,7 +1618,7 @@ export function initCatalogAdmin(app) {
     if (!show) return;
     const hint = el("span", "ad-save-hint");
     const file = "role-mapping.json";
-    t("Admin_AdUnsavedHint").split(file).forEach((part, i) => {
+    t(adChangedOnly ? "Admin_AdUnsavedHintChangedOnly" : "Admin_AdUnsavedHint").split(file).forEach((part, i) => {
       if (i) hint.appendChild(el("span", "mono", file));
       hint.appendChild(document.createTextNode(part));
     });

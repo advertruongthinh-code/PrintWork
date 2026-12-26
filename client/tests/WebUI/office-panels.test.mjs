@@ -160,6 +160,18 @@ test("On an older server a printer and its material are saved one after the othe
   }
 });
 
+test("On an older server nothing is saved when the new printer has become too narrow", async () => {
+  await boot("mgr-1");
+  await openRowWith("ready", { printer_name: "Mimaki JV100", material_name: "Backlit", width_mm: 4000, length_mm: 5000 });
+  await control({ faults: { old_server: true } });
+  await page.eval("import('/js/core/store.js').then(({ store }) => { store.catalogs.printers.find((x) => x.id === 1).max_width_mm = 5000; return true; })"); // 3200 by now
+  await pickOption("rpPrinterBtn", "Taimes T5");
+  await pickOption("rpMaterialBtn", "Canvas");
+  await clickSelector(page, "#rpSaveBtn");
+  await waitFor("!" + q("#rpSaveBtn") + ".disabled && " + q("#toastMsg") + ".textContent === '" + UNFIT + "'", "refused");
+  assert.deepEqual((await writes()).map((x) => [x.body.printer_id, x.body.material_id]), [[1, 4]]);
+});
+
 test("A pair that only the catalog on screen allows is refused as a whole, never saved by half", async () => {
   await boot("mgr-1");
   await openRowWith("ready", { printer_name: "Mimaki JV100", material_name: "Canvas" });

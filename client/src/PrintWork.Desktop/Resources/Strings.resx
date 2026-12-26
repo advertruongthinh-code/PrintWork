@@ -826,6 +826,11 @@
   <data name="Kanban_NewOrders" xml:space="preserve"><value>Có {0} lệnh mới</value></data>
   <data name="Kanban_AlertNotListed" xml:space="preserve"><value>Có {0} lệnh cảnh báo không còn trong danh sách của bạn.</value></data>
   <data name="Kanban_LoadFailed" xml:space="preserve"><value>Chưa tải được danh sách lệnh xưởng.</value></data>
+  <data name="Kanban_CardModes" xml:space="preserve"><value>Kiểu thẻ</value></data>
+  <data name="Kanban_CardFull" xml:space="preserve"><value>Đầy đủ</value></data>
+  <data name="Kanban_CardCompact" xml:space="preserve"><value>Gọn</value></data>
+  <data name="Kanban_CardHeader" xml:space="preserve"><value>Tiêu đề</value></data>
+  <data name="Kanban_CardModeTo" xml:space="preserve"><value>Chuyển sang kiểu {0}: {1}</value></data>
   <data name="Kanban_WatcherFaulted" xml:space="preserve"><value>Chưa theo dõi được thư mục SanXuat trên DS918+. Trạng thái tệp có thể cập nhật chậm.</value></data>
   <data name="Calendar_Today" xml:space="preserve"><value>Hôm nay</value></data>
   <data name="Calendar_Month" xml:space="preserve"><value>Tháng</value></data>
@@ -1059,6 +1064,7 @@
   <data name="Office_Loading" xml:space="preserve"><value>Đang tải...</value></data>
   <data name="Office_Material" xml:space="preserve"><value>Vật liệu in</value></data>
   <data name="Office_MaterialKept" xml:space="preserve"><value>Máy chủ chưa lưu thay đổi vật liệu. Lệnh vẫn giữ vật liệu cũ.</value></data>
+  <data name="Office_MaterialRequired" xml:space="preserve"><value>Lệnh đã phát hành phải có vật liệu in.</value></data>
   <data name="Office_MaterialRetired" xml:space="preserve"><value>Vật liệu này đã ngừng dùng. Hãy chọn vật liệu khác.</value></data>
   <data name="Office_Me" xml:space="preserve"><value>Tôi ({0})</value></data>
   <data name="Office_MonthShortFormat" xml:space="preserve"><value>T{0}</value></data>
@@ -1507,6 +1513,7 @@
   <data name="Admin_AdNewDisplayPlaceholder" xml:space="preserve">
     <value>Tài khoản / nhóm AD...</value>
   </data>
+  <data name="Admin_AdUnsavedHintChangedOnly" xml:space="preserve"><value>Chưa lưu role-mapping.json. Chỉ người bị đổi quyền phải đăng nhập lại.</value></data>
   <data name="Admin_AdUnsavedHint" xml:space="preserve">
     <value>Chưa lưu role-mapping.json. Đổi quyền sẽ thu hồi các phiên đang mở.</value>
   </data>
@@ -1517,6 +1524,7 @@
   <data name="Admin_AdSave" xml:space="preserve">
     <value>Lưu ánh xạ AD</value>
   </data>
+  <data name="Admin_AdSavedRights" xml:space="preserve"><value>Đã lưu ánh xạ AD và đổi quyền. Số phiên đã đăng xuất: {0}.</value></data>
   <data name="Admin_AdSavedLabelOnly" xml:space="preserve">
     <value>Đã lưu tên hiển thị ánh xạ AD (không cần đăng nhập lại).</value>
   </data>
@@ -1535,6 +1543,7 @@
   <data name="Admin_AdDisplayTooLong" xml:space="preserve">
     <value>Tên hiển thị AD tối đa 128 ký tự và không chứa ký tự điều khiển.</value>
   </data>
+  <data name="Admin_AdSaveConfirmChangedOnly" xml:space="preserve"><value>Lưu ánh xạ AD và đổi quyền? Chỉ người bị đổi quyền phải đăng nhập lại, các phiên khác vẫn được giữ nguyên. Người vừa chuyển nhóm trong AD giữ quyền cũ tới lần đăng nhập sau; cần đổi ngay thì dùng Thu hồi phiên ở mục Phiên hệ thống.</value></data>
   <data name="Admin_AdSaveConfirmZones" xml:space="preserve">
     <value>Lưu ánh xạ AD sẽ thu hồi phiên đang hoạt động (Văn phòng: {0}, Xưởng: {1}, Internet: {2}). Hiện có {1} phiên xưởng, nên lưu ngoài ca in. Tiếp tục?</value>
   </data>

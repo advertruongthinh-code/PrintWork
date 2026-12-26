@@ -265,8 +265,10 @@ export function createRowEditor(ctx) {
     }
     const choice = await askConflict(s, changed, valuesOf(res.data));
     rebase(s, res.data, changed);
-    // The newer version may be published by now: the input is checked again, and a reason asked for if none was given.
-    if (choice === "mine" && changedKeys(KEYS, s.base, s.form).length) { await save(s, reason); return; }
+    // The newer version may be published by now: the input is checked again, and a reason asked for if none was given,
+    // or if it was given for a printer that is no longer changed.
+    const still = changedKeys(KEYS, s.base, s.form);
+    if (choice === "mine" && still.length) { await save(s, changed.indexOf("printer") >= 0 && still.indexOf("printer") < 0 ? null : reason); return; }
     if (choice === "back") reopen(s);
     ctx.onStale(s.id);
   }

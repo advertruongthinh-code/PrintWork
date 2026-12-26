@@ -2,6 +2,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { openOffice } from "./office-page.mjs";
+import { lowContrast } from "./low-contrast.mjs";
 
 let app;
 before(async () => { app = await openOffice(); });
@@ -28,7 +29,7 @@ const confirmed = async () => {
 };
 // Presses a card at its header and lets go over the middle of a column.
 async function dragTo(id, lane) {
-  const from = await app.center(card(id) + " .k-card-due-text");
+  const from = await app.center(card(id) + " .k-card-lead");
   await app.drag(from, await app.center('[data-col="' + lane + '"]'));
 }
 const wide = () => app.key(".", { ctrl: true }); // without the panel all four columns fit
@@ -145,10 +146,9 @@ test("completing without a drag: the card's button, the keyboard and the batch b
   // One card per column takes Tab, with its buttons.
   assert.equal(await app.eval("document.querySelectorAll('[data-col=\"ready\"] .k-card[tabindex=\"0\"]').length"), 1);
   await app.eval("document.querySelector('" + card(ids[3]) + "').focus()");
-  await app.key("Tab");
-  await app.key("Tab");
-  await app.key("Tab");
-  assert.deepEqual(await app.eval("[document.activeElement.dataset.act, document.activeElement.dataset.id]"), ["done", String(ids[3])]);
+  const stops = [];
+  for (let i = 0; i < 4; i++) { await app.key("Tab"); stops.push(await app.eval("document.activeElement.dataset.id + document.activeElement.dataset.act")); }
+  assert.deepEqual(stops, ["pin", "mode", "file", "done"].map((a) => ids[3] + a));
   await app.key("Enter");
   await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "question by keyboard");
   await app.key("Escape");
@@ -783,4 +783,289 @@ test("the card shown on opening joins no batch, and pressing it marks it seen", 
   assert.equal((await writes("/seen")).length, 0);
   await tap(card(shown) + " .k-card-material");
   await app.until(async () => (await writes("/seen")).length === 1, "seen");
+});
+
+// ---------- Three kinds of card ----------
+const KINDS = ["full", "compact", "header"];
+const kindBtn = (kind) => '#kanbanCardModeSeg [data-card-mode="' + kind + '"]';
+const kindOf = (id) => app.eval("document.querySelector('" + card(id) + "').dataset.mode");
+const kindsOnBoard = () => app.eval("Array.from(new Set(Array.from(document.querySelectorAll('.k-card'), (n) => n.dataset.mode))).sort()");
+const savedKinds = () => app.eval("import('/js/core/store.js').then((m) => m.call('GET', m.API.uiLayout)).then((r) => { const k = r.data.kanban || {}; return [k.card_mode, k.card_modes || []]; })");
+const reopen = async (rows) => {
+  await app.page.navigate(app.base + "/office/office2000-op-1/?theme=light&keepLayout=1&rows=" + rows);
+  await app.until(() => app.eval("document.documentElement.dataset.pwBooted === '1' && Boolean(document.querySelector('.k-card'))"), "board again");
+};
+// The parts of one card that take room, in the order of the page.
+const partsOf = (id) => app.eval("Array.from(document.querySelectorAll('" + card(id) + " :is(.k-card-due-text, .k-card-area, .k-card-name, .k-card-spec-primary, .k-card-material, .k-card-specs-line, .k-card-finishes, .k-card-cust, .k-card-queue, button)')).filter((n) => n.getClientRects().length).map((n) => n.dataset.act || n.classList[0])");
+const LONG = { customer_name: "C\u00f4ng ty TNHH Th\u01b0\u01a1ng m\u1ea1i D\u1ecbch v\u1ee5 Qu\u1ea3ng c\u00e1o Truy\u1ec1n th\u00f4ng " + "W".repeat(40), printer_name: "Roland VersaSTUDIO BN2-20A " + "M".repeat(40), material_name: "Decal trong Avery Dennison MPI 1105 Supercast " + "G".repeat(40) };
+const LATE = { expected_delivery_at: 1700000000 };
+
+test("each kind shows its own parts; the name read aloud and the filter stay the same", async () => {
+  await app.openBoard({ rows: 120 });
+  const [id] = await cards("ready");
+  await app.control({ order: { id, customer_name: "An Khang", post_process_names: ["Bo g\u00f3c"] }, workshop: true });
+  await app.until(async () => (await text(card(id) + " .k-card-cust")) === "An Khang", "changed order");
+  const row = (await app.board()).rows.find((r) => r.id === id);
+  const spoken = await app.eval("document.querySelector('" + card(id) + "').getAttribute('aria-label')");
+  assert.ok([row.code, "An Khang", row.printer, row.material].every((x) => spoken.includes(x)), spoken);
+  const want = {
+    full: ["k-card-due-text", "k-card-area", "pin", "mode", "k-card-spec-primary", "k-card-material", "k-card-specs-line", "k-card-finishes", "k-card-cust", "file", "done"],
+    compact: ["k-card-name", "pin", "mode", "k-card-spec-primary", "k-card-material", "k-card-specs-line", "file", "done"],
+    header: ["k-card-name", "pin", "mode"]
+  };
+  assert.deepEqual(await kindsOnBoard(), ["full"], "no saved kind");
+  for (const kind of KINDS) {
+    await app.click(kindBtn(kind));
+    assert.deepEqual(await kindsOnBoard(), [kind]);
+    assert.deepEqual(await partsOf(id), want[kind], kind);
+    assert.equal(await app.eval("document.querySelector('" + card(id) + "').getAttribute('aria-label')"), spoken);
+    assert.equal(await app.eval("document.querySelector('" + kindBtn(kind) + "').getAttribute('aria-checked')"), "true");
+    await app.click("#kanbanSearch");
+    await app.type(row.code);
+    await app.until(async () => (await cards("ready")).join() === String(id), "found by its code");
+    await app.key("Escape");
+    await app.until(async () => (await cards("ready")).length > 1, "all cards again");
+  }
+  assert.equal(await text(card(id) + " .k-card-name"), "An Khang");
+  assert.deepEqual(app.errors, []);
+});
+
+test("a late card stays red in every kind, also while it is selected, in Light and Dark", async () => {
+  for (const theme of ["light", "dark"]) {
+    await app.openBoard({ rows: 120, theme });
+    const [id, other] = await cards("ready");
+    await app.control({ order: { id, ...LATE }, workshop: true });
+    await app.until(() => app.eval("Boolean(document.querySelector('" + card(id) + " .k-card-header.overdue'))"), "late");
+    const danger = await app.eval("(() => { const n = document.querySelector('" + card(id) + " .k-card-header'); const c = getComputedStyle(n).color; return c; })()");
+    await tap(card(other) + " .k-card-lead");
+    const red = await app.eval("getComputedStyle(document.querySelector('" + card(id) + " .k-card-header')).color");
+    const blue = await app.eval("getComputedStyle(document.querySelector('" + card(other) + " .k-card-header')).color");
+    assert.notEqual(red, blue);
+    assert.equal(danger, red);
+    await tap(card(id) + " .k-card-lead");
+    assert.equal(await app.eval("document.querySelector('" + card(id) + "').classList.contains('selected')"), true);
+    for (const kind of KINDS) {
+      await app.click(kindBtn(kind));
+      const seen = await app.eval("Array.from(document.querySelectorAll('" + card(id) + " .k-card-lead > span')).filter((n) => n.getClientRects().length).map((n) => getComputedStyle(n).color)");
+      assert.ok(seen.length && seen.every((c) => c === red), theme + " " + kind + " " + seen);
+      assert.deepEqual(await app.eval("(" + lowContrast + ")('#kanbanBoard')"), [], theme + " " + kind);
+      assert.deepEqual(await app.eval("(" + lowContrast + ")('#tb-kanban')"), [], theme + " " + kind);
+    }
+  }
+});
+
+test("trouble is told in every kind; a conflict keeps both buttons on a compact card, also when the order was cancelled", async () => {
+  await app.openBoard({ rows: 60 });
+  const [a, b] = await cards("ready");
+  await app.control({ offline: true });
+  await shows("nas");
+  await app.click(kindBtn("compact"));
+  await tap(act(a, "done"));
+  assert.ok((await question()).includes(nameOf((await app.board()).rows.find((r) => r.id === a))));
+  await confirmed();
+  await app.until(() => text(card(a) + " .k-card-queue"), "waiting");
+  await tap(act(b, "done"));
+  await confirmed();
+  await app.until(() => text(card(b) + " .k-card-queue"), "waiting too");
+  await app.click(kindBtn("header"));
+  assert.deepEqual(await partsOf(a), ["k-card-name", "pin", "mode", "k-card-queue"]);
+  assert.ok((await text(card(a) + " .k-card-queue")).includes(await tr("Kanban_WillSend")));
+  await app.control({ order: { id: a, status: "cancelled" } });
+  await app.control({ offline: false });
+  await inLane(a, "cancelled");
+  await inLane(b, "done");
+  assert.ok((await text(card(a) + " .k-card-queue.is-conflict")).includes(await tr("Kanban_CancelledByOffice")));
+  assert.deepEqual(await partsOf(a), ["k-card-name", "pin", "mode", "k-card-queue"]);
+  for (const kind of ["compact", "full"]) {
+    await app.click(kindBtn(kind));
+    assert.ok(await text(card(a) + " .k-card-queue.is-conflict"), kind);
+    assert.deepEqual((await partsOf(a)).slice(-2), ["file", "dismiss"], kind);
+  }
+});
+
+test("the arrow takes one card a kind further and does nothing else, also without the question", async () => {
+  await app.openBoard({ rows: 120 });
+  const ids = await cards("ready");
+  await tap(act(ids[0], "done"));
+  await question();
+  await app.click("#pwConfirmCard .confirm-suppress-row input");
+  await confirmed();
+  await inLane(ids[0], "done"); // from here on nothing asks
+  const [, a, b] = ids;
+  await app.control({ urgent: [a], event: "order_urgent_alert", data: { order_id: a, alert_kind: "file_replaced", event_id: 31 }, workshop: true });
+  await app.until(() => app.eval("Boolean(document.querySelector('" + card(a) + ".is-urgent'))"), "urgent");
+  const state = () => app.eval("[Array.from(document.querySelectorAll('.k-card.selected'), (n) => n.dataset.oid), document.querySelectorAll('.kanban-col.collapsed').length, document.querySelectorAll('.k-card.is-urgent').length, document.getElementById('pwConfirmModal').classList.contains('hidden')]");
+  const before = await state();
+  const code = (await app.board()).rows.find((r) => r.id === a).code;
+  const name = { full: "Kanban_CardFull", compact: "Kanban_CardCompact", header: "Kanban_CardHeader" };
+  for (const [now, next] of [["full", "compact"], ["compact", "header"], ["header", "full"], ["full", "compact"]]) {
+    assert.equal(await kindOf(a), now);
+    const said = await tr("Kanban_CardModeTo", await tr(name[next]), code);
+    assert.deepEqual(await app.eval("(() => { const n = document.querySelector('" + act(a, "mode") + "'); return [n.dataset.tip, n.getAttribute('aria-label')]; })()"), [said, said]);
+    await tap(act(a, "mode"));
+    assert.equal(await kindOf(a), next);
+    assert.equal(await kindOf(b), "full", "the others keep theirs");
+    assert.equal(await app.eval("document.activeElement === document.querySelector('" + act(a, "mode") + "')"), true, "the focus stays");
+  }
+  await app.key("Enter");
+  assert.equal(await kindOf(a), "header");
+  await app.dblclick(act(a, "mode")); // full, then compact
+  assert.equal(await kindOf(a), "compact");
+  await new Promise((r) => setTimeout(r, 700));
+  assert.deepEqual(await state(), before);
+  assert.equal((await writes("/complete")).length, 1);
+  assert.equal((await writes("/seen")).length, 0);
+  assert.deepEqual(await savedKinds(), ["full", [{ order_id: a, mode: "compact" }]]);
+});
+
+test("the button of the board clears the kinds of single cards; both come back with the account and reset with the layout", async () => {
+  await app.openBoard({ rows: 60 });
+  const tag = async () => { await app.click("#roleBtn"); const s = await app.eval("document.querySelector('#sharedPopover .pop-tag').textContent"); await app.key("Escape"); return s; };
+  const [plain, custom] = [await tr("Office_LayoutDefault"), await tr("Office_LayoutCustom")];
+  const [a, b] = await cards("ready");
+  await tap(act(a, "mode"));
+  await tap(act(a, "mode"));
+  assert.equal(await tag(), plain, "the kind of one card is no layout");
+  await app.click(kindBtn("full")); // the kind the board has already
+  assert.deepEqual(await kindsOnBoard(), ["full"]);
+  await app.click(kindBtn("header"));
+  assert.equal(await tag(), custom);
+  await tap(act(b, "mode"));
+  await app.until(async () => JSON.stringify(await savedKinds()) === JSON.stringify(["header", [{ order_id: b, mode: "full" }]]), "saved");
+  await reopen(60);
+  assert.deepEqual([await kindOf(a), await kindOf(b)], ["header", "full"]);
+  assert.equal(await app.eval("document.querySelector('#kanbanCardModeSeg [aria-checked=true]').dataset.cardMode"), "header");
+  // An order that leaves the board and comes back keeps its kind; a new one takes the kind of the board.
+  await app.control({ order: { id: b, performer_username: "binh.tq" }, workshop: true });
+  await app.until(async () => !(await cards("ready")).includes(b), "gone");
+  await app.control({ order: { id: b, performer_username: "an.nv" }, workshop: true });
+  await inLane(b, "ready");
+  assert.equal(await kindOf(b), "full");
+  await tap(act(b, "mode"));
+  await tap(act(b, "mode")); // the kind of the board again: nothing of its own is left
+  await app.until(async () => JSON.stringify(await savedKinds()) === JSON.stringify(["header", []]), "nothing of its own");
+  await tap(act(b, "mode"));
+  await app.click("#roleBtn");
+  await app.eval("(document.querySelectorAll('#sharedPopover .gh-menu-item')[1].click(), true)");
+  await app.until(async () => (await kindsOnBoard()).join() === "full", "reset");
+  assert.equal(await tag(), plain);
+});
+
+test("the 201st card with a kind of its own takes the place of the oldest", async () => {
+  await app.openBoard({ rows: 60 });
+  const [a] = await cards("ready");
+  const own = Array.from({ length: 200 }, (_, i) => ({ order_id: 900001 + i, mode: "header" }));
+  const kanban = { group_by: "none", sort_by: "updated_at", sort_direction: "desc", collapsed_columns: [], collapsed_groups: [], pinned_order_ids: [], card_mode: "full", card_modes: own };
+  assert.equal(await app.eval("import('/js/core/store.js').then((m) => m.call('PUT', m.API.uiLayout, " + JSON.stringify({ patch: { kanban } }) + ")).then((r) => r.ok)"), true);
+  await reopen(60);
+  await tap(act(a, "mode"));
+  const saved = await app.until(async () => { const s = await savedKinds(); return s[1].some((m) => m.order_id === a) && s[1]; }, "saved");
+  assert.deepEqual([saved.length, saved[0].order_id, saved[199]], [200, 900002, { order_id: a, mode: "compact" }]);
+});
+
+test("changing the whole board keeps the first card in view of each column, the focus and the place of the cards", async () => {
+  await app.openBoard({ rows: 2000, cards: 500 });
+  await wide();
+  const lanesDown = ["ready", "done"];
+  const box = (lane) => "document.querySelector('[data-col=\"" + lane + "\"] .kanban-col-body')";
+  const settle = () => app.eval("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))");
+  for (const lane of lanesDown) { await app.eval("(" + box(lane) + ".scrollTop = 900, true)"); await settle(); await settle(); }
+  await app.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+  try {
+    await app.eval("(() => { const run = Element.prototype.animate; window.slid = 0; Element.prototype.animate = function (...a) { if (this.dataset.flipKey) window.slid++; return run.apply(this, a); }; return true; })()");
+    for (const kind of ["compact", "header", "full", "header"]) {
+      const first = await app.eval("[" + lanesDown.map(box) + "].map((b) => { const top = b.getBoundingClientRect().top; return Array.from(b.querySelectorAll('.k-card')).find((n) => n.getBoundingClientRect().bottom > top).dataset.oid; })");
+      await app.click(kindBtn(kind));
+      await settle();
+      const inView = await app.eval("[" + lanesDown.map(box) + "].map((b, i) => { const r = b.getBoundingClientRect(), c = b.querySelector('.k-card[data-oid=\"' + " + JSON.stringify(first) + "[i] + '\"]').getBoundingClientRect(); return c.bottom > r.top && c.top < r.bottom; })");
+      assert.deepEqual(inView, [true, true], kind);
+      assert.equal(await app.eval("document.activeElement.dataset.cardMode"), kind);
+    }
+    assert.equal(await app.eval("window.slid"), 0);
+  } finally {
+    await app.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  }
+  // The arrows of the keyboard choose as well, and one button of the group takes Tab.
+  await app.key("ArrowRight");
+  assert.deepEqual([await app.eval("document.activeElement.dataset.cardMode"), await kindsOnBoard()], ["full", ["full"]]);
+  await app.key("ArrowLeft");
+  assert.deepEqual([await app.eval("document.activeElement.dataset.cardMode"), await kindsOnBoard()], ["header", ["header"]]);
+  assert.equal(await app.eval("document.querySelectorAll('#kanbanCardModeSeg [tabindex=\"0\"]').length"), 1);
+  await app.until(() => app.eval("!document.querySelector('.is-far')"), "far cards are drawn again");
+  // A column of headers is filled down to its end.
+  assert.equal(await app.eval("(() => { const b = " + box("ready") + "; return b.scrollHeight > b.clientHeight; })()"), true);
+});
+
+test("cards are dragged by their header in every kind", async () => {
+  await app.openBoard({ rows: 120 });
+  await wide();
+  for (const kind of KINDS) {
+    await app.click(kindBtn(kind));
+    const id = (await cards("ready"))[0];
+    await dragTo(id, "done");
+    await confirmed();
+    await inLane(id, "done");
+    assert.equal(await kindOf(id), kind);
+  }
+  assert.equal((await writes("/complete")).length, 3);
+});
+
+test("long names and cm\u00b2 lose nothing in a column of 240 px, in every kind", async () => {
+  await app.openBoard({ rows: 60 });
+  await app.page.send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
+  try {
+    await app.click("#unitsBtn");
+    await app.click('#sharedPopover [data-unit="cm2"]');
+    await app.key("Escape");
+    const [id] = await cards("ready");
+    await app.control({ order: { id, ...LONG, ...LATE, area_mm2: 160e6 }, workshop: true });
+    await app.until(async () => (await text(card(id) + " .k-card-cust")) === LONG.customer_name, "long names");
+    assert.match(await text(card(id) + " .k-card-area"), /^1600000\.0 cm/);
+    assert.equal(await app.eval("document.querySelector('[data-col=\"ready\"]').offsetWidth"), 240);
+    for (const kind of KINDS) {
+      await app.click(kindBtn(kind));
+      const cut = await app.eval("(() => { const c = document.querySelector('" + card(id) + "'), box = c.getBoundingClientRect(); c.scrollIntoView({ block: 'nearest' });" +
+        " const parts = Array.from(c.querySelectorAll('span, button, .k-card-prod > div')).filter((n) => n.getClientRects().length && !n.closest('svg'));" +
+        " const hit = (a, b) => { a = a.getBoundingClientRect(); b = b.getBoundingClientRect(); return a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5; };" +
+        " const head = Array.from(c.querySelectorAll('.k-card-lead > span, .k-card-header button')).filter((n) => n.getClientRects().length);" +
+        " return [parts.filter((n) => { const r = n.getBoundingClientRect(); return n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).display !== 'inline' || r.right > box.right || r.left < box.left; }).map((n) => n.className + ':' + n.textContent)," +
+        " head.flatMap((a, i) => head.slice(i + 1).filter((b) => hit(a, b)).map((b) => a.className + ' over ' + b.className))]; })()");
+      assert.deepEqual(cut, [[], []], kind);
+    }
+  } finally {
+    await app.page.send("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
+test("the medium text is for the cards of the board; the week calendar keeps its sizes", async () => {
+  await app.openBoard({ rows: 400 });
+  const sizes = (root) => app.eval("Object.fromEntries(['.k-card-spec-primary', '.k-card-material', '.k-card-specs-line', '.k-finish-badge'].map((s) => [s, getComputedStyle(document.querySelector('" + root + " ' + s)).fontSize]))");
+  assert.deepEqual(await sizes(".k-card"), { ".k-card-spec-primary": "14.5px", ".k-card-material": "14px", ".k-card-specs-line": "14px", ".k-finish-badge": "12.5px" });
+  assert.deepEqual(await app.eval("['.kanban-col-title', '.k-card-ref', '.k-card-header', '.k-card-actions .btn'].map((s) => getComputedStyle(document.querySelector(s)).fontSize)"), ["13.5px", "13.5px", "12.5px", "13.5px"]);
+  assert.deepEqual(await app.eval("['.pin-btn', '.mode-btn', '.k-card-actions .btn'].map((s) => document.querySelector(s).offsetHeight)"), [24, 24, 36]);
+  for (const r of (await app.board()).rows) await app.control({ order: { id: r.id, post_process_names: ["Bo g\u00f3c"] } });
+  await app.control({ workshop: true });
+  await app.click('[data-tab="calendar"]');
+  await app.click('[data-cal-mode="week"]');
+  await app.until(() => app.eval("Boolean(document.querySelector('.week-item .k-finish-badge'))"), "week");
+  assert.deepEqual(await sizes(".week-item"), { ".k-card-spec-primary": "12.5px", ".k-card-material": "12px", ".k-card-specs-line": "12px", ".k-finish-badge": "11px" });
+  assert.equal(await app.eval("getComputedStyle(document.querySelector('.week-item .k-card-spec-primary')).whiteSpace"), "nowrap");
+});
+
+test("the toolbar fits the smallest window beside the widest sidebar with every label whole", async () => {
+  await app.openBoard({ rows: 60 });
+  await app.page.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 640, deviceScaleFactor: 1, mobile: false });
+  try {
+    assert.equal(await app.eval("import('/js/core/store.js').then((m) => m.call('PUT', m.API.uiLayout, { patch: { sidebar_width: 360 } })).then((r) => r.ok)"), true);
+    await reopen(60);
+    assert.ok(await app.eval("document.getElementById('tb-kanban').offsetWidth <= 664"));
+    await app.click("#kanbanGroupBtn");
+    await app.eval("(document.querySelectorAll('#sharedPopover .pop-item')[3].click(), true)"); // the longest name
+    await app.click("#kanbanSortBtn");
+    await app.eval("(document.querySelectorAll('#sharedPopover .pop-item')[1].click(), true)");
+    const over = await app.eval("(() => { const bar = document.getElementById('tb-kanban'), right = bar.getBoundingClientRect().right; return Array.from(bar.querySelectorAll('button, .search-box, #kanbanGroupLabel, #kanbanSortLabel')).filter((n) => n.getClientRects().length && (n.getBoundingClientRect().right > right || n.scrollWidth > n.clientWidth + 1)).map((n) => n.id || n.className); })()");
+    assert.deepEqual(over, []);
+  } finally {
+    await app.page.send("Emulation.clearDeviceMetricsOverride");
+  }
 });

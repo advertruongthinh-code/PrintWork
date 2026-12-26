@@ -51,7 +51,7 @@ let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-1
 const streams = new Set();
 const layouts = new Map();
 let documentNo = 0; // one id per served page, so a late save of the page before is refused as the host does
-let held = null; // while set, GET routes and update/check wait for it
+let held = null; // while set, GET routes, update/check and the end of update/start wait for it
 let release = () => {};
 function hold() { held = new Promise((resolve) => { release = () => { held = null; resolve(); }; }); }
 const CERT = { subject: "CN=ds923.adver-tt.local", issuer: "CN=ADVER-TT-CA, DC=adver-tt, DC=local", not_before: "2026-01-05T00:00:00Z", not_after: "2027-01-05T00:00:00Z", fingerprint: "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07", previous_fingerprint: null };
@@ -178,6 +178,7 @@ function inPeriod(o, from, through) {
 const isNum = (v, lo, hi) => typeof v === "number" && v >= lo && v <= hi;
 const SIDES = ["bottom", "right", "top", "left"];
 const HIDDEN = ["none", "first", "second"];
+const CARD_MODES = ["full", "compact", "header"];
 const LAYOUT_KEYS = {
   display_dim_unit: (v) => ["mm", "cm", "m"].includes(v),
   display_area_unit: (v) => ["m2", "cm2"].includes(v),
@@ -191,8 +192,9 @@ const LAYOUT_KEYS = {
   calendar_layout: (v) => ["month", "week"].includes(v.mode) && SIDES.includes(v.split_dir) && HIDDEN.includes(v.hidden) && (v.left_size === null || isNum(v.left_size, 120, 4000)),
   reports_layout: (v) => typeof v.snap_open === "boolean" && SIDES.includes(v.split_dir) && isNum(v.snap_size, 120, 4000) && ["undefined", "boolean"].includes(typeof v.charts_open), // missing: folded
   catalog_layout: (v) => SIDES.includes(v.split_dir) && HIDDEN.includes(v.hidden) && isNum(v.top_size, 5, 95),
-  // the types of KanbanLayout in OfficeBridge.Workshop.cs
-  kanban: (k) => ["group_by", "sort_by", "sort_direction"].every((x) => typeof k[x] === "string") && ["collapsed_columns", "collapsed_groups"].every((x) => k[x].every((v) => typeof v === "string")) && k.pinned_order_ids.every(Number.isInteger)
+  // the types of KanbanLayout in OfficeBridge.Workshop.cs, and the values of its two card fields
+  kanban: (k) => ["group_by", "sort_by", "sort_direction"].every((x) => typeof k[x] === "string") && ["collapsed_columns", "collapsed_groups"].every((x) => k[x].every((v) => typeof v === "string")) && k.pinned_order_ids.every(Number.isInteger) &&
+    CARD_MODES.includes(k.card_mode) && k.card_modes.length <= 200 && k.card_modes.every((m) => m.order_id > 0 && CARD_MODES.includes(m.mode))
 };
 const TABLE_IDS = ["orders", "calendar-agenda", "report-items", "report-snapshots", "archive-list", "archive-orders", "catalog-printers", "catalog-finishes", "sessions", "ad-mapping"];
 const PANE_DEFAULTS = { sidebar_closed_groups: [], calendar_layout: { mode: "month", split_dir: "top", left_size: null, hidden: "none" }, reports_layout: { snap_open: true, split_dir: "bottom", snap_size: 192, charts_open: false }, catalog_layout: { split_dir: "top", top_size: 58, hidden: "none" } };
@@ -440,9 +442,9 @@ async function api(req, res, path, url) {
     office.writes.push({ method: req.method, path, body: await readBody(req) });
     const tell = (s) => { updating = s; push("local.update_status", Object.assign(updateStatus(), office.update, s)); };
     tell({ state: "checking", can_retry: false });
-    setTimeout(() => tell(["soft-update-down", "soft-update-lost", "required-down"].includes(scenario) || office.faults.manifest
+    setTimeout(async () => { await held; tell(["soft-update-down", "soft-update-lost", "required-down"].includes(scenario) || office.faults.manifest
       ? noManifest()
-      : { state: "preparing", progress_percent: 42, can_retry: false, can_exit: false }), 100);
+      : { state: "preparing", progress_percent: 42, can_retry: false, can_exit: false }); }, 100);
     return send(res, 200, Object.assign(updateStatus(), office.update, updating));
   }
   if (path === "/local/api/update/check") {

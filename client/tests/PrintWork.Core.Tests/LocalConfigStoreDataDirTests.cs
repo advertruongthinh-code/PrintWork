@@ -83,6 +83,26 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public void A_file_without_the_kinds_of_the_cards_opens_full_cards_and_a_damaged_one_keeps_what_is_right()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path, new Version(10, 0));
+            UiLayoutScope scope = store.CreateUiLayoutScope(DeploymentA, "in01", store.BeginUiLayoutSession(), 1);
+
+            File.WriteAllText(scope.PrefsPath, "{\"kanban_group_by\":\"printer\"}");
+            Assert.Equal(("printer", "full", 0), (scope.Load().KanbanGroupBy, scope.Load().KanbanCardMode, scope.Load().KanbanCardModes.Count));
+
+            File.WriteAllText(scope.PrefsPath, "{\"kanban_card_mode\":\"tiny\",\"kanban_card_modes\":[{\"order_id\":7,\"mode\":\"header\"},{\"order_id\":9,\"mode\":\"tiny\"},null," +
+                "{\"order_id\":8,\"mode\":\"compact\"},{\"order_id\":7,\"mode\":\"full\"}]}");
+            UiPreferences loaded = scope.Load();
+            Assert.Equal("full", loaded.KanbanCardMode);
+            Assert.Equal(new[] { (8L, "compact"), (7L, "full") }, loaded.KanbanCardModes.Select(m => (m.OrderId, m.Mode!)));
+
+            File.WriteAllText(scope.PrefsPath, "{\"kanban_card_mode\":null,\"kanban_card_modes\":null}");
+            Assert.Equal(("full", 0), (scope.Load().KanbanCardMode, scope.Load().KanbanCardModes.Count));
+        }
+
+        [Fact]
         public void A_layout_file_of_another_account_is_refused_and_one_without_an_owner_still_loads()
         {
             using var tmp = new TempDirScope();

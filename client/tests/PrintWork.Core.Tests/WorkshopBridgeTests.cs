@@ -753,7 +753,7 @@ namespace PrintWork.Core.Tests
         {
             using var f = new BridgeFixture();
             f.SignIn("op-1");
-            object Kanban(string group, string column) => new
+            object Kanban(string group, string column, string mode = "compact", params object?[] own) => new
             {
                 patch = new
                 {
@@ -761,6 +761,7 @@ namespace PrintWork.Core.Tests
                     {
                         group_by = group, sort_by = "delivery_at", sort_direction = "asc", collapsed_columns = new[] { column },
                         collapsed_groups = new[] { "ready:printer:TAIMES" }, pinned_order_ids = new[] { 8, 2 },
+                        card_mode = mode, card_modes = own,
                     },
                 },
             };
@@ -770,11 +771,57 @@ namespace PrintWork.Core.Tests
             Assert.Equal(new long[] { 8, 2 }, kanban.GetProperty("pinned_order_ids").EnumerateArray().Select(e => e.GetInt64()));
             await f.SendAsync("PUT", "ui-layout", Kanban("secret", "cancelled"), 400);
             await f.SendAsync("PUT", "ui-layout", Kanban("printer", "draft"), 400);
+            await f.SendAsync("PUT", "ui-layout", Kanban("printer", "cancelled", "tiny"), 400);
+            await f.SendAsync("PUT", "ui-layout", Kanban("printer", "cancelled", "full", new { order_id = 8, mode = "tiny" }), 400);
+            await f.SendAsync("PUT", "ui-layout", Kanban("printer", "cancelled", "full", new { order_id = 0, mode = "header" }), 400);
+            await f.SendAsync("PUT", "ui-layout", Kanban("printer", "cancelled", "full", new object?[] { null }), 400);
+            kanban = (await f.SendAsync("GET", "ui-layout", null, 200)).GetProperty("kanban");
+            Assert.Equal("compact", Text(kanban, "card_mode"));
             await f.SendAsync("PUT", "ui-layout", new { patch = new { kanban = new { group_by = "none" } } }, 400);
 
             f.SignIn("coord-1");
             Assert.False((await f.SendAsync("GET", "ui-layout", null, 200)).TryGetProperty("kanban", out _));
             await f.SendAsync("PUT", "ui-layout", Kanban("printer", "cancelled"), 400);
+        }
+
+        [Fact]
+        public async Task The_kinds_of_the_cards_belong_to_the_account_and_reset_with_its_layout()
+        {
+            using var f = new BridgeFixture();
+            object Cards(string mode, params object[] own) => new
+            {
+                patch = new
+                {
+                    kanban = new
+                    {
+                        group_by = "none", sort_by = "updated_at", sort_direction = "desc", collapsed_columns = new string[0],
+                        collapsed_groups = new string[0], pinned_order_ids = new long[0], card_mode = mode, card_modes = own,
+                    },
+                },
+            };
+            async Task<string> Kinds()
+            {
+                JsonElement kanban = (await f.SendAsync("GET", "ui-layout", null, 200)).GetProperty("kanban");
+                return Text(kanban, "card_mode") + ":" + string.Join(",", kanban.GetProperty("card_modes").EnumerateArray().Select(m => m.GetProperty("order_id") + "=" + Text(m, "mode")));
+            }
+
+            f.SignIn("op-1");
+            Assert.Equal("full:", await Kinds());
+            await f.SendAsync("PUT", "ui-layout", Cards("header", new { order_id = 8, mode = "full" }, new { order_id = 2, mode = "compact" }), 200);
+            f.SignInAs("binh.tq", "Binh", "operator");
+            Assert.Equal("full:", await Kinds());
+            await f.SendAsync("PUT", "ui-layout", Cards("compact", new { order_id = 8, mode = "header" }), 200);
+            f.SignIn("op-1");
+            Assert.Equal("header:8=full,2=compact", await Kinds());
+
+            await f.SendAsync("DELETE", "ui-layout", null, 200);
+            Assert.Equal("full:", await Kinds());
+            f.SignInAs("binh.tq", "Binh", "operator");
+            Assert.Equal("compact:8=header", await Kinds());
+
+            await f.SendAsync("PUT", "ui-layout", Cards("full", Enumerable.Range(1, 201).Select(id => (object)new { order_id = id, mode = "header" }).ToArray()), 200);
+            List<string> kept = (await Kinds()).Substring("full:".Length).Split(',').ToList();
+            Assert.Equal((200, "2=header", "201=header"), (kept.Count, kept[0], kept[199])); // the oldest one went
         }
     }
 }
