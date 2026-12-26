@@ -227,6 +227,33 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal(2, Directory.GetFiles(_home).Length);
         }
 
+        [Theory]
+        [InlineData("A=1\n", "")]
+        [InlineData("MONTHLY_AUTO_CLOSE=\n", "")]
+        [InlineData("A=1\nMONTHLY_AUTO_CLOSE=false\nB=2\n", "false")]
+        [InlineData("MONTHLY_AUTO_CLOSE=true", "true")]
+        [InlineData("MONTHLY_AUTO_CLOSE=false \r\n", "false")]
+        [InlineData("# MONTHLY_AUTO_CLOSE=off\nMONTHLY_AUTO_CLOSE_OLD=off\n", "")]
+        [InlineData("MONTHLY_AUTO_CLOSE=off\n", null)]
+        [InlineData("MONTHLY_AUTO_CLOSE=False\n", null)]
+        [InlineData("MONTHLY_AUTO_CLOSE=\"false\"\n", null)]
+        [InlineData("MONTHLY_AUTO_CLOSE=false # note\n", null)]
+        [InlineData("MONTHLY_AUTO_CLOSE: false\n", null)]
+        [InlineData("export MONTHLY_AUTO_CLOSE=false\n", null)]
+        [InlineData("MONTHLY_AUTO_CLOSE=false\nMONTHLY_AUTO_CLOSE=true\n", null)]
+        public async Task The_automatic_closing_value_is_read_exactly_or_refused_and_nothing_else_leaves_the_nas(string content, string? expected)
+        {
+            Assert.Equal(string.Empty, await _shell.ReadAutoCloseAsync(CancellationToken.None));
+            await new SshRemoteFileSystem(_ssh).WriteAtomicAsync(_layout.EnvFile, Encoding.UTF8.GetBytes(content), "0600", 1026, 100, CancellationToken.None);
+            if (expected is not null)
+            {
+                Assert.Equal(expected, await _shell.ReadAutoCloseAsync(CancellationToken.None));
+                return;
+            }
+
+            Assert.Equal(DeployerErrorCode.AutoCloseInvalid, (await Assert.ThrowsAsync<DeployerException>(() => _shell.ReadAutoCloseAsync(CancellationToken.None))).Code);
+        }
+
         private sealed class LocalShell : ISshSession
         {
             private readonly string _sh;

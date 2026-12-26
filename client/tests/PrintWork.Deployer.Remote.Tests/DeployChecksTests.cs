@@ -80,6 +80,8 @@ namespace PrintWork.Deployer.Remote.Tests
 
             public int PackageExit { get; set; } = -1;
 
+            public int AutoCloseExit { get; set; }
+
             public CommandResult Answer(RemoteCommand c)
             {
                 if (c.Program == "true")
@@ -91,6 +93,11 @@ namespace PrintWork.Deployer.Remote.Tests
                 {
                     string script = c.Args[1];
                     string path = c.Args[3];
+                    if (script == NasShell.ReadAutoCloseScript)
+                    {
+                        return FakeSshSession.Exit(AutoCloseExit);
+                    }
+
                     if (script.StartsWith("[ -d", StringComparison.Ordinal))
                     {
                         return PackageExit >= 0 && path.StartsWith("/var/packages", StringComparison.Ordinal)
@@ -189,6 +196,14 @@ namespace PrintWork.Deployer.Remote.Tests
             CheckReport r = await Preflight(nas);
             Assert.Single(r.Errors);
             Assert.True(r.IsBlocked);
+        }
+
+        [Theory]
+        [InlineData(4, DeployerErrorCode.AutoCloseInvalid)]
+        [InlineData(1, DeployerErrorCode.StepFailed)]
+        public async Task An_automatic_closing_value_that_is_invalid_or_unreadable_stops_the_preflight(int exit, DeployerErrorCode code)
+        {
+            Assert.Equal(code, (await Assert.ThrowsAsync<DeployerException>(() => Preflight(new Nas { AutoCloseExit = exit }))).Code);
         }
 
         [Fact]
@@ -296,7 +311,8 @@ namespace PrintWork.Deployer.Remote.Tests
             var ssh = new FakeSshSession(new Nas().Answer);
             await Checks(ssh, null, Mapping(ManagerSid, "manager")).PreflightAsync(Request(DeployMode.Bootstrap), CancellationToken.None);
             Assert.DoesNotContain(ssh.Commands, c => c.Program == Docker);
-            Assert.All(ssh.Commands.Where(c => c.Program == "sh"), c => Assert.True(c.Args[1].StartsWith("[ -d", StringComparison.Ordinal) || c.Args[1].StartsWith("[ -e", StringComparison.Ordinal)));
+            Assert.All(ssh.Commands.Where(c => c.Program == "sh"), c => Assert.True(c.Args[1].StartsWith("[ -d", StringComparison.Ordinal) || c.Args[1].StartsWith("[ -e", StringComparison.Ordinal)
+                || c.Args[1] == NasShell.ReadAutoCloseScript));
         }
 
         // ---- P4 probe ------------------------------------------------------------------------------------

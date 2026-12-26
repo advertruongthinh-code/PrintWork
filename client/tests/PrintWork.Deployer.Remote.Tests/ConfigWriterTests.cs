@@ -85,6 +85,30 @@ namespace PrintWork.Deployer.Remote.Tests
             });
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task The_installed_automatic_closing_value_is_kept_with_and_without_a_new_tunnel_token(bool newToken)
+        {
+            var ssh = new FakeSshSession(c => c.Program == "sh" && c.Args[1] == NasShell.ReadAutoCloseScript ? FakeSshSession.Ok("false\n") : FakeSshSession.Ok());
+            EnvSettings env = Env();
+            env.CloudflareTunnelToken = newToken ? env.CloudflareTunnelToken : string.Empty;
+            await Writer(ssh).WriteAsync(env, null, DeployMode.Upgrade, CancellationToken.None);
+            string written = newToken
+                ? WrittenFiles.Of(ssh).Single(f => f.Content.Contains("APP_VERSION=")).Content
+                : ssh.Commands.Single(c => c.Program == "sh" && c.Args[1].Contains(".pw-env.")).Stdin!;
+            Assert.EndsWith("\nMONTHLY_AUTO_CLOSE=false\n", written, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task An_automatic_closing_value_that_turned_invalid_stops_before_the_first_write()
+        {
+            var ssh = new FakeSshSession(c => c.Program == "sh" && c.Args[1] == NasShell.ReadAutoCloseScript ? FakeSshSession.Exit(4) : FakeSshSession.Ok());
+            DeployerException ex = await Assert.ThrowsAsync<DeployerException>(() => Writer(ssh).WriteAsync(Env(), "{}", DeployMode.Bootstrap, CancellationToken.None));
+            Assert.Equal(DeployerErrorCode.AutoCloseInvalid, ex.Code);
+            Assert.Single(ssh.Commands);
+        }
+
         [Fact]
         public async Task Upgrade_rejects_non_null_role_mapping_and_allows_null()
         {

@@ -313,6 +313,7 @@
   <data name="Status_RightsFileInvalid" xml:space="preserve"><value>Chưa đóng được lượt: tệp ánh xạ vai trò trên NAS bị hỏng hoặc bị mất. Đừng khởi động lại PrintWork trước khi sửa tệp này. Bấm lại để xem cách sửa.</value></data>
   <data name="Status_RunChanged" xml:space="preserve"><value>PrintWork đã chạy lại. Bấm lại để xem cách xử lý mới.</value></data>
   <data name="PendingRunUnread" xml:space="preserve"><value>Không đọc được trạng thái triển khai trên {0}, nên chưa biết có lượt nào còn dở không. Kết nối lại NAS để kiểm tra.</value></data>
+  <data name="Status_AutoCloseInvalid" xml:space="preserve"><value>Dòng MONTHLY_AUTO_CLOSE trong tệp cấu hình máy chủ trên NAS không hợp lệ. Sửa thành đúng một dòng MONTHLY_AUTO_CLOSE=true hoặc MONTHLY_AUTO_CLOSE=false, không có dấu nháy hay ghi chú, rồi triển khai lại.</value></data>
   <data name="Status_RoleMappingKept" xml:space="preserve"><value>NAS đã có bảng ánh xạ vai trò. Deployer giữ bảng đó, không dùng các thay đổi ở bước Ánh xạ vai trò.</value></data>
   <data name="Status_RightsTakeEffect" xml:space="preserve"><value>Tệp ánh xạ vai trò trên NAS khác với quyền PrintWork đang dùng. Nâng cấp xong, quyền trong tệp này sẽ có hiệu lực.</value></data>
 </root>
