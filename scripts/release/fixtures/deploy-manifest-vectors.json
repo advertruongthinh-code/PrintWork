@@ -46,6 +46,22 @@
       ],
       "payload": "PRINTWORK-DEPLOY-MANIFEST/1\nversion=1.1.0-rc.2\nsequence=12\nmin_deployer_version=1.0.0\npackage=PrintWork-Portable-1.1.0-rc.2-x64.zip|20480|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|\npackage=printwork-server-1.1.0-rc.2.tar.gz|999|dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|6\npackage=printwork-thumbs-1.1.0-rc.2.tar.gz|0|eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|\npackage=release-manifest.json|512|cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|\n",
       "payload_sha256": "152e74d4356bdd89661afab1b6531114d64d496dd37786032beec9de7e92f846"
+    },
+    {
+      "name": "server_package_schema_v8",
+      "version": "1.2.0",
+      "sequence": "15",
+      "min_deployer_version": "1.2.0",
+      "packages": [
+        {
+          "name": "printwork-server-1.2.0.tar.gz",
+          "size": "2097152",
+          "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "max_schema_version": 8
+        }
+      ],
+      "payload": "PRINTWORK-DEPLOY-MANIFEST/1\nversion=1.2.0\nsequence=15\nmin_deployer_version=1.2.0\npackage=printwork-server-1.2.0.tar.gz|2097152|1111111111111111111111111111111111111111111111111111111111111111|8\n",
+      "payload_sha256": "f37cbca4421c41dfe91bb9697d9b010c8f72e424b7e279257d2ee784e4426395"
     }
   ],
   "invalid": [

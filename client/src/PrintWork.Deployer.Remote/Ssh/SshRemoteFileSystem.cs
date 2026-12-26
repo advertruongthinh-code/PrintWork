@@ -80,8 +80,8 @@ namespace PrintWork.Deployer.Remote.Ssh
                     throw new DeployerException(DeployerErrorCode.StepFailed, "the file could not be sent to the NAS");
                 }
 
-                // install and mv run in one elevated shell so a failure leaves the old file untouched.
-                const string install = "t=\"$5.pw-inst.$$\"; rm -f \"$t\"; install -m \"$1\" -o \"$2\" -g \"$3\" \"$4\" \"$t\" && mv -f \"$t\" \"$5\"; rc=$?; rm -f \"$4\" \"$t\"; exit $rc";
+                // install, sync and mv run in one elevated shell so a failure leaves the old file untouched and a success survives a power cut.
+                const string install = "t=$(mktemp \"$5.pw-inst.XXXXXXXX\") && install -m \"$1\" -o \"$2\" -g \"$3\" \"$4\" \"$t\" && sync \"$t\" && mv -fT \"$t\" \"$5\" && sync \"$(dirname \"$5\")\"; rc=$?; rm -f \"$4\" \"$t\"; exit $rc";
                 var args = new[] { "-c", install, "sh", mode, ownerUid.ToString(CultureInfo.InvariantCulture), ownerGid.ToString(CultureInfo.InvariantCulture), temp, target };
                 CommandResult done = await _ssh.RunAsync(new RemoteCommand("sh", args, null, elevate: true), ct).ConfigureAwait(false);
                 if (!done.Succeeded)

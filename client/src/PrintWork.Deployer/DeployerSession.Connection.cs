@@ -192,9 +192,10 @@ namespace PrintWork.Deployer
             string text = await RunTextAsync(ssh, list, ct);
             var names = new HashSet<string>(text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
             var owned = new Dictionary<string, string>(StringComparer.Ordinal);
+            bool strangers = mode.Mode == DeployMode.Bootstrap && stack.Any(names.Contains) && !await IsBootstrapOpenAsync(ssh, layout, ct);
             foreach (string name in stack.Where(names.Contains))
             {
-                if (mode.Mode == DeployMode.Bootstrap)
+                if (strangers)
                 {
                     throw new DeployerException(DeployerErrorCode.ConfigInvalid, "a PrintWork container already exists on the bootstrap target");
                 }
@@ -223,6 +224,19 @@ namespace PrintWork.Deployer
             }
 
             return owned;
+        }
+
+        // The containers a first install left when it failed; the owner has to be able to connect to close that run.
+        private async Task<bool> IsBootstrapOpenAsync(ISshSession ssh, NasLayout layout, CancellationToken ct)
+        {
+            try
+            {
+                return (await FindUnfinishedRunAsync(ssh, layout, ct))?.Mode == nameof(DeployMode.Bootstrap);
+            }
+            catch (DeployerException)
+            {
+                return false;
+            }
         }
 
         private bool MatchesConnectedLayout(NasLayout layout) => layout.Home == _connectedHome && layout.VolumeRoot == _connectedVolumeRoot;

@@ -133,6 +133,12 @@ try {
   Assert-That ($t2 -contains '/volume2/SanXuat->/mnt/volume1/Custom/SanXuat') 'custom SANXUAT_HOST_DIR and SANXUAT_DIR not applied'
   Assert-That ($c2.services.'printwork-thumbs'.environment.DROPZONE_DIR -eq '/mnt/volume1/Custom/XuatFile') 'custom DROPZONE_DIR env not applied'
   Assert-That ((Get-HostMapping $c2.services.'printwork-server' 'DC1.example.test') -contains 'DC1.example.test=10.1.2.3') 'custom AD host mapping not applied'
+
+  # Case 3: a guessed place would leave deploy-state uncovered when PRINTWORK_HOME is another folder, so an empty value must stop compose.
+  $d3 = New-ProjectDir @{ PRINTWORK_HOME_IN_CONTAINER = '' } $false
+  $dirs += $d3
+  & docker compose --project-directory $d3 -f (Join-Path $d3 'docker-compose.yml') -f (Join-Path $d3 'docker-compose.production.yml') config --quiet *> $null
+  Assert-That ($LASTEXITCODE -ne 0) 'compose must refuse an empty PRINTWORK_HOME_IN_CONTAINER'
   Write-Host 'PASS test-compose-config'
 }
 finally {

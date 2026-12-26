@@ -33,6 +33,13 @@ namespace PrintWork.Deployer.Core.Contracts
         HostKeyRejected,
         HostKeyChanged,
         AuthenticationFailed,
+        UnfinishedRun,
+        DeployStateLost,
+        DeployStateNewer,
+        RightsChanged,
+        RightsNotLoaded,
+        RightsFileInvalid,
+        RunChanged,
     }
 
     /// <summary>The deployment phase an error belongs to (P1 to P10 in the design).</summary>

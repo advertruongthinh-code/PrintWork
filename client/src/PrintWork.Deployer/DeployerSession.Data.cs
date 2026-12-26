@@ -19,9 +19,23 @@ namespace PrintWork.Deployer
     {
         private const int DefaultBackupRetention = 14;
         private string _dataFeedback = string.Empty;
+        private string _repairCommand = string.Empty;
         private string _lockFeedback = string.Empty;
 
-        public string DataFeedback { get => _dataFeedback; private set => SetProperty(ref _dataFeedback, value); }
+        public string DataFeedback
+        {
+            get => _dataFeedback;
+            internal set
+            {
+                // It belongs to the message it was shown with.
+                RepairCommand = string.Empty;
+                SetProperty(ref _dataFeedback, value);
+            }
+        }
+
+        /// <summary>The command DataFeedback talks about, on its own so that it can be copied; empty when there is none.</summary>
+        public string RepairCommand { get => _repairCommand; internal set => SetProperty(ref _repairCommand, value); }
+
         public string LockFeedback { get => _lockFeedback; private set => SetProperty(ref _lockFeedback, value); }
 
         private async Task<IReadOnlyList<BackupEntry>> ListBackupsAsync(CancellationToken ct)
@@ -199,8 +213,7 @@ namespace PrintWork.Deployer
 
         private async Task WriteDataLogAsync(ISshSession ssh, NasLayout layout, string code)
         {
-            var log = new AdminLog(System.IO.Path.Combine(_folder, "logs"), () => DateTime.UtcNow);
-            bool local = log.Write("INFO", code);
+            bool local = MakeLog().Write("INFO", code);
             using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             const string append = """
                 set -eu
@@ -259,10 +272,11 @@ namespace PrintWork.Deployer
             }
         }
 
-        private async Task WithDataLockAsync(Func<ISshSession, NasLayout, DeployLockHandle, CancellationToken, Task> action, CancellationToken ct)
+        private async Task WithDataLockAsync(Func<ISshSession, NasLayout, DeployLockHandle, CancellationToken, Task> action, CancellationToken ct,
+            NasLayout? target = null)
         {
             var ssh = NeedSsh();
-            var layout = ConnectedLayout();
+            var layout = target ?? ConnectedLayout();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromMinutes(20));
             LockFeedback = string.Empty;

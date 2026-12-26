@@ -59,6 +59,7 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.True(s.ManifestOk);
             Assert.True(s.RoleMappingLoaded);
             Assert.Equal(4, s.RoleMappingEntries);
+            Assert.Equal("abcd1234", s.RoleMappingHashPrefix);
             Assert.Equal("dep-1", s.DeploymentId);
             Assert.Equal("1.1.0", s.Version);
 
@@ -81,13 +82,26 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Null(s.DeploymentId);
         }
 
+        [Fact]
+        public async Task A_version_from_before_role_mapping_was_reported_answers_without_it()
+        {
+            // The fields of v1.0.0.
+            const string json = "{\"status\":\"ok\",\"db_ok\":true,\"manifest_ok\":true,\"manifest_error\":null,\"nas_probe_last_run_at\":null,\"server_version\":\"1.0.0\",\"deployment_id\":\"dep-1\"}";
+            HealthSnapshot s = await Probe(new FakeHandler((_, __) => FakeHandler.Json(json))).GetHealthAsync(NetworkZone.OfficeLan, CancellationToken.None);
+            Assert.Equal((true, "1.0.0", "dep-1"), (s.DbOk, s.Version, s.DeploymentId));
+            Assert.Null(s.RoleMappingLoaded);
+        }
+
         [Theory]
         [InlineData("not json")]
         [InlineData("[]")]
         [InlineData("{}")]
         [InlineData("\"text\"")]
         [InlineData("{\"db_ok\":\"yes\",\"manifest_ok\":true,\"role_mapping\":{\"loaded\":true}}")]
-        [InlineData("{\"db_ok\":true,\"manifest_ok\":true}")]
+        [InlineData("{\"manifest_ok\":true}")]
+        [InlineData("{\"db_ok\":true,\"manifest_ok\":true,\"role_mapping\":null}")]
+        [InlineData("{\"db_ok\":true,\"manifest_ok\":true,\"role_mapping\":[]}")]
+        [InlineData("{\"db_ok\":true,\"manifest_ok\":true,\"role_mapping\":{\"loaded\":null}}")]
         [InlineData("{\"db_ok\":true,\"manifest_ok\":true,\"role_mapping\":{}}")]
         public async Task A_health_answer_with_missing_or_wrong_fields_fails_instead_of_guessing(string json)
         {
@@ -345,6 +359,38 @@ namespace PrintWork.Deployer.Remote.Tests
         {
             var h = new FakeHandler((_, __) => FakeHandler.Json("{}"));
             Assert.Equal(DeployerErrorCode.UpdateProbeFailed, (await Assert.ThrowsAsync<DeployerException>(() => Probe(h).TryDownloadUpdateAsync(NetworkZone.ExternalInternet, CancellationToken.None))).Code);
+        }
+
+        // ---- P7 admin GET /api/admin/role-mapping ------------------------------------------------------------
+
+        [Fact]
+        public async Task Admin_role_mapping_probe_verifies_revision_hash_entries_and_closes_session()
+        {
+            string rev = new string('a', 64);
+            string hash = new string('b', 64);
+            string body = "{\"schema_version\":1,\"updated_utc\":\"2026-12-25T00:00:00Z\",\"revision\":\"" + rev + "\",\"hash\":\"" + hash + "\",\"entries\":[{},{}]}";
+            var h = new FakeHandler((req, _) =>
+                req.RequestUri!.AbsolutePath.EndsWith("login", StringComparison.Ordinal) ? FakeHandler.Json(LoginJson)
+                : req.RequestUri.AbsolutePath.EndsWith("role-mapping", StringComparison.Ordinal) ? FakeHandler.Json(body)
+                : new HttpResponseMessage(HttpStatusCode.OK));
+
+            AdminRoleMappingProbeResult r = await Probe(h).VerifyAdminRoleMappingAsync(
+                new CanaryAccount("canary", "pw-secret"), new RoleMappingExpectation(rev, hash, 2), CancellationToken.None);
+            Assert.True(r.Passed);
+            Assert.Equal(3, h.Requests.Count);
+            Assert.Equal("/api/admin/role-mapping", h.Requests[1].RequestUri!.AbsolutePath);
+            Assert.Equal("Bearer tok-123", h.Requests[1].Headers.GetValues("Authorization").Single());
+            Assert.Equal("/api/auth/logout", h.Requests[2].RequestUri!.AbsolutePath);
+
+            // Wrong revision with same entry count fails and still logs out.
+            var mismatch = new FakeHandler((req, _) =>
+                req.RequestUri!.AbsolutePath.EndsWith("login", StringComparison.Ordinal) ? FakeHandler.Json(LoginJson)
+                : req.RequestUri.AbsolutePath.EndsWith("role-mapping", StringComparison.Ordinal) ? FakeHandler.Json(body)
+                : new HttpResponseMessage(HttpStatusCode.OK));
+            AdminRoleMappingProbeResult bad = await Probe(mismatch).VerifyAdminRoleMappingAsync(
+                new CanaryAccount("canary", "pw-secret"), new RoleMappingExpectation(new string('f', 64), hash, 2), CancellationToken.None);
+            Assert.False(bad.Passed);
+            Assert.Equal("/api/auth/logout", mismatch.Requests.Last().RequestUri!.AbsolutePath);
         }
     }
 }

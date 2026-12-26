@@ -29,7 +29,22 @@ namespace PrintWork.Deployer.Core.Tests
 
         public string BootstrapId { get; set; } = "11111111-2222-4333-8444-555555555555";
 
-        public DeploySnapshot Snapshot { get; set; } = new DeploySnapshot("20261129T030000Z", "printwork-db-1.0.0-s5-20261129T030000Z.sqlite", true, true);
+        public const string DefaultRoleRevision = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        public const string DefaultRoleHash = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+
+        public DeploySnapshot Snapshot { get; set; } = new DeploySnapshot(
+            "20261129T030000Z",
+            "printwork-db-1.0.0-s7-20261129T030000Z.sqlite",
+            hadRoleMapping: true,
+            hadReleaseManifest: true,
+            roleMappingRevision: DefaultRoleRevision,
+            roleMappingHash: DefaultRoleHash,
+            roleMappingEntries: 3,
+            deploymentId: "11111111-2222-4333-8444-555555555555",
+            sourceSchemaVersion: 7,
+            previousVersion: "1.0.0",
+            initiallyRunning: true,
+            isComplete: true);
 
         /// <summary>Health answers for office_lan, in call order; the last one repeats.</summary>
         public List<HealthSnapshot> OfficeHealth { get; } = new List<HealthSnapshot>();
@@ -38,7 +53,15 @@ namespace PrintWork.Deployer.Core.Tests
 
         public Queue<CanaryResult> CanaryResults { get; } = new Queue<CanaryResult>();
 
+        public AdminRoleMappingProbeResult AdminRoleMappingResult { get; set; } = new AdminRoleMappingProbeResult(true, null);
+
+        public RoleMappingExpectation? LastRoleMappingExpectation { get; private set; }
+
+        public List<(DeployPhase Phase, bool Completed)> RecordedPhases { get; } = new List<(DeployPhase, bool)>();
+
         public UpdateProbeResult Update { get; set; } = new UpdateProbeResult(true, true, true, null);
+
+        public List<RoleMappingDifference> RightsDifferences { get; } = new List<RoleMappingDifference>();
 
         public Action? BeforeKeepAlive { get; set; }
 
@@ -72,6 +95,15 @@ namespace PrintWork.Deployer.Core.Tests
         {
             await Step(nameof(PreflightAsync), ct);
             return PreflightReport;
+        }
+
+        public Task BeginRunAsync(DeployRequest request, CancellationToken ct) =>
+            Step(nameof(BeginRunAsync), ct);
+
+        public Task RecordPhaseAsync(DeployPhase phase, bool completed, DeployRequest request, DeploySnapshot? snapshot, CancellationToken ct)
+        {
+            RecordedPhases.Add((phase, completed));
+            return Step("RecordPhase:" + phase + ":" + (completed ? "done" : "intent"), ct);
         }
 
         public async Task<DeploySnapshot> BackUpAsync(DeployRequest request, CancellationToken ct)
@@ -111,6 +143,9 @@ namespace PrintWork.Deployer.Core.Tests
         public Task StartNewVersionAsync(DeployRequest request, CancellationToken ct) =>
             Step(nameof(StartNewVersionAsync), ct);
 
+        public Task VerifyPostStartAsync(DeployRequest request, DeploySnapshot? snapshot, CancellationToken ct) =>
+            Step(nameof(VerifyPostStartAsync), ct);
+
         public async Task PublishClientPackageAsync(DeployRequest request, string minSupportedVersion, CancellationToken ct)
         {
             await Step(nameof(PublishClientPackageAsync), ct);
@@ -134,11 +169,19 @@ namespace PrintWork.Deployer.Core.Tests
         public Task RestoreConfigAsync(DeployRequest request, DeploySnapshot snapshot, CancellationToken ct) =>
             Step(nameof(RestoreConfigAsync), ct);
 
-        public Task RollBackToPreviousAsync(DeployRequest request, DeploySnapshot snapshot, CancellationToken ct) =>
-            Step(nameof(RollBackToPreviousAsync), ct);
+        public bool ResumedWithSameRights { get; set; } = true;
 
-        public Task RemoveNewContainerAsync(DeployRequest request, CancellationToken ct) =>
-            Step(nameof(RemoveNewContainerAsync), ct);
+        public async Task<bool> ResumePreviousAsync(DeployRequest request, CancellationToken ct)
+        {
+            await Step(nameof(ResumePreviousAsync), ct);
+            return ResumedWithSameRights;
+        }
+
+        public async Task<RightsComparison?> CompareRightsAsync(DeploySnapshot? snapshot, CancellationToken ct)
+        {
+            await Step(nameof(CompareRightsAsync), ct);
+            return snapshot is null ? null : new RightsComparison(RightsDifferences, DefaultRoleHash);
+        }
 
         public async Task RestoreReleaseManifestAsync(DeploySnapshot? snapshot, CancellationToken ct)
         {
@@ -175,6 +218,16 @@ namespace PrintWork.Deployer.Core.Tests
         {
             await Step("LoginCanary", ct);
             return CanaryResults.Count > 0 ? CanaryResults.Dequeue() : new CanaryResult(true, "manager", null);
+        }
+
+        public async Task<AdminRoleMappingProbeResult> VerifyAdminRoleMappingAsync(
+            CanaryAccount account,
+            RoleMappingExpectation expectation,
+            CancellationToken ct)
+        {
+            LastRoleMappingExpectation = expectation;
+            await Step("VerifyAdminRoleMapping", ct);
+            return AdminRoleMappingResult;
         }
 
         public async Task<UpdateProbeResult> TryDownloadUpdateAsync(NetworkZone zone, CancellationToken ct)

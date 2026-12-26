@@ -19,7 +19,7 @@ namespace PrintWork.Deployer
     {
         private async Task<DeployResult> RunDeployAsync(IProgress<string> progress, CancellationToken ct)
         {
-            SshNetSession ssh = NeedSsh();
+            ISshSession ssh = NeedSsh();
             ModeDecision mode = Package.Mode ?? throw new DeployerException(DeployerErrorCode.SettingsInvalid, "select a release");
             string version = Package.SelectedVersion?.Version ??
                 throw new DeployerException(DeployerErrorCode.VersionInvalid, "select a release");
@@ -87,35 +87,32 @@ namespace PrintWork.Deployer
                 throw new DeployerException(DeployerErrorCode.ConfigInvalid, "office canary requires the NAS loopback listener");
             }
 
+            // A mapping that is already on the NAS holds the rights in use: a Bootstrap keeps it, and an invalid one stops the run right here.
+            string? candidateRoleJson = null;
+            string? keptRoleJson = null;
+            RoleMappingFile? expectedRoles = null;
+            if (mode.Mode == DeployMode.Bootstrap)
+            {
+                candidateRoleJson = ConfigGenerator.GenerateRoleMapping(Roles.Entries, DateTime.UtcNow);
+                keptRoleJson = await new NasShell(ssh, layout, _caps).ReadTextAsync(layout.RoleMappingFile, 1024 * 1024, ct);
+                expectedRoles = RoleMappingFile.Parse(keptRoleJson ?? candidateRoleJson);
+            }
+
             var request = new DeployRequest(mode, verified, "printwork-server-" + version + ".tar.gz",
                 "PrintWork-Portable-" + version + "-x64.zip", _installedVersion, _currentManifestThreshold, _currentEnvThreshold,
-                threshold, Advanced.KeepOldMinSupportedVersion, Roles.Entries.Count, canaryRole,
-                mode.Mode == DeployMode.Upgrade ? env.DeploymentId : null, workshop is not null, external is not null);
-            string candidateRoleJson = ConfigGenerator.GenerateRoleMapping(Roles.Entries, DateTime.UtcNow);
-            bool sameRoleMapping = false;
-            if (mode.Mode == DeployMode.Upgrade)
-            {
-                string? existingRoleJson = await new NasShell(ssh, layout, _caps).ReadTextAsync(layout.RoleMappingFile, 1024 * 1024, ct);
-                if (existingRoleJson is not null)
-                {
-                    try
-                    {
-                        sameRoleMapping = RoleMappingFile.Parse(existingRoleJson).CanonicalHash() ==
-                            RoleMappingFile.Parse(candidateRoleJson).CanonicalHash();
-                    }
-                    catch (DeployerException)
-                    {
-                        sameRoleMapping = false;
-                    }
-                }
-            }
+                threshold, Advanced.KeepOldMinSupportedVersion, expectedRoles?.Entries.Count ?? Roles.Entries.Count, canaryRole,
+                mode.Mode == DeployMode.Upgrade ? env.DeploymentId : null, workshop is not null, external is not null,
+                expectedRoles is null ? null : SnapshotService.ComputeRevision(keptRoleJson ?? candidateRoleJson!), expectedRoles?.CanonicalHash(), _canarySids);
+
+            // Mandatory M0b preservation guard: Upgrade ALWAYS passes RoleMappingJson = null; only a Bootstrap without a mapping sends one.
             var options = new DeployOperationsOptions
             {
                 Env = env,
-                RoleMappingJson = sameRoleMapping ? null : candidateRoleJson,
+                RoleMappingJson = keptRoleJson is null ? candidateRoleJson : null,
                 Secrets = mode.Mode == DeployMode.Bootstrap ? new NasSecrets(SmbPassword, WorkshopPassword) : null,
                 LocalSpoolDir = Path.Combine(_folder, "spool", Guid.NewGuid().ToString("N")),
                 CreatedBy = _nasUser ?? "deployer",
+                Delay = PollDelay,
             };
             var probe = new RunProbe(ssh, _probeHttp, listener, workshop, external, request.DeploymentId, version);
             var fs = new SshRemoteFileSystem(ssh);
@@ -135,15 +132,37 @@ namespace PrintWork.Deployer
                 captureResult: (result, token) => RecordRollbackTargetAsync(operations, request, result, ssh, layout, token));
 
             _store.RecordManifest(verified.Manifest.Sequence, verified.PayloadSha256);
-            var log = new AdminLog(Path.Combine(_folder, "logs"), () => DateTime.UtcNow);
+            AdminLog log = MakeLog();
             using var progressLog = new ProgressLog(progress, log);
             if (HasPermissionWarnings && PermissionsAcknowledged)
             {
                 progressLog.Report("PermissionWarningsAcknowledged");
             }
-            DeployResult result = await planner.RunAsync(request, (attempt, token) =>
-                attempt == 1 ? Task.FromResult<CanaryAccount?>(canary) : AskCanaryAgainAsync(canary.Username, attempt, token),
-                ct, progressLog);
+            if (keptRoleJson is not null && expectedRoles!.CanonicalHash() != RoleMappingFile.Parse(candidateRoleJson!).CanonicalHash())
+            {
+                progressLog.Report("RoleMappingKept");
+            }
+            if (mode.Mode == DeployMode.Upgrade && await HasUnloadedRightsAsync(ssh, layout, probe, ct))
+            {
+                progressLog.Report("RightsTakeEffect");
+            }
+            DeployResult result = await planner.RunAsync(request, async (attempt, token) =>
+            {
+                CanaryAccount? account = attempt == 1 ? canary : await AskCanaryAgainAsync(canary.Username, attempt, token);
+                log.AddSecret(account?.Password ?? string.Empty);
+                return account;
+            }, ct, progressLog);
+            if (!result.Succeeded && result.LastPhase >= DeployPhase.P2)
+            {
+                // Before anything else can fail: the run may still be open. What the NAS says below is more exact and replaces this.
+                SavePendingRun(Connect.NasName, LocExtension.Format("PendingRun", version, Connect.NasName));
+            }
+
+            foreach (string warning in result.Warnings)
+            {
+                log.Write("WARN", warning);
+            }
+
             progressLog.Report(result.Outcome.ToString());
             if (result.Code is DeployerErrorCode error)
             {
@@ -166,7 +185,45 @@ namespace PrintWork.Deployer
                 ExportEndpoints(id, office, workshop, external, progress);
             }
 
+            // Not with ct: after a cancelled run the owner needs this warning most.
+            using var refresh = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try
+            {
+                await RefreshPendingRunAsync(ssh, layout, Connect.NasName, refresh.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // The next connection reads it again.
+            }
+
             return result;
+        }
+
+        // The server only reads role-mapping.json when it starts, so an upgrade puts into effect what somebody edited there before.
+        private async Task<bool> HasUnloadedRightsAsync(ISshSession ssh, NasLayout layout, IServerProbe probe, CancellationToken ct)
+        {
+            try
+            {
+                string? file = await new NasShell(ssh, layout, _caps).ReadTextAsync(layout.RoleMappingFile, 1024 * 1024, ct);
+                return file is not null && (await probe.GetHealthAsync(NetworkZone.OfficeLan, ct)).HasOtherRights(RoleMappingFile.Parse(file).CanonicalHash());
+            }
+            catch (DeployerException)
+            {
+                // Only a notice: P3 stops at a broken file, and a server that does not answer uses no rights.
+                return false;
+            }
+        }
+
+        /// <summary>The log of this PC, which masks every password this session knows.</summary>
+        internal AdminLog MakeLog()
+        {
+            var log = new AdminLog(Path.Combine(_folder, "logs"), () => DateTime.UtcNow);
+            foreach (string secret in new[] { _nasPassword, SmbPassword, WorkshopPassword, Roles.CanaryPassword })
+            {
+                log.AddSecret(secret);
+            }
+
+            return log;
         }
 
         private async Task<ModeDecision> ReadModeAsync(ISshSession ssh, NasLayout layout, CancellationToken ct)
@@ -353,6 +410,12 @@ namespace PrintWork.Deployer
             public Task<CanaryResult> LoginCanaryAsync(CanaryAccount account, CancellationToken ct) =>
                 OfficeProbe().LoginCanaryAsync(account, ct);
 
+            public Task<AdminRoleMappingProbeResult> VerifyAdminRoleMappingAsync(
+                CanaryAccount account,
+                RoleMappingExpectation expectation,
+                CancellationToken ct) =>
+                OfficeProbe().VerifyAdminRoleMappingAsync(account, expectation, ct);
+
             public Task<UpdateProbeResult> TryDownloadUpdateAsync(NetworkZone zone, CancellationToken ct) =>
                 OfficeProbe().TryDownloadUpdateAsync(zone, ct);
         }
@@ -370,7 +433,7 @@ namespace PrintWork.Deployer
 
             public void Report(string value)
             {
-                _log.Write("info", value);
+                _log.Write("INFO", value);
                 _progress.Report(value);
             }
 

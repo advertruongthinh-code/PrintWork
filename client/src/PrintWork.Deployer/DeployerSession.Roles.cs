@@ -20,6 +20,7 @@ namespace PrintWork.Deployer
         private string _rolesFeedback = string.Empty;
         private DirectoryChoice? _designGroup;
         private string? _canaryRole;
+        private IReadOnlyList<string> _canarySids = Array.Empty<string>();
 
         public ObservableCollection<DirectoryChoice> DirectoryMatches { get; } = new ObservableCollection<DirectoryChoice>();
         public ObservableCollection<DirectoryChoice> DesignGroups { get; } = new ObservableCollection<DirectoryChoice>();
@@ -120,15 +121,15 @@ namespace PrintWork.Deployer
             }
 
             var mapping = RoleMappingFile.Parse(ConfigGenerator.GenerateRoleMapping(Roles.Entries, DateTime.UtcNow));
-            PrintWorkRole? effectiveRole = canaryUser is null ? null : mapping.Resolve(canaryUser.EffectiveSids).Role;
-            if (effectiveRole != PrintWorkRole.Manager && effectiveRole != PrintWorkRole.Coordinator)
+            if (canaryUser is null || mapping.Resolve(canaryUser.EffectiveSids).Role != PrintWorkRole.Manager)
             {
                 RolesFeedback = LocExtension.Get("CanaryRoleInvalid");
                 return;
             }
 
             SetPermissionWarnings(await AppendPermissionPreviewAsync(ssh, groups.Concat(people).ToArray(), users, mapping, ct));
-            _canaryRole = effectiveRole.Value.ToString().ToLowerInvariant();
+            _canaryRole = RoleMappingFile.RoleName(PrintWorkRole.Manager);
+            _canarySids = canaryUser.EffectiveSids.ToArray();
             RolesFeedback = LocExtension.Get("RolesValid");
             _rolesStep.PreviewComplete = true;
         }, text => RolesFeedback = text);

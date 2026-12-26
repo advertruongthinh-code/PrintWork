@@ -75,15 +75,82 @@ namespace PrintWork.Deployer.Remote.Ssh
             }
 
             (string? token, string? role) = HttpServerProbe.ParseLogin(body);
-
-            // A session that was opened is closed in every case, also when the answer is unusable.
-            await LogoutQuietlyAsync(baseUri, token, ct).ConfigureAwait(false);
-            if (role is null)
+            try
             {
-                throw new DeployerException(DeployerErrorCode.CanaryFailed, "the login answer has no role");
+                if (role is null)
+                {
+                    throw new DeployerException(DeployerErrorCode.CanaryFailed, "the login answer has no role");
+                }
+
+                return new CanaryResult(true, role, null);
+            }
+            finally
+            {
+                // A session that was opened is closed in every case, also when the answer is unusable.
+                using var logoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await LogoutQuietlyAsync(baseUri, token, logoutCts.Token).ConfigureAwait(false);
+            }
+        }
+
+        public async Task<AdminRoleMappingProbeResult> VerifyAdminRoleMappingAsync(
+            CanaryAccount account,
+            RoleMappingExpectation expectation,
+            CancellationToken ct)
+        {
+            if (account is null)
+            {
+                throw new ArgumentNullException(nameof(account));
             }
 
-            return new CanaryResult(true, role, null);
+            if (expectation is null)
+            {
+                throw new ArgumentNullException(nameof(expectation));
+            }
+
+            Uri baseUri = BaseOrThrow(NetworkZone.OfficeLan, DeployerErrorCode.CanaryFailed);
+            if (!HttpServerProbe.IsSafeForSecrets(baseUri))
+            {
+                throw new DeployerException(DeployerErrorCode.CanaryFailed, "the canary login needs a loopback or https address");
+            }
+
+            string json = JsonSerializer.Serialize(new { username = account.Username, password = account.Password });
+            (int loginStatus, string loginBody) = await CurlAsync(Post.JsonFromStdin, new Uri(baseUri, "api/auth/login"), json, ShortTimeoutSeconds, DeployerErrorCode.CanaryFailed, ct).ConfigureAwait(false);
+            if (loginStatus < 200 || loginStatus > 299)
+            {
+                return new AdminRoleMappingProbeResult(false, "canary login failed", HttpServerProbe.ErrorCodeOf(loginBody) ?? "http_" + loginStatus.ToString(CultureInfo.InvariantCulture));
+            }
+
+            (string? token, string? role) = HttpServerProbe.ParseLogin(loginBody);
+            try
+            {
+                if (!string.Equals(role, "manager", StringComparison.Ordinal))
+                {
+                    return new AdminRoleMappingProbeResult(false, "canary account is not a manager", "forbidden_role");
+                }
+
+                if (string.IsNullOrEmpty(token))
+                {
+                    return new AdminRoleMappingProbeResult(false, "login response contained no session token");
+                }
+
+                string config = BearerConfig(token!);
+                (int getStatus, string getBody) = await CurlAsync(Post.GetConfigFromStdin, new Uri(baseUri, "api/admin/role-mapping"), config, ShortTimeoutSeconds, DeployerErrorCode.CanaryFailed, ct).ConfigureAwait(false);
+                if (getStatus < 200 || getStatus > 299)
+                {
+                    return new AdminRoleMappingProbeResult(
+                        false,
+                        "admin role-mapping returned HTTP " + getStatus.ToString(CultureInfo.InvariantCulture),
+                        HttpServerProbe.ErrorCodeOf(getBody) ?? "http_" + getStatus.ToString(CultureInfo.InvariantCulture));
+                }
+
+                return HttpServerProbe.EvaluateAdminRoleMappingResponse(getBody, expectation);
+            }
+            finally
+            {
+                // Always attempt to close the opened session even on cancel, disconnect or mismatch.
+                using var logoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await LogoutQuietlyAsync(baseUri, token, logoutCts.Token).ConfigureAwait(false);
+            }
         }
 
         public async Task<UpdateProbeResult> TryDownloadUpdateAsync(NetworkZone zone, CancellationToken ct)
@@ -153,6 +220,14 @@ namespace PrintWork.Deployer.Remote.Ssh
             None,
             JsonFromStdin,
             ConfigFromStdin,
+            GetConfigFromStdin,
+        }
+
+        private static string BearerConfig(string token)
+        {
+            // The token is a secret: it goes in through curl's config on stdin, not as an argument.
+            string safe = token.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", string.Empty).Replace("\r", string.Empty);
+            return "header = \"Authorization: Bearer " + safe + "\"\n";
         }
 
         private async Task LogoutQuietlyAsync(Uri baseUri, string? token, CancellationToken ct)
@@ -164,14 +239,11 @@ namespace PrintWork.Deployer.Remote.Ssh
 
             try
             {
-                // The token is a secret: it goes in through curl's config on stdin, not as an argument.
-                string safe = token!.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", string.Empty).Replace("\r", string.Empty);
-                string config = "header = \"Authorization: Bearer " + safe + "\"\n";
-                await CurlAsync(Post.ConfigFromStdin, new Uri(baseUri, "api/auth/logout"), config, ShortTimeoutSeconds, DeployerErrorCode.CanaryFailed, ct).ConfigureAwait(false);
+                await CurlAsync(Post.ConfigFromStdin, new Uri(baseUri, "api/auth/logout"), BearerConfig(token!), ShortTimeoutSeconds, DeployerErrorCode.CanaryFailed, ct).ConfigureAwait(false);
             }
-            catch (DeployerException)
+            catch (Exception ex) when (ex is DeployerException || ex is OperationCanceledException)
             {
-                // The canary session should not linger, but a failed logout is not a deploy failure.
+                // The canary session should not linger, but a failed logout must not hide the primary error or result.
             }
         }
 
@@ -193,6 +265,9 @@ namespace PrintWork.Deployer.Remote.Ssh
                     break;
                 case Post.ConfigFromStdin:
                     args.AddRange(new[] { "-X", "POST", "-K", "-" });
+                    break;
+                case Post.GetConfigFromStdin:
+                    args.AddRange(new[] { "-X", "GET", "-K", "-" });
                     break;
             }
 
