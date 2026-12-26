@@ -18,7 +18,8 @@ export function closeCalendar() {
   activeAnchor = null;
 }
 
-// opts: {todayIso, mode: "day" | "month"}; onPick(iso) for days, onPick("YYYY-MM") for months.
+// opts: {todayIso, mode: "day" | "month", maxMonth: "YYYY-MM" (later months cannot be picked), quickLabel and onQuick (the button under the grid;
+// days have "today" without them)}; onPick(iso) for days, onPick("YYYY-MM") for months.
 export function openCalendar(anchor, value, onPick, opts) {
   const cal = $("pwWin11Cal");
   if (activeAnchor === anchor) { closeCalendar(); return; }
@@ -34,7 +35,10 @@ export function openCalendar(anchor, value, onPick, opts) {
 
   let focusDay = seed;
   const pick = (v) => { closeCalendar(); onPick(v); };
-  const focusGrid = () => { const n = cal.querySelector('[tabindex="0"]'); if (n) n.focus(); };
+  const focusGrid = () => {
+    const n = ['[tabindex="0"]', ".w11-my-btn.is-selected", ".w11-my-btn.is-current", ".w11-my-btn:not(:disabled)"].map((s) => cal.querySelector(s)).find(Boolean);
+    if (n) n.focus();
+  };
   const btn = (cls, text, fn) => {
     const b = el("button", cls, text);
     b.type = "button";
@@ -54,7 +58,7 @@ export function openCalendar(anchor, value, onPick, opts) {
     clear(cal);
     const dec = Math.floor(viewY / 10) * 10;
     const head = el("div", "w11-head");
-    const title = btn("w11-title-btn", mode === "days" ? t("Office_MonthYearFormat", viewM + 1, viewY) : mode === "months" ? String(viewY) : dec + " - " + (dec + 9), () => {
+    const title = btn("w11-title-btn", mode === "days" ? t("Office_CalendarTitleFormat", viewM + 1, viewY) : mode === "months" ? String(viewY) : dec + " - " + (dec + 9), () => {
       mode = mode === "days" ? "months" : "years";
       render();
       cal.querySelector(".w11-title-btn").focus();
@@ -95,26 +99,30 @@ export function openCalendar(anchor, value, onPick, opts) {
         for (let m = 0; m < 12; m++) {
           const ym = viewY + "-" + pad(m + 1);
           const cls = "w11-my-btn" + (ym === today.slice(0, 7) ? " is-current" : "") + (value && ym === value.slice(0, 7) ? " is-selected" : "");
-          grid.appendChild(btn(cls, t("Office_MonthShortFormat", m + 1), () => {
+          const b = btn(cls, t("Office_MonthShortFormat", m + 1), () => {
             if (monthMode) return pick(ym);
             viewM = m;
             mode = "days";
             focusDay = ym + "-01";
             render();
             return focusGrid();
-          }));
+          });
+          b.disabled = Boolean(opts.maxMonth) && ym > opts.maxMonth;
+          grid.appendChild(b);
         }
       } else {
         for (let y = dec - 1; y <= dec + 10; y++) {
-          const cls = "w11-my-btn" + (y < dec || y > dec + 9 ? " other-month" : "") + (String(y) === today.slice(0, 4) ? " is-current" : "");
-          grid.appendChild(btn(cls, String(y), () => { viewY = y; mode = "months"; render(); cal.querySelector(".w11-my-btn").focus(); }));
+          const cls = "w11-my-btn" + (y < dec || y > dec + 9 ? " other-month" : "") + (String(y) === today.slice(0, 4) ? " is-current" : "") + (value && String(y) === value.slice(0, 4) ? " is-selected" : "");
+          const b = btn(cls, String(y), () => { viewY = y; mode = "months"; render(); focusGrid(); });
+          b.disabled = Boolean(opts.maxMonth) && y > +opts.maxMonth.slice(0, 4);
+          grid.appendChild(b);
         }
       }
       cal.appendChild(grid);
     }
-    if (!monthMode) {
+    if (opts.quickLabel || !monthMode) {
       const foot = el("div", "w11-foot is-single");
-      foot.appendChild(btn("w11-foot-btn", t("Calendar_Today"), () => pick(today)));
+      foot.appendChild(opts.quickLabel ? btn("w11-foot-btn", opts.quickLabel, () => { closeCalendar(); opts.onQuick(); }) : btn("w11-foot-btn", t("Calendar_Today"), () => pick(today)));
       cal.appendChild(foot);
     }
   }
@@ -133,7 +141,7 @@ export function openCalendar(anchor, value, onPick, opts) {
     } else if (e.key === "PageUp" || e.key === "PageDown") {
       e.preventDefault();
       step(e.key === "PageUp" ? -1 : 1);
-      (cal.querySelector('[tabindex="0"]') || cal.querySelector(".w11-my-btn")).focus();
+      focusGrid();
     }
   };
   cal.onwheel = (e) => { e.preventDefault(); step(e.deltaY > 0 ? 1 : -1); };
@@ -142,10 +150,10 @@ export function openCalendar(anchor, value, onPick, opts) {
   const r = anchor.getBoundingClientRect();
   const cw = cal.offsetWidth || 256;
   const ch = cal.offsetHeight || 292;
-  const top = r.bottom + 6 + ch > window.innerHeight - 8 ? Math.max(8, r.top - ch - 6) : r.bottom + 6;
+  const top = r.bottom + 4 + ch > window.innerHeight - 8 ? Math.max(8, r.top - ch - 4) : r.bottom + 4;
   cal.style.setProperty("left", Math.max(8, Math.min(r.left, window.innerWidth - cw - 8)) + "px");
   cal.style.setProperty("top", top + "px");
-  if (opts.focus) (cal.querySelector('[tabindex="0"]') || cal.querySelector(".w11-my-btn")).focus();
+  if (opts.focus) focusGrid();
 }
 
 document.addEventListener("mousedown", (e) => {

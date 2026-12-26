@@ -1,9 +1,9 @@
 // Shell bootstrap for the Office and the Workshop: static text, theme, account, sidebar (open / slim / shut), views by role, docks, shortcuts, lifecycle stream.
 import { API, $, t, el, clear, call, ico, errorText, store, units, loadDropzone, loadCatalogs, connectEvents, removeRows, watchDay, endSession } from "../core/store.js";
 import { initOverlayScrollbars } from "../core/overlay-scrollbars.js";
-import { initTooltips, closePopover, popoverOpen, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
+import { initTooltips, closePopover, popoverOpen, popTitle, popItem, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { openMenu, menuItem } from "../core/popover-menu.js";
-import { saveLayout, finishLayout, resetLayout } from "../core/ui-layout.js";
+import { saveLayout, saveLayoutNow, finishLayout, loadLayout, resetLayout, isCustomized } from "../core/ui-layout.js";
 import { bindSplitter } from "../core/pane-splitter.js";
 import { closeCalendar } from "../core/pw-calendar-widget.js";
 import { openUnitsPopover, syncUnitsLabel } from "./orders-menus.js";
@@ -44,7 +44,7 @@ function applyStaticText() {
 const layout = {
   tab: "",
   sub: "",
-  navOpen: { reports: true, catalog: true },
+  closedGroups: [], // tree groups of the sidebar: reports, catalog
   sidebarMode: "open",
   sidebarWidth: 248,
   inspectorDocked: true,
@@ -61,6 +61,7 @@ const isFlag = (v) => typeof v === "boolean";
 const SHELL_FIELDS = {
   sidebar_mode: ["sidebarMode", (v) => ["open", "slim", "shut"].indexOf(v) >= 0],
   sidebar_width: ["sidebarWidth", between(232, 360)],
+  sidebar_closed_groups: ["closedGroups", Array.isArray],
   inspector_pinned: ["inspectorDocked", isFlag],
   inspector_width: ["rightDockW", between(300, 540)],
   dropzone_pinned: ["dropzoneDocked", isFlag],
@@ -101,6 +102,8 @@ function setTheme(mode) {
     const on = b.dataset.themeMode === mode;
     b.classList.toggle("active", on);
     b.setAttribute("aria-pressed", String(on));
+    const name = b.getAttribute("aria-label");
+    b.dataset.tip = on ? t("Office_ThemeInUseFormat", name) : name;
   });
   const resolved = mode === "auto" ? (darkQuery && darkQuery.matches ? "dark" : "light") : mode;
   document.documentElement.setAttribute("data-theme", resolved);
@@ -132,6 +135,16 @@ function syncSidebar() {
 const toggleSidebar = () => { layout.sidebarMode = layout.sidebarMode === "open" ? "slim" : "open"; syncSidebar(); };
 
 function initSidebar() {
+  // The list fades at the edge it scrolls under (mockup syncSidebarScrollSeams).
+  const nav = $("sbNav");
+  const seams = () => {
+    const more = nav.scrollHeight - nav.clientHeight;
+    nav.dataset.scrolled = String(more > 1 && nav.scrollTop > 1);
+    nav.dataset.footFree = String(more <= 1 || nav.scrollTop >= more - 2);
+  };
+  nav.addEventListener("scroll", seams, { passive: true });
+  const sized = new ResizeObserver(seams);
+  [nav, $("mainNav")].forEach((n) => sized.observe(n));
   $("sidebarEdge").setAttribute("aria-label", t("Office_SidebarCollapse"));
   $("sidebarToggleBtn").addEventListener("click", toggleSidebar);
   $("sbReopenBtn").addEventListener("click", () => { layout.sidebarMode = "open"; syncSidebar(); });
@@ -382,7 +395,7 @@ function syncNav() {
   };
   document.querySelectorAll("#mainNav > .sb-nav-btn").forEach((b) => mark(b, isOpen(b)));
   document.querySelectorAll("#mainNav .sb-tree-group").forEach((g) => {
-    const open = layout.navOpen[g.dataset.treeGroup];
+    const open = layout.closedGroups.indexOf(g.dataset.treeGroup) < 0;
     const subs = subButtons(g);
     const current = subs.find(isOpen);
     const showsSubs = open && layout.sidebarMode === "open" && !g.classList.contains("is-leaf");
@@ -397,6 +410,11 @@ function syncNav() {
     chev.setAttribute("aria-label", chev.dataset.tip + ": " + main.dataset.tip);
   });
 }
+function setGroup(name, open) {
+  layout.closedGroups = layout.closedGroups.filter((g) => g !== name).concat(open ? [] : [name]);
+  syncNav();
+  saveShell();
+}
 function initNav(app) {
   limitNavToRole();
   $("mainNav").addEventListener("click", (e) => {
@@ -404,19 +422,21 @@ function initNav(app) {
     if (!b) return;
     const group = b.closest(".sb-tree-group");
     if (b.classList.contains("sb-tree-chev")) {
-      layout.navOpen[group.dataset.treeGroup] = !layout.navOpen[group.dataset.treeGroup];
-      syncNav();
+      setGroup(group.dataset.treeGroup, layout.closedGroups.indexOf(group.dataset.treeGroup) >= 0);
       return;
     }
     const isGroup = group && b.classList.contains("sb-nav-btn");
     const target = isGroup ? subButtons(group).find(isOpen) || subButtons(group)[0] : b;
-    if (isGroup) layout.navOpen[group.dataset.treeGroup] = true;
+    const slim = isGroup && layout.sidebarMode === "slim" && !group.classList.contains("is-leaf");
+    if (isGroup && !slim) setGroup(group.dataset.treeGroup, true);
     switchTab(app, target.dataset.tab, target.dataset.sub);
     // The slim sidebar has no room for the tree: its entries open as a menu.
-    if (isGroup && layout.sidebarMode === "slim" && !group.classList.contains("is-leaf")) {
-      openMenu(b, [popTitle(b.dataset.tip)].concat(subButtons(group).map((x) => menuItem(null, x.dataset.tip, {
-        checked: isOpen(x), onClick: () => { closePopover(); switchTab(app, x.dataset.tab, x.dataset.sub); }
-      }))), { minWidth: 210, label: b.dataset.tip });
+    if (slim) {
+      openMenu(b, [popTitle(b.dataset.tip)].concat(subButtons(group).map((x) => {
+        const item = popItem(x.dataset.tip, { active: isOpen(x), onClick: () => { closePopover(); switchTab(app, x.dataset.tab, x.dataset.sub); } });
+        if (isOpen(x)) item.appendChild(ico("check", 13, 2));
+        return item;
+      })), { minWidth: 222, label: b.dataset.tip });
     }
   });
 }
@@ -448,7 +468,7 @@ async function loadIdentity() {
   return true;
 }
 
-// Account menu of the mockup. The layout saves itself, so there is no save entry; the mockup's role switch is a demo.
+// Account menu of the mockup, without its role switch, which is a demo.
 function openAccountMenu(btn, app) {
   if (btn.classList.contains("is-open")) { closePopover(); return; }
   const who = el("div", "pop-item active");
@@ -457,13 +477,24 @@ function openAccountMenu(btn, app) {
   name.appendChild(el("span", "pop-user-sub", $("roleLabel").textContent));
   who.appendChild(name);
   who.appendChild(ico("check", 13, 2));
+  const user = $("roleUserName").textContent;
+  const custom = isCustomized();
+  const layoutTitle = popTitle(t("Office_LayoutTitle"));
+  layoutTitle.classList.add("has-tag");
+  layoutTitle.appendChild(el("span", "pop-tag" + (custom ? "" : " is-plain"), t(custom ? "Office_LayoutCustom" : "Office_LayoutDefault")));
+  const keep = async () => {
+    closePopover();
+    showToast(await saveLayoutNow() ? t("Office_LayoutSavedFormat", user) : t("Office_LayoutSaveFailed"));
+  };
+  const save = menuItem("save", t("Office_LayoutSave"), { onClick: keep });
+  save.appendChild(el("span", "pop-user-sub", store.user.username));
   const reset = async () => {
     closePopover();
     const res = await resetLayout();
     if (!res.ok) { showToast(errorText(res)); return; }
     applyShellLayout(res.data);
     store.emit("layout", res.data);
-    showToast(t("Office_LayoutResetDone"));
+    showToast(t("Office_LayoutResetDone", user));
   };
   const logout = async () => {
     const asking = closeAsking();
@@ -474,10 +505,10 @@ function openAccountMenu(btn, app) {
     const res = await call("POST", API.logout);
     if (res.ok) endSession(); else showToast(errorText(res));
   };
-  openMenu(btn, [popTitle(t("Office_AccountTitle")), who, popSep(), popTitle(t("Office_LayoutTitle")),
+  openMenu(btn, [popTitle(t("Office_AccountTitle")), who, popSep(), layoutTitle, save,
     menuItem("rotate-ccw", t("Office_LayoutReset"), { onClick: reset }), popSep(),
     menuItem("circle-help", t("Help_ButtonTooltip"), { onClick: () => { closePopover(); app.openHelp(); } }), menuItem("log-out", t("Btn_Logout"), { onClick: logout })],
-  { minWidth: 256, label: t("Office_AccountMenu") });
+  { minWidth: 268, label: t("Office_AccountMenu") });
 }
 
 // In Chrome --app= a file dropped on the page would open in place of the app.
@@ -516,7 +547,7 @@ async function boot() {
     connectEvents({ events: { "local.update_status": status.update }, link: status.link, reconnected: status.readUpdate });
     return;
   }
-  const [signedIn, saved] = await Promise.all([loadIdentity(), call("GET", API.uiLayout)]);
+  const [signedIn, saved] = await Promise.all([loadIdentity(), loadLayout()]);
   if (!signedIn) return;
   app.savedLayout = saved.data;
 
@@ -553,7 +584,11 @@ async function boot() {
       else if (NO_INSPECTOR.indexOf(layout.tab) < 0) toggleInspectorDock();
     }
     else if (e.key === "F1") { e.preventDefault(); app.openHelp(); }
-    else if (e.key === "Escape" && !e.defaultPrevented) { closePopover(); closeCalendar(); }
+    else if (e.key === "Escape" && !e.defaultPrevented && (popoverOpen() || $("pwWin11Cal").classList.contains("open"))) {
+      e.preventDefault(); // one step per key: the selection of the view stays
+      closePopover();
+      closeCalendar();
+    }
   });
 
   const reloadRows = () => views[home] && views[home].reload(); // absent when its module did not load
