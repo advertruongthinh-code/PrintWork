@@ -87,9 +87,6 @@ namespace PrintWork.Deployer.Remote.Tests
 
             public StatefulNas Nas { get; }
 
-            /// <summary>P1 with the real checks instead of none.</summary>
-            public bool RealChecks { get; set; }
-
             public IReadOnlyList<string> CanarySids { get; set; } = new[] { StatefulNas.ManagerSid };
 
             /// <summary>The role-mapping.json a Bootstrap offers; the App reads the one on the NAS first and then offers none.</summary>
@@ -127,8 +124,7 @@ namespace PrintWork.Deployer.Remote.Tests
                     upgrade ? Nas.Db.Id : null, false, false,
                     expected is null ? null : SnapshotService.ComputeRevision(expected), expected is null ? null : RoleMappingFile.Parse(expected).CanonicalHash(), CanarySids);
                 var probe = new NasProbe(Nas);
-                var ops = new DeployOperations(Nas, new SshRemoteFileSystem(Nas), _source, probe,
-                    RealChecks ? new DeployChecks(Nas, null, new RemoteCapabilities(), Layout, options) : new NoChecks(), new RemoteCapabilities(), Layout, options);
+                var ops = new DeployOperations(Nas, new SshRemoteFileSystem(Nas), _source, probe, new NoChecks(), new RemoteCapabilities(), Layout, options);
                 var locks = new DeployLockService(Nas, StatefulNas.LockFile, "pc", "owner", 1, () => Nas.Clock);
                 return await new DeployPlanner(ops, probe, locks).RunAsync(request, (_, __) => Task.FromResult<CanaryAccount?>(new CanaryAccount("qa", "pw")), ct);
             }
@@ -187,39 +183,6 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.All(w.Nas.Nodes.Where(n => n.Key.StartsWith(StatefulNas.State, StringComparison.Ordinal)), n => Assert.Equal(n.Value.IsFolder ? "0700" : "0600", n.Value.Mode));
             Assert.Equal(0, w.Nas.WritableBackupOpens);
             Assert.False(w.Nas.Nodes.ContainsKey(StatefulNas.LockFile));
-        }
-
-        [Theory]
-        [InlineData("false", "false")]
-        [InlineData("true", "true")]
-        [InlineData("", null)]
-        [InlineData(null, null)]
-        public async Task An_upgrade_keeps_the_installed_choice_about_the_automatic_closing(string? installed, string? expected)
-        {
-            World w = NewWorld(9, 10);
-            if (installed is not null)
-            {
-                w.Nas.Put(StatefulNas.Env, w.Nas.Text(StatefulNas.Env) + "MONTHLY_AUTO_CLOSE=" + installed + "\n");
-            }
-
-            Assert.Equal(DeployOutcome.Succeeded, (await w.DeployAsync()).Outcome);
-            string[] lines = w.Nas.Text(StatefulNas.Env)!.Split('\n').Where(l => l.Contains("MONTHLY_AUTO_CLOSE")).ToArray();
-            Assert.Equal(expected is null ? Array.Empty<string>() : new[] { "MONTHLY_AUTO_CLOSE=" + expected }, lines);
-        }
-
-        [Fact]
-        public async Task An_automatic_closing_value_the_server_would_refuse_stops_the_run_before_anything_changes()
-        {
-            World w = NewWorld(9, 10);
-            w.RealChecks = true;
-            w.Nas.Put(StatefulNas.Env, w.Nas.Text(StatefulNas.Env) + "MONTHLY_AUTO_CLOSE=off\n");
-            string before = w.Nas.Fingerprint();
-
-            DeployResult r = await w.DeployAsync();
-            Assert.Equal((DeployOutcome.Failed, DeployPhase.P1, DeployerErrorCode.AutoCloseInvalid), (r.Outcome, r.LastPhase, r.Code));
-            Assert.Contains("MONTHLY_AUTO_CLOSE", r.Message, StringComparison.Ordinal);
-            Assert.DoesNotContain("off", r.Message, StringComparison.Ordinal);
-            Assert.Equal(before, w.Nas.Fingerprint());
         }
 
         [Theory]

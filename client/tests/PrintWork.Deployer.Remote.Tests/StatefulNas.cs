@@ -287,12 +287,6 @@ namespace PrintWork.Deployer.Remote.Tests
                 return FakeSshSession.Ok();
             }
 
-            if (script == NasShell.ReadAutoCloseScript)
-            {
-                string installed = EnvValue("MONTHLY_AUTO_CLOSE");
-                return installed is "" or "true" or "false" ? FakeSshSession.Ok(installed + "\n") : FakeSshSession.Exit(4);
-            }
-
             if (script.Contains("exit 44"))
             {
                 return first is null ? FakeSshSession.Exit(44) : FakeSshSession.Ok(first.Text);

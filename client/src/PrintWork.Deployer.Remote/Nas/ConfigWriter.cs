@@ -75,8 +75,6 @@ namespace PrintWork.Deployer.Remote.Nas
                 throw new DeployerException(DeployerErrorCode.ConfigInvalid, "role-mapping.json cannot be written during an Upgrade", DeployPhase.P5);
             }
 
-            // Set by hand on the NAS; the Deployer has no field for it. Read before the first write, so a bad value changes nothing.
-            string autoClose = await _shell.ReadAutoCloseAsync(ct).ConfigureAwait(false);
             bool roleChanged = false;
             if (roleMappingJson is not null)
             {
@@ -92,7 +90,7 @@ namespace PrintWork.Deployer.Remote.Nas
                 }
             }
 
-            string environment = ConfigGenerator.GenerateEnv(env) + (autoClose.Length == 0 ? string.Empty : "MONTHLY_AUTO_CLOSE=" + autoClose + "\n");
+            string environment = ConfigGenerator.GenerateEnv(env);
             if (string.IsNullOrEmpty(env.CloudflareTunnelToken))
             {
                 await _shell.WriteEnvironmentPreservingTunnelAsync(environment, _uid, _gid, ct).ConfigureAwait(false);

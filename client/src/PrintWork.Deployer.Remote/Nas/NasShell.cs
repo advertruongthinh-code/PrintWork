@@ -265,32 +265,6 @@ namespace PrintWork.Deployer.Remote.Nas
             throw new DeployerException(DeployerErrorCode.StepFailed, "the env file could not be checked (exit " + r.ExitCode.ToString(CultureInfo.InvariantCulture) + ")");
         }
 
-        // Prints true, false or nothing (missing or empty), and nothing else of the file; exit 4 for a line that is anything but that.
-        internal const string ReadAutoCloseScript =
-            "export LC_ALL=C\n" +
-            "[ -e \"$1\" ] || exit 0\n" +
-            "line=$(grep -E '^[[:blank:]]*(export[[:blank:]]+)?MONTHLY_AUTO_CLOSE([^[:alnum:]_]|$)' \"$1\")\n" +
-            "case $? in 0) ;; 1) exit 0 ;; *) exit 1 ;; esac\n" +
-            "line=$(printf '%s\\n' \"$line\" | sed 's/[[:space:]]*$//')\n" +
-            "case $line in\n" +
-            "MONTHLY_AUTO_CLOSE=|MONTHLY_AUTO_CLOSE=true|MONTHLY_AUTO_CLOSE=false) printf '%s\\n' \"${line#*=}\" ;;\n" +
-            "*) exit 4 ;;\n" +
-            "esac\n";
-
-        /// <summary>The installed MONTHLY_AUTO_CLOSE: "true", "false", or empty for the default of the server. Throws for a value it would refuse.</summary>
-        public async Task<string> ReadAutoCloseAsync(CancellationToken ct)
-        {
-            CommandResult r = await ShAsync(ReadAutoCloseScript, new[] { Inside(_layout.EnvFile) }, ct).ConfigureAwait(false);
-            if (r.ExitCode == 4)
-            {
-                throw new DeployerException(DeployerErrorCode.AutoCloseInvalid,
-                    "the installed MONTHLY_AUTO_CLOSE must be one line with exactly true or false; correct it and deploy again");
-            }
-
-            Require(r, "the installed MONTHLY_AUTO_CLOSE could not be read");
-            return r.Stdout.Trim();
-        }
-
         /// <summary>Replaces the generated environment, retaining only the existing tunnel token on the NAS.</summary>
         internal async Task WriteEnvironmentPreservingTunnelAsync(string environment, int uid, int gid, CancellationToken ct)
         {

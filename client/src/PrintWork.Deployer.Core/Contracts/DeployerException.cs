@@ -40,7 +40,6 @@ namespace PrintWork.Deployer.Core.Contracts
         RightsNotLoaded,
         RightsFileInvalid,
         RunChanged,
-        AutoCloseInvalid,
     }
 
     /// <summary>The deployment phase an error belongs to (P1 to P10 in the design).</summary>

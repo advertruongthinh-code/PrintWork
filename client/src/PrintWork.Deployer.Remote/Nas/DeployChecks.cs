@@ -72,9 +72,6 @@ namespace PrintWork.Deployer.Remote.Nas
                 return new CheckReport(errors, warnings);
             }
 
-            // Thrown, not listed: the owner only sees the text of the error code. P5 reads the value again to keep it.
-            await _shell.ReadAutoCloseAsync(ct).ConfigureAwait(false);
-
             try
             {
                 await CheckPackagesAsync(errors, warnings, ct).ConfigureAwait(false);
