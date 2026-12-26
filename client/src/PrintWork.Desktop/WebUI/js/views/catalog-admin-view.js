@@ -53,7 +53,6 @@ const roleText = (r) => t(ROLE_KEYS[r] || r);
 const kindText = (k) => t(k === "group" ? "Admin_AdKindGroup" : "Admin_AdKindUser");
 const isHardDelete = (a) => a === "hard_deleted";
 const SAVE_AGE_MS = 15 * 60 * 1000; // ROLE_MAPPING_PUT_MAX_SESSION_AGE_MS of the server
-const isLive = (s) => !s.revoked_at && Number(s.expires_at) > Date.now();
 const delActionText = (a) => t(isHardDelete(a) ? "Admin_DeleteActionHard" : "Admin_DeleteActionArchive");
 
 function ensureDom() {
@@ -238,6 +237,7 @@ export function initCatalogAdmin(app) {
   let adSaved = [];
   let adDraft = [];
   let adDirty = false;
+  let adNewer = null; // a mapping read since, taken at the next redraw without unsaved edits
   let adLoaded = false;
   let adZoneBlocked = false;
   let adDriftBlocked = false;
@@ -369,17 +369,56 @@ export function initCatalogAdmin(app) {
   }
   // A redraw (another user's save, a reconnect) must not take what stands half typed in the new-record row.
   function keepTyped(ids, draw) {
-    const was = ids.map($).filter(Boolean).map((n) => ({ id: n.id, value: n.value, focus: n === document.activeElement, from: n.selectionStart, to: n.selectionEnd }));
+    const was = ids.map($).filter(Boolean).map((n) => ({ id: n.id, item: n.dataset.item, value: n.value, focus: n === document.activeElement, from: n.selectionStart, to: n.selectionEnd }));
     draw();
     was.forEach((w) => {
       const n = $(w.id);
-      if (!n) return;
+      if (!n || n.dataset.item !== w.item) return;
       n.value = w.value;
       if (!w.focus) return;
       n.focus({ preventScroll: true });
       if (w.from !== null) n.setSelectionRange(w.from, w.to); // null: a number field has no caret to read
     });
   }
+
+  // Taking a focused input off the page makes Chrome fire its change, which would save a half-typed value. So a table waits with
+  // its redraw while one of its rows is typed in, or the mouse is down (a redraw between press and release loses the click).
+  const late = new Map(); // tbody id -> its redraw
+  let held = false;
+  let drawing = false;
+  const typingIn = (id) => Boolean(document.activeElement && document.activeElement.closest("#" + id + " tr:not(.new-record-row) .inline-cell-input"));
+  function redraw(id, ids, editable, draw) {
+    if (editable() && (held || typingIn(id))) { late.set(id, () => redraw(id, ids, editable, draw)); return; }
+    late.delete(id);
+    drawing = true;
+    try { keepTyped(ids, draw); } finally { drawing = false; }
+  }
+  const drawLate = () => setTimeout(() => Array.from(late.values()).forEach((again) => again())); // after the click of the same release
+  document.addEventListener("pointerdown", () => { held = true; }, true);
+  ["pointerup", "pointercancel"].forEach((n) => document.addEventListener(n, () => { held = false; drawLate(); }, true));
+  $("view-catalog").addEventListener("focusout", drawLate);
+
+  // An inline cell of an existing row. find(id): the row as the store has it now, since the drawn one may be older;
+  // read(text): the value, or null for one that is not allowed; save(row, patch) resolves to true once written.
+  let saves = Promise.resolve(); // one after the other: the next save of a row needs the token the previous one leaves
+  function inlineCell(inp, row, key, find, read, save) {
+    let seen = row;
+    const commit = async (text) => {
+      const now = find(row.id);
+      // Another user changed this very value under the caret: the token it was read with brings the comparison.
+      const from = now && now[key] === seen[key] ? now : seen;
+      const v = read(text);
+      if (v === null || v === from[key]) {
+        if (inp.value === text) inp.value = String(from[key]);
+      } else if (await save(from, { [key]: v })) seen = Object.assign({}, from, { [key]: v });
+    };
+    inp.addEventListener("change", () => {
+      if (drawing) return;
+      const text = inp.value;
+      saves = saves.catch(() => {}).then(() => commit(text)); // a failed one must not stop the rest
+    });
+  }
+  const nameOf = (text) => text.trim() || null;
 
   function toggleRowSelect(selSet, id, e, onRedraw) {
     if (e.target.closest("input, button")) return;
@@ -470,7 +509,7 @@ export function initCatalogAdmin(app) {
       await loadCatalogs();
       rebase();
       showToast(t("Admin_MaterialUpdated", newName));
-      editingMatId = null;
+      if (editingMatId === mat.id) editingMatId = null;
       draw();
       renderPrintersPane();
     }
@@ -506,7 +545,8 @@ export function initCatalogAdmin(app) {
       renderPrintersPane();
     }
 
-    function draw() {
+    const draw = () => keepTyped(["pcNewMatName", "pcRenameInp"], drawPop);
+    function drawPop() {
       clear(wrap);
       const head = el("div", "pw-compat-head");
       head.appendChild(el("span", "pw-compat-title", t("Admin_CompatibleMaterials")));
@@ -550,6 +590,7 @@ export function initCatalogAdmin(app) {
             const r = el("div", "pw-compat-row");
             const inp = el("input", "cf-input pw-compat-rename-inp");
             inp.id = "pcRenameInp";
+            inp.dataset.item = String(m.id);
             inp.type = "text";
             inp.value = m.name;
             inp.setAttribute("aria-label", t("Admin_EditMaterialName"));
@@ -636,6 +677,7 @@ export function initCatalogAdmin(app) {
           rebase();
           if (res.data && res.data.id) draftIds.add(res.data.id);
           dirty = true;
+          addInp.value = "";
           showToast(t("Admin_MaterialAdded", nm));
           draw();
         };
@@ -691,6 +733,7 @@ export function initCatalogAdmin(app) {
     await loadCatalogs();
     renderPrintersPane();
     showToast(t("Admin_PrinterUpdated", (res.data && res.data.name) || printer.name));
+    return true;
   }
 
   async function patchPostProcess(pp, patch) {
@@ -715,6 +758,7 @@ export function initCatalogAdmin(app) {
     await loadCatalogs();
     renderFinishesPane();
     showToast(t("Admin_PostProcessUpdated", (res.data && res.data.name) || pp.name));
+    return true;
   }
 
   const itemsOf = (kind) => (kind === "printers" ? printers() : kind === "materials" ? materials() : postProcesses());
@@ -780,7 +824,8 @@ export function initCatalogAdmin(app) {
   }
 
   // ---------- Render Printers & Finishes Panes ----------
-  const renderPrintersPane = () => keepTyped(["prNewCode", "prNewName", "prNewWidth"], drawPrinters);
+  const findPrinter = (id) => printers().find((x) => x.id === id);
+  const renderPrintersPane = () => redraw("prTbody", ["prNewCode", "prNewName", "prNewWidth"], canEditCatalog, drawPrinters);
   function drawPrinters() {
     const editable = canEditCatalog();
     const cols = [
@@ -818,11 +863,7 @@ export function initCatalogAdmin(app) {
           inp.value = p.name || "";
           inp.dataset.prEdit = p.id + ":name";
           inp.setAttribute("aria-label", t("Admin_PrinterName") + " " + p.code);
-          inp.addEventListener("change", () => {
-            const v = inp.value.trim();
-            if (!v || v === p.name) { inp.value = p.name || ""; return; }
-            patchPrinter(p, { name: v });
-          });
+          inlineCell(inp, p, "name", findPrinter, nameOf, patchPrinter);
           tdName.appendChild(inp);
         } else {
           tdName.className = "cell-primary";
@@ -838,11 +879,7 @@ export function initCatalogAdmin(app) {
           inp.value = String(p.max_width_mm || 0);
           inp.dataset.prEdit = p.id + ":max_width_mm";
           inp.setAttribute("aria-label", t("Admin_PrinterMaxWidth") + " " + p.name);
-          inp.addEventListener("change", () => {
-            const n = parseInt(inp.value, 10);
-            if (!Number.isFinite(n) || n < 100 || n === p.max_width_mm) { inp.value = String(p.max_width_mm || 0); return; }
-            patchPrinter(p, { max_width_mm: n });
-          });
+          inlineCell(inp, p, "max_width_mm", findPrinter, (text) => { const n = parseInt(text, 10); return n >= 100 ? n : null; }, patchPrinter);
           tdW.appendChild(inp);
         } else {
           tdW.className = "align-right num cell-secondary";
@@ -944,7 +981,7 @@ export function initCatalogAdmin(app) {
     if ($("prBatchRestoreBtn")) $("prBatchRestoreBtn").classList.toggle("hidden", !editable || !selList.some((p) => p.active === false));
   }
 
-  const renderFinishesPane = () => keepTyped(["ppNewName"], drawFinishes);
+  const renderFinishesPane = () => redraw("ppTbody", ["ppNewName"], canEditCatalog, drawFinishes);
   function drawFinishes() {
     const editable = canEditCatalog();
     const cols = [
@@ -976,11 +1013,7 @@ export function initCatalogAdmin(app) {
           inp.value = f.name || "";
           inp.dataset.ppEdit = String(f.id);
           inp.setAttribute("aria-label", t("Admin_FinishName") + " " + f.name);
-          inp.addEventListener("change", () => {
-            const v = inp.value.trim();
-            if (!v || v === f.name) { inp.value = f.name || ""; return; }
-            patchPostProcess(f, { name: v });
-          });
+          inlineCell(inp, f, "name", (id) => postProcesses().find((x) => x.id === id), nameOf, patchPostProcess);
           tdName.appendChild(inp);
         } else {
           tdName.className = "cell-primary";
@@ -1083,7 +1116,7 @@ export function initCatalogAdmin(app) {
       { key: "s4", label: t("Admin_SessionLastZone"), width: 130, text: (s) => zoneLabel(s.last_network_zone) },
       { key: "s5", label: t("Admin_SessionExpiresAt"), width: 120, text: (s) => fmtDateTime(s.expires_at), sort: (s) => Number(s.expires_at) }
     ];
-    const rows = catTable.rows(cols, sessions.filter(isLive)); // the server lists ended ones too
+    const rows = catTable.rows(cols, sessions.filter((s) => !s.revoked_at)); // one past its expiry stays: this PC's clock may be ahead, and a hidden session cannot be revoked
     keepShown(catSel, rows.map((s) => s.id));
 
     const tbody = clear($("catTbody"));
@@ -1163,7 +1196,17 @@ export function initCatalogAdmin(app) {
     return true;
   }
 
-  async function loadRoleMapping(preserveDraft) {
+  // While edits are unsaved the draft keeps the revision it was made from, so saving it over a newer mapping gets the 409 and its comparison.
+  function takeNewerMapping() {
+    if (!adNewer || adDirty) return;
+    adRevision = adNewer.revision || "";
+    adSaved = hydrateEntries(adNewer.entries);
+    adDraft = hydrateEntries(adNewer.entries);
+    adNewer = null;
+  }
+
+  // rebase: the draft moves onto the mapping the server has now.
+  async function loadRoleMapping(rebase) {
     if (!isManager()) return;
     const gen = ++adGen;
     const [res, sesRes] = await Promise.all([call("GET", EP.roleMapping), call("GET", EP.sessions)]);
@@ -1177,12 +1220,11 @@ export function initCatalogAdmin(app) {
     setNotice("admin-drift", null);
     noteSession(sesRes);
     setNotice("admin-session-age", tooOldToSave() ? { tab: "catalog", text: t("Admin_AdSessionAgeWarn") } : null);
-    adRevision = res.data.revision || "";
-    adSaved = hydrateEntries(res.data.entries || []);
-    if (!preserveDraft) {
-      adDraft = hydrateEntries(res.data.entries || []);
-      adDirty = false;
-    }
+    if (rebase) {
+      adRevision = res.data.revision || "";
+      adSaved = hydrateEntries(res.data.entries);
+      adNewer = null;
+    } else adNewer = res.data;
     adLoaded = true;
     renderAdMapping();
   }
@@ -1253,16 +1295,19 @@ export function initCatalogAdmin(app) {
     }
     if (!res.ok) { showToast(errorText(res)); return; }
 
-    adRevision = res.data.revision || adRevision;
-    adSaved = hydrateEntries(res.data.entries || []);
-    adDraft = hydrateEntries(res.data.entries || []);
-    adDirty = false;
+    adDirty = JSON.stringify(stripKeys(adDraft)) !== JSON.stringify(payload.entries); // edited on while the save ran
+    if (adDirty) {
+      adRevision = res.data.revision || adRevision;
+      adSaved = hydrateEntries(res.data.entries);
+      adNewer = null;
+    } else adNewer = res.data;
     clearConflict();
     // When reauth_required is true, the host/SSE delivers a single session_revoked transition; do not toast or retry.
     if (!res.data.reauth_required) showToast(t("Admin_AdSavedLabelOnly"));
     renderAdMapping();
   }
 
+  const inDraft = (m) => adDraft.find((x) => x.sid === m.sid); // a mapping read while the menu was open replaced the rows
   function openAdPick(anchor, options, current, onPick) {
     if (popoverOpen() && anchor.classList.contains("is-open")) { closePopover(); return; }
     const nodes = options.map((opt) => {
@@ -1274,11 +1319,14 @@ export function initCatalogAdmin(app) {
     openPopover(anchor, nodes, { minWidth: Math.max(150, anchor.offsetWidth), focus: true });
   }
 
-  const renderAdMapping = () => keepTyped(["adNewSid", "adNewDisplay"], drawAdMapping);
+  const adLocked = () => adZoneBlocked || adDriftBlocked || permLost;
+  const renderAdMapping = () => redraw("catTbody", ["adNewSid", "adNewDisplay"], () => !adLocked(), drawAdMapping);
   function drawAdMapping() {
+    if (subTab !== "ad_mapping") return; // the Sessions tab shares this table
+    takeNewerMapping();
     $("catZoneBar").classList.add("hidden");
     if (!isManager()) { renderManagerOnly(); return; }
-    const disabled = adZoneBlocked || adDriftBlocked || permLost;
+    const disabled = adLocked();
     const cols = [
       { key: "a0", label: t("Admin_AdSidCol"), width: 255, text: (m) => m.sid },
       { key: "a1", label: t("Admin_AdKindCol"), width: 122, text: (m) => kindText(m.kind) },
@@ -1314,6 +1362,7 @@ export function initCatalogAdmin(app) {
         inSid.dataset.adEdit = m._k + ":sid";
         inSid.setAttribute("aria-label", t("Admin_AdSidCol"));
         inSid.addEventListener("change", () => {
+          if (drawing) return;
           const v = inSid.value.trim();
           if (!SID_RE.test(v)) { showToast(t("Admin_AdInvalidSid")); inSid.value = m.sid; return; }
           if (adDraft.some((x) => x !== m && x.sid.toUpperCase() === v.toUpperCase())) { showToast(t("Admin_AdDuplicateSid")); inSid.value = m.sid; return; }
@@ -1341,8 +1390,9 @@ export function initCatalogAdmin(app) {
         pkKind.addEventListener("click", (e) => {
           e.stopPropagation();
           openAdPick(pkKind, kindOpts, m.kind, (val) => {
-            if (val === m.kind) return;
-            m.kind = val;
+            const row = inDraft(m);
+            if (!row || val === row.kind) return;
+            row.kind = val;
             adDirty = true;
             renderAdMapping();
           });
@@ -1366,12 +1416,13 @@ export function initCatalogAdmin(app) {
         pkRole.addEventListener("click", (e) => {
           e.stopPropagation();
           openAdPick(pkRole, roleOpts, m.role, (val) => {
-            if (val === m.role) return;
-            if (m.role === "manager" && val !== "manager" && adDraft.filter((x) => x.role === "manager").length <= 1) {
+            const row = inDraft(m);
+            if (!row || val === row.role) return;
+            if (row.role === "manager" && val !== "manager" && adDraft.filter((x) => x.role === "manager").length <= 1) {
               showToast(t("Admin_AdNeedManager"));
               return;
             }
-            m.role = val;
+            row.role = val;
             adDirty = true;
             renderAdMapping();
           });
@@ -1388,6 +1439,7 @@ export function initCatalogAdmin(app) {
         inDisp.dataset.adEdit = m._k + ":display";
         inDisp.setAttribute("aria-label", t("Admin_AdDisplayCol"));
         inDisp.addEventListener("change", () => {
+          if (drawing) return;
           const v = inDisp.value.trim();
           if (!isValidDisplayName(v)) { showToast(t("Admin_AdDisplayTooLong")); inDisp.value = m.display_name_snapshot || ""; return; }
           if (v === (m.display_name_snapshot || "")) return;
@@ -1418,16 +1470,15 @@ export function initCatalogAdmin(app) {
       pkK.id = "adNewKind";
       pkK.dataset.popTrigger = "1";
       pkK.setAttribute("aria-label", t("Admin_AdKindCol"));
-      const kSpan = el("span", null, kindText(adNewKind));
       const kv = el("span", "pw-cell-pick-val");
-      kv.appendChild(kSpan);
+      kv.appendChild(el("span", null, kindText(adNewKind)));
       const ki = el("span", "pw-cell-pick-ico");
       ki.appendChild(ico("chevron-down", 12));
       pkK.appendChild(kv);
       pkK.appendChild(ki);
       pkK.addEventListener("click", (e) => {
         e.stopPropagation();
-        openAdPick(pkK, kindOpts, adNewKind, (v, l) => { adNewKind = v; kSpan.textContent = l; });
+        openAdPick(pkK, kindOpts, adNewKind, (v, l) => { adNewKind = v; document.querySelector("#adNewKind .pw-cell-pick-val > span").textContent = l; });
       });
       tdKind.appendChild(pkK);
 
@@ -1437,16 +1488,15 @@ export function initCatalogAdmin(app) {
       pkR.id = "adNewRole";
       pkR.dataset.popTrigger = "1";
       pkR.setAttribute("aria-label", t("Admin_AdRoleCol"));
-      const rSpan = el("span", null, roleText(adNewRole));
       const rv = el("span", "pw-cell-pick-val");
-      rv.appendChild(rSpan);
+      rv.appendChild(el("span", null, roleText(adNewRole)));
       const ri = el("span", "pw-cell-pick-ico");
       ri.appendChild(ico("chevron-down", 12));
       pkR.appendChild(rv);
       pkR.appendChild(ri);
       pkR.addEventListener("click", (e) => {
         e.stopPropagation();
-        openAdPick(pkR, roleOpts, adNewRole, (v, l) => { adNewRole = v; rSpan.textContent = l; });
+        openAdPick(pkR, roleOpts, adNewRole, (v, l) => { adNewRole = v; document.querySelector("#adNewRole .pw-cell-pick-val > span").textContent = l; });
       });
       tdRole.appendChild(pkR);
 
@@ -1672,13 +1722,13 @@ export function initCatalogAdmin(app) {
       if (isManager()) loadSessions();
     } else if (subTab === "ad_mapping") {
       render();
-      if (isManager()) loadRoleMapping(adDirty);
+      if (isManager()) loadRoleMapping();
     }
   }
 
   function reload() {
     if (subTab === "catalogs") return readCatalogs();
-    return subTab === "sessions" ? loadSessions() : loadRoleMapping(adDirty);
+    return subTab === "sessions" ? loadSessions() : loadRoleMapping();
   }
 
   function applyLayout(data) {
@@ -1696,7 +1746,7 @@ export function initCatalogAdmin(app) {
   store.on("reconnected", () => {
     if (subTab === "catalogs") readCatalogs();
     else if (subTab === "sessions" && sessionsLoaded) loadSessions();
-    else if (subTab === "ad_mapping" && adLoaded) loadRoleMapping(adDirty);
+    else if (subTab === "ad_mapping" && adLoaded) loadRoleMapping();
   });
   store.on("session-end", () => {
     sesGen++;
@@ -1705,6 +1755,7 @@ export function initCatalogAdmin(app) {
     adSaved = [];
     adDraft = [];
     adDirty = false;
+    adNewer = null;
     prSel.clear();
     ppSel.clear();
     catSel.clear();
@@ -1720,7 +1771,7 @@ export function initCatalogAdmin(app) {
       if (sub) setSubTab(sub);
       else if (!store.catalogs && subTab === "catalogs") readCatalogs();
       else if (subTab === "sessions" && !sessionsLoaded && isManager()) { render(); loadSessions(); }
-      else if (subTab === "ad_mapping" && !adLoaded && isManager()) { render(); loadRoleMapping(adDirty); }
+      else if (subTab === "ad_mapping" && !adLoaded && isManager()) { render(); loadRoleMapping(); }
       else render();
     },
     setSubTab,

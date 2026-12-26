@@ -119,7 +119,7 @@ test("mid-session 403 permission loss locks catalog editing and notifies user", 
 
 test("manager views and revokes active system sessions while protecting current session", async () => {
   await openCatalog("mgr-1", "sessions");
-  await app.until(() => app.eval("document.querySelectorAll('#catTbody tr[data-ses-id]').length === 4"), "4 sessions");
+  await app.until(() => app.eval("document.querySelectorAll('#catTbody tr[data-ses-id]').length === 5"), "5 sessions");
   const zoneBar = await app.eval("document.getElementById('catZoneBar').textContent");
   assert.match(zoneBar, /1.*2.*1/);
 
@@ -133,7 +133,7 @@ test("manager views and revokes active system sessions while protecting current 
   await app.click("#catBatchDelBtn");
   await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "revoke confirm");
   await app.click("#pwConfirmCard .btn-danger");
-  await app.until(() => app.eval("document.querySelectorAll('#catTbody tr[data-ses-id]').length === 3"), "3 sessions left");
+  await app.until(() => app.eval("document.querySelectorAll('#catTbody tr[data-ses-id]').length === 4"), "4 sessions left");
 });
 
 test("manager AD role mapping enforces >=1 manager, confirms with zone counts, handles 409 conflict, drift and 403 zone", async () => {
@@ -297,18 +297,18 @@ test("a delete whose action changed on the server names both actions", async () 
   assert.match(await app.until(panel, "comparison"), /X\u00f3a h\u1eb3n" sang "L\u01b0u tr\u1eef/);
 });
 
-test("ended sessions are not offered, and a batch revoke names the ones that failed", async () => {
+test("revoked sessions are not offered, one past its expiry stays because this PC's clock may be wrong, and a batch revoke names the ones that failed", async () => {
   await openCatalog("mgr-1", "sessions");
   const ids = () => app.eval("Array.from(document.querySelectorAll('#catTbody tr[data-ses-id]')).map((r) => Number(r.dataset.sesId)).sort()");
   await app.until(async () => (await ids()).length, "sessions");
-  assert.deepEqual(await ids(), [10, 11, 12, 13]);
+  assert.deepEqual(await ids(), [10, 11, 12, 13, 15]);
   await app.control({ faults: { revokeGone: [12] } });
   await app.click('#catTbody tr[data-ses-id="11"] td:nth-child(2)');
   await app.click('#catTbody tr[data-ses-id="12"] td:nth-child(2)', { ctrl: true });
   await app.click("#catBatchDelBtn");
   await confirmText();
   await app.click("#pwConfirmCard .btn-danger");
-  await app.until(async () => (await ids()).length === 3, "one revoked");
+  await app.until(async () => (await ids()).length === 4, "one revoked");
   assert.match(await notice("admin-revoke"), /Nguy\u1ec5n V\u0103n An \(RIP-WIN7-01\)/);
 });
 
@@ -347,6 +347,187 @@ test("a half-typed new row keeps its text, caret and focus when another user's s
   await app.key("Enter");
   await app.until(() => app.eval("Array.from(document.querySelectorAll('#prTbody td.cell-code')).some((td) => td.textContent === 'MUT')"), "added");
   assert.equal(await app.eval("document.getElementById('prNewCode').value + document.getElementById('prNewName').value"), "");
+});
+
+// Puts the caret in an inline input with its text selected, so typing replaces it.
+async function into(sel) {
+  await app.click(sel);
+  await app.eval("(document.querySelector(" + JSON.stringify(sel) + ").select(), true)");
+}
+const typed = (sel) => app.eval("(() => { const n = document.querySelector(" + JSON.stringify(sel) + "); return n === document.activeElement ? n.value : 'no focus: ' + n.value; })()");
+// The page has the newer catalog in hand, and a redraw had its chance.
+async function known(kind, id, name) {
+  await app.until(() => app.eval("import('/js/core/store.js').then((m) => m.store.catalogs." + kind + ".find((x) => x.id === " + id + ").name === " + JSON.stringify(name) + ")"), "newer catalog read");
+  await new Promise((r) => setTimeout(r, 150));
+}
+const tokenOf = (kind, id) => app.eval("import('/js/core/store.js').then((m) => m.store.catalogs." + kind + ".find((x) => x.id === " + id + ").read_token)");
+const NAME1 = '[data-pr-edit="1:name"]';
+const NAME2 = '[data-pr-edit="2:name"]';
+const WIDTH1 = '[data-pr-edit="1:max_width_mm"]';
+
+for (const c of [
+  { why: "another user's save", at: WIDTH1, half: "160", rest: "0", path: "/printers/1", body: { max_width_mm: 1600 }, kind: "printers",
+    meanwhile: () => app.control({ mutateCatalog: { kind: "printers", id: 1, name: "Renamed" }, event: "catalog.updated" }), seen: ["printers", 1, "Renamed"] },
+  { why: "a reconnect", at: '[data-pp-edit="1"]', half: "Hal", rest: "f moon", path: "/post-processes/1", body: { name: "Half moon" }, kind: "post_processes",
+    meanwhile: () => app.control({ mutateCatalog: { kind: "post-processes", id: 2, name: "Renamed" }, drop_streams: true }), seen: ["post_processes", 2, "Renamed"] }
+]) {
+  test("half-typed text of an existing row is neither saved nor lost by " + c.why, async () => {
+    await openCatalog("coord-1", "catalogs");
+    await into(c.at);
+    await app.type(c.half);
+    await c.meanwhile();
+    await known(...c.seen);
+    assert.equal(await typed(c.at), c.half);
+    assert.equal((await sent("PATCH", "/catalogs/")).length, 0);
+    const token = await tokenOf(c.kind, 1);
+    await app.type(c.rest);
+    await app.key("Enter");
+    await app.until(async () => (await sent("PATCH", c.path)).length, "saved");
+    await app.click("#prNewCode"); // leaving saves nothing more, and brings the postponed redraw
+    await app.until(() => app.eval("Array.from(document.querySelectorAll('#catSplitView tbody input')).some((n) => n.value === 'Renamed')"), "redrawn");
+    assert.deepEqual((await sent("PATCH", "/catalogs/")).map((w) => w.body), [Object.assign({ expected_token: token }, c.body)]);
+    assert.equal(await panel(), "");
+  });
+}
+
+test("the reply to one row's save leaves the next row's half-typed text alone", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await app.control({ faults: { catalogDelay: 400 } });
+  await into(NAME1);
+  await app.type("Taimes new");
+  await into(NAME2); // saves row 1
+  await app.type("Mim");
+  await known("printers", 1, "Taimes new");
+  assert.equal(await typed(NAME2), "Mim");
+  await app.type("aki new");
+  await app.key("Enter");
+  await known("printers", 2, "Mimaki new");
+  assert.deepEqual((await sent("PATCH", "/catalogs/")).map((w) => w.body.name), ["Taimes new", "Mimaki new"]);
+  assert.equal(await panel(), "");
+});
+
+test("a second edit in the same row is no conflict, but a value another user changed under the caret is", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await into(NAME1);
+  await app.type("One");
+  await app.key("Enter");
+  await known("printers", 1, "One");
+  await app.type(" two");
+  await app.key("Enter");
+  await known("printers", 1, "One two");
+  await into(WIDTH1);
+  await app.type("1700");
+  await app.key("Enter");
+  await app.until(async () => (await sent("PATCH", "/printers/1")).length === 3, "third save");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(await panel(), "");
+  await into(NAME1);
+  await app.type("Mine");
+  await app.control({ mutateCatalog: { kind: "printers", id: 1, name: "Theirs" }, event: "catalog.updated" });
+  await known("printers", 1, "Theirs");
+  await app.key("Enter");
+  assert.match(await app.until(panel, "comparison"), /Theirs.*Mine/);
+});
+
+test("two cells of a row changed faster than the server answers are both saved", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await app.control({ faults: { catalogDelay: 400 } });
+  await into(NAME1);
+  await app.type("Fast");
+  await into(WIDTH1); // saves the name
+  await app.type("1700");
+  await app.key("Enter");
+  await app.until(async () => (await sent("PATCH", "/printers/1")).length === 2, "both sent");
+  await known("printers", 1, "Fast");
+  await app.until(async () => (await panel()) || app.eval("import('/js/core/store.js').then((m) => m.store.catalogs.printers[0].max_width_mm === 1700)"), "width answered");
+  assert.equal(await panel(), "");
+});
+
+test("a postponed redraw does not eat the click that ends the typing", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await app.click(NAME1);
+  await app.control({ mutateCatalog: { kind: "printers", id: 2, name: "Renamed" }, event: "catalog.updated" });
+  await known("printers", 2, "Renamed");
+  await app.click('#prTbody tr[data-pr-id="3"] td.cell-code');
+  await app.until(() => app.eval("document.querySelector('" + NAME2 + "').value === 'Renamed' && document.querySelector('tr[data-pr-id=\"3\"]').classList.contains('selected')"), "row picked and redrawn");
+});
+
+test("losing the right to edit redraws at once and does not save the half-typed text", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await app.control({ faults: { catalogPerm: 403, catalogDelay: 400 } });
+  await into(NAME1);
+  await app.type("One");
+  await into(NAME2); // refused
+  await app.type("Half");
+  await app.until(() => notice("admin-perm"), "locked");
+  await app.until(() => app.eval("!document.querySelector('" + NAME2 + "')"), "read-only");
+  await app.control({ faults: {} }); // a save sent by the redraw would now go through
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(await app.eval("fetch('/local/api/catalogs', { headers: { 'X-PrintWork-Local-Token': 'qa-csrf' } }).then((r) => r.json()).then((d) => d.printers.some((p) => p.name === 'Half'))"), false);
+});
+
+const adDisplay = (n) => '#catTbody tr[data-ad-key]:nth-child(' + n + ') input[data-ad-edit$=":display"]';
+const adRows = () => app.until(() => app.eval("Boolean(document.querySelector('#catTbody tr[data-ad-key]'))"), "AD rows");
+async function openAd() {
+  await openCatalog("mgr-1", "catalogs");
+  await app.control({ mutateRoleMapping: { entries: ["manager", "coordinator", "operator"].map((role, i) => ({ sid: "S-1-5-21-1111111111-2222222222-3333333333-110" + (5 + i), kind: "group", role, display_name_snapshot: "Group " + i })) } });
+  await app.click('#mainNav .sb-sub-btn[data-sub="ad_mapping"]');
+  await adRows();
+}
+// Another manager relabels the last entry, then the link drops and comes back.
+async function adChangedMeanwhile() {
+  const entries = await app.eval("fetch('/local/api/admin/role-mapping', { headers: { 'X-PrintWork-Local-Token': 'qa-csrf' } }).then((r) => r.json()).then((d) => d.entries)");
+  entries[entries.length - 1].display_name_snapshot = "Theirs";
+  await app.control({ mutateRoleMapping: { entries }, drop_streams: true });
+  return entries.length;
+}
+const readAgain = () => app.until(() => app.eval("performance.getEntriesByType('resource').filter((r) => r.name.includes('/admin/role-mapping')).length >= 3"), "mapping read again").then(() => new Promise((r) => setTimeout(r, 200)));
+
+test("a half-typed AD label survives a reconnect, and saving it over another manager's change asks first", async () => {
+  await openAd();
+  await into(adDisplay(1));
+  await app.type("Mi");
+  await adChangedMeanwhile();
+  await readAgain();
+  assert.equal(await typed(adDisplay(1)), "Mi");
+  await app.type("ne");
+  await app.key("Enter");
+  await app.click("#adSaveBtn");
+  await confirmText();
+  await app.click("#pwConfirmCard .confirm-btns .btn:last-child");
+  const compared = await app.until(panel, "comparison");
+  assert.match(compared, /Mine/);
+  assert.match(compared, /Theirs/);
+});
+
+test("an AD label left as it was takes the mapping read meanwhile, and a role picked meanwhile is kept", async () => {
+  await openAd();
+  await app.click(adDisplay(1));
+  const last = await adChangedMeanwhile();
+  await readAgain();
+  await app.click("#adNewSid");
+  await app.until(() => app.eval("document.querySelector('" + adDisplay(last) + "').value === 'Theirs'"), "newer mapping shown");
+  assert.equal(await app.eval("document.getElementById('adMappingSaveBar').classList.contains('hidden')"), true);
+  const role = '#catTbody tr[data-ad-key]:nth-child(' + last + ') [data-ad-pick$=":role"]';
+  const before = await app.eval("document.querySelector('" + role + "').textContent");
+  await app.click(role);
+  await app.eval("import('/js/core/store.js').then((m) => { m.store.emit('reconnected'); return true; })");
+  await new Promise((r) => setTimeout(r, 300));
+  const pick = before.includes("\u0110i\u1ec1u ph\u1ed1i") ? "operator" : "coordinator";
+  await app.eval("(document.querySelector('#sharedPopover [data-pick=\"" + pick + "\"]').click(), true)");
+  await app.until(async () => (await app.eval("document.querySelector('" + role + "').textContent")) !== before, "picked role shown");
+});
+
+test("a new material half typed in the popover survives the reply to a rename", async () => {
+  await openCompat();
+  await app.control({ faults: { catalogDelay: 400 } });
+  await app.click('[data-pc-edit="1"]');
+  await app.type("Renamed film");
+  await app.key("Enter");
+  await app.click("#pcNewMatName");
+  await app.type("Canv");
+  await app.until(() => app.eval("Array.from(document.querySelectorAll('#pcList .pw-compat-name')).some((n) => n.textContent === 'Renamed film')"), "renamed");
+  assert.equal(await typed("#pcNewMatName"), "Canv");
 });
 
 test("saving the AD mapping from a login older than 15 minutes keeps the draft and sends nothing", async () => {

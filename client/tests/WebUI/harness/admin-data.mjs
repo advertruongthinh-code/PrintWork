@@ -304,9 +304,9 @@ export function createAdminMock(fixture, office, url) {
       if (!isOff) return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
       const ym = finMatch[1];
       office.writes.push({ method: "POST", path });
-      const ff = office.faults.finalize; // {delay_ms, status, error_code, saved}: saved says the server wrote it before the link dropped
+      const ff = office.faults.finalize; // {delay_ms, status, error_code, saved, late_ms}: saved says the server wrote it before the link dropped, late_ms that it did so later
       if (ff && ff.delay_ms) await new Promise((r) => setTimeout(r, ff.delay_ms));
-      if (ff && ff.status && !ff.saved) return send(res, ff.status, { error_code: ff.error_code, message: "Err_" + ff.error_code });
+      if (ff && ff.status && !ff.saved && !ff.late_ms) return send(res, ff.status, { error_code: ff.error_code, message: "Err_" + ff.error_code });
       if (!state.months[ym]) state.months[ym] = { live_items: [], reports: [] };
       const m = state.months[ym];
       const nextRev = m.reports.reduce((mx, r) => Math.max(mx, r.revision_no), 0) + 1;
@@ -322,7 +322,8 @@ export function createAdminMock(fixture, office, url) {
         created_at: Date.parse(office.today + "T10:00:00+07:00"),
         network_zone: isMgr ? "office_lan" : undefined
       };
-      m.reports.unshift(report);
+      if (ff && ff.late_ms) setTimeout(() => m.reports.unshift(report), ff.late_ms);
+      else m.reports.unshift(report);
       state.activeReportLoadId = null;
       if (ff && ff.status) return send(res, ff.status, { error_code: ff.error_code, message: "Err_" + ff.error_code });
       return send(res, 201, { report, items: m.live_items });
@@ -398,6 +399,7 @@ export function createAdminMock(fixture, office, url) {
 
     const catItem = /^\/local\/api\/catalogs\/(printers|materials|post-processes)\/(\d+)$/.exec(path);
     if (catItem && (req.method === "PATCH" || req.method === "DELETE")) {
+      if (office.faults.catalogDelay) await new Promise((r) => setTimeout(r, office.faults.catalogDelay));
       if (!isOff || office.faults.catalogPerm === 403) return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
       const kind = catItem[1];
       const id = Number(catItem[2]);
