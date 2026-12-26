@@ -87,6 +87,15 @@ namespace PrintWork.Core.Tests
             await f.SendAsync("POST", "reports/monthly/2026-99/finalize", null, 404);
         }
 
+        [Fact]
+        public async Task A_closed_month_whose_answer_cannot_be_read_is_unknown_not_refused()
+        {
+            using BridgeFixture f = Office(out _);
+            f.Reply = r => r.Method == HttpMethod.Post ? StubHttpHandler.JsonResponse(HttpStatusCode.Created, "{\"report\":") : null;
+            Assert.Equal("server_unreachable", await f.ErrorAsync("POST", "reports/monthly/2026-12/finalize", null, 502));
+            Assert.Single(f.Http.Paths("POST /api/reports/monthly/2026-12/finalize"));
+        }
+
         [Theory]
         [InlineData("csv")]
         [InlineData("xlsx")]

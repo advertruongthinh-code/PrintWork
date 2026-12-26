@@ -33,6 +33,7 @@ const REPORT_COLS = [
   ["assignee", "Kanban_Assignee", 124, false],
   ["zone", "Col_LastNetworkZone", 140, true]
 ];
+const RECHECK_MS = 5000;
 const READ_ONLY = new Set(REPORT_COLS.map((c) => c[0]));
 const LABEL_KEY = Object.fromEntries(REPORT_COLS.map((c) => [c[0], c[1]]));
 const colLabel = (key) => t(LABEL_KEY[key] || key);
@@ -317,7 +318,7 @@ export function initReports(app) {
   let again = false; // the month changed on the server while it was loading
   let known = true; // false: the shown month could not be read, so it has no figures
   const finalizing = new Set(); // months with a finalize request running
-  const unsure = new Map(); // month -> its newest revision before a finalize whose answer was lost
+  const unsure = new Map(); // month -> {before: its newest revision before a finalize whose answer was lost, missedAt: first read without a newer one}
   const newestRev = () => (reports.length ? Number(reports[0].revision_no) : 0);
   let loadError = "";
   let liveItemsRaw = [];
@@ -826,7 +827,7 @@ export function initReports(app) {
       finalizing.delete(targetYm);
       if (res.status === 0 || res.status >= 500) {
         // The server may have written it: locked until the month is read again (settleFinalize), never sent again by itself.
-        unsure.set(targetYm, before);
+        unsure.set(targetYm, { before, missedAt: 0 });
         setNotice(key, {
           tab: "reports", danger: true, text: t("Rep_FinalizeUnknown"),
           actions: [[t("Office_Reload"), () => switchMonth(targetYm)]]
@@ -837,11 +838,19 @@ export function initReports(app) {
     });
   }
 
-  // The month was just read: its newest revision answers what a lost reply left open.
-  function settleFinalize() {
-    if (!unsure.has(shownMonth)) return;
+  // The month was just read: its newest revision answers what a lost reply left open. The request may reach the server after that
+  // read, so "not written" needs a second one, begun RECHECK_MS later.
+  function settleFinalize(readAt) {
+    const open = unsure.get(shownMonth);
+    if (!open) return;
     const key = "reports-finalize-" + shownMonth;
-    const written = newestRev() > unsure.get(shownMonth);
+    const written = newestRev() > open.before;
+    if (!written && (!open.missedAt || readAt - open.missedAt < RECHECK_MS)) {
+      const ym = shownMonth;
+      if (!open.missedAt) setTimeout(() => { if (shownMonth === ym) changed(); }, RECHECK_MS + 50);
+      open.missedAt = open.missedAt || performance.now();
+      return;
+    }
     unsure.delete(shownMonth);
     setNotice(key, written ? null : {
       tab: "reports", danger: true, text: t("Rep_FinalizeNotWritten", fmtMonth(shownMonth)),
@@ -872,6 +881,7 @@ export function initReports(app) {
   async function reload() {
     const wantYm = yearMonth;
     const gen = ++loadGen;
+    const readAt = performance.now();
     loading = true;
     again = false;
     loadId = null;
@@ -923,7 +933,7 @@ export function initReports(app) {
     reconciliation = reports.length ? evaluateReconciliation(reports) : (d.reconciliation || "not_finalized");
     if (selectedSnapId !== null && !reports.some((r) => r.id === selectedSnapId)) selectedSnapId = null;
     wrap.dataset.loadedMonth = shownMonth;
-    settleFinalize();
+    settleFinalize(readAt);
     renderAll();
     if (again) reload();
   }

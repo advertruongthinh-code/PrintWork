@@ -78,7 +78,15 @@ namespace PrintWork.Desktop.Services
         {
             string month = c.Request.Path.Split('/')[5];
             RequireCurrent(c);
-            MonthlyReportDetail closed = await _api.FinalizeMonthlyReportAsync(month, c.Ct).ConfigureAwait(false);
+            MonthlyReportDetail closed;
+            try
+            {
+                closed = await _api.FinalizeMonthlyReportAsync(month, c.Ct).ConfigureAwait(false);
+            }
+            catch (JsonException)
+            {
+                throw new BridgeException(502, "server_unreachable"); // the month may be closed: unknown to the page, not refused
+            }
             DropReport();
             return LocalResponse.Json(201, ServerJson(closed));
         }

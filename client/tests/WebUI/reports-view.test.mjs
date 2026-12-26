@@ -279,6 +279,19 @@ for (const saved of [true, false]) {
   });
 }
 
+test("a finalize the server writes only after the first re-read is still found, and never called not written", async () => {
+  await openReports();
+  await app.control({ faults: { finalize: { status: 502, error_code: "server_unreachable", late_ms: 1500 } } });
+  const before = await monthLoads();
+  await finalize();
+  await app.until(async () => (await monthLoads()) > before && (await loadedMonth()) === "2026-12", "first re-read");
+  assert.equal(await locked(), true);
+  assert.match(await notice("reports-finalize-2026-12"), /M\u1ea5t k\u1ebft n\u1ed1i/);
+  await app.until(async () => (await kpi("kpiLatest")) === "Rev 3" && !(await locked()), "found by the second read");
+  assert.equal(await notice("reports-finalize-2026-12"), "");
+  assert.equal(await posts(), 1);
+});
+
 test("order events during a month load bring one more load after it", async () => {
   await openReports();
   const before = await monthLoads();
