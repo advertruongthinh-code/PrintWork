@@ -168,7 +168,15 @@ namespace PrintWork.Core.Services
             {
                 return FindExistingOrDefault("reports-area");
             }
-            if (screen is "office-orders" or "office-admin")
+            if (screen is "office-admin")
+            {
+                return FindExistingOrDefault("catalog-admin");
+            }
+            if (screen is "office-system")
+            {
+                return FindExistingOrDefault("system-access");
+            }
+            if (screen is "office-orders")
             {
                 return FindExistingOrDefault("office-orders");
             }

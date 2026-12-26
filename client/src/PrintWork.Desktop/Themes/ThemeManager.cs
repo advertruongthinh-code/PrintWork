@@ -25,12 +25,7 @@ namespace PrintWork.Desktop.Themes
             }
 
             ThemeMode normalized = ThemePolicy.NormalizeThemeMode(requestedMode, Environment.OSVersion.Version);
-            bool useDark = normalized switch
-            {
-                ThemeMode.Dark => true,
-                ThemeMode.Auto => IsWindowsDarkModeEnabled(),
-                _ => false,
-            };
+            bool useDark = IsDark(normalized);
 
             var merged = app.Resources.MergedDictionaries;
             for (int i = merged.Count - 1; i >= 0; i--)
@@ -54,6 +49,13 @@ namespace PrintWork.Desktop.Themes
             CurrentRequestedMode = normalized;
             ThemeChanged?.Invoke(null, EventArgs.Empty);
         }
+
+        public static bool IsDark(ThemeMode normalized) => normalized switch
+        {
+            ThemeMode.Dark => true,
+            ThemeMode.Auto => IsWindowsDarkModeEnabled(),
+            _ => false,
+        };
 
         private static bool IsWindowsDarkModeEnabled()
         {

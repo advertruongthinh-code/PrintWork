@@ -212,4 +212,8 @@ test("the month picker brings the calendar back to today, in Week to this week",
   assert.equal(await app.eval("document.querySelector('#pwWin11Cal .w11-foot-btn').textContent"), "Tu\u1ea7n n\u00e0y");
   await app.click("#pwWin11Cal .w11-foot-btn");
   assert.equal(await label(), week);
+  // A month opens the week of its first day.
+  await app.click("#calMonthBtn");
+  await app.click("#pwWin11Cal .w11-my-btn:not(.is-selected)");
+  assert.ok((await app.eval("Array.from(document.querySelectorAll('#calWeekView .week-col-hdr, #calWeekView .week-col'), (n) => n.textContent).join(' ')")).includes("01/01"));
 });

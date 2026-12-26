@@ -481,12 +481,11 @@ export function initCalendar(app) {
     e.stopPropagation();
     const ym = year + "-" + String(month + 1).padStart(2, "0");
     openCalendar(e.currentTarget, ym + "-01", (v) => {
-      if (!v) return;
       year = +v.slice(0, 4);
       month = +v.slice(5, 7) - 1;
-      if (pane.mode === "week") { dates = new Set([v.length === 7 ? v + "-01" : v]); dateAnchor = sortedDates()[0]; }
+      if (pane.mode === "week") { dateAnchor = v + "-01"; dates = new Set([dateAnchor]); }
       render();
-    }, { todayIso: store.todayIso, mode: pane.mode === "month" ? "month" : "day", quickLabel: t(pane.mode === "month" ? "Calendar_Today" : "Office_ThisWeek"), onQuick: goToday });
+    }, { todayIso: store.todayIso, mode: "month", quickLabel: t(pane.mode === "month" ? "Calendar_Today" : "Office_ThisWeek"), onQuick: goToday });
   });
   const search = $("calSearch");
   search.addEventListener("input", () => {

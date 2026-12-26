@@ -372,6 +372,7 @@ namespace PrintWork.Desktop
             var host = new LocalWebHost((request, ct) => controller!.HandleAsync(request, ct), files, LocalizationJsBuilder.Build())
             {
                 PageSelector = _ => !wpfShellOpen() && backend.Office?.HasSession == true && files.ContainsKey("app.html") ? "app.html" : "login.html",
+                DarkTheme = () => ThemeManager.IsDark((ThemeMode)Enum.Parse(typeof(ThemeMode), backend.GetSettings().ThemeMode, ignoreCase: true)),
                 QaPages = options.Qa,
                 QaToday = options.Mock ? OfficeQaDataset.DefaultAnchorDay : null,
             };

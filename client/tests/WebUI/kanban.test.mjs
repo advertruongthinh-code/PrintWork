@@ -356,6 +356,86 @@ test("the question names the one order it completes and counts several", async (
   await app.key("Escape");
 });
 
+test("'do not ask again' skips the question of completing until it is asked for again or the page goes", async () => {
+  await app.openBoard({ rows: 120 });
+  await wide();
+  const box = "#pwConfirmCard .confirm-suppress-row input";
+  const again = () => app.eval("(() => { const b = document.getElementById('toastAskBtn'); return document.getElementById('pwToast').classList.contains('show') && b.offsetParent ? b.textContent : null; })()");
+  const asking = () => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')");
+  const ticked = () => app.eval("document.querySelector('" + box + "').checked");
+  const ids = await cards("ready");
+  await tap(act(ids[0], "done"));
+  assert.ok((await question()).includes(await tr("Kanban_DontAsk")));
+  assert.equal(await ticked(), false);
+  await app.key("Tab");
+  await app.key(" ");
+  assert.equal(await ticked(), true);
+  await app.key("Tab", { shift: true });
+  assert.equal(await app.eval("document.activeElement === document.querySelector('#pwConfirmCard .btn-primary')"), true, "the focus stays in the dialog");
+  await app.key("Escape"); // ticked but not confirmed: does not count
+  await tap(act(ids[0], "done"));
+  await question();
+  assert.equal(await ticked(), false);
+  await app.key("Tab");
+  await app.key(" ");
+  await app.key("Enter");
+  await inLane(ids[0], "done");
+  await app.until(again, "button in the toast");
+  // One card, a drag and several cards: none asks, each still sends the revision.
+  await tap(act(ids[1], "done"));
+  await inLane(ids[1], "done");
+  await dragTo(ids[2], "done");
+  await inLane(ids[2], "done");
+  await tap(card(ids[3]) + " .k-card-material");
+  await tap(card(ids[4]) + " .k-card-material", { ctrl: true });
+  await app.click("#kanbanBulkDoneBtn");
+  await inLane(ids[4], "done");
+  assert.equal(await asking(), false);
+  const sent = await writes("/complete");
+  assert.equal(sent.length, 4);
+  assert.ok(sent.every((w) => (w.body.items || [w.body]).every((x) => Number.isInteger(x.expected_revision))));
+  // The toast waits for the focus on its button; the button brings the question back.
+  const onButton = () => app.eval("document.activeElement.id === 'toastAskBtn'");
+  await app.eval("document.querySelector('" + card(ids[5]) + "').focus()");
+  for (let i = 0; i < 20 && !(await onButton()); i++) { await app.key("Tab"); await new Promise((r) => setTimeout(r, 700)); }
+  assert.equal(await onButton(), true, "a slow walk with Tab gets there");
+  await new Promise((r) => setTimeout(r, 3800));
+  assert.equal(await again(), await tr("Kanban_AskAgain"));
+  await app.key("Enter");
+  assert.equal(await toast(), await tr("Kanban_AskAgainDone"));
+  assert.equal(await again(), null);
+  assert.equal(await app.eval("document.getElementById('kanbanBoard').contains(document.activeElement)"), true, "the focus is not lost");
+  await tap(act(ids[5], "done"));
+  await question();
+  await app.click(box);
+  await confirmed();
+  await inLane(ids[5], "done");
+  await app.openBoard({ rows: 120 });
+  await tap(act((await cards("ready"))[0], "done"));
+  await question();
+  await app.key("Escape");
+});
+
+test("without the question a double click completes one card; a conflict is still told", async () => {
+  await app.openBoard({ rows: 120 });
+  await wide();
+  const ids = await cards("ready");
+  await tap(act(ids[0], "done"));
+  await question();
+  await app.click("#pwConfirmCard .confirm-suppress-row input");
+  await confirmed();
+  await inLane(ids[0], "done");
+  const at = await app.center(act(ids[1], "done"));
+  await app.clickAt(at, null, 1);
+  await inLane(ids[1], "done");
+  await app.clickAt(await app.center(act(ids[2], "done")), null, 2);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await writes("/complete")).length, 2);
+  await app.control({ faults: { silent: true }, order: { id: ids[2], revision: 99 } });
+  await tap(act(ids[2], "done"));
+  assert.equal((await outcome())[0][0], "conflict");
+});
+
 test("a waiting card says it goes out by itself; an order cancelled meanwhile says so, other conflicts keep their reason", async () => {
   await app.openBoard({ rows: 60 });
   const [a, b] = await cards("ready");
