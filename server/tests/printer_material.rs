@@ -117,6 +117,10 @@ async fn explicit_null_empties_the_material_of_a_draft_only() {
         assert_eq!(emptied["order"]["material_name"], Value::Null);
         let (kind, before, after) = last_event(&emptied);
         assert_eq!(kind, "edited");
+        assert_eq!(
+            (&before["printer_id"], &after["printer_id"]),
+            (&json!(p1), &json!(p2))
+        );
         assert_eq!(before["material_id"], m1);
         assert_eq!(after["material_id"], Value::Null);
         refused(&pc, id, "/publish", json!({}), 400, "validation_failed").await;
@@ -351,4 +355,128 @@ async fn two_changes_on_one_revision_let_only_the_first_through() {
         // Both parts of the joint change, or none.
         assert_eq!(order["printer_id"] == p2, order["material_id"] == m2);
     }
+}
+
+/// Sends one batch request for these orders with their current revisions and returns the answer.
+async fn batch(pc: &Pc<'_>, action: &str, ids: &[i64], mut body: Value) -> Value {
+    let mut items = Vec::new();
+    for id in ids {
+        let revision = pc.detail(*id).await["order"]["revision"].clone();
+        items.push(json!({ "id": id, "expected_revision": revision }));
+    }
+    body["items"] = json!(items);
+    pc.ok("POST", &format!("/api/orders/batch/{action}"), Some(body))
+        .await
+}
+
+/// `[id, status_code, error_code]` of every refused order of a batch.
+fn failures(answer: &Value) -> Value {
+    let failed = must_some(answer["failed"].as_array(), "failed");
+    failed
+        .iter()
+        .map(|f| json!([f["id"], f["status_code"], f["error_code"]]))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_draft_on_a_retired_printer_can_empty_its_material() {
+    let h = TestHarness::new(0);
+    let (p1, p2, m1, m2) = h.seed_catalogs();
+    let coord = Pc::login(&h, "coord1", "PC-OFFICE").await;
+    let id = draft(&coord, p1, m1).await;
+    let same_printer = draft(&coord, p1, m1).await;
+    let other = draft(&coord, p2, m2).await;
+    let published = coord.publish("in01", 1, p1, m1).await[0];
+    let retire = format!("UPDATE printers SET active = 0, max_width_mm = 50 WHERE id = {p1}");
+    must(raw_db(&h).execute_batch(&retire), &retire);
+
+    let empty = json!({ "material_id": null });
+    let emptied = accepted(&coord, id, "", empty.clone()).await;
+    assert_eq!(emptied["order"]["material_id"], Value::Null);
+    assert_eq!(emptied["order"]["printer_id"], p1);
+    let form = json!({ "printer_id": p1, "material_id": null });
+    accepted(&coord, same_printer, "", form.clone()).await;
+
+    // Moving to the retired printer, publishing with it, and a published order stay refused.
+    refused(&coord, other, "", form, 400, "validation_failed").await;
+    refused(&coord, id, "/publish", json!({}), 400, "validation_failed").await;
+    refused(&coord, published, "", empty, 400, "validation_failed").await;
+}
+
+#[tokio::test]
+async fn change_printer_refuses_to_change_only_the_material() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, m2) = h.seed_catalogs();
+    let uri = "/change-printer";
+    let coord = Pc::login(&h, "coord1", "PC-OFFICE").await;
+    let id = coord.publish("in01", 1, p1, m1).await[0];
+    let mut rx = h.events.subscribe();
+    let only_material = json!({ "printer_id": p1, "material_id": m2 });
+    refused(&coord, id, uri, only_material, 400, "validation_failed").await;
+    assert!(drain(&mut rx).is_empty());
+    // As before: the same printer again, with or without the saved material.
+    for body in [
+        json!({ "printer_id": p1 }),
+        json!({ "printer_id": p1, "material_id": m1 }),
+    ] {
+        let detail = accepted(&coord, id, uri, body).await;
+        assert_eq!(last_event(&detail).0, "printer_changed");
+        assert_eq!(drain(&mut rx).len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn batch_edit_and_batch_publish_check_the_material_of_each_draft() {
+    let h = TestHarness::new(0);
+    let (p1, p2, m1, m2) = h.seed_catalogs();
+    let coord = Pc::login(&h, "coord1", "PC-OFFICE").await;
+    let wide = draft(&coord, p1, m2).await;
+    let narrow = draft(&coord, p2, m2).await;
+    let choose = json!({ "material_id": m1 });
+    let edit = "patch-fields";
+
+    let answer = batch(&coord, edit, &[narrow], choose.clone()).await;
+    assert_eq!(
+        failures(&answer),
+        json!([[narrow, 422, "material_incompatible"]])
+    );
+    set_active(&h, "materials", m1, false);
+    let answer = batch(&coord, edit, &[wide], choose).await;
+    assert_eq!(failures(&answer), json!([[wide, 400, "validation_failed"]]));
+    for id in [wide, narrow] {
+        assert_eq!(coord.detail(id).await["order"]["material_id"], m2);
+    }
+
+    accepted(&coord, wide, "", json!({ "material_id": null })).await;
+    let answer = batch(&coord, "publish", &[wide, narrow], json!({})).await;
+    assert_eq!(failures(&answer), json!([[wide, 400, "validation_failed"]]));
+    assert_eq!(answer["succeeded"][0]["id"], narrow, "{answer}");
+}
+
+#[tokio::test]
+async fn unchanged_pair_outlives_its_compatibility_link() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, m2) = h.seed_catalogs();
+    let coord = Pc::login(&h, "coord1", "PC-OFFICE").await;
+    let id = draft(&coord, p1, m1).await;
+    let other = draft(&coord, p1, m2).await;
+    let sid = h.seed_db_session_id();
+    let links =
+        h.db.set_printer_materials(p1, &[m2], "boss", sid, NetworkZone::OfficeLan);
+    must(links, "p1 no longer takes m1");
+
+    accepted(&coord, id, "", json!({ "notes": "x" })).await;
+    let answer = batch(&coord, "patch-fields", &[id], json!({ "notes": "y" })).await;
+    assert_eq!(failures(&answer), json!([]));
+    let choose = json!({ "material_id": m1 });
+    refused(&coord, other, "", choose, 422, "material_incompatible").await;
+    refused(
+        &coord,
+        id,
+        "/publish",
+        json!({}),
+        422,
+        "material_incompatible",
+    )
+    .await;
 }

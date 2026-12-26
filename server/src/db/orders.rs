@@ -926,6 +926,9 @@ impl Db {
         }
         let next_printer_id = patch.printer_id.or(cur.printer_id);
         let next_material_id = patch.material_id.unwrap_or(cur.material_id);
+        // Emptying the material of a draft asks nothing of the printer it keeps; publishing checks both.
+        let only_emptied =
+            !is_published && patch.material_id == Some(None) && next_printer_id == cur.printer_id;
         let next_width = patch.width_mm.or(cur.width_mm);
         let next_height = patch.height_mm.or(cur.height_mm);
         let next_quantity = patch.quantity.or(cur.quantity);
@@ -964,7 +967,7 @@ impl Db {
             performer_display_name: next_performer_disp.clone(),
             received_date: next_received_date.clone(),
             expected_delivery_at: next_expected_delivery,
-            printer_id: next_printer_id,
+            printer_id: next_printer_id.filter(|_| !only_emptied),
             material_id: next_material_id,
             width_mm: next_width,
             height_mm: next_height,
@@ -1066,6 +1069,7 @@ impl Db {
             "customer_name": cur.customer_name,
             "received_date": cur.received_date,
             "expected_delivery_at": cur.expected_delivery_at,
+            "printer_id": cur.printer_id,
             "performer_username": cur.performer_username,
             "material_id": cur.material_id,
             "width_mm": cur.width_mm,
@@ -1079,6 +1083,7 @@ impl Db {
             "customer_name": next_customer,
             "received_date": next_received_date,
             "expected_delivery_at": next_expected_delivery,
+            "printer_id": next_printer_id,
             "performer_username": next_performer_user,
             "material_id": next_material_id,
             "width_mm": next_width,
@@ -1473,6 +1478,13 @@ impl Db {
             ));
         }
 
+        let next_material_id = input.material_id.or(cur.material_id);
+        if Some(input.printer_id) == cur.printer_id && next_material_id != cur.material_id {
+            return Err(AppError::validation(
+                "change-printer needs another printer; change only the material via PATCH",
+            ));
+        }
+
         let rel_path = cur.file_rel_path.as_deref().ok_or_else(|| {
             AppError::new(
                 ErrorCode::FileMissingForOperation,
@@ -1486,7 +1498,6 @@ impl Db {
             ));
         }
 
-        let next_material_id = input.material_id.or(cur.material_id);
         let spec = DraftInput {
             customer_name: cur.customer_name.clone(),
             performer_username: cur.performer_username.clone(),
