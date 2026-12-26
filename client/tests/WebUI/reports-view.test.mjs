@@ -446,3 +446,30 @@ test("the month picker goes back to the running month with one press", async () 
   assert.match(await app.eval("document.querySelector('#pwWin11Cal .w11-foot-btn').textContent"), /Th\u00e1ng n\u00e0y/);
   await toMonth("#pwWin11Cal .w11-foot-btn", "2026-12");
 });
+
+test("a layout reset puts the fitted widths back, also while another view is open", async () => {
+  await openReports();
+  const widths = () => app.eval("Array.from(document.querySelectorAll('#repItemsThead th[data-col-key]')).map((n) => Math.round(n.getBoundingClientRect().width))");
+  const reset = () => app.eval("import('/js/core/store.js').then((m) => { m.store.emit('layout', { tables: {} }); return true; })");
+  const was = await widths();
+  await reset();
+  assert.deepEqual(await widths(), was);
+  await app.click('#mainNav .sb-sub-btn[data-tab="archives"]');
+  await reset();
+  await app.click('#mainNav .sb-sub-btn[data-tab="reports"]');
+  assert.deepEqual(await widths(), was);
+});
+
+test("in a narrow window the detail button of Reports opens the panel over the table", async () => {
+  await openReports();
+  await app.page.send("Emulation.setDeviceMetricsOverride", { width: 860, height: 700, deviceScaleFactor: 1, mobile: false });
+  try {
+    const shown = () => app.eval("document.getElementById('rightPanel').classList.contains('floating-open')");
+    await app.until(() => app.eval("document.getElementById('rightPanel').classList.contains('floating')"), "narrow");
+    assert.equal(await shown(), false);
+    await app.click("#tb-reports [data-inspector-toggle]");
+    await app.until(shown, "panel open");
+    await app.click("#tb-reports [data-inspector-toggle]");
+    await app.until(async () => !(await shown()), "panel closed");
+  } finally { await app.page.send("Emulation.clearDeviceMetricsOverride"); }
+});

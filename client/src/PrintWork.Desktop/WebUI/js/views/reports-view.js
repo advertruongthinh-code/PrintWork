@@ -430,6 +430,7 @@ export function initReports(app) {
     });
   }
   function saveTableLayout() {
+    fitted = true;
     saveLayoutPart("report-items", () => ({
       table_id: "report-items",
       patch: { columns: cols.map((c) => ({ key: c.key, width: c.width, visible: c.visible, frozen: c.frozen })) }
@@ -443,6 +444,7 @@ export function initReports(app) {
   function applyLayout(data) {
     if (!data) return;
     defaultColumns();
+    fitted = false;
     const saved = data.tables && data.tables["report-items"] && data.tables["report-items"].columns;
     if (Array.isArray(saved) && saved.length) {
       const at = new Map(saved.map((c, i) => [c.key, i]));
@@ -582,7 +584,6 @@ export function initReports(app) {
       list.forEach((r) => {
         const tr = el("tr");
         tr.dataset.snapId = String(r.id);
-        tr.tabIndex = 0;
         sCols.forEach((c) => {
           const td = el("td", c.right ? "align-right num" : "");
           if (c.key === "rev") {
@@ -896,11 +897,7 @@ export function initReports(app) {
 
   const inspBtn = $("tb-reports") && $("tb-reports").querySelector("[data-inspector-toggle]");
   if (inspBtn && app && app.layout && app.syncDocks) {
-    inspBtn.addEventListener("click", () => {
-      app.layout.inspectorDocked = !app.layout.inspectorDocked;
-      app.layout.inspectorFloatOpen = false;
-      app.syncDocks();
-    });
+    inspBtn.addEventListener("click", () => app.toggleInspectorDock());
   }
   store.on("units", () => {
     renderKpis();
@@ -930,6 +927,7 @@ export function initReports(app) {
     render: () => {
       syncSplitLayout();
       table.render();
+      fitOnce(); // the layout may have been reset on another view
       if (!wrap.dataset.loadedMonth && !loading) reload();
     },
     reload,

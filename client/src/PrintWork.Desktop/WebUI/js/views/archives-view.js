@@ -179,7 +179,8 @@ export function initArchives(app) {
   const listSel = new Set();
 
   let selectedIds = [];
-  const lastClosable = shiftMonth(store.todayIso.slice(0, 7), -1); // the running month stays open
+  const closedMonth = () => shiftMonth(store.todayIso.slice(0, 7), -1); // the running month stays open
+  let lastClosable = closedMonth();
   const packRange = { from: shiftMonth(lastClosable, -1), to: lastClosable };
 
   const wrap = $("archTableWrap");
@@ -312,6 +313,7 @@ export function initArchives(app) {
     });
   }
   function saveTableLayout() {
+    fitted = true;
     saveLayoutPart("archive-orders", () => ({
       table_id: "archive-orders",
       patch: { columns: cols.map((c) => ({ key: c.key, width: c.width, visible: c.visible, frozen: c.frozen })) }
@@ -320,6 +322,7 @@ export function initArchives(app) {
   function applyLayout(data) {
     if (!data) return;
     defaultColumns();
+    fitted = false;
     const saved = data.tables && data.tables["archive-orders"] && data.tables["archive-orders"].columns;
     if (Array.isArray(saved) && saved.length) {
       const at = new Map(saved.map((c, i) => [c.key, i]));
@@ -332,8 +335,14 @@ export function initArchives(app) {
     if (Array.isArray(saved) && saved.length) fitted = true;
     table.render();
     filter.refresh();
+    fitOnce();
   }
   let fitted = false; // like the Orders table: content widths once, unless the user saved their own
+  function fitOnce() {
+    if (fitted || !activeId || wrap.offsetParent === null) return;
+    fitted = true;
+    table.autoFit();
+  }
 
   // ---------- Per-Tab State Isolation ----------
   function saveActiveTabState() {
@@ -488,7 +497,6 @@ export function initArchives(app) {
       list.forEach((a) => {
         const tr = el("tr");
         tr.dataset.archiveId = a.archive_id;
-        tr.tabIndex = 0;
         tr.appendChild(el("td", "mono cell-primary", a.file));
         tr.appendChild(el("td", "num", a.range));
         tr.appendChild(el("td", "num cell-secondary", a.created_at ? fmtDateTime(a.created_at) : "\u2014"));
@@ -546,6 +554,11 @@ export function initArchives(app) {
     $("archRangeLabel").textContent = rangeText(from, to);
   }
   setRange(packRange.from, packRange.to);
+  store.on("today", () => {
+    const kept = packRange.to !== lastClosable || packRange.from !== shiftMonth(lastClosable, -1); // picked by hand
+    lastClosable = closedMonth();
+    if (!kept) setRange(shiftMonth(lastClosable, -1), lastClosable);
+  });
 
   function monthButton(id, labelKey, value) {
     const b = el("button", "pw-date-btn num");
@@ -640,7 +653,7 @@ export function initArchives(app) {
     app.syncDocks(); // the panel is there only inside a package
     if (ar) {
       table.render();
-      if (!fitted) { fitted = true; table.autoFit(); }
+      fitOnce();
       showDetail();
     } else {
       renderArchiveList();
@@ -704,10 +717,7 @@ export function initArchives(app) {
     render();
   }
 
-  $("archInspectorToggle").addEventListener("click", () => {
-    app.layout.inspectorDocked = !app.layout.inspectorDocked;
-    app.syncDocks();
-  });
+  $("archInspectorToggle").addEventListener("click", () => app.toggleInspectorDock());
   store.on("units", () => {
     if (supported === true) render();
   });
