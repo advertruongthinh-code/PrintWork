@@ -92,9 +92,10 @@ test("assign an operator from the list; change printer lists the active printers
   const [sent] = await sentBatches(1);
   assert.equal(sent.path.split("/").pop(), "patch-fields");
   assert.deepEqual([sent.body.performer_username, sent.body.performer_display_name, sent.body.reason_code], [...pickedName, null]);
+  await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result]').length > 0"), "first batch done"); // the server refuses two of the drafts, so there is a list
   await app.key("Escape");
   await pick("ready");
-  await app.until(() => app.eval("!document.getElementById('ordBatchPrinterBtn').disabled"), "first batch done");
+  await app.until(() => app.eval("(() => { const b = document.getElementById('ordBatchPrinterBtn'); return Boolean(b) && !b.disabled; })()"), "bar of the second selection");
   await app.click("#ordBatchPrinterBtn");
   assert.equal(await app.eval("document.querySelectorAll('#sharedPopover [data-pick]').length"), 4);
   await app.click('#sharedPopover [data-pick="4"]');
@@ -119,6 +120,28 @@ test("a result that comes after the user went on leaves the focus and the typing
     await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result]').length > 0"), "result list");
     await app.key("x"); // a real key: Input.insertText reaches the field also without the focus
     assert.deepEqual(await app.eval("[document.activeElement.id, document.getElementById('ordersSearch').value]"), ["ordersSearch", "khachx"]);
+  } finally { await app.page.send("Fetch.disable"); }
+});
+
+test("a result that comes while the focus is on the table again leaves it there, and Ctrl+A selects every row", async () => {
+  await app.open({ rows: 60 });
+  await fillDrafts();
+  await pick("draft");
+  await app.control({ faults: { batch: 1 } }); // the only request fails, so there is a list to show
+  let held = null;
+  app.page.on("Fetch.requestPaused", (p) => { held = p.requestId; });
+  await app.page.send("Fetch.enable", { patterns: [{ urlPattern: "*/batch/publish" }] });
+  try {
+    await app.click("#ordBatchPublishBtn");
+    await app.until(() => held, "the request under way");
+    await app.key("Escape");
+    await app.click("#ordersSearchClear");
+    await app.eval("(document.getElementById('ordersTableWrap').focus(), true)");
+    await app.page.send("Fetch.continueRequest", { requestId: held });
+    await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result]').length > 0"), "result list");
+    assert.equal(await app.eval("document.activeElement.id"), "ordersTableWrap");
+    await app.key("a", { ctrl: true });
+    assert.equal(await selected(), 60);
   } finally { await app.page.send("Fetch.disable"); }
 });
 
