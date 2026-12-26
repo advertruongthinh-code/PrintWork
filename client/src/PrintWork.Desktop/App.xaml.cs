@@ -516,7 +516,7 @@ namespace PrintWork.Desktop
                 }
             }
 
-            var helpWin = new HelpWindow(Services.EmbeddedHelpLoader.Load(), this, screenKey, roleCode);
+            var helpWin = new HelpWindow(Services.EmbeddedHelpLoader.Load().WithoutWebOnly(), this, screenKey, roleCode);
             if (owner is not null && owner.IsVisible)
             {
                 helpWin.Owner = owner;

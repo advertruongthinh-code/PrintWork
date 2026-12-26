@@ -623,8 +623,8 @@ namespace PrintWork.Core.Tests
             string text = string.Empty;
             f.Bridge.NewOrders += list =>
             {
-                told.Add(list.Select(o => o.Id).ToList());
                 text = OfficeBridge.NewOrdersText(DesktopLocalizationProvider.Instance, list);
+                told.Add(list.Select(o => o.Id).ToList());
             };
             await f.SendAsync("GET", "workshop/board", null, 200);
             Assert.Empty(told);
@@ -642,6 +642,7 @@ namespace PrintWork.Core.Tests
 
             // 4 is over already: nothing to print. 2 was on the board and only changed.
             await GiveAsync("an.nv", 2, 4, 7);
+            await BridgeFixture.WaitAsync(() => told.Count == 1, "news");
             Assert.Equal(new long[] { 7 }, told.Single());
             OrderListItemResponse order = f.Data.Orders.Single(o => o.Id == 7);
             Assert.Contains(order.Code, text);
@@ -650,6 +651,7 @@ namespace PrintWork.Core.Tests
             await GiveAsync("binh.tv", 7);
             Assert.Single(told);
             await GiveAsync("an.nv", 7);
+            await BridgeFixture.WaitAsync(() => told.Count == 2, "news");
             Assert.Equal(2, told.Count);
             Assert.Equal(DesktopLocalizationProvider.Instance.Format(LocalizationKeys.KanbanNewOrders, 2),
                 OfficeBridge.NewOrdersText(DesktopLocalizationProvider.Instance, new[] { order, order }));

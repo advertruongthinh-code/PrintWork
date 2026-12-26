@@ -32,7 +32,10 @@ namespace PrintWork.Core.Tests
 
         [Theory]
         [InlineData(100, 60, 1200, 800, 1.0, 100, 60, 1200, 800)] // where it was
-        [InlineData(-7, 0, 974, 1047, 1.0, -7, 0, 974, 1047)] // snapped to the left half, with its unseen border
+        [InlineData(-7, 0, 1040, 1047, 1.0, -7, 0, 1040, 1047)] // snapped to the left, with its unseen border
+        [InlineData(1800, 1000, 1, 1, 1.0, 904, 408, 1024, 640)] // smaller than the window can be
+        [InlineData(1700, 900, 500, 300, 1.0, 904, 408, 1024, 640)]
+        [InlineData(100, 60, 500, 300, 2.0, -16, 0, 1952, 1056)] // the least size does not fit at 200 %
         [InlineData(2500, 300, 1200, 800, 1.0, 728, 248, 1200, 800)] // its monitor is gone
         [InlineData(-3000, -900, 1200, 800, 1.0, -8, 0, 1200, 800)]
         [InlineData(100, 60, 1200, 640, 1.5, 100, 60, 1800, 960)] // same size to the eye at 150 %

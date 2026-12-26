@@ -76,7 +76,7 @@ namespace PrintWork.Desktop
                     CaptureWindow(expandedSettings, Path.Combine(outDir, $"settings-endpoints-{suffix}.png"));
                 }
 
-                HelpContentService helpSvc = EmbeddedHelpLoader.Load();
+                HelpContentService helpSvc = EmbeddedHelpLoader.Load().WithoutWebOnly();
                 if (helpSvc.Chapters.Count != 5)
                 {
                     throw new InvalidOperationException($"Expected 5 embedded help chapters, found {helpSvc.Chapters.Count}.");
