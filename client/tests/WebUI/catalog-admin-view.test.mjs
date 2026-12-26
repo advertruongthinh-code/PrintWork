@@ -812,6 +812,15 @@ test("a new material half typed in the popover survives the reply to a rename", 
   assert.equal(await typed("#pcNewMatName"), "Canv");
 });
 
+test("no row can be added before the AD mapping has arrived", async () => {
+  await openCatalog("mgr-1", "catalogs");
+  await app.control({ faults: { roleMappingDelay: 600 } });
+  await app.click('#mainNav .sb-sub-btn[data-sub="ad_mapping"]');
+  assert.equal(await app.eval("Boolean(document.getElementById('adNewSid'))"), false);
+  await app.until(() => app.eval("Boolean(document.getElementById('adNewSid'))"), "the mapping and its new row");
+  assert.ok(await app.eval("document.querySelectorAll('#catTbody tr[data-ad-key]').length") > 0);
+});
+
 test("saving the AD mapping from a login older than 15 minutes keeps the draft and sends nothing", async () => {
   await openCatalog("mgr-1", "ad_mapping");
   await app.click("#adNewSid");
@@ -933,7 +942,8 @@ test("order and widths of the small tables are kept per table and go back with t
   const now = await heads();
   assert.deepEqual(now.map((c) => c[0]), ["s0", "s3", "s1", "s2", "s4", "s5"]);
   assert.equal(now.find((c) => c[0] === "s2")[1], was.find((c) => c[0] === "s2")[1] + 70);
-  await new Promise((r) => setTimeout(r, 300)); // past the 160 ms a save waits
+  // Two saves, each 160 ms late: a reload before the second one is stored would lose the order.
+  await app.until(() => app.eval("import('/js/core/store.js').then((m) => m.call('GET', m.API.uiLayout)).then((r) => ((r.data.tables.sessions || {}).columns || []).map((c) => c.key).join().startsWith('s0,s3'))"), "order stored");
 
   await openCatalog("mgr-1", "sessions", { keepLayout: 1 });
   await app.until(() => app.eval("document.querySelectorAll('#catTbody tr[data-ses-id]').length > 0"), "sessions");
@@ -944,7 +954,7 @@ test("order and widths of the small tables are kept per table and go back with t
 
   await app.click('#mainNav .sb-sub-btn[data-tab="catalog"][data-sub="sessions"]');
   await app.click("#roleBtn");
-  await app.eval("(document.querySelectorAll('#sharedPopover .gh-menu-item')[0].click(), true)");
+  await app.eval("(document.querySelectorAll('#sharedPopover .gh-menu-item')[1].click(), true)");
   await app.until(async () => (await heads()).map((c) => c[0]).join() === "s0,s1,s2,s3,s4,s5", "default order");
   assert.deepEqual(await heads(), was);
 });

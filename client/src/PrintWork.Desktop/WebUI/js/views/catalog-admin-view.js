@@ -1381,7 +1381,7 @@ export function initCatalogAdmin(app) {
     takeNewerMapping();
     $("catZoneBar").classList.add("hidden");
     if (!isManager()) { renderManagerOnly(); return; }
-    const disabled = adLocked();
+    const disabled = adLocked() || !adLoaded; // a row added to a mapping not read yet would keep the real one out
     const cols = [
       { key: "a0", label: t("Admin_AdSidCol"), width: 255, text: (m) => m.sid },
       { key: "a1", label: t("Admin_AdKindCol"), width: 122, text: (m) => kindText(m.kind) },
@@ -1394,7 +1394,7 @@ export function initCatalogAdmin(app) {
     const roleOpts = [{ value: "manager", label: t("Role_manager") }, { value: "coordinator", label: t("Role_coordinator") }, { value: "operator", label: t("Role_operator") }];
 
     const tbody = clear($("catTbody"));
-    if (!rows.length && disabled) {
+    if (!rows.length && adLocked()) {
       const tr = el("tr", "pw-empty-row");
       const td = el("td", "pw-empty-cell", t(adZoneBlocked ? "Admin_AdOfficeLanRequired" : "Admin_AdEmpty"));
       td.colSpan = cols.length + 1;
