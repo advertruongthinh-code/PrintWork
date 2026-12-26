@@ -489,8 +489,13 @@ async fn automatic_closing_is_off_until_a_manager_switches_it_on() {
     let audit = || {
         let rows = must(h.db.list_admin_audit_logs(), "audit");
         rows.into_iter()
-            .filter(|row| row.action_type == "update_setting")
-            .map(|row| format!("{} {}", row.actor_username, row.target_id))
+            .filter(|row| row.target_type == "app_setting")
+            .map(|row| {
+                format!(
+                    "{} {} {}",
+                    row.actor_username, row.action_type, row.target_id
+                )
+            })
             .collect::<Vec<_>>()
     };
     assert_eq!(state().await, json!([14, false]));
@@ -536,10 +541,13 @@ async fn automatic_closing_is_off_until_a_manager_switches_it_on() {
     boss.ok("PUT", SETTINGS, Some(both)).await;
     assert_eq!(state().await, json!([7, false]));
     assert_eq!(closed(), 0);
-    let mut rows = audit();
-    rows.sort();
-    let (days, switch) = ("boss file_retention_days", "boss monthly_auto_close");
-    assert_eq!(rows, [days, days, switch, switch]);
+    let newest_first = [
+        "boss disable_setting monthly_auto_close",
+        "boss update_setting file_retention_days",
+        "boss update_setting file_retention_days",
+        "boss enable_setting monthly_auto_close",
+    ];
+    assert_eq!(audit(), newest_first);
 }
 
 #[tokio::test]
@@ -608,24 +616,46 @@ async fn a_month_closed_before_its_end_gets_a_full_automatic_version() {
             assert_eq!(versions[1][field], early[field], "{month} {field}");
         }
     }
+}
 
-    // The end of the month itself is the first moment that counts as a full closing.
+#[tokio::test]
+async fn one_version_made_after_the_month_is_enough_and_early_ones_get_one_automatic_version() {
+    let h = TestHarness::new(0);
+    h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    switch_auto_close(&boss, true).await;
+    seed_order(&h, Some(at("2020-02", DAY)));
     let end = at("2020-03", 0);
-    for (month_end_offset, expected) in [(-1, 2), (0, 1)] {
+    let mut automatic = Vec::new();
+    // When each closing by hand was made, in milliseconds from the end of the month.
+    for made in [
+        &[-1][..],
+        &[0],
+        // The clock was set back between the two: the full version still counts.
+        &[0, -1],
+        &[-2, -1],
+    ] {
         sql(
             &h,
             "DELETE FROM monthly_report_items; DELETE FROM monthly_reports;",
         );
-        seed_order(&h, Some(at("2020-02", DAY)));
-        close(&boss, "2020-02").await;
-        let created = end + month_end_offset;
-        sql(
+        for offset in made {
+            let id = close(&boss, "2020-02").await["id"].clone();
+            let created = end + offset;
+            sql(
+                &h,
+                &format!("UPDATE monthly_reports SET created_at = {created} WHERE id = {id}"),
+            );
+        }
+        for offset in [DUE, DUE + 30_000, 9 * DAY] {
+            h.db.run_monthly_auto_close_pass(at("2020-03", offset), &mut None);
+        }
+        automatic.push(count_rows(
             &h,
-            &format!("UPDATE monthly_reports SET created_at = {created}"),
-        );
-        h.db.run_monthly_auto_close_pass(at("2020-03", DUE), &mut None);
-        assert_eq!(reports(&boss, "2020-02").await.len(), expected);
+            "SELECT COUNT(*) FROM monthly_reports WHERE kind = 'auto'",
+        ));
     }
+    assert_eq!(automatic, [1, 0, 0, 1]);
 }
 
 #[tokio::test]

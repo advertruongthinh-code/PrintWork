@@ -116,17 +116,23 @@ impl Db {
         if let Some(days) = file_retention_days
             && days != before.file_retention_days
         {
-            changes.push(("file_retention_days", days.to_string()));
+            changes.push(("update_setting", "file_retention_days", days.to_string()));
         }
         if let Some(enabled) = monthly_auto_close
             && enabled != before.monthly_auto_close
         {
-            changes.push(("monthly_auto_close", enabled.to_string()));
+            // The audit row has no value column, so the action says which way it was switched.
+            let action = if enabled {
+                "enable_setting"
+            } else {
+                "disable_setting"
+            };
+            changes.push((action, "monthly_auto_close", enabled.to_string()));
         }
         if changes.is_empty() {
             return Ok(before);
         }
-        for (key, value) in &changes {
+        for (action, key, value) in &changes {
             tx.execute(
                 "INSERT INTO app_settings (key, value, updated_at, updated_by_username, network_zone)
                  VALUES (?1, ?2, ?3, ?4, ?5)
@@ -140,7 +146,7 @@ impl Db {
             insert_admin_audit_log(
                 &tx,
                 actor_username,
-                "update_setting",
+                action,
                 "app_setting",
                 key,
                 zone,
@@ -151,7 +157,7 @@ impl Db {
         touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
         let after = read_admin_settings(&tx)?;
         tx.commit()?;
-        for (key, value) in &changes {
+        for (_, key, value) in &changes {
             tracing::info!(key, value, username = actor_username, "setting changed");
         }
         Ok(after)
