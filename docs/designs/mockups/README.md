@@ -4,7 +4,7 @@
 
 ## 1. Nguồn chuẩn hình ảnh đã duyệt
 
-*   **Chuẩn gốc:** [printwork-client-v2-office-mockup.html](printwork-client-v2-office-mockup.html) (SHA-256: `4c9adb37f49d7463a257c5996273bed6046abe8cf93d207d9fe9ea28ced13198`). Mọi cửa sổ PrintWork tự vẽ phải tuân theo hệ thống token, khoảng đệm, bảng, thanh công cụ, thanh đáy, trình đơn nổi và hộp xác nhận trong bản Office này.
+*   **Chuẩn gốc:** [printwork-client-v2-office-mockup.html](printwork-client-v2-office-mockup.html) (SHA-256: `10cd5b442f911a81a9ccd86afbae5355c556266ba84eaebd6ce940da515c033c`). Mọi cửa sổ PrintWork tự vẽ phải tuân theo hệ thống token, khoảng đệm, bảng, thanh công cụ, thanh đáy, trình đơn nổi và hộp xác nhận trong bản Office này.
 *   **Quy chuẩn hệ thống thiết kế:** [DESIGN.md](../../../DESIGN.md) và [dữ liệu Impeccable](../../../.impeccable/design.json) trích xuất trực tiếp các token Sáng/Tối, chữ, bán kính bo, bóng đổ và quy tắc thành phần từ bản Office chuẩn.
 *   **CSS dùng chung:** [printwork-shared-ui.css](printwork-shared-ui.css) chứa bảng biến màu và kiểu dùng chung cho Đăng nhập và Deployer v2.
 
@@ -44,7 +44,7 @@ Toàn bộ địa chỉ mạng (`10.0.0.10`, `pw.truongthinhads.vn`, `100.100.99
 
 ## 5. Kiểm tra ngoại tuyến
 
-1. Kiểm tra mã băm SHA-256 tệp thuần (`Get-FileHash -Algorithm SHA256` hoặc `sha256sum` trên bản chuẩn hóa LF theo `.gitattributes`) của `printwork-client-v2-office-mockup.html` khớp `4c9adb37f49d7463a257c5996273bed6046abe8cf93d207d9fe9ea28ced13198`.
+1. Kiểm tra mã băm SHA-256 tệp thuần (`Get-FileHash -Algorithm SHA256` hoặc `sha256sum` trên bản chuẩn hóa LF theo `.gitattributes`) của `printwork-client-v2-office-mockup.html` khớp `10cd5b442f911a81a9ccd86afbae5355c556266ba84eaebd6ce940da515c033c`.
 2. Mở từng tệp `.html` trực tiếp trong trình duyệt (không cần kết nối NAS), kiểm tra cả hai chế độ Sáng và Tối ở kích thước `1280 × 1024` và `1366 × 768` (riêng Đăng nhập kiểm tra khung `440 × 454 px`).
 3. Kiểm tra thao tác bàn phím (`Tab`, `Enter`, `Esc`), chuyển đổi vai trò trên bản Office và đóng/hủy hộp thoại trên bản Deployer.
 4. Chạy `pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Repo` đạt `exit 0`.

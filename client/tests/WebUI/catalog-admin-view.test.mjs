@@ -145,7 +145,9 @@ test("manager views and revokes active system sessions while protecting current 
 });
 
 test("manager AD role mapping enforces >=1 manager, confirms with zone counts, handles 409 conflict, drift and 403 zone", async () => {
-  await openCatalog("mgr-1", "ad_mapping");
+  await openCatalog("mgr-1", "catalogs");
+  await app.control({ faults: { roleMappingRevokesAll: true } }); // a server from before revokes_changed_only
+  await app.click('#mainNav .sb-sub-btn[data-sub="ad_mapping"]');
   await app.until(() => app.eval("document.querySelectorAll('#catTbody tr[data-ad-key]').length >= 1"), "ad entries loaded");
 
   // Cannot change the only manager to coordinator.
@@ -166,6 +168,7 @@ test("manager AD role mapping enforces >=1 manager, confirms with zone counts, h
   await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "label confirm");
   await app.click("#pwConfirmCard .btn-primary");
   await app.until(() => app.eval("document.getElementById('adMappingSaveBar').classList.contains('hidden')"), "label saved");
+  assert.match(await toast(), /t\u00ean hi\u1ec3n th\u1ecb/);
 
   // Add a new coordinator SID, simulate concurrent change -> 409 conflict comparison, then confirm with zone counts.
   await app.click("#adNewSid");
@@ -176,7 +179,7 @@ test("manager AD role mapping enforces >=1 manager, confirms with zone counts, h
   await app.until(() => app.eval("!document.getElementById('adMappingSaveBar').classList.contains('hidden')"), "dirty after add");
 
   // Mutate server revision first so PUT returns 409 revision_conflict.
-  await app.control({ mutateRoleMapping: {}, faults: { keepSessionAfterReauth: true } });
+  await app.control({ mutateRoleMapping: {}, faults: { roleMappingRevokesAll: true, keepSessionAfterReauth: true } });
   await app.click("#adSaveBtn");
   await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "zone confirm");
   const confirmMsg = await app.eval("document.getElementById('pwConfirmMsg').textContent");
@@ -255,6 +258,7 @@ test("AD mapping warns to sign in again once the session is older than 15 minute
 const notice = (key) => app.eval("(document.querySelector('[data-notice=\"" + key + "\"]') || {}).textContent || ''");
 const sent = async (method, part) => (await app.control({})).writes.filter((w) => w.method === method && w.path.includes(part));
 const confirmText = () => app.until(() => app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden') ? '' : document.getElementById('pwConfirmMsg').textContent"), "confirm");
+const toast = () => app.eval("(document.getElementById('toastMsg') || {}).textContent || ''");
 const panel = () => app.eval("(() => { const p = document.getElementById('catConflictPanel'); return p.classList.contains('hidden') ? '' : p.textContent; })()");
 async function openCompat(actor) {
   await openCatalog(actor || "coord-1", "catalogs");
@@ -757,6 +761,58 @@ async function adChangedMeanwhile() {
   return entries.length;
 }
 const readAgain = () => app.until(() => app.eval("performance.getEntriesByType('resource').filter((r) => r.name.includes('/admin/role-mapping')).length >= 3"), "mapping read again").then(() => new Promise((r) => setTimeout(r, 200)));
+
+const saveAd = async () => { await app.click("#adSaveBtn"); return confirmText(); };
+const pickRole = async (row, role) => {
+  await app.click("#catTbody tr[data-ad-key]:nth-child(" + row + ') [data-ad-pick$=":role"]');
+  await app.click('#sharedPopover [data-pick="' + role + '"]');
+};
+
+test("a server that signs out only the people a save changes: the question says so, the answer counts them and the saver stays", async () => {
+  await openAd();
+  await pickRole(2, "operator");
+  assert.match(await app.eval("document.getElementById('adMappingSaveBar').textContent"), /Ch\u1ec9 ng\u01b0\u1eddi b\u1ecb \u0111\u1ed5i quy\u1ec1n/);
+  const asked = await saveAd();
+  assert.match(asked, /Ch\u1ec9 ng\u01b0\u1eddi b\u1ecb \u0111\u1ed5i quy\u1ec1n/);
+  assert.doesNotMatch(asked, /\d/); // no count of sessions that all stay
+  assert.match(asked, /nh\u00f3m trong AD gi\u1eef quy\u1ec1n c\u0169.*Thu h\u1ed3i phi\u00ean/); // the server knows the groups of the sign-in only
+  await app.click("#pwConfirmCard .btn-danger");
+  assert.match(await app.until(async () => /\d/.test(await toast()) && toast(), "said"), /: 1\.$/); // one open session of a coordinator
+  assert.doesNotMatch(await toast(), /t\u00ean hi\u1ec3n th\u1ecb/);
+
+  // A new entry changes nobody who is signed in.
+  await app.click("#adNewSid");
+  await app.type("S-1-5-21-1111111111-2222222222-3333333333-1999");
+  await app.key("Enter");
+  await saveAd();
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => /: 0\.$/.test(await toast()), "zero said");
+  await new Promise((r) => setTimeout(r, 200)); // the sign-out of an older server would have arrived
+  assert.equal(await app.eval("Boolean(document.querySelector('#catTbody tr[data-ad-key]'))"), true);
+
+  // Names only: the words of before.
+  await into(adDisplay(1));
+  await app.type("Mine");
+  await app.key("Enter");
+  assert.match(await saveAd(), /t\u00ean hi\u1ec3n th\u1ecb/);
+  await app.click("#pwConfirmCard .btn-primary");
+  await app.until(async () => /t\u00ean hi\u1ec3n th\u1ecb/.test(await toast()), "labels said");
+});
+
+test("an older server still warns about every session and signs the saver out", async () => {
+  await openCatalog("mgr-1", "catalogs");
+  await app.control({ faults: { roleMappingRevokesAll: true } });
+  await app.click('#mainNav .sb-sub-btn[data-sub="ad_mapping"]');
+  await adRows();
+  await app.click("#adNewSid");
+  await app.type("S-1-5-21-1111111111-2222222222-3333333333-1999");
+  await app.key("Enter");
+  assert.match(await app.eval("document.getElementById('adMappingSaveBar').textContent"), /c\u00e1c phi\u00ean \u0111ang m\u1edf/);
+  assert.match(await saveAd(), /X\u01b0\u1edfng: 2/);
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(() => app.eval("!document.querySelector('#catTbody tr[data-ad-key]')"), "signed out");
+  assert.doesNotMatch(await toast(), /\u00e1nh x\u1ea1 AD/);
+});
 
 test("a half-typed AD label survives a reconnect, and saving it over another manager's change asks first", async () => {
   await openAd();

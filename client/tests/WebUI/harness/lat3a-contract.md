@@ -138,14 +138,14 @@ Không thân. Mở hộp lưu của Windows, ghi toàn bộ bản chốt. `200 {
 | `POST /local/api/admin/sessions/batch-revoke` | `{session_ids}`, 1 đến 100 | `{succeeded: [{session_id, outcome}], failed: [{session_id, status_code}]}` |
 | `POST /local/api/admin/sessions/revoke-all` | không | `{revoked_count}` |
 | `GET /local/api/admin/diagnostics` | | `AdminDiagnosticsResponse` |
-| `GET /local/api/admin/role-mapping` | | `{schema_version, updated_utc, revision, hash, entries: [{sid, kind, role, display_name_snapshot}]}` |
-| `PUT /local/api/admin/role-mapping` | `{schema_version: 1, expected_revision, entries}` | như `GET` thêm `reauth_required`, `sessions_revoked` |
+| `GET /local/api/admin/role-mapping` | | `{schema_version, updated_utc, revision, hash, entries: [{sid, kind, role, display_name_snapshot}], revokes_changed_only}`; `revokes_changed_only` là `true` khi máy chủ chỉ đăng xuất người bị đổi quyền, máy chủ cũ không gửi |
+| `PUT /local/api/admin/role-mapping` | `{schema_version: 1, expected_revision, entries}` | như `GET` (không có `revokes_changed_only`) thêm `reauth_required` (chính phiên đang lưu bị thu hồi), `sessions_revoked` (số phiên bị thu hồi) |
 
 `PUT` ánh xạ: `409 revision_conflict` (giữ bản sửa để so), `409 role_mapping_drift`, `401 session_revoked`, `403 network_zone_forbidden`. Không tự gửi lại. Khi phiên kết thúc cùng một lần lưu, host chờ phản hồi của `PUT` rồi báo đúng một lần ở khay, đưa cửa sổ về Đăng nhập và gửi đúng một sự kiện `session_revoked` có `reason`; trang không tự báo thêm:
 
 | `reason` | Khi nào |
 | --- | --- |
-| `role_mapping_changed` | `200` với `reauth_required = true`: đã lưu, mọi phiên bị thu hồi |
+| `role_mapping_changed` | `200` với `reauth_required = true`: đã lưu, chính phiên đang lưu bị thu hồi (máy chủ cũ thu hồi mọi phiên) |
 | `role_mapping_not_saved` | `401`: máy chủ từ chối trước khi ghi, thường vì đăng nhập quá 15 phút |
 | `role_mapping_unknown` | mất phản hồi hoặc lỗi 5xx: đăng nhập lại và kiểm tra bản đang áp dụng |
 | không có | phiên kết thúc vì lý do khác |
@@ -179,4 +179,4 @@ Trước khi cho sửa, trang nên cảnh báo khi phiên hiện tại đã quá
 
 - `2026-12` chưa chốt; chốt trong lượt chạy rồi sửa một lệnh hoàn thành thì thành `has_divergence`. `2026-11` có hai bản chốt, chỉ bản cũ mang `has_post_finalize_changes`, nên là `matched`.
 - `--qa-scenario=workshop-queue` vào thẳng `op-1` với một mục `pending_sync`, một mục `conflict` và một cảnh báo.
-- `PUT` ánh xạ chỉ đổi nhãn thì giữ phiên; đổi `sid`, `kind` hoặc `role` thì `reauth_required = true` và kết thúc phiên.
+- `PUT` ánh xạ chỉ đổi nhãn thì giữ phiên; đổi `sid`, `kind` hoặc `role` thì thu hồi phiên của vai trò có dòng bị đổi hoặc gỡ, trừ phiên đang lưu; thêm dòng mới thì `sessions_revoked = 0`.

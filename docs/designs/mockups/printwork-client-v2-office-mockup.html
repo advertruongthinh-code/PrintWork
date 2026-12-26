@@ -9026,7 +9026,7 @@
       adSaveBar.classList.toggle("hidden", !showAdBar);
       if (showAdBar) {
         adSaveBar.innerHTML = `
-          <span style="font-size:12px;color:var(--ink-secondary);">Chưa lưu <code class="mono">role-mapping.json</code> — lưu sẽ thu hồi phiên đang mở.</span>
+          <span style="font-size:12px;color:var(--ink-secondary);">Chưa lưu <code class="mono">role-mapping.json</code>. Chỉ người bị đổi quyền phải đăng nhập lại.</span>
           <div class="toolbar-group">
             <button type="button" class="btn" id="adDiscardBtn">Hoàn tác</button>
             <button type="button" class="btn btn-primary" id="adSaveBtn">Lưu ánh xạ AD</button>
@@ -9041,21 +9041,26 @@
         $("adSaveBtn").onclick = () => {
           const mgrCount = AD_ROLE_MAPPINGS.filter((x) => x.role === "manager").length;
           if (mgrCount < 1) { showToast("Phải giữ ít nhất 1 Quản lý sản xuất trong ánh xạ AD"); return; }
+          // Sessions carry no SID here: a changed entry stands for everyone of its old role.
+          const lacks = (list, x) => !list.some((y) => y.sid === x.sid && y.kind === x.kind && y.role === x.role);
+          const lost = AD_ROLE_MAPPINGS_SAVED.filter((x) => lacks(AD_ROLE_MAPPINGS, x)).map((x) => x.role);
+          const rights = lost.length > 0 || AD_ROLE_MAPPINGS.some((x) => lacks(AD_ROLE_MAPPINGS_SAVED, x));
           requestConfirm({
             host: "catalog",
             actionKey: "save_ad_mapping",
-            message: "Lưu role-mapping.json và thu hồi các phiên khác?",
-            danger: true,
+            message: rights ? "Lưu ánh xạ AD và đổi quyền? Chỉ người bị đổi quyền phải đăng nhập lại, các phiên khác vẫn được giữ nguyên. Người vừa chuyển nhóm trong AD giữ quyền cũ tới lần đăng nhập sau; cần đổi ngay thì dùng Thu hồi phiên ở mục Phiên hệ thống." : "Lưu cập nhật tên hiển thị cho ánh xạ AD? Các phiên hiện tại vẫn được giữ nguyên.",
+            danger: rights,
             requireReason: false,
             allowSuppress: false,
             onConfirm: () => {
               AD_ROLE_MAPPINGS_SAVED = JSON.parse(JSON.stringify(AD_ROLE_MAPPINGS));
               state.adMappingDirty = false;
-              for (let i = SYSTEM_SESSIONS.length - 1; i >= 0; i--) {
-                if (!SYSTEM_SESSIONS[i].current) SYSTEM_SESSIONS.splice(i, 1);
+              const open = SYSTEM_SESSIONS.length;
+              for (let i = open - 1; i >= 0; i--) {
+                if (!SYSTEM_SESSIONS[i].current && lost.includes(SYSTEM_SESSIONS[i].role)) SYSTEM_SESSIONS.splice(i, 1);
               }
               renderCatalog();
-              showToast("Đã lưu role-mapping.json và thu hồi phiên cũ");
+              showToast(rights ? `Đã lưu ánh xạ AD và đổi quyền. Số phiên đã đăng xuất: ${open - SYSTEM_SESSIONS.length}.` : "Đã lưu tên hiển thị ánh xạ AD (không cần đăng nhập lại).");
             }
           });
         };
