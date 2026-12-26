@@ -324,6 +324,8 @@ button:focus-visible { outline: 2px solid var(--focus-blue); outline-offset: 1px
 
 /* Hide until the dictionary is applied, avoids a flash of empty labels */
 html:not(.pw-ready) body { visibility: hidden; }
+.pw-empty-state { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--ink-secondary); font-size: 12.5px; padding: 24px; }
+.pw-empty-state .btn { margin-left: 12px; }
 
 /* ===== Login shell 440 x 454 (docs/designs/mockups/printwork-client-v2-login-mockup.html) ===== */
 body.pw-login { overflow: hidden; display: flex; flex-direction: column; }

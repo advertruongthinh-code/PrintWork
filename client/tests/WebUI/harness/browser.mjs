@@ -51,7 +51,7 @@ export async function launch(start = startHarness) {
   if (!exe) throw new Error("Chrome or Edge is required; set CHROME_PATH");
   const profile = mkdtempSync(join(tmpdir(), "pw-webui-"));
   const chrome = spawn(exe, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run",
-    "--no-default-browser-check", "--force-color-profile=srgb", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+    "--no-default-browser-check", "--force-color-profile=srgb", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   let host;
   let wsUrl;
   try {
