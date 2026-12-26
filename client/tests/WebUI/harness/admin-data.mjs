@@ -43,9 +43,9 @@ export function createAdminMock(fixture, office, url) {
         pmMap.set(pm.printer_id, cur);
       });
       return {
-        printers: src.printers.map((p) => Object.assign({ read_token: "tok-p-" + p.id + "-1", delete_action: "archive", active: true }, p)),
-        materials: src.materials.map((m) => Object.assign({ read_token: "tok-m-" + m.id + "-1", delete_action: "archive", active: true }, m)),
-        post_processes: src.post_processes.map((pp) => Object.assign({ read_token: "tok-pp-" + pp.id + "-1", delete_action: "archive", active: true }, pp)),
+        printers: src.printers.map((p) => Object.assign({ read_token: "tok-p-" + p.id + "-1", delete_action: "archived", active: true }, p)),
+        materials: src.materials.map((m) => Object.assign({ read_token: "tok-m-" + m.id + "-1", delete_action: "archived", active: true }, m)),
+        post_processes: src.post_processes.map((pp) => Object.assign({ read_token: "tok-pp-" + pp.id + "-1", delete_action: "archived", active: true }, pp)),
         printer_materials: Array.from(pmMap.values())
       };
     }
@@ -98,7 +98,7 @@ export function createAdminMock(fixture, office, url) {
           assignee_username: "ha.lt", assignee_display_name: "L\u00ea Thu H\u00e0",
           performer_username: "an.nv", performer_display_name: "  Nguy\u1ec5n V\u0103n An ",
           printer_code: "TAIMES", printer_name: "Taimes T5",
-          material_name: "B\u1ea1t Hiflex", post_process_names: "\u0110\u1ee5c khoen",
+          material_name: "B\u1ea1t Hiflex",
           width_mm: 2000, height_mm: 1500, quantity: 2, area_mm2: 6000000,
           done_at: Date.parse("2026-11-20T14:00:00+07:00"), last_network_zone: "workshop_lan"
         },
@@ -107,7 +107,7 @@ export function createAdminMock(fixture, office, url) {
           assignee_username: "minh.pm", assignee_display_name: "Ph\u1ea1m Minh",
           performer_username: "", performer_display_name: "   ",
           printer_code: "TAIMES", printer_name: "taimes t5",
-          material_name: "Decal PP", post_process_names: "",
+          material_name: "Decal PP",
           width_mm: 1000, height_mm: 500, quantity: 1, area_mm2: 500000,
           done_at: Date.parse("2026-11-25T16:30:00+07:00"), last_network_zone: "office_lan"
         }
@@ -135,20 +135,33 @@ export function createAdminMock(fixture, office, url) {
     },
     {
       id: 11, username: "ha.lt", display_name: "L\u00ea Thu H\u00e0", role_code: "coordinator",
-      device_id: "PC-COORD-02", created_at: Date.parse("2026-12-16T08:10:00+07:00"),
-      expires_at: Date.parse("2026-12-16T16:10:00+07:00"), revoked_at: null, revoked_by: null,
+      device_id: "PC-COORD-02", created_at: nowMs - 110 * 60 * 1000,
+      expires_at: nowMs + 370 * 60 * 1000, revoked_at: null, revoked_by: null,
       created_network_zone: "office_lan", last_network_zone: "external_internet"
     },
     {
       id: 12, username: "an.nv", display_name: "Nguy\u1ec5n V\u0103n An", role_code: "operator",
-      device_id: "RIP-WIN7-01", created_at: Date.parse("2026-12-16T07:45:00+07:00"),
-      expires_at: Date.parse("2026-12-16T15:45:00+07:00"), revoked_at: null, revoked_by: null,
+      device_id: "RIP-WIN7-01", created_at: nowMs - 135 * 60 * 1000,
+      expires_at: nowMs + 345 * 60 * 1000, revoked_at: null, revoked_by: null,
       created_network_zone: "workshop_lan", last_network_zone: "workshop_lan"
     },
     {
       id: 13, username: "binh.tv", display_name: "Tr\u1ea7n B\u00ecnh", role_code: "operator",
-      device_id: "RIP-WIN7-02", created_at: Date.parse("2026-12-16T07:50:00+07:00"),
-      expires_at: Date.parse("2026-12-16T15:50:00+07:00"), revoked_at: null, revoked_by: null,
+      device_id: "RIP-WIN7-02", created_at: nowMs - 130 * 60 * 1000,
+      expires_at: nowMs + 350 * 60 * 1000, revoked_at: null, revoked_by: null,
+      created_network_zone: "workshop_lan", last_network_zone: "workshop_lan"
+    },
+    // The server lists ended sessions too, until its daily purge.
+    {
+      id: 14, username: "ha.lt", display_name: "L\u00ea Thu H\u00e0", role_code: "coordinator",
+      device_id: "PC-COORD-OLD", created_at: nowMs - 200 * 60 * 1000,
+      expires_at: nowMs + 280 * 60 * 1000, revoked_at: nowMs - 60 * 60 * 1000, revoked_by: "minh.pm",
+      created_network_zone: "office_lan", last_network_zone: "office_lan"
+    },
+    {
+      id: 15, username: "an.nv", display_name: "Nguy\u1ec5n V\u0103n An", role_code: "operator",
+      device_id: "RIP-WIN7-OLD", created_at: nowMs - 600 * 60 * 1000,
+      expires_at: nowMs - 120 * 60 * 1000, revoked_at: null, revoked_by: null,
       created_network_zone: "workshop_lan", last_network_zone: "workshop_lan"
     }
   ];
@@ -197,9 +210,12 @@ export function createAdminMock(fixture, office, url) {
     roleMapping: () => ({ schema_version: 1, updated_utc: rmUpdated, revision: rmRev, hash: rmHash, entries: rmEntries })
   };
 
+  const live = () => state.sessions.filter((s) => !s.revoked_at && s.expires_at > Date.now());
+  const revoke = (s) => Object.assign(s, { revoked_at: Date.now(), revoked_by: office.actor.username });
+
   function zonesCount() {
     const counts = { office_lan: 0, workshop_lan: 0, external_internet: 0 };
-    state.sessions.forEach((s) => {
+    live().forEach((s) => {
       const z = s.last_network_zone || s.created_network_zone;
       if (Object.prototype.hasOwnProperty.call(counts, z)) counts[z]++;
     });
@@ -209,7 +225,7 @@ export function createAdminMock(fixture, office, url) {
   function control(c) {
     if (c.archivesSupported !== undefined) state.archivesSupported = Boolean(c.archivesSupported);
     if (c.mutateCatalog) {
-      const { kind, id, name, max_width_mm, delete_action, material_ids } = c.mutateCatalog;
+      const { kind, id, name, max_width_mm, delete_action, material_ids, active } = c.mutateCatalog;
       if (kind === "printer_materials") {
         const pm = state.catalogs.printer_materials.find((x) => x.printer_id === id);
         if (pm) {
@@ -222,6 +238,7 @@ export function createAdminMock(fixture, office, url) {
         if (item) {
           if (name !== undefined) item.name = name;
           if (max_width_mm !== undefined) item.max_width_mm = max_width_mm;
+          if (active !== undefined) item.active = active;
           if (delete_action !== undefined) item.delete_action = delete_action;
           item.read_token = "tok-" + kind + "-" + id + "-" + (state.tokSeq++);
         }
@@ -250,6 +267,7 @@ export function createAdminMock(fixture, office, url) {
     if (path === "/local/api/reports/monthly" && req.method === "GET") {
       if (!isOff || office.faults.reportsPerm === 403) return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
       const ym = reqUrl.searchParams.get("year_month") || "2026-12";
+      office.loads.push(path + reqUrl.search);
       const rf = (office.faults.reportsByMonth && office.faults.reportsByMonth[ym]) || office.faults.reports;
       if (rf && rf.delay_ms) await new Promise((r) => setTimeout(r, rf.delay_ms));
       if (rf && rf.status && (rf.times === undefined || rf.times-- > 0)) return send(res, rf.status, { error_code: rf.error_code, message: "Err_" + rf.error_code });
@@ -264,7 +282,7 @@ export function createAdminMock(fixture, office, url) {
         if (!isMgr) delete copy.network_zone;
         return copy;
       });
-      const lid = "rep-" + (state.reportLoadSeq++);
+      const lid = office.faults.reportsUnsettled ? null : "rep-" + (state.reportLoadSeq++); // null: orders kept changing during the load
       state.activeReportLoadId = lid;
       state.activeReportMonth = ym;
       state.activeReportSnapIds = new Set(reps.map((r) => r.id));
@@ -286,6 +304,9 @@ export function createAdminMock(fixture, office, url) {
       if (!isOff) return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
       const ym = finMatch[1];
       office.writes.push({ method: "POST", path });
+      const ff = office.faults.finalize; // {delay_ms, status, error_code, saved}: saved says the server wrote it before the link dropped
+      if (ff && ff.delay_ms) await new Promise((r) => setTimeout(r, ff.delay_ms));
+      if (ff && ff.status && !ff.saved) return send(res, ff.status, { error_code: ff.error_code, message: "Err_" + ff.error_code });
       if (!state.months[ym]) state.months[ym] = { live_items: [], reports: [] };
       const m = state.months[ym];
       const nextRev = m.reports.reduce((mx, r) => Math.max(mx, r.revision_no), 0) + 1;
@@ -303,6 +324,7 @@ export function createAdminMock(fixture, office, url) {
       };
       m.reports.unshift(report);
       state.activeReportLoadId = null;
+      if (ff && ff.status) return send(res, ff.status, { error_code: ff.error_code, message: "Err_" + ff.error_code });
       return send(res, 201, { report, items: m.live_items });
     }
 
@@ -362,7 +384,7 @@ export function createAdminMock(fixture, office, url) {
         active: true,
         sort_order: body.sort_order || list.length + 1,
         read_token: "tok-" + kind + "-" + id + "-" + (state.tokSeq++),
-        delete_action: "hard_delete"
+        delete_action: "hard_deleted"
       };
       if (kind === "printers") {
         item.code = String(body.code || "").trim().toUpperCase();
@@ -398,7 +420,7 @@ export function createAdminMock(fixture, office, url) {
       const expAct = reqUrl.searchParams.get("expected_action");
       office.writes.push({ method: "DELETE", path, expTok, expAct });
       if (expTok !== item.read_token || expAct !== item.delete_action) return send(res, 409, { error_code: "revision_conflict", message: "Err_revision_conflict" });
-      if (expAct === "hard_deleted" || expAct === "hard_delete") list.splice(list.indexOf(item), 1);
+      if (expAct === "hard_deleted") list.splice(list.indexOf(item), 1);
       else {
         item.active = false;
         item.read_token = "tok-" + kind + "-" + id + "-" + (state.tokSeq++);
@@ -417,9 +439,9 @@ export function createAdminMock(fixture, office, url) {
       if (!isMgr) return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
       const sid = Number(revOne[1]);
       office.writes.push({ method: "POST", path });
-      const idx = state.sessions.findIndex((s) => s.id === sid);
-      if (idx < 0) return send(res, 404, { error_code: "catalog_item_not_found", message: "Err_catalog_item_not_found" });
-      state.sessions.splice(idx, 1);
+      const found = state.sessions.find((s) => s.id === sid);
+      if (!found) return send(res, 404, { error_code: "catalog_item_not_found", message: "Err_catalog_item_not_found" });
+      revoke(found);
       return send(res, 204, "");
     }
     if (path === "/local/api/admin/sessions/batch-revoke" && req.method === "POST") {
@@ -430,10 +452,10 @@ export function createAdminMock(fixture, office, url) {
       const succeeded = [];
       const failed = [];
       ids.forEach((sid) => {
-        const idx = state.sessions.findIndex((s) => s.id === sid);
-        if (idx >= 0) {
-          state.sessions.splice(idx, 1);
-          succeeded.push({ session_id: sid, outcome: "revoked" });
+        const found = state.sessions.find((s) => s.id === sid);
+        if (found && !(office.faults.revokeGone || []).includes(sid)) {
+          succeeded.push({ session_id: sid, outcome: found.revoked_at ? "already_revoked" : "revoked" });
+          revoke(found);
         } else failed.push({ session_id: sid, status_code: 404 });
       });
       return send(res, 200, { succeeded, failed });
@@ -441,15 +463,18 @@ export function createAdminMock(fixture, office, url) {
     if (path === "/local/api/admin/sessions/revoke-all" && req.method === "POST") {
       if (!isMgr) return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
       office.writes.push({ method: "POST", path });
-      const n = state.sessions.length;
-      state.sessions.length = 0;
+      const open = state.sessions.filter((s) => !s.revoked_at);
+      const n = open.length;
+      open.forEach(revoke);
       return send(res, 200, { revoked_count: n });
     }
 
     // ----- Admin Role Mapping (manager + office_lan only) -----
     if (path === "/local/api/admin/role-mapping" && req.method === "GET") {
       if (!isMgr || office.faults.adminPerm === 403) return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
-      if (office.faults.roleMappingZone === 403) return send(res, 403, { error_code: "network_zone_forbidden", message: "Err_network_zone_forbidden" });
+      const zone = office.faults.roleMappingZone;
+      if (office.faults.roleMappingDelay) await new Promise((r) => setTimeout(r, office.faults.roleMappingDelay));
+      if (zone === 403) return send(res, 403, { error_code: "network_zone_forbidden", message: "Err_network_zone_forbidden" });
       return send(res, 200, state.roleMapping());
     }
     if (path === "/local/api/admin/role-mapping" && req.method === "PUT") {
@@ -458,7 +483,12 @@ export function createAdminMock(fixture, office, url) {
       const body = await readBody(req);
       office.writes.push({ method: "PUT", path, body });
       if (office.faults.roleMappingDrift) return send(res, 409, { error_code: "role_mapping_drift", message: "Err_role_mapping_drift" });
-      if (office.faults.roleMappingStaleSession) return send(res, 401, { error_code: "session_revoked", message: "Err_session_revoked" });
+      // Any save, labels included, from a login older than 15 minutes ends that session before anything is written.
+      if (Date.now() - state.sessions.find((s) => s.id === state.currentSessionId).created_at > 15 * 60000) {
+        office.signedOut = true;
+        setTimeout(() => push("session_revoked", { reason: "role_mapping_not_saved" }), 20);
+        return send(res, 401, { error_code: "session_revoked", message: "Err_session_revoked" });
+      }
       if (body.expected_revision !== rmRev) return send(res, 409, { error_code: "revision_conflict", message: "Err_revision_conflict" });
       const next = Array.isArray(body.entries) ? body.entries : [];
       if (!next.some((e) => e.role === "manager")) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
@@ -468,14 +498,14 @@ export function createAdminMock(fixture, office, url) {
       }
       const nextHash = permHash(next);
       const reauth = nextHash !== rmHash;
-      const revoked = reauth ? state.sessions.length : 0;
+      const revoked = reauth ? state.sessions.filter((s) => !s.revoked_at).length : 0;
       rmEntries = next.map((e) => ({ sid: e.sid, kind: e.kind, role: e.role, display_name_snapshot: e.display_name_snapshot || null }));
       rmRev = sha(JSON.stringify(rmEntries) + "-" + (state.tokSeq++));
       rmHash = nextHash;
       rmUpdated = "2026-12-16T03:00:00Z";
       if (reauth) {
-        state.sessions.length = 0;
         if (!office.faults.keepSessionAfterReauth) {
+          state.sessions.filter((s) => !s.revoked_at).forEach(revoke);
           office.signedOut = true;
           setTimeout(() => push("session_revoked", { reason: "role_mapping_changed" }), 20);
         }

@@ -381,6 +381,12 @@ export function initArchives(app) {
       detailId: activeDetailId
     });
   }
+  // Packages may hold the same order numbers: the selection of the one left behind must not reach the next, nor its saved state be emptied.
+  function leaveTab() {
+    saveActiveTabState();
+    activeId = null;
+    table.select([], null);
+  }
   function restoreTabState(id) {
     const saved = tabStates.get(id);
     tokens = saved ? JSON.parse(JSON.stringify(saved.tokens || [])) : [];
@@ -688,9 +694,9 @@ export function initArchives(app) {
   function openArchiveTab(id, activate) {
     if (!archives.some((a) => a.archive_id === id)) return;
     closePopover();
-    if (activeId) saveActiveTabState();
     if (openIds.indexOf(id) < 0) openIds.push(id);
     if (activate !== false) {
+      leaveTab();
       activeId = id;
       restoreTabState(id);
     }
@@ -699,7 +705,7 @@ export function initArchives(app) {
   function switchArchiveTab(idOrNull) {
     closePopover();
     if (activeId === idOrNull) return;
-    if (activeId) saveActiveTabState();
+    leaveTab();
     activeId = idOrNull;
     if (activeId) restoreTabState(activeId);
     render();
@@ -709,11 +715,12 @@ export function initArchives(app) {
     const idx = openIds.indexOf(id);
     if (idx < 0) return;
     openIds.splice(idx, 1);
-    tabStates.delete(id);
     if (activeId === id) {
+      leaveTab();
       activeId = openIds.length ? (openIds[Math.min(idx, openIds.length - 1)] || null) : null;
       if (activeId) restoreTabState(activeId);
     }
+    tabStates.delete(id);
     render();
   }
 
@@ -873,6 +880,8 @@ export function initArchives(app) {
     const bodyHost = clear($("archDetailBody"));
     const detail = activeDetailId !== null && ar.details ? ar.details[String(activeDetailId)] : null;
     if (!detail || !detail.order) {
+      delete pane.dataset.archiveId;
+      delete pane.dataset.orderId;
       titleHost.appendChild(el("span", "rp-code pw-rp-muted", t("Panel_DetailTitle")));
       bodyHost.appendChild(el("div", "pw-empty-state pw-empty-top", t("Office_InspectorEmpty")));
       return;

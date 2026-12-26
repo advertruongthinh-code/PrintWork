@@ -352,6 +352,11 @@ export function initReports(app) {
   let loadGen = 0;
   let loadId = null;
   let loading = false;
+  let again = false; // the month changed on the server while it was loading
+  let known = true; // false: the shown month could not be read, so it has no figures
+  const finalizing = new Set(); // months with a finalize request running
+  const unsure = new Map(); // month -> its newest revision before a finalize whose answer was lost
+  const newestRev = () => (reports.length ? Number(reports[0].revision_no) : 0);
   let loadError = "";
   let liveItemsRaw = [];
   let rows = [];
@@ -902,6 +907,7 @@ export function initReports(app) {
       ["kpiLatest", t("Rep_KpiLatest"), latest ? t("Rep_RevFormat", latest.revision_no) : t("Kpi_NoSnapshot"), "kpi-val" + (latest ? " num" : " is-muted")],
       ["kpiReconcile", t("Rep_Reconcile"), recText, recCls]
     ];
+    if (!known) cards.forEach((c) => { c[2] = "\u2014"; c[3] = "kpi-val is-muted"; });
     cards.forEach(([id, lbl, val, cls]) => {
       const card = el("div", "kpi-box");
       card.dataset.kpi = id;
@@ -1146,7 +1152,7 @@ export function initReports(app) {
     const canLive = Boolean(loadId) && !loading && table.view.length > 0 && !filterError;
     const snapTarget = selectedSnapshot() || (reports.length ? reports[0] : null);
     if ($("repExportBtn")) $("repExportBtn").disabled = !canLive && !snapTarget;
-    if ($("repFinalizeBtn")) $("repFinalizeBtn").disabled = loading || !loadId;
+    if ($("repFinalizeBtn")) $("repFinalizeBtn").disabled = loading || !loadId || finalizing.has(shownMonth) || unsure.has(shownMonth);
   }
 
   async function exportLive(format) {
@@ -1208,28 +1214,38 @@ export function initReports(app) {
     $("repFinalizeBtn").addEventListener("click", async () => {
       const targetYm = shownMonth;
       const ok = await requestConfirm({ message: t("Rep_FinalizeConfirm", fmtMonth(targetYm)), danger: false });
-      if (!ok) return;
-      loadId = null;
+      if (!ok || finalizing.has(targetYm) || unsure.has(targetYm)) return;
+      const before = newestRev();
+      const key = "reports-finalize-" + targetYm;
+      finalizing.add(targetYm);
+      setNotice(key, null);
       syncActionButtons();
       const res = await call("POST", EP.finalize(targetYm));
-      if (res.status === 0) {
-        setNotice("reports-finalize", {
+      finalizing.delete(targetYm);
+      if (res.status === 0 || res.status >= 500) {
+        // The server may have written it: locked until the month is read again (settleFinalize), never sent again by itself.
+        unsure.set(targetYm, before);
+        setNotice(key, {
           tab: "reports", danger: true, text: t("Rep_FinalizeUnknown"),
-          actions: [[t("Office_Reload"), () => { setNotice("reports-finalize", null); reload(); }]]
+          actions: [[t("Office_Reload"), () => switchMonth(targetYm)]]
         });
-        reload();
-        return;
-      }
-      if (!res.ok) {
-        showToast(errorText(res));
-        reload();
-        return;
-      }
-      setNotice("reports-finalize", null);
-      const rev = res.data && res.data.report ? res.data.report.revision_no : "";
-      showToast(t("Rep_FinalizeDone", fmtMonth(targetYm), rev));
+      } else if (!res.ok) showToast(errorText(res));
+      else showToast(t("Rep_FinalizeDone", fmtMonth(targetYm), res.data && res.data.report ? res.data.report.revision_no : ""));
       reload();
     });
+  }
+
+  // The month was just read: its newest revision answers what a lost reply left open.
+  function settleFinalize() {
+    if (!unsure.has(shownMonth)) return;
+    const key = "reports-finalize-" + shownMonth;
+    const written = newestRev() > unsure.get(shownMonth);
+    unsure.delete(shownMonth);
+    setNotice(key, written ? null : {
+      tab: "reports", danger: true, text: t("Rep_FinalizeNotWritten", fmtMonth(shownMonth)),
+      actions: [[t("Btn_Close"), () => setNotice(key, null)]]
+    });
+    if (written) showToast(t("Rep_FinalizeDone", fmtMonth(shownMonth), newestRev()));
   }
 
   // ---------- Month Navigation & Load ----------
@@ -1255,6 +1271,7 @@ export function initReports(app) {
     const wantYm = yearMonth;
     const gen = ++loadGen;
     loading = true;
+    again = false;
     loadId = null;
     delete wrap.dataset.loadedMonth;
     syncActionButtons();
@@ -1268,7 +1285,9 @@ export function initReports(app) {
 
     if (!res.ok) {
       loadError = errorText(res);
-      if (res.status === 403) {
+      if (res.status === 403 || wantYm !== shownMonth) {
+        shownMonth = wantYm;
+        known = false;
         liveItemsRaw = [];
         rows = [];
         reports = [];
@@ -1283,11 +1302,13 @@ export function initReports(app) {
         actions: [[t("Update_Retry"), reload]]
       });
       syncActionButtons();
+      if (again) reload();
       return;
     }
 
     setNotice("reports-load", null);
     loadError = "";
+    known = true;
     const d = res.data || {};
     shownMonth = d.year_month || wantYm;
     setMonthLabel(shownMonth);
@@ -1300,7 +1321,9 @@ export function initReports(app) {
     reconciliation = reports.length ? evaluateReconciliation(reports) : (d.reconciliation || "not_finalized");
     if (selectedSnapId !== null && !reports.some((r) => r.id === selectedSnapId)) selectedSnapId = null;
     wrap.dataset.loadedMonth = shownMonth;
+    settleFinalize();
     renderAll();
+    if (again) reload();
   }
 
   function renderAll() {
@@ -1327,8 +1350,9 @@ export function initReports(app) {
     table.render();
   });
   store.on("layout", applyLayout);
-  store.on("local.refresh", (d) => { if (d && d.scope === "reports" && wrap.dataset.loadedMonth) reload(); });
-  store.on("reconnected", () => { if (wrap.dataset.loadedMonth) reload(); });
+  const changed = () => { if (loading) again = true; else if (loadGen) reload(); }; // loadGen 0: never opened
+  store.on("local.refresh", (d) => { if (d && d.scope === "reports") changed(); });
+  store.on("reconnected", changed);
   store.on("session-end", () => {
     loadGen++;
     loadId = null;

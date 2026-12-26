@@ -157,6 +157,24 @@ function inPeriod(o, from, through) {
   return Boolean(day) && day >= from && day <= through;
 }
 
+// PUT ui-layout as OfficeBridge.PutLayout reads it: keys it does not know are dropped, a patch with none it knows is refused.
+const isNum = (v, lo, hi) => typeof v === "number" && v >= lo && v <= hi;
+const LAYOUT_KEYS = {
+  display_dim_unit: (v) => ["mm", "cm", "m"].includes(v),
+  display_area_unit: (v) => ["m2", "cm2"].includes(v),
+  sidebar_mode: (v) => ["open", "slim", "shut"].includes(v),
+  sidebar_width: (v) => isNum(v, 232, 360),
+  inspector_pinned: (v) => typeof v === "boolean",
+  inspector_width: (v) => isNum(v, 300, 540),
+  dropzone_pinned: (v) => typeof v === "boolean",
+  dropzone_height: (v) => isNum(v, 136, 360),
+  reports_layout: (v) => typeof v.snap_open === "boolean" && ["bottom", "right", "top", "left"].includes(v.split_dir) && isNum(v.snap_size, 120, 640),
+  catalog_layout: (v) => v.split_dir === "vertical" && isNum(v.top_size, 20, 80),
+  // the types of KanbanLayout in OfficeBridge.Workshop.cs
+  kanban: (k) => ["group_by", "sort_by", "sort_direction"].every((x) => typeof k[x] === "string") && ["collapsed_columns", "collapsed_groups"].every((x) => k[x].every((v) => typeof v === "string")) && k.pinned_order_ids.every(Number.isInteger)
+};
+const PANE_DEFAULTS = { reports_layout: { snap_open: true, split_dir: "bottom", snap_size: 184 }, catalog_layout: { split_dir: "vertical", top_size: 58 } };
+
 const documentId = () => String(documentNo).padStart(32, "0");
 async function officeApi(req, res, path, url) {
   const role = office.actor ? office.actor.role : "coordinator";
@@ -193,18 +211,19 @@ async function officeApi(req, res, path, url) {
   if (path === "/local/api/orders" && req.method === "GET") return send(res, 200, listResponse(office.orders, true));
   if (path === "/local/api/ui-layout") {
     // Kept per account across page loads, as LocalConfigStore does.
-    const saved = layouts.get(office.actor.username) || { display_dim_unit: "mm", display_area_unit: "m2", tables: {} };
+    const saved = layouts.get(office.actor.username) || { display_dim_unit: "mm", display_area_unit: "m2", ...PANE_DEFAULTS, tables: {} };
     if (req.method === "PUT") {
       if (req.headers["x-printwork-document"] !== documentId()) return send(res, 409, { error_code: "stale_window", message: "Err_stale_window" });
       const body = await readBody(req);
-      const k = body.patch && body.patch.kanban; // the types of KanbanLayout in OfficeBridge.Workshop.cs
-      if (k && !(["group_by", "sort_by", "sort_direction"].every((x) => typeof k[x] === "string") && ["collapsed_columns", "collapsed_groups"].every((x) => k[x].every((v) => typeof v === "string")) && k.pinned_order_ids.every(Number.isInteger))) {
+      const patch = body.patch || {};
+      const known = Object.keys(patch).filter((k) => LAYOUT_KEYS[k]);
+      if (body.table_id ? !["orders", "report-items", "archive-orders"].includes(body.table_id) || !Array.isArray(patch.columns) || patch.kanban : patch.columns || !known.length || !known.every((k) => LAYOUT_KEYS[k](patch[k]))) {
         return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
       }
-      if (body.table_id) saved.tables[body.table_id] = body.patch; else Object.assign(saved, body.patch);
+      if (body.table_id) saved.tables[body.table_id] = patch; else known.forEach((k) => { saved[k] = patch[k]; });
       layouts.set(office.actor.username, saved);
     } else if (req.method === "DELETE") {
-      const kept = { display_dim_unit: saved.display_dim_unit, display_area_unit: saved.display_area_unit, tables: {} };
+      const kept = { display_dim_unit: saved.display_dim_unit, display_area_unit: saved.display_area_unit, ...PANE_DEFAULTS, tables: {} };
       layouts.set(office.actor.username, kept);
       return send(res, 200, kept);
     }
@@ -217,7 +236,7 @@ async function officeApi(req, res, path, url) {
   if (path === "/local/api/catalogs") {
     const names = office.dataset === "fixture" ? null : { printers: OFFICE_PRINTERS, materials: OFFICE_MATERIALS, post_processes: OFFICE_POST };
     if (!names) return send(res, 200, fixture.catalogs);
-    const mk = (list, p) => list.map((name, i) => ({ id: i + 1, name, active: true, read_token: p + (i + 1), delete_action: "archive" }));
+    const mk = (list, p) => list.map((name, i) => ({ id: i + 1, name, active: true, read_token: p + (i + 1), delete_action: "archived" }));
     return send(res, 200, { printers: mk(names.printers, "qa-p").map((p, i) => Object.assign(p, { max_width_mm: PRINTER_WIDTH_MM[i] })), materials: mk(names.materials, "qa-m"), post_processes: mk(names.post_processes, "qa-pp"), printer_materials: PRINTER_MATERIALS });
   }
   if (path === "/local/api/dropzone/files" && req.method === "GET") return send(res, 200, { items: office.dropzone });

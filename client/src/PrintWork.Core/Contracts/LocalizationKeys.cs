@@ -131,6 +131,11 @@ namespace PrintWork.Core.Contracts
         public const string RepNextMonth = "Rep_NextMonth";
         public const string RepFinalizeDone = "Rep_FinalizeDone";
         public const string RepFinalizeUnknown = "Rep_FinalizeUnknown";
+        public const string RepFinalizeNotWritten = "Rep_FinalizeNotWritten";
+        public const string AdminSessionRevokeFailed = "Admin_SessionRevokeFailed";
+        public const string AdminDeleteManyConfirm = "Admin_DeleteManyConfirm";
+        public const string AdminDeleteManyHard = "Admin_DeleteManyHard";
+        public const string AdminAdSessionTooOld = "Admin_AdSessionTooOld";
         public const string RepExportBtn = "Rep_ExportBtn";
         public const string RepExportLiveXlsx = "Rep_ExportLiveXlsx";
         public const string RepExportLiveCsv = "Rep_ExportLiveCsv";

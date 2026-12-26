@@ -87,6 +87,29 @@ test("two open mock archives with duplicate order ID 101 keep completely isolate
   await app.until(() => app.eval("document.getElementById('archDetailFilterBox').dataset.resultCount === '2'"), "reopened arc-a fresh");
 });
 
+test("going from a package to another keeps what was picked in each", async () => {
+  await openArchives();
+  const pick = async (code) => {
+    const idx = await app.eval("Array.from(document.querySelectorAll('#archTbody tr[data-row-idx]')).findIndex((r) => r.textContent.includes('" + code + "'))");
+    await app.click('#archTbody tr[data-row-idx="' + idx + '"] td[data-col-key="customer"]');
+  };
+  const picked = () => app.eval("[document.getElementById('archDetailPane').dataset.archiveId || '', document.getElementById('archDetailPane').dataset.orderId || '', document.querySelectorAll('#archTbody tr.selected').length].join()");
+  await app.until(() => app.eval("Boolean(document.querySelector('#archListTbody tr[data-archive-id]'))"), "list");
+  await app.dblclick('#archListTbody tr[data-archive-id="arc-b"]');
+  await app.until(() => app.eval("document.querySelectorAll('#archTbody tr[data-row-idx]').length === 1"), "arc-b rows");
+  await pick("PW-101");
+  await app.until(async () => (await picked()) === "arc-b,101,1", "picked in B");
+  await app.click('#archTabsBar [data-arch-tab="list"]');
+  await app.dblclick('#archListTbody tr[data-archive-id="arc-a"]');
+  await app.until(() => app.eval("document.querySelectorAll('#archTbody tr[data-row-idx]').length === 2"), "arc-a rows");
+  assert.equal(await picked(), ",,0"); // both packages hold order 101
+  await pick("PW-102"); // only A holds it
+  await app.until(async () => (await picked()) === "arc-a,102,1", "picked in A");
+  await app.click('#archTabsBar [data-arch-tab="arc-b"]');
+  await app.until(() => app.eval("document.querySelectorAll('#archTbody tr[data-row-idx]').length === 1"), "back in B");
+  assert.equal(await picked(), "arc-b,101,1");
+});
+
 test("403 permission loss clears archives and shows notice", async () => {
   await app.open({ actor: "coord-1", rows: 20 });
   await app.control({ faults: { archivesPerm: 403 } });

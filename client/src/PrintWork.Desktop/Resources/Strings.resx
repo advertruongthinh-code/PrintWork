@@ -1206,6 +1206,11 @@
   <data name="Rep_FinalizeDone" xml:space="preserve">
     <value>Đã chốt báo cáo tháng {0} (Rev {1}).</value>
   </data>
+  <data name="Rep_FinalizeNotWritten" xml:space="preserve"><value>Tháng {0} chưa có bản chốt mới sau lần mất kết nối. Có thể chốt lại.</value></data>
+  <data name="Admin_SessionRevokeFailed" xml:space="preserve"><value>Không thu hồi được {0} phiên: {1}. Danh sách đã tải lại, hãy kiểm tra trước khi thử lại.</value></data>
+  <data name="Admin_DeleteManyConfirm" xml:space="preserve"><value>Xóa hoặc ngừng dùng {0} mục đã chọn?</value></data>
+  <data name="Admin_DeleteManyHard" xml:space="preserve"><value>Các mục bị xóa hẳn, không khôi phục được: {0}.</value></data>
+  <data name="Admin_AdSessionTooOld" xml:space="preserve"><value>Chưa lưu: phiên đăng nhập đã quá 15 phút nên máy chủ sẽ từ chối và đăng xuất. Bản nháp còn trên màn hình này. Hãy ghi lại thay đổi, đăng nhập lại rồi nhập và lưu.</value></data>
   <data name="Rep_FinalizeUnknown" xml:space="preserve">
     <value>Mất kết nối khi chốt tháng. Đang tải lại để kiểm tra, không tự chốt lại.</value>
   </data>

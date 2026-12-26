@@ -230,6 +230,111 @@ test("the funnel of a snapshot column sorts and filters, and clears again", asyn
   await app.until(async () => (await revs()).length === 2, "cleared");
 });
 
+const notice = (key) => app.eval("(document.querySelector('[data-notice=\"" + key + "\"]') || {}).textContent || ''");
+const posts = async () => (await app.control({})).writes.filter((w) => w.path.endsWith("/finalize")).length;
+const monthLoads = async () => (await app.control({})).loads.filter((p) => p.includes("/reports/monthly")).length;
+const refresh = (more) => app.control(Object.assign({ event: "local.refresh", data: { scope: "reports" } }, more));
+const kpi = (id) => app.eval("document.querySelector('[data-kpi-val=\"" + id + "\"]').textContent");
+const locked = () => app.eval("document.getElementById('repFinalizeBtn').disabled");
+const loadedMonth = () => app.eval("document.getElementById('repItemsTableWrap').dataset.loadedMonth || ''");
+async function finalize() {
+  await app.click("#repFinalizeBtn");
+  await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "finalize modal");
+  await app.click("#pwConfirmCard .btn-primary");
+}
+
+test("a month cannot be finalized twice while its first request runs, whatever reloads the page", async () => {
+  await openReports();
+  await app.control({ faults: { finalize: { delay_ms: 900 } } });
+  await finalize();
+  await app.until(async () => (await posts()) === 1, "request sent");
+  const before = await monthLoads();
+  await refresh();
+  await app.until(async () => (await monthLoads()) > before && (await loadedMonth()) === "2026-12", "reloaded during the request");
+  assert.equal(await kpi("kpiLatest"), "Rev 2");
+  assert.equal(await locked(), true);
+  await app.click("#repPrevBtn");
+  await app.until(async () => (await loadedMonth()) === "2026-11", "another month");
+  assert.equal(await locked(), false); // the lock is this month's only
+  await app.click("#repNextBtn");
+  await app.until(async () => (await kpi("kpiLatest")) === "Rev 3" && !(await locked()), "done");
+  assert.equal(await posts(), 1);
+});
+
+for (const saved of [true, false]) {
+  test("a dropped answer to a finalize is unknown until the list is read again; the server " + (saved ? "had" : "had not") + " written it", async () => {
+    await openReports();
+    const down = { status: 502, error_code: "server_unreachable" };
+    await app.control({ faults: { finalize: Object.assign({ saved }, down), reportsByMonth: { "2026-12": down } } });
+    await finalize();
+    await app.until(async () => (await notice("reports-finalize-2026-12")).includes("M\u1ea5t k\u1ebft n\u1ed1i"), "unknown notice");
+    await app.until(() => notice("reports-load"), "re-read failed");
+    assert.equal(await locked(), true);
+    await app.control({ faults: {} });
+    await refresh();
+    await app.until(async () => (await loadedMonth()) === "2026-12" && !(await locked()), "re-read");
+    assert.equal(await kpi("kpiLatest"), saved ? "Rev 3" : "Rev 2");
+    assert.equal((await notice("reports-finalize-2026-12")).includes("ch\u01b0a c\u00f3 b\u1ea3n ch\u1ed1t m\u1edbi"), !saved);
+    assert.equal(await posts(), 1);
+  });
+}
+
+test("order events during a month load bring one more load after it", async () => {
+  await openReports();
+  const before = await monthLoads();
+  await refresh({ faults: { reports: { delay_ms: 400 } } });
+  await app.until(async () => (await monthLoads()) === before + 1, "load runs");
+  await refresh();
+  await refresh();
+  await app.until(async () => (await monthLoads()) === before + 2, "one more load");
+  await app.until(async () => (await loadedMonth()) === "2026-12", "settled");
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(await monthLoads(), before + 2);
+});
+
+test("a month whose orders kept changing shows its rows, keeps export and finalize off, and settles on the next refresh", async () => {
+  await openReports();
+  await refresh({ faults: { reportsUnsettled: true } });
+  await app.until(async () => (await loadedMonth()) === "2026-12" && (await locked()), "unsettled");
+  assert.equal(await app.eval("document.querySelectorAll('#repItemsTbody tr[data-row-idx]').length"), 4);
+  await app.click("#repExportBtn");
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#sharedPopover .pop-item')).map((b) => b.disabled)"), [true, true, false]);
+  await app.key("Escape");
+  await refresh({ faults: {} });
+  await app.until(async () => !(await locked()), "settled");
+});
+
+test("a month that cannot be read does not stand under the figures of the month before, and is tried again on an event and a reconnect", async () => {
+  const down = { reports: { status: 502, error_code: "server_unreachable" } };
+  for (const again of [() => refresh({ faults: {} }), () => app.control({ faults: {}, drop_streams: true })]) {
+    await openReports();
+    await app.control({ faults: down });
+    await app.click("#repPrevBtn");
+    await app.until(() => notice("reports-load"), "load notice");
+    assert.equal(await app.eval("document.querySelectorAll('#repItemsTbody tr[data-row-idx], #repSnapTbody tr[data-snap-id]').length"), 0);
+    for (const id of ["kpiOrders", "kpiArea", "kpiLatest", "kpiReconcile"]) assert.equal(await kpi(id), "\u2014", id);
+    await again();
+    await app.until(async () => (await loadedMonth()) === "2026-11", "tried again");
+    assert.equal(await notice("reports-load"), "");
+  }
+});
+
+test("the panes of Reports and Catalog are saved in the shape the bridge takes and come back", async () => {
+  await openReports();
+  const saved = async () => (await fetch(app.base + "/local/api/ui-layout", { headers: { "X-PrintWork-Local-Token": "qa-csrf" } })).json();
+  await app.click("#repSplitDirBtn");
+  await app.until(async () => (await saved()).reports_layout.split_dir === "right", "reports saved");
+  assert.deepEqual(Object.keys((await saved()).reports_layout).sort(), ["snap_open", "snap_size", "split_dir"]);
+  await app.click('#mainNav .sb-nav-btn[data-tab="catalog"]');
+  await app.until(() => app.eval("Boolean(document.getElementById('catRowSplitter'))"), "catalog");
+  await app.eval("(document.getElementById('catRowSplitter').focus(), true)");
+  await app.key("Home");
+  await app.until(async () => (await saved()).catalog_layout.top_size === 20, "catalog saved");
+  assert.equal((await saved()).reports_layout.split_dir, "right");
+  await openReports({ keepLayout: 1 });
+  assert.equal(await app.eval("document.getElementById('repSplitWrap').dataset.splitDir"), "right");
+});
+
 for (const theme of ["light", "dark"]) {
   test("all text of Reports reaches 4.5:1, " + theme, async () => {
     await openReports({ theme });
