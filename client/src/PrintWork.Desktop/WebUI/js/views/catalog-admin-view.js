@@ -6,6 +6,7 @@ import { $, t, el, ico, clear, call, errorText, store, fmtDateTime, loadCatalogs
 import { createSimpleTable } from "../core/simple-table.js";
 import { openPopover, closePopover, popoverOpen, popItem, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { setNotice } from "../core/notice-bar.js";
+import { bindSplitter, bindPaneDrag, syncSplit, sideBySide, restoreChip } from "../core/pane-splitter.js";
 import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
 import { norm } from "./orders-menus.js";
 import { glyph } from "../core/popover-menu.js";
@@ -51,6 +52,7 @@ export function permissionsChanged(saved, draft) {
 
 const roleText = (r) => t(ROLE_KEYS[r] || r);
 const kindText = (k) => t(k === "group" ? "Admin_AdKindGroup" : "Admin_AdKindUser");
+const fmtExpiry = (ms) => fmtDateTime(ms).replace(/\/\d{4}/, ""); // a session ends within the day
 const isHardDelete = (a) => a === "hard_deleted";
 const SAVE_AGE_MS = 15 * 60 * 1000; // ROLE_MAPPING_PUT_MAX_SESSION_AGE_MS of the server
 const delActionText = (a) => t(isHardDelete(a) ? "Admin_DeleteActionHard" : "Admin_DeleteActionArchive");
@@ -58,6 +60,11 @@ const delActionText = (a) => t(isHardDelete(a) ? "Admin_DeleteActionHard" : "Adm
 function ensureDom() {
   const view = $("view-catalog");
   if (!view) return;
+  if (!$("catRestorePanes")) {
+    const chips = el("div", "toolbar-group");
+    chips.id = "catRestorePanes";
+    $("tb-catalog").appendChild(chips);
+  }
   if (!$("catConflictPanel")) {
     const cf = el("div", "pw-admin-conflict hidden");
     cf.id = "catConflictPanel";
@@ -73,9 +80,10 @@ function ensureDom() {
     const split = el("div", "cat-split-wrap");
     split.id = "catSplitView";
 
-    const prPane = el("div", "cat-split-pane pw-clip-host cat-pane-printers");
+    const prPane = el("div", "cat-split-pane pw-clip-host");
     prPane.id = "catPrintersPane";
     const prHead = el("div", "pw-panel-head cat-pane-bar");
+    prHead.id = "catPrintersHead";
     prHead.appendChild(el("span", "cat-pane-title", t("Admin_PrintersMaterialsTitle")));
     prPane.appendChild(prHead);
     const prWrap = el("div", "table-wrap");
@@ -115,15 +123,15 @@ function ensureDom() {
     prBar.appendChild(prGrp);
     prPane.appendChild(prBar);
 
-    const spl = el("div", "pw-splitter pw-splitter-h");
+    const spl = el("div", "pw-splitter");
     spl.id = "catRowSplitter";
     spl.tabIndex = 0;
     spl.setAttribute("role", "separator");
-    spl.setAttribute("aria-orientation", "horizontal");
 
-    const ppPane = el("div", "cat-split-pane pw-clip-host cat-pane-finishes");
+    const ppPane = el("div", "cat-split-pane pw-clip-host");
     ppPane.id = "catFinishesPane";
     const ppHead = el("div", "pw-panel-head cat-pane-bar");
+    ppHead.id = "catFinishesHead";
     ppHead.appendChild(el("span", "cat-pane-title", t("Admin_PostProcessesShort")));
     ppPane.appendChild(ppHead);
     const ppWrap = el("div", "table-wrap");
@@ -220,7 +228,7 @@ export function initCatalogAdmin(app) {
 
   let subTab = "catalogs"; // "catalogs" | "sessions" | "ad_mapping"
   let permLost = false;
-  let splitRatio = 0.58;
+  const split = { splitDir: "top", ratio: 0.58, hidden: "none" }; // hidden: none | first (printers) | second (finishes)
 
   const prSel = new Set();
   const ppSel = new Set();
@@ -575,33 +583,26 @@ export function initCatalogAdmin(app) {
       renderPrintersPane();
     }
 
+    // The server keeps the material, so nothing is asked: the same button brings it back.
     async function toggleMaterialActive(mat) {
-      if (mat.active) {
-        settled = true;
-        const done = await deleteCatalogItems("materials", [mat], new Set(), renderPrintersPane); // its dialog closes this popover
-        settled = false;
-        if (conflictState) { askDrop(); return; }
-        if (permLost || subTab !== "catalogs") return;
-        if (done) rebase();
-        reopen();
+      const on = !mat.active;
+      const state = (active) => t(active ? "Admin_StateOn" : "Admin_StateOff");
+      const res = await call("PATCH", EP.catalogItem("materials", mat.id), { expected_token: mat.read_token, active: on });
+      if (handlePermError(res)) return;
+      if (res.status === 409) {
+        await loadCatalogs();
+        const fresh = materials().find((x) => x.id === mat.id);
+        closePopover();
+        showConflict({
+          title: t("Admin_CatalogConflict"),
+          rows: [[mat.name, fresh ? state(fresh.active) : "\u2014", state(on)]],
+          onReapply: () => { if (fresh && fresh.active !== on) toggleMaterialActive(fresh); },
+          onDiscard: () => renderPrintersPane()
+        });
         return;
-      } else {
-        const res = await call("PATCH", EP.catalogItem("materials", mat.id), { expected_token: mat.read_token, active: true });
-        if (handlePermError(res)) return;
-        if (res.status === 409) {
-          await loadCatalogs();
-          const fresh = materials().find((x) => x.id === mat.id);
-          closePopover();
-          showConflict({
-            title: t("Admin_CatalogConflict"),
-            rows: [[mat.name, fresh && fresh.active ? t("Admin_StateOn") : t("Admin_StateOff"), t("Admin_StateOn")]],
-            onReapply: () => { if (fresh && !fresh.active) toggleMaterialActive(fresh); },
-            onDiscard: () => renderPrintersPane()
-          });
-          return;
-        }
-        if (!res.ok) { showToast(errorText(res)); return; }
       }
+      if (!res.ok) { showToast(errorText(res)); return; }
+      showToast(t(on ? "Admin_MaterialRestored" : "Admin_MaterialRetired", mat.name));
       await loadCatalogs();
       rebase();
       draw();
@@ -707,7 +708,7 @@ export function initCatalogAdmin(app) {
             const tb = el("button", "btn-icon pw-compat-btn-xs");
             tb.type = "button";
             tb.dataset.pcToggle = String(m.id);
-            tb.setAttribute("aria-label", t(m.active !== false ? "Admin_DeleteOrArchive" : "Admin_Restore") + " " + m.name);
+            tb.setAttribute("aria-label", t(m.active !== false ? "Admin_StateOff" : "Admin_Restore") + " " + m.name);
             tb.appendChild(ico(m.active !== false ? "circle-minus" : "rotate-ccw", 12));
             tb.addEventListener("click", (e) => { e.stopPropagation(); toggleMaterialActive(m); });
             acts.appendChild(eb);
@@ -1171,7 +1172,7 @@ export function initCatalogAdmin(app) {
       { key: "s2", label: t("Admin_SessionDevice"), width: 145, text: (s) => s.device_id || "" },
       { key: "s3", label: t("Col_CreatedNetworkZone"), width: 130, text: (s) => zoneLabel(s.created_network_zone) },
       { key: "s4", label: t("Admin_SessionLastZone"), width: 130, text: (s) => zoneLabel(s.last_network_zone) },
-      { key: "s5", label: t("Admin_SessionExpiresAt"), width: 120, text: (s) => fmtDateTime(s.expires_at), sort: (s) => Number(s.expires_at) }
+      { key: "s5", label: t("Admin_SessionExpiresAt"), width: 120, text: (s) => fmtExpiry(s.expires_at), sort: (s) => Number(s.expires_at) }
     ];
     const rows = catTable.rows(cols, sessions.filter((s) => !s.revoked_at)); // one past its expiry stays: this PC's clock may be ahead, and a hidden session cannot be revoked
 
@@ -1198,7 +1199,7 @@ export function initCatalogAdmin(app) {
         tr.appendChild(el("td", null, zoneLabel(s.created_network_zone)));
         const changedZone = s.last_network_zone && s.created_network_zone && s.last_network_zone !== s.created_network_zone;
         tr.appendChild(el("td", changedZone ? "cell-overdue" : "cell-secondary", zoneLabel(s.last_network_zone)));
-        tr.appendChild(el("td", "num cell-muted", fmtDateTime(s.expires_at)));
+        tr.appendChild(el("td", "num cell-muted", fmtExpiry(s.expires_at)));
         tr.appendChild(el("td", "gh-fill-spacer"));
         tbody.appendChild(tr);
       });
@@ -1613,6 +1614,7 @@ export function initCatalogAdmin(app) {
       adDirty = false;
       clearConflict();
       renderAdMapping();
+      showToast(t("Admin_AdDiscarded"));
     });
     const save = el("button", "btn btn-primary", t("Admin_AdSave"));
     save.type = "button";
@@ -1659,7 +1661,7 @@ export function initCatalogAdmin(app) {
         if (handlePermError(res)) return;
         if (!res.ok) { showToast(errorText(res)); return; }
         catSel.delete(rev[0].id);
-        showToast(t("Admin_SessionRevokedCount", 1));
+        showToast(t("Admin_SessionRevokedOne", rev[0].device_id || rev[0].username));
       } else {
         const res = await call("POST", EP.batchRevoke, { session_ids: rev.map((s) => s.id) });
         if (handlePermError(res)) return;
@@ -1690,58 +1692,55 @@ export function initCatalogAdmin(app) {
 
   // ---------- Split Resizer ----------
   function syncCatSplit() {
-    const wrap = $("catSplitView");
-    const pr = $("catPrintersPane");
-    if (!wrap || !pr) return;
-    pr.style.setProperty("flex", String(splitRatio) + " 1 0");
-    const pp = $("catFinishesPane");
-    if (pp) pp.style.setProperty("flex", String(Math.max(0.1, 1 - splitRatio)) + " 1 0");
+    const { splitDir, hidden } = split;
+    const both = hidden === "none";
+    syncSplit($("catSplitView"), $("catRowSplitter"), splitDir);
+    $("catRowSplitter").classList.toggle("hidden", !both);
+    [["catPrintersPane", "first"], ["catFinishesPane", "second"]].forEach(([id, which]) => {
+      $(id).classList.toggle("pw-pane-hidden", hidden === which);
+      $(id).classList.toggle("pw-pane-expanded", !both && hidden !== which);
+    });
+    $("catPrintersPane").style.setProperty("flex", "0 1 " + split.ratio * 100 + "%");
+    $("catFinishesPane").style.setProperty("flex", "1 1 0");
+    const chips = clear($("catRestorePanes"));
+    if (!both && subTab === "catalogs") chips.appendChild(restoreChip(t(hidden === "first" ? "Office_PaneShow_Printers" : "Office_PaneShow_Finishes"), () => showPanes("none")));
+  }
+  const saveCatSplit = () => saveLayoutPart("catalog-layout", () => ({ patch: { catalog_layout: { split_dir: split.splitDir, hidden: split.hidden, top_size: Math.max(5, Math.min(95, split.ratio * 100)) } } }));
+  function showPanes(hidden) {
+    split.hidden = hidden;
+    syncCatSplit();
+    saveCatSplit();
   }
   function initCatSplitter() {
-    const spl = $("catRowSplitter");
     const wrap = $("catSplitView");
-    if (!spl || !wrap) return;
-    const applyRatio = (r) => {
-      splitRatio = Math.max(0.2, Math.min(0.8, Number(r.toFixed(3))));
-      syncCatSplit();
-      saveLayoutPart("catalog-layout", () => ({ patch: { catalog_layout: { split_dir: "top", hidden: "none", top_size: Math.round(splitRatio * 100) } } }));
-    };
-    spl.addEventListener("keydown", (e) => {
-      const step = e.shiftKey ? 0.08 : 0.03;
-      if (e.key === "ArrowDown") applyRatio(splitRatio + step);
-      else if (e.key === "ArrowUp") applyRatio(splitRatio - step);
-      else if (e.key === "Home") applyRatio(0.2);
-      else if (e.key === "End") applyRatio(0.8);
-      else return;
-      e.preventDefault();
-    });
-    spl.addEventListener("mousedown", (e) => {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      const total = wrap.clientHeight || 500;
-      const startY = e.clientY;
-      const startPx = splitRatio * total;
-      spl.classList.add("dragging");
-      const move = (ev) => applyRatio((startPx + (ev.clientY - startY)) / total);
-      const up = () => {
-        spl.classList.remove("dragging");
-        document.removeEventListener("mousemove", move);
-        document.removeEventListener("mouseup", up);
+    const hide = (which, said) => () => { showPanes(which); showToast(t(said)); };
+    bindSplitter($("catRowSplitter"), t("Office_ResizePrinters"), () => {
+      const wide = sideBySide(split.splitDir);
+      const total = Math.max(220, wrap[wide ? "clientWidth" : "clientHeight"] - 1);
+      const min = wide ? 280 : 152;
+      return {
+        side: split.splitDir, pane: $("catPrintersPane"), min, max: Math.max(min + 40, total - min), normal: Math.round(total * 0.58),
+        get: () => Math.round(split.ratio * total),
+        set: (v) => { split.ratio = v / total; syncCatSplit(); },
+        commit: saveCatSplit,
+        hide: hide("first", "Office_PaneHidden_Printers"),
+        other: { pane: $("catFinishesPane"), min, total, hide: hide("second", "Office_PaneHidden_Finishes") }
       };
-      document.addEventListener("mousemove", move);
-      document.addEventListener("mouseup", up);
     });
+    const move = (dir) => { split.splitDir = dir; syncCatSplit(); saveCatSplit(); };
+    bindPaneDrag($("catPrintersHead"), wrap, true, move);
+    bindPaneDrag($("catFinishesHead"), wrap, false, move);
   }
 
   function render() {
     const isSplit = subTab === "catalogs";
+    syncCatSplit();
     $("catSplitView").classList.toggle("hidden", !isSplit);
     $("catTableWrap").classList.toggle("hidden", isSplit);
     if (isSplit) {
       $("catZoneBar").classList.add("hidden");
       $("catBatchBar").classList.add("hidden");
       $("adMappingSaveBar").classList.add("hidden");
-      syncCatSplit();
       renderPrintersPane();
       renderFinishesPane();
     } else if (subTab === "sessions") {
@@ -1777,10 +1776,9 @@ export function initCatalogAdmin(app) {
 
   function applyLayout(data) {
     const cl = data && data.catalog_layout;
-    if (cl && Number.isFinite(cl.top_size) && cl.top_size >= 20 && cl.top_size <= 80) {
-      splitRatio = cl.top_size / 100;
-      syncCatSplit();
-    }
+    if (!cl) return;
+    Object.assign(split, { splitDir: cl.split_dir, ratio: cl.top_size / 100, hidden: cl.hidden });
+    syncCatSplit();
   }
 
   store.on("catalog.updated", () => {

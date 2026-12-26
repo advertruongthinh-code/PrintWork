@@ -126,6 +126,10 @@ test("manager views and revokes active system sessions while protecting current 
   const zoneBar = await app.eval("document.getElementById('catZoneBar').textContent");
   assert.match(zoneBar, /1.*2.*1/);
 
+  const cells = await app.eval("Array.from(document.querySelectorAll('#catTbody tr[data-ses-id=\"11\"] td')).map((n) => n.textContent)");
+  assert.ok(cells.includes("Internet"), cells.join());
+  assert.match(cells[5], /^\d\d\/\d\d \d\d:\d\d [AP]M$/);
+
   // Selecting current session (id 10) keeps revoke button disabled.
   await app.click('#catTbody tr[data-ses-id="10"] td:nth-child(2)');
   assert.equal(await app.eval("document.getElementById('catBatchDelBtn').disabled"), true);
@@ -137,6 +141,7 @@ test("manager views and revokes active system sessions while protecting current 
   await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "revoke confirm");
   await app.click("#pwConfirmCard .btn-danger");
   await app.until(() => app.eval("document.querySelectorAll('#catTbody tr[data-ses-id]').length === 4"), "4 sessions left");
+  assert.match(await app.eval("document.getElementById('toastMsg').textContent"), /PC-COORD-02/); // the PC, not a count of one
 });
 
 test("manager AD role mapping enforces >=1 manager, confirms with zone counts, handles 409 conflict, drift and 403 zone", async () => {
@@ -225,6 +230,16 @@ test("Catalog has no strip above it while the sidebar is open, and no cell or he
   if (await app.eval("!document.getElementById('sbReopenBtn').classList.contains('hidden')")) {
     assert.equal(await app.eval("document.getElementById('subbarHost').getClientRects().length"), 1);
   }
+});
+
+test("undoing AD changes says so and leaves nothing to save", async () => {
+  await openCatalog("mgr-1", "ad_mapping");
+  await app.until(() => app.eval("Boolean(document.querySelector('#catTbody tr[data-ad-key]'))"), "AD rows");
+  await app.click("#catTbody tr[data-ad-key] [data-ad-pick$=':kind']");
+  await app.click("#sharedPopover .pop-item:not(.active)");
+  await app.click("#adDiscardBtn");
+  assert.match(await app.eval("document.getElementById('toastMsg').textContent"), /ho\u00e0n t\u00e1c/);
+  assert.equal(await app.eval("document.getElementById('adMappingSaveBar').classList.contains('hidden')"), true);
 });
 
 test("AD mapping warns to sign in again once the session is older than 15 minutes", async () => {
@@ -349,20 +364,44 @@ test("the ticks of a printer stay when saving them fails after the popover was c
   await app.until(() => app.eval("Boolean(document.querySelector('#sharedPopover.open [data-pc-chk=\"" + off[0] + "\"]')) && document.querySelector('[data-pc-chk=\"" + off[0] + "\"]').checked"), "popover back with its tick");
 });
 
-test("the minus of a material asks before it deletes, and the popover returns with its ticks", async () => {
+test("the minus of a material retires it at once, without deleting it, and the popover keeps its ticks", async () => {
   const { off } = await openCompat();
   const hard = await app.eval("Math.max(...Array.from(document.querySelectorAll('[data-pc-chk]')).map((c) => Number(c.dataset.pcChk)))");
   const other = off.find((id) => id !== hard);
   await app.click('[data-pc-chk="' + other + '"]');
-  for (const yes of [false, true]) {
-    await app.click('[data-pc-toggle="' + hard + '"]');
-    assert.match(await confirmText(), /X\u00f3a h\u1eb3n/);
-    assert.equal((await sent("DELETE", "/materials/")).length, 0);
-    await app.click(yes ? "#pwConfirmCard .btn-danger" : "#pwConfirmCard .btn:not(.btn-danger)");
-    await app.until(() => app.eval("Boolean(document.querySelector('#sharedPopover.open [data-pc-chk=\"" + other + "\"]')) && Boolean(document.querySelector('[data-pc-chk=\"" + hard + "\"]')) === " + !yes), "popover back");
-    assert.equal(await app.eval("document.querySelector('[data-pc-chk=\"" + other + "\"]').checked && !document.getElementById('pcSaveBtn').disabled"), true);
-  }
-  assert.equal((await sent("DELETE", "/materials/")).length, 1);
+  await app.click('[data-pc-toggle="' + hard + '"]');
+  await app.until(async () => (await sent("PATCH", "/materials/")).length === 1, "retired");
+  assert.equal((await sent("PATCH", "/materials/"))[0].body.active, false);
+  assert.equal((await sent("DELETE", "/materials/")).length, 0);
+  await app.until(async () => /ng\u1eebng d\u00f9ng/.test(await app.eval("document.getElementById('toastMsg').textContent")), "said");
+  assert.equal(await app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden')"), true);
+  assert.equal(await app.eval("document.querySelector('#sharedPopover.open [data-pc-chk=\"" + other + "\"]').checked && !document.getElementById('pcSaveBtn').disabled"), true);
+});
+
+test("the panes of Catalog move by their header, hide by the bar and come back by a chip, sidebar open", async () => {
+  await openCatalog("mgr-1", "catalogs");
+  const wrap = await app.eval("(() => { const r = document.getElementById('catSplitView').getBoundingClientRect(); return { l: r.left, t: r.top, w: r.width, h: r.height, b: r.bottom }; })()");
+  const shown = (id) => app.eval("document.getElementById('" + id + "').getClientRects().length");
+  const bar = () => app.center("#catRowSplitter");
+  let from = await bar();
+  await app.drag(from, { x: from.x, y: wrap.b - 20 });
+  await app.until(async () => (await shown("catFinishesPane")) === 0, "finishes hidden");
+  assert.equal(await shown("catRowSplitter"), 0);
+  assert.equal(await app.eval("document.getElementById('catPrintersPane').offsetHeight - document.getElementById('catSplitView').offsetHeight"), 0);
+  await app.click("#catRestorePanes .pw-restore-chip"); // the strip above is there although the sidebar is open
+  assert.equal(await shown("catFinishesPane"), 1);
+  assert.equal(await app.eval("document.getElementById('subbarHost').getClientRects().length"), 0);
+  from = await bar();
+  await app.drag(from, { x: from.x, y: wrap.t + 20 });
+  await app.until(async () => (await shown("catPrintersPane")) === 0, "printers hidden");
+  await app.click('#mainNav .sb-sub-btn[data-sub="sessions"]');
+  assert.equal(await app.eval("document.querySelectorAll('#catRestorePanes .pw-restore-chip').length"), 0);
+  await app.click('#mainNav .sb-sub-btn[data-sub="catalogs"]');
+  await app.click("#catRestorePanes .pw-restore-chip");
+  // The header of the second pane dropped on the left puts the first one on the right.
+  const head = await app.center("#catFinishesHead");
+  await app.drag({ x: head.x + 150, y: head.y }, { x: wrap.l + 10, y: wrap.t + wrap.h / 2 });
+  await app.until(() => app.eval("document.getElementById('catFinishesPane').getBoundingClientRect().right <= document.getElementById('catPrintersPane').getBoundingClientRect().left + 2"), "side by side");
 });
 
 test("a delete whose action changed on the server names both actions", async () => {

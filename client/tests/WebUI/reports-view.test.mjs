@@ -75,9 +75,8 @@ test("KPI strip uses latest snapshot reconciliation (ignoring older divergent re
   assert.equal(await app.eval("document.querySelector('[data-kpi-val=\"kpiArea\"]').textContent"), "23.90 m\u00b2");
 });
 
-test("two older snapshots show separate IDs/totals and export by ID without renaming live table", async () => {
+test("two older snapshots show separate IDs/totals and export by ID; two picked at once name none", async () => {
   await openReports();
-  const liveBefore = await app.eval("document.getElementById('repLiveLabel').textContent");
 
   // Select Rev 1 (id 201) then Rev 2 (id 202) after live data changes.
   await app.control({ mutateReportLive: { year_month: "2026-12", addItem: {
@@ -92,17 +91,19 @@ test("two older snapshots show separate IDs/totals and export by ID without rena
   await app.click('#repSnapTbody tr[data-snap-id="201"]');
   const b1 = await app.eval("document.getElementById('repSnapBanner').textContent");
   assert.match(b1, /Rev 1/);
-  assert.equal(await app.eval("document.getElementById('repLiveLabel').textContent"), liveBefore);
   await app.click("#repExportSelectedSnapBtn");
 
   await app.click('#repSnapTbody tr[data-snap-id="202"]');
   const b2 = await app.eval("document.getElementById('repSnapBanner').textContent");
   assert.match(b2, /Rev 2/);
-  assert.equal(await app.eval("document.getElementById('repLiveLabel').textContent"), liveBefore);
   await app.click("#repExportSelectedSnapBtn");
 
   const writes = (await app.control({})).writes.filter((w) => w.path.endsWith("/xlsx"));
   assert.deepEqual(writes.map((w) => w.snapId), [201, 202]);
+
+  await app.click('#repSnapTbody tr[data-snap-id="201"]', { ctrl: true });
+  assert.equal(await app.eval("document.querySelectorAll('#repSnapTbody tr.selected').length"), 2);
+  assert.equal(await app.eval("document.getElementById('repSnapBanner').getClientRects().length"), 0);
 });
 
 test("switching month while loading drops stale response, and empty month shows 0 totals and not finalized", async () => {
@@ -162,9 +163,7 @@ test("filter live table, export filtered & selected CSV/XLSX, finalize month, sp
   assert.equal(xlsxWrite.body.scope, "selection");
   assert.equal(xlsxWrite.body.selected_ids.length, 1);
 
-  // Split orientation cycles 4 directions and toggle hides/shows snap pane.
-  await app.click("#repSplitDirBtn");
-  assert.equal(await app.eval("document.getElementById('repSplitWrap').dataset.splitDir"), "right");
+  // The button hides and shows the history pane.
   await app.click("#toggleRepSnapBtn");
   assert.equal(await app.eval("document.getElementById('repSnapPane').classList.contains('pw-pane-hidden')"), true);
   await app.click("#toggleRepSnapBtn");
@@ -188,7 +187,7 @@ test("mid-session 403 permission loss clears report rows and shows notice", asyn
 test("Reports reads as the approved mockup: month text, labels, status column, no locks, nothing cut off", async () => {
   await openReports();
   const r = await app.eval(`({
-    live: document.getElementById('repLiveLabel').textContent,
+    live: document.getElementById('repLiveLabel'),
     kpis: Array.from(document.querySelectorAll('#repKpiStrip .kpi-lbl')).map((n) => n.textContent),
     cols: Array.from(document.querySelectorAll('#repItemsTableWrap th[data-col-key]')).map((n) => n.dataset.colKey),
     badges: Array.from(document.querySelectorAll('#repItemsTableWrap tbody .badge')).map((n) => n.textContent.trim()),
@@ -197,8 +196,7 @@ test("Reports reads as the approved mockup: month text, labels, status column, n
     corner: Boolean(document.querySelector('#repSnapThead .col-sel-all-btn')),
     emptyTop: document.querySelector('#rpContent .pw-empty-state').getBoundingClientRect().top
   })`);
-  assert.match(r.live, /th\u00e1ng 12\/2026/);
-  assert.doesNotMatch(r.live, /th\u00e1ng Th\u00e1ng/);
+  assert.equal(r.live, null);
   for (const k of ["\u0110\u01a1n ho\u00e0n th\u00e0nh", "T\u1ed5ng s\u1ea3n l\u01b0\u1ee3ng", "B\u1ea3n ch\u1ed1t m\u1edbi nh\u1ea5t", "\u0110\u1ed1i so\u00e1t"]) assert.ok(r.kpis.includes(k), k + " in " + r.kpis);
   assert.ok(r.cols.includes("status"));
   assert.equal(r.badges.length, 4);
@@ -346,14 +344,26 @@ test("a first month that cannot be read shows dashes, not an empty strip", async
 test("the panes of Reports and Catalog are saved in the shape the bridge takes and come back", async () => {
   await openReports();
   const saved = async () => (await fetch(app.base + "/local/api/ui-layout", { headers: { "X-PrintWork-Local-Token": "qa-csrf" } })).json();
-  await app.click("#repSplitDirBtn");
+  const center = await app.center("#repSnapHead");
+  const wrap = await app.eval("(() => { const r = document.getElementById('repSplitWrap').getBoundingClientRect(); return { r: r.right, b: r.bottom, y: r.top + r.height / 2, x: r.left + r.width / 2 }; })()");
+  await app.drag({ x: center.x + 200, y: center.y }, { x: wrap.r - 10, y: wrap.y });
   await app.until(async () => (await saved()).reports_layout.split_dir === "right", "reports saved");
+  assert.equal((await saved()).reports_layout.snap_size, 380); // the usual size of the new axis
+  assert.match(await app.eval("document.getElementById('toastMsg').textContent"), /./);
+
+  // Dragged under half its smallest size the history hides; its button brings it back with the size it had.
+  const bar = await app.center("#repSplitter");
+  await app.drag(bar, { x: wrap.r - 60, y: bar.y });
+  await app.until(async () => (await saved()).reports_layout.snap_open === false, "history hidden");
+  await app.click("#toggleRepSnapBtn");
+  assert.equal(await app.eval("Math.round(document.getElementById('repSnapPane').getBoundingClientRect().width)"), 380);
   assert.deepEqual(Object.keys((await saved()).reports_layout).sort(), ["snap_open", "snap_size", "split_dir"]);
   await app.click('#mainNav .sb-nav-btn[data-tab="catalog"]');
   await app.until(() => app.eval("Boolean(document.getElementById('catRowSplitter'))"), "catalog");
   await app.eval("(document.getElementById('catRowSplitter').focus(), true)");
   await app.key("Home");
-  await app.until(async () => (await saved()).catalog_layout.top_size === 20, "catalog saved");
+  await app.until(async () => (await saved()).catalog_layout.top_size > 5 && (await saved()).catalog_layout.top_size < 50, "catalog saved");
+  assert.equal(await app.eval("Math.round(document.getElementById('catPrintersPane').getBoundingClientRect().height)"), 152);
   assert.equal((await saved()).reports_layout.split_dir, "right");
   await openReports({ keepLayout: 1 });
   assert.equal(await app.eval("document.getElementById('repSplitWrap').dataset.splitDir"), "right");
