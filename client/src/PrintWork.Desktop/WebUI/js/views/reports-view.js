@@ -328,7 +328,7 @@ export function initReports(app) {
   let liveTotalOrders = 0;
   let liveTotalAreaMm2 = 0;
   let reconciliation = "not_finalized";
-  let selectedSnapId = null;
+  const snapSel = new Set();
   let selectedIds = [];
   const layoutState = { snapOpen: true, splitDir: "bottom", snapSize: 192 };
 
@@ -579,7 +579,10 @@ export function initReports(app) {
     if (isManager()) list.push({ key: "zone", label: t("Col_FinalizeNetworkZone"), width: 132, text: (r) => zoneLabel(r.network_zone) });
     return list;
   }
-  const snapTable = createSimpleTable({ wrap: $("repSnapTableWrap"), table: $("repSnapshotsTable"), redraw: () => renderSnapshots() });
+  const snapTable = createSimpleTable({
+    app, tableId: "report-snapshots", wrap: $("repSnapTableWrap"), table: $("repSnapshotsTable"), redraw: () => renderSnapshots(),
+    select: { set: snapSel, id: (r) => r.id, changed: () => { renderLiveBanners(); syncActionButtons(); } }
+  });
 
   function renderSnapshots() {
     const sCols = snapCols();
@@ -593,11 +596,9 @@ export function initReports(app) {
       tbody.appendChild(tr);
     } else {
       list.forEach((r) => {
-        const isSel = selectedSnapId === r.id;
-        const tr = el("tr", isSel ? "selected" : "");
+        const tr = el("tr");
         tr.dataset.snapId = String(r.id);
         tr.tabIndex = 0;
-        tr.setAttribute("aria-selected", String(isSel));
         sCols.forEach((c) => {
           const td = el("td", c.right ? "align-right num" : "");
           if (c.key === "rev") {
@@ -617,16 +618,6 @@ export function initReports(app) {
           tr.appendChild(td);
         });
         tr.appendChild(el("td", "gh-fill-spacer"));
-        const choose = () => {
-          selectedSnapId = selectedSnapId === r.id ? null : r.id;
-          renderSnapshots();
-          renderLiveBanners();
-          syncActionButtons();
-        };
-        tr.addEventListener("click", choose);
-        tr.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); }
-        });
         tbody.appendChild(tr);
       });
     }
@@ -640,13 +631,8 @@ export function initReports(app) {
     renderLiveBanners();
   }
 
-  function selectedSnapshot() {
-    if (selectedSnapId !== null) {
-      const hit = reports.find((r) => r.id === selectedSnapId);
-      if (hit) return hit;
-    }
-    return null;
-  }
+  // The banner and the export speak of one closing; with several picked they have none.
+  const selectedSnapshot = () => (snapSel.size === 1 && reports.find((r) => snapSel.has(r.id))) || null;
 
   // Always labels the live table as live current-month data (never renamed to an older snapshot).
   function renderLiveBanners() {
@@ -876,7 +862,7 @@ export function initReports(app) {
   function switchMonth(nextYm) {
     yearMonth = nextYm;
     setMonthLabel(yearMonth);
-    selectedSnapId = null;
+    snapSel.clear();
     reload();
   }
   if ($("repPrevBtn")) $("repPrevBtn").addEventListener("click", () => switchMonth(shiftYm(yearMonth, -1)));
@@ -916,7 +902,6 @@ export function initReports(app) {
         liveTotalOrders = 0;
         liveTotalAreaMm2 = 0;
         reconciliation = "not_finalized";
-        selectedSnapId = null;
         renderAll();
       }
       setNotice("reports-load", {
@@ -941,7 +926,6 @@ export function initReports(app) {
     liveTotalOrders = Number(d.live_total_orders !== undefined ? d.live_total_orders : liveItemsRaw.length) || 0;
     liveTotalAreaMm2 = Number(d.live_total_area_mm2 !== undefined ? d.live_total_area_mm2 : liveItemsRaw.reduce((s, i) => s + (Number(i.area_mm2) || 0), 0)) || 0;
     reconciliation = reports.length ? evaluateReconciliation(reports) : (d.reconciliation || "not_finalized");
-    if (selectedSnapId !== null && !reports.some((r) => r.id === selectedSnapId)) selectedSnapId = null;
     wrap.dataset.loadedMonth = shownMonth;
     settleFinalize(readAt);
     renderAll();

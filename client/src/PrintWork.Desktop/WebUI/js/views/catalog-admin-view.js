@@ -352,9 +352,20 @@ export function initCatalogAdmin(app) {
   }
 
   // ---------- Tables ----------
-  const prTable = createSimpleTable({ wrap: $("prTableWrap"), table: $("prTable"), redraw: () => renderPrintersPane() });
-  const ppTable = createSimpleTable({ wrap: $("ppTableWrap"), table: $("ppTable"), redraw: () => renderFinishesPane() });
-  const catTable = createSimpleTable({ wrap: $("catTableWrap"), table: $("catTable"), redraw: () => (subTab === "sessions" ? renderSessions() : renderAdMapping()) });
+  const byId = (x) => x.id;
+  const prTable = createSimpleTable({
+    app, tableId: "catalog-printers", wrap: $("prTableWrap"), table: $("prTable"), redraw: () => renderPrintersPane(),
+    select: { set: prSel, id: byId, changed: () => syncBatch("pr", printers(), prSel), main: true }
+  });
+  const ppTable = createSimpleTable({
+    app, tableId: "catalog-finishes", wrap: $("ppTableWrap"), table: $("ppTable"), redraw: () => renderFinishesPane(),
+    select: { set: ppSel, id: byId, changed: () => syncBatch("pp", postProcesses(), ppSel) }
+  });
+  const catTable = createSimpleTable({
+    app, tableId: () => (subTab === "sessions" ? "sessions" : "ad-mapping"), wrap: $("catTableWrap"), table: $("catTable"),
+    redraw: () => (subTab === "sessions" ? renderSessions() : renderAdMapping()),
+    select: { set: catSel, id: (x) => x._k || x.id, changed: () => syncCatBatch(), main: true }
+  });
   const stateText = (x) => t(x.active !== false ? "Admin_StateOn" : "Admin_StateOff");
   function mutedCell(text) {
     const td = el("td");
@@ -362,10 +373,11 @@ export function initCatalogAdmin(app) {
     return td;
   }
 
-  // An action must not reach a row the column filters hide.
-  function keepShown(selSet, ids) {
-    const shown = new Set(ids);
-    selSet.forEach((id) => { if (!shown.has(id)) selSet.delete(id); });
+  function syncBatch(pane, all, sel) {
+    const picked = all.filter((x) => sel.has(x.id));
+    $(pane + "BatchBar").classList.toggle("hidden", !canEditCatalog() || !picked.length);
+    $(pane + "BatchCount").textContent = picked.length ? t("Batch_SelectedCountFormat", picked.length) : "";
+    $(pane + "BatchRestoreBtn").classList.toggle("hidden", !picked.some((x) => x.active === false));
   }
   // A redraw (another user's save, a reconnect) must not take what stands half typed in the new-record row.
   function keepTyped(ids, draw) {
@@ -457,19 +469,6 @@ export function initCatalogAdmin(app) {
   // Of a new printer and of an edited one. The server takes up to 100000 (domain.rs, MAX_WIDTH_MM).
   const widthOf = (text) => { const n = Number(text); return Number.isInteger(n) && n >= 100 && n <= 100000 ? n : null; };
   const widthWhy = () => t("Admin_PrinterWidthInvalid");
-
-  function toggleRowSelect(selSet, id, e, onRedraw) {
-    if (e.target.closest("input, button")) return;
-    if (e.ctrlKey || e.metaKey) {
-      if (selSet.has(id)) selSet.delete(id); else selSet.add(id);
-    } else if (selSet.size === 1 && selSet.has(id)) {
-      selSet.clear();
-    } else {
-      selSet.clear();
-      selSet.add(id);
-    }
-    onRedraw();
-  }
 
   // ---------- Printer-Material Compatibility Popover ----------
   let asking = null; // while the ticks a closed popover left unsaved are asked about: resolves to true when they are dropped
@@ -901,11 +900,10 @@ export function initCatalogAdmin(app) {
       { key: "p_name", label: t("Admin_PrinterName"), width: 200, text: (p) => p.name || "" },
       { key: "p_width", label: t("Admin_PrinterMaxWidth"), width: 132, right: true, text: (p) => String(p.max_width_mm || 0), sort: (p) => Number(p.max_width_mm) || 0 },
       { key: "p_status", label: t("Admin_StatusCol"), width: 116, text: stateText },
-      { key: "p_mats", label: t("Admin_CompatibleMaterials"), width: 290, text: (p) => materialsForPrinter(p.id).map((m) => m.name).join(", ") }
+      { key: "p_mats", label: t("Admin_CompatibleMaterials"), width: 290, room: true, text: (p) => materialsForPrinter(p.id).map((m) => m.name).join(", ") }
     ];
     const all = printers();
     const rows = prTable.rows(cols, all);
-    keepShown(prSel, rows.map((p) => p.id));
 
     const tbody = clear($("prTbody"));
     if (!rows.length) {
@@ -916,10 +914,8 @@ export function initCatalogAdmin(app) {
       tbody.appendChild(tr);
     } else {
       rows.forEach((p) => {
-        const tr = el("tr", prSel.has(p.id) ? "selected" : "");
+        const tr = el("tr");
         tr.dataset.prId = String(p.id);
-        tr.setAttribute("aria-selected", String(prSel.has(p.id)));
-        tr.addEventListener("click", (e) => toggleRowSelect(prSel, p.id, e, renderPrintersPane));
 
         // Code is immutable after creation (CatalogUpdate has name, max_width_mm, active, sort_order)
         tr.appendChild(el("td", "cell-code mono", p.code || ""));
@@ -975,6 +971,7 @@ export function initCatalogAdmin(app) {
         wrap.appendChild(btn);
         const main = el("div", "cell-chips-main");
         const mats = materialsForPrinter(p.id);
+        main.dataset.tip = mats.map((m) => m.name).join(", ") || t("Admin_NoCompatibleMaterials");
         if (mats.length) {
           const chips = el("div", "finish-chips-cell");
           mats.forEach((m) => chips.appendChild(el("span", "finish-chip", m.name)));
@@ -1044,10 +1041,7 @@ export function initCatalogAdmin(app) {
 
     prTable.done();
 
-    const selList = all.filter((p) => prSel.has(p.id));
-    $("prBatchBar").classList.toggle("hidden", !editable || !selList.length);
-    if ($("prBatchCount")) $("prBatchCount").textContent = selList.length ? t("Batch_SelectedCountFormat", selList.length) : "";
-    if ($("prBatchRestoreBtn")) $("prBatchRestoreBtn").classList.toggle("hidden", !editable || !selList.some((p) => p.active === false));
+    syncBatch("pr", all, prSel);
   }
 
   const renderFinishesPane = () => redraw("ppTbody", ["ppNewName"], canEditCatalog, drawFinishes);
@@ -1059,7 +1053,6 @@ export function initCatalogAdmin(app) {
     ];
     const all = postProcesses();
     const rows = ppTable.rows(cols, all);
-    keepShown(ppSel, rows.map((f) => f.id));
 
     const tbody = clear($("ppTbody"));
     if (!rows.length) {
@@ -1070,10 +1063,8 @@ export function initCatalogAdmin(app) {
       tbody.appendChild(tr);
     } else {
       rows.forEach((f) => {
-        const tr = el("tr", ppSel.has(f.id) ? "selected" : "");
+        const tr = el("tr");
         tr.dataset.ppId = String(f.id);
-        tr.setAttribute("aria-selected", String(ppSel.has(f.id)));
-        tr.addEventListener("click", (e) => toggleRowSelect(ppSel, f.id, e, renderFinishesPane));
 
         const tdName = el("td");
         if (editable) {
@@ -1131,10 +1122,7 @@ export function initCatalogAdmin(app) {
 
     ppTable.done();
 
-    const selList = all.filter((f) => ppSel.has(f.id));
-    $("ppBatchBar").classList.toggle("hidden", !editable || !selList.length);
-    if ($("ppBatchCount")) $("ppBatchCount").textContent = selList.length ? t("Batch_SelectedCountFormat", selList.length) : "";
-    if ($("ppBatchRestoreBtn")) $("ppBatchRestoreBtn").classList.toggle("hidden", !editable || !selList.some((f) => f.active === false));
+    syncBatch("pp", all, ppSel);
   }
 
   // ---------- System Sessions (Manager Only) ----------
@@ -1186,7 +1174,6 @@ export function initCatalogAdmin(app) {
       { key: "s5", label: t("Admin_SessionExpiresAt"), width: 120, text: (s) => fmtDateTime(s.expires_at), sort: (s) => Number(s.expires_at) }
     ];
     const rows = catTable.rows(cols, sessions.filter((s) => !s.revoked_at)); // one past its expiry stays: this PC's clock may be ahead, and a hidden session cannot be revoked
-    keepShown(catSel, rows.map((s) => s.id));
 
     const tbody = clear($("catTbody"));
     if (!rows.length) {
@@ -1198,10 +1185,8 @@ export function initCatalogAdmin(app) {
     } else {
       rows.forEach((s) => {
         const isCurrent = currentSessionId !== null && s.id === currentSessionId;
-        const tr = el("tr", catSel.has(s.id) ? "selected" : "");
+        const tr = el("tr");
         tr.dataset.sesId = String(s.id);
-        tr.setAttribute("aria-selected", String(catSel.has(s.id)));
-        tr.addEventListener("click", (e) => toggleRowSelect(catSel, s.id, e, renderSessions));
 
         const td0 = el("td", "cell-primary");
         td0.appendChild(document.createTextNode(s.display_name || s.username || ""));
@@ -1220,15 +1205,15 @@ export function initCatalogAdmin(app) {
     }
 
     catTable.done();
-
-    const revocable = sessions.filter((s) => catSel.has(s.id) && s.id !== currentSessionId);
-    $("catBatchBar").classList.toggle("hidden", !catSel.size);
-    if ($("catBatchCount")) $("catBatchCount").textContent = catSel.size ? t("Batch_SelectedCountFormat", catSel.size) : "";
-    if ($("catBatchDelBtn")) {
-      $("catBatchDelBtn").textContent = t("Admin_RevokeSession");
-      $("catBatchDelBtn").disabled = !revocable.length;
-      $("catBatchDelBtn").title = revocable.length ? "" : t("Admin_SessionCannotRevokeSelf");
-    }
+    syncCatBatch();
+  }
+  function syncCatBatch() {
+    const own = subTab === "sessions" && !sessions.some((s) => catSel.has(s.id) && s.id !== currentSessionId); // only this session is picked
+    $("catBatchBar").classList.toggle("hidden", !catSel.size || (subTab === "ad_mapping" && adLocked()));
+    $("catBatchCount").textContent = catSel.size ? t("Batch_SelectedCountFormat", catSel.size) : "";
+    $("catBatchDelBtn").textContent = t(subTab === "sessions" ? "Admin_RevokeSession" : "Admin_DeleteOrArchive");
+    $("catBatchDelBtn").disabled = own;
+    $("catBatchDelBtn").title = own ? t("Admin_SessionCannotRevokeSelf") : "";
   }
 
   // ---------- AD Role Mapping (Manager Only, office_lan) ----------
@@ -1403,7 +1388,6 @@ export function initCatalogAdmin(app) {
       { key: "a3", label: t("Admin_AdDisplayCol"), width: 235, text: (m) => m.display_name_snapshot || "" }
     ];
     const rows = catTable.rows(cols, adDraft);
-    keepShown(catSel, rows.map((m) => m._k));
 
     const kindOpts = [{ value: "group", label: t("Admin_AdKindGroup") }, { value: "user", label: t("Admin_AdKindUser") }];
     const roleOpts = [{ value: "manager", label: t("Role_manager") }, { value: "coordinator", label: t("Role_coordinator") }, { value: "operator", label: t("Role_operator") }];
@@ -1417,10 +1401,8 @@ export function initCatalogAdmin(app) {
       tbody.appendChild(tr);
     } else {
       rows.forEach((m) => {
-        const tr = el("tr", catSel.has(m._k) ? "selected" : "");
+        const tr = el("tr");
         tr.dataset.adKey = m._k;
-        tr.setAttribute("aria-selected", String(catSel.has(m._k)));
-        tr.addEventListener("click", (e) => toggleRowSelect(catSel, m._k, e, renderAdMapping));
 
         const tdSid = el("td");
         const inSid = el("input", "inline-cell-input mono");
@@ -1604,13 +1586,7 @@ export function initCatalogAdmin(app) {
     }
 
     catTable.done();
-    $("catBatchBar").classList.toggle("hidden", disabled || !catSel.size);
-    if ($("catBatchCount")) $("catBatchCount").textContent = catSel.size ? t("Batch_SelectedCountFormat", catSel.size) : "";
-    if ($("catBatchDelBtn")) {
-      $("catBatchDelBtn").textContent = t("Admin_DeleteOrArchive");
-      $("catBatchDelBtn").disabled = false;
-      $("catBatchDelBtn").title = "";
-    }
+    syncCatBatch();
     renderAdSaveBar();
   }
 

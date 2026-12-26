@@ -1,8 +1,9 @@
 // Small tables of Reports, Catalog and Archives: the Office header (corner select-all, drag, resize, auto-fit) with one funnel per column.
 // Mockup: bindTableColInteractions, ensureDefaultTableAutoFit, openColumnFilterPopover. The view builds the body rows itself.
-import { el, t, clear } from "./store.js";
-import { closePopover } from "./confirm-modal.js";
+import { $, el, t, clear, store } from "./store.js";
+import { closePopover, popoverOpen } from "./confirm-modal.js";
 import { openMenu } from "./popover-menu.js";
+import { saveLayout } from "./ui-layout.js";
 import { createHeader } from "./table-header.js";
 
 // Mockup evalExpr: a comparison on a number, * as wildcard, else "contains".
@@ -27,11 +28,22 @@ export function matchesExpr(text, expr) {
   return low.length - last.length >= at && low.endsWith(last);
 }
 
-// o: {wrap, table, redraw()}. A column: {key, label, width, right, text(row), sort(row)?}; text is what the cell shows.
+const INERT = "thead, button, a, input, select, textarea, .new-record-row, .pw-empty-row";
+// The key that closes a popover, a calendar or a dialog must not reach the tables under it, and those close before this file hears it.
+let covered = false;
+window.addEventListener("keydown", () => { covered = popoverOpen() || Boolean(document.querySelector("#pwWin11Cal.open, .pw-modal-backdrop:not(.hidden)")); }, true);
+
+// o: {wrap, table, redraw(), app, tableId, select}. A column: {key, label, width, right, room, text(row), sort(row)?}; text is what the
+// cell shows, room says that the first auto-fit gives it no more than the space the others leave.
+// tableId (or a function giving it) is the ui-layout table that keeps the order and widths.
+// select: {set, id(row), changed(), open(row)?, main}. The rows get class and aria here; the view writes them in the order rows() gave.
+// main: Ctrl+A picks this table's rows also when no table has the focus.
 export function createSimpleTable(o) {
   const states = new Map(); // one per column set: #catTable shows Sessions and the AD mapping in turn
   let st = null;
   let all = [];
+  let shown = [];
+  let saved = o.app && o.app.savedLayout;
   const tbody = o.table.tBodies[0];
   const bodyRows = () => Array.from(tbody.rows).filter((r) => !r.classList.contains("pw-empty-row"));
   const dataRows = () => bodyRows().filter((r) => !r.classList.contains("new-record-row"));
@@ -42,7 +54,10 @@ export function createSimpleTable(o) {
     label: (c) => ho.cols.find((x) => x.key === c.key).label,
     filteredKeys: () => new Set(st.filters.keys()),
     onBeforeChange: closePopover,
-    onLayout: () => {} // shortcut: widths and order last until the page reloads, save them once PUT ui-layout takes these table ids
+    onLayout: () => {
+      const s = st; // the other column set may be on screen when the save goes out
+      if (s.tableId) saveLayout(s.tableId, () => ({ table_id: s.tableId, patch: { columns: s.cols.map((c) => ({ key: c.key, width: c.width, visible: true, frozen: false })) } }));
+    }
   };
   const info = () => ho.cols.map((c, i) => {
     const on = (x) => Boolean(x) && header.colSel.has(x.key);
@@ -58,11 +73,11 @@ export function createSimpleTable(o) {
 
   function layout() {
     header.render();
-    const shown = info();
-    while (colgroup.childNodes.length <= shown.length) colgroup.appendChild(el("col"));
-    while (colgroup.childNodes.length > shown.length + 1) colgroup.lastChild.remove();
+    const cols = info();
+    while (colgroup.childNodes.length <= cols.length) colgroup.appendChild(el("col"));
+    while (colgroup.childNodes.length > cols.length + 1) colgroup.lastChild.remove();
     let sum = 0;
-    shown.forEach((c, i) => { colgroup.childNodes[i].style.width = c.width + "px"; sum += c.width; });
+    cols.forEach((c, i) => { colgroup.childNodes[i].style.width = c.width + "px"; sum += c.width; });
     const fill = Math.max(0, o.wrap.clientWidth - sum);
     colgroup.lastChild.style.width = fill + "px";
     o.table.style.width = sum + fill + "px";
@@ -70,7 +85,7 @@ export function createSimpleTable(o) {
     bodyRows().forEach((tr) => {
       // The view writes cells in definition order; a moved column takes its cell along.
       if (!tr.pwCells) tr.pwCells = new Map(st.keys.map((k, i) => [k, tr.cells[i]]));
-      shown.forEach((c, i) => {
+      cols.forEach((c, i) => {
         const td = tr.pwCells.get(c.key);
         if (tr.cells[i] !== td) tr.insertBefore(td, tr.cells[i]);
         const picked = !tr.classList.contains("new-record-row") && header.colSel.has(c.key);
@@ -84,25 +99,139 @@ export function createSimpleTable(o) {
   // Call after the body is built. The first time rows are on screen every column takes the width of its content.
   function done() {
     if (!st) return;
+    paint();
     if (st.fitted || !o.wrap.clientWidth || !dataRows().length) return layout();
     st.fitted = true;
     layout();
     const least = new Map(ho.cols.map((c) => [c.key, c.width]));
     header.autoFit();
     ho.cols.forEach((c) => { c.width = Math.max(c.width, least.get(c.key)); }); // never narrower than the mockup's column
+    const wide = ho.cols.find((c) => c.room);
+    if (wide) wide.width = Math.max(least.get(wide.key), Math.min(wide.width, o.wrap.clientWidth - ho.cols.reduce((sum, c) => sum + (c === wide ? 0 : c.width), 0)));
     layout();
   }
   new ResizeObserver(done).observe(o.wrap);
+
+  function takeSaved(s) {
+    const table = saved && saved.tables && saved.tables[s.tableId];
+    const at = new Map((table ? table.columns : []).map((c, i) => [c.key, i]));
+    const place = (c) => (at.has(c.key) ? at.get(c.key) : at.size);
+    s.fitted = at.size > 0;
+    s.cols = s.defs.map((c) => Object.assign({}, c, { width: (at.has(c.key) && Number(table.columns[at.get(c.key)].width)) || c.width })).sort((a, b) => place(a) - place(b));
+  }
+  store.on("layout", (data) => {
+    saved = data;
+    states.forEach(takeSaved);
+    if (!st) return;
+    ho.cols = st.cols;
+    done();
+  });
+
+  // ---------- Row selection (mockup bindTableMultiSelect) ----------
+  const pick = o.select;
+  let anchor = null;
+  function paint() {
+    if (pick) dataRows().forEach((tr, i) => {
+      const on = pick.set.has(pick.id(shown[i]));
+      tr.classList.toggle("selected", on);
+      tr.setAttribute("aria-selected", String(on));
+    });
+  }
+  function choose(ids) {
+    if (ids.length === pick.set.size && ids.every((id) => pick.set.has(id))) return;
+    pick.set.clear();
+    ids.forEach((id) => pick.set.add(id));
+    paint();
+    pick.changed();
+  }
+  const toggle = (id) => choose(pick.set.has(id) ? Array.from(pick.set).filter((x) => x !== id) : Array.from(pick.set).concat([id]));
+
+  function startMarquee(e) {
+    const box = $("marqueeBox");
+    let active = false;
+    const onMove = (ev) => {
+      if (!active && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return;
+      active = true;
+      const [left, right] = [e.clientX, ev.clientX].sort((a, b) => a - b);
+      const [top, bottom] = [e.clientY, ev.clientY].sort((a, b) => a - b);
+      Object.entries({ display: "block", left: left + "px", top: top + "px", width: right - left + "px", height: bottom - top + "px" }).forEach(([k, v]) => box.style.setProperty(k, v));
+      const hit = [];
+      dataRows().forEach((tr, i) => {
+        const r = tr.getBoundingClientRect();
+        if (r.right >= left && r.left <= right && r.bottom >= top && r.top <= bottom) hit.push(pick.id(shown[i]));
+      });
+      choose(hit);
+    };
+    const onUp = () => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      box.style.setProperty("display", "none");
+    };
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  }
+
+  if (pick) {
+    const rowAt = (target) => shown[dataRows().indexOf(target.closest("tr"))];
+    o.wrap.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || e.target.closest(INERT)) return;
+      const row = rowAt(e.target);
+      if (!row) choose([]);
+      else {
+        const id = pick.id(row);
+        const ids = shown.map(pick.id);
+        const from = ids.indexOf(anchor);
+        const more = e.ctrlKey || e.metaKey;
+        if (e.shiftKey && from >= 0) {
+          const to = ids.indexOf(id);
+          const range = ids.slice(Math.min(from, to), Math.max(from, to) + 1);
+          choose(more ? Array.from(new Set(Array.from(pick.set).concat(range))) : range);
+        } else {
+          anchor = id;
+          if (more) toggle(id); else choose([id]);
+        }
+      }
+      startMarquee(e);
+    });
+    o.wrap.addEventListener("dblclick", (e) => {
+      const row = pick.open && !e.target.closest(INERT) && rowAt(e.target);
+      if (row) pick.open(row);
+    });
+    tbody.addEventListener("keydown", (e) => {
+      const row = e.target.tagName === "TR" && rowAt(e.target);
+      if (!row || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault();
+      anchor = pick.id(row);
+      if (e.key === " ") toggle(anchor);
+      else if (pick.open) pick.open(row);
+      else choose([anchor]);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (covered || e.defaultPrevented || !st || o.wrap.offsetParent === null || e.target.closest("input, textarea, select")) return;
+      if (e.key === "Escape") {
+        header.selectCols([]);
+        choose([]);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+        const at = e.target.closest(".table-wrap");
+        if (at ? at !== o.wrap : !pick.main) return;
+        e.preventDefault();
+        choose(shown.map(pick.id));
+      }
+    });
+  }
 
   // Sets the columns and returns the rows to show, filtered and sorted.
   function rows(cols, list) {
     const id = cols.map((c) => c.key).join();
     const was = st;
     st = states.get(id);
-    if (!st) states.set(id, st = { keys: cols.map((c) => c.key), cols: cols.slice(), filters: new Map(), sort: null, fitted: false });
-    else st.cols = st.cols.map((c) => Object.assign({}, cols.find((x) => x.key === c.key), { width: c.width })); // new texts, same order and widths
+    if (!st) {
+      states.set(id, st = { keys: cols.map((c) => c.key), defs: cols, filters: new Map(), sort: null, tableId: typeof o.tableId === "function" ? o.tableId() : o.tableId });
+      takeSaved(st);
+    } else st.cols = st.cols.map((c) => Object.assign({}, cols.find((x) => x.key === c.key), { width: c.width })); // new texts, same order and widths
     if (was !== st) header.colSel.clear();
     ho.cols = st.cols;
+    st.defs = cols;
     all = list;
     const out = list.filter((r) => cols.every((c) => {
       const f = st.filters.get(c.key);
@@ -114,6 +243,11 @@ export function createSimpleTable(o) {
       const val = by.sort || by.text;
       const dir = st.sort.dir === "asc" ? 1 : -1;
       out.sort((a, b) => (typeof val(a) === "number" ? val(a) - val(b) : val(a).localeCompare(val(b), "vi")) * dir);
+    }
+    shown = out;
+    if (pick) { // an action must not reach a row the column filters hide
+      const ids = new Set(out.map(pick.id));
+      pick.set.forEach((x) => { if (!ids.has(x)) pick.set.delete(x); });
     }
     return out;
   }
