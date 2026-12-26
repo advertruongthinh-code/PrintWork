@@ -62,6 +62,44 @@ test("sidebar, detail panel and tray come back at the size they were left, and r
   await app.until(async () => JSON.stringify(await sizes()) === JSON.stringify(defaults), "defaults");
 });
 
+test("a pane pulled under half its smallest size is hidden, one pulled less snaps back, and a double click gives the normal size", async () => {
+  await app.open({ rows: 60 });
+  await app.click("#toggleDropzoneBtn");
+  const size = (id, k) => app.eval("Math.round(document.getElementById('" + id + "').getBoundingClientRect()['" + k + "'])");
+  const visible = (id) => app.eval("document.getElementById('" + id + "').classList.contains('visible')");
+  for (const [bar, pane, k, min, normal, toggle] of [
+    ["rightDockSplitter", "rightDock", "width", 300, 364, "#tb-orders [data-inspector-toggle]"], ["dzBottomSplitter", "ordersBottomDock", "height", 136, 164, "#toggleDropzoneBtn"]]) {
+    const across = k === "width";
+    // Leaves the button down with the pane at px.
+    const pull = async (px) => {
+      const at = await app.center("#" + bar);
+      const by = (await size(pane, k)) - px;
+      await app.mouse("mouseMoved", at);
+      await app.mouse("mousePressed", at);
+      const to = across ? { x: at.x + by, y: at.y } : { x: at.x, y: at.y + by };
+      await app.mouse("mouseMoved", to);
+      return to;
+    };
+    let at = await pull(min - 40);
+    assert.equal(await size(pane, k), min - 40, pane + " follows the pointer under its smallest size");
+    assert.equal(await visible("pwHideWash"), false);
+    await app.mouse("mouseReleased", at);
+    await app.until(async () => (await size(pane, k)) === min, pane + " snaps back");
+    await app.dblclick("#" + bar);
+    await app.until(async () => (await size(pane, k)) === normal, pane + " normal size");
+    at = await pull(min / 2 - 10);
+    assert.deepEqual([await visible("pwHideWash"), await visible("pwHidePill")], [true, true]);
+    await app.mouse("mouseReleased", at);
+    assert.equal(await visible("pwHideWash"), false);
+    await app.until(async () => (await size(pane, k)) === 0, pane + " hidden");
+    await app.click(toggle);
+    assert.equal(await size(pane, k), normal, pane + " comes back with the size it had");
+  }
+  await app.eval("(document.getElementById('dzBottomSplitter').focus(), true)");
+  await app.key("End");
+  assert.equal(await size("ordersBottomDock", "height"), (await size("view-orders", "height")) - 180);
+});
+
 test("a slow save never lands after a newer one or after the reset", async () => {
   await app.open({ rows: 60 });
   const saved = () => app.eval("import('/js/core/store.js').then((m) => m.call('GET', m.API.uiLayout)).then((r) => r.data)");

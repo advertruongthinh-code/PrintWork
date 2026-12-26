@@ -4,6 +4,7 @@ import { initOverlayScrollbars } from "../core/overlay-scrollbars.js";
 import { initTooltips, closePopover, popoverOpen, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { openMenu, menuItem } from "../core/popover-menu.js";
 import { saveLayout, finishLayout, resetLayout } from "../core/ui-layout.js";
+import { bindSplitter } from "../core/pane-splitter.js";
 import { closeCalendar } from "../core/pw-calendar-widget.js";
 import { openUnitsPopover, syncUnitsLabel } from "./orders-menus.js";
 import { initOrders } from "./orders-view.js";
@@ -63,7 +64,7 @@ const SHELL_FIELDS = {
   inspector_pinned: ["inspectorDocked", isFlag],
   inspector_width: ["rightDockW", between(300, 540)],
   dropzone_pinned: ["dropzoneDocked", isFlag],
-  dropzone_height: ["dzBottomH", between(136, 360)]
+  dropzone_height: ["dzBottomH", between(136, 4000)]
 };
 const SHELL_DEFAULTS = Object.assign({}, layout);
 let savedShell = null; // JSON of the last applied or saved part; null until the account's layout is known
@@ -184,6 +185,9 @@ function initSidebar() {
   });
 }
 
+// The table keeps 180 px above the tray.
+const trayMax = () => Math.max(160, $("view-orders").clientHeight - 180);
+
 // Moves the tray between the bottom dock (pinned) and the floating hover-peek slot, and the inspector between the right dock and floating.
 function syncDocks() {
   const ws = $("workspaceRoot");
@@ -289,41 +293,6 @@ function pinInspector() {
   syncDocks();
 }
 
-// Splitter for the mouse and the arrow keys. sign -1: the pane is after the bar (right dock, bottom dock), 1: before it.
-function splitter(node, axis, sign, label, min, max, get, set) {
-  node.setAttribute("aria-label", label);
-  node.setAttribute("aria-valuemin", String(min));
-  node.setAttribute("aria-valuemax", String(max));
-  const apply = (v) => {
-    set(Math.max(min, Math.min(max, v)));
-    node.setAttribute("aria-valuenow", String(Math.round(get())));
-  };
-  node.addEventListener("keydown", (e) => {
-    const step = (e.shiftKey ? 32 : 8) * sign;
-    if (e.key === (axis === "x" ? "ArrowRight" : "ArrowDown")) apply(get() + step);
-    else if (e.key === (axis === "x" ? "ArrowLeft" : "ArrowUp")) apply(get() - step);
-    else if (e.key === "Home") apply(min);
-    else if (e.key === "End") apply(max);
-    else return;
-    e.preventDefault();
-  });
-  node.addEventListener("mousedown", (e) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    const start = axis === "x" ? e.clientX : e.clientY;
-    const base = get();
-    node.classList.add("dragging");
-    const move = (ev) => apply(base + sign * ((axis === "x" ? ev.clientX : ev.clientY) - start));
-    const up = () => {
-      node.classList.remove("dragging");
-      document.removeEventListener("mousemove", move);
-      document.removeEventListener("mouseup", up);
-    };
-    document.addEventListener("mousemove", move);
-    document.addEventListener("mouseup", up);
-  });
-}
-
 function initDocks() {
   let rpTimer = 0;
   const openFloat = () => {
@@ -349,12 +318,18 @@ function initDocks() {
   });
   $("rightPanel").addEventListener("mouseenter", () => clearTimeout(rpTimer));
   $("rightPanel").addEventListener("mouseleave", closeFloat);
-  splitter($("rightDockSplitter"), "x", -1, t("Office_ResizeInspector"), 300, 540, () => layout.rightDockW, (v) => { layout.rightDockW = v; syncDocks(); });
-  splitter($("dzBottomSplitter"), "y", -1, t("Office_ResizeDropzone"), 136, 360, () => layout.dzBottomH, (v) => { layout.dzBottomH = v; syncDocks(); });
-  splitter($("calSplitter"), "y", 1, t("Office_ResizeCalendar"), 120, 480, () => $("calLeft").offsetHeight, (v) => {
-    $("calLeft").style.setProperty("height", v + "px");
-    $("calLeft").style.setProperty("flex", "0 0 auto");
+  // Hiding a pane unpins it: its toolbar button brings it back.
+  const dock = (pane, side, field, pinned, hidden, min, max, normal) => ({
+    side, pane, min, max, normal,
+    get: () => Math.min(max, layout[field]), // a size saved in a larger window
+    set: (v) => { layout[field] = v; pane.style.setProperty(side === "right" ? "width" : "height", v + "px"); },
+    commit: syncDocks,
+    hide: () => { layout[pinned] = false; syncDocks(); showToast(t(hidden)); }
   });
+  bindSplitter($("rightDockSplitter"), t("Office_ResizeInspector"), () => dock($("rightDock"), "right", "rightDockW", "inspectorDocked", "Office_PaneHidden_Inspector",
+    300, Math.min(540, Math.max(340, $("workspaceRoot").clientWidth - 340)), SHELL_DEFAULTS.rightDockW));
+  bindSplitter($("dzBottomSplitter"), t("Office_ResizeDropzone"), () => dock($("ordersBottomDock"), "bottom", "dzBottomH", "dropzoneDocked", "Office_PaneHidden_Dropzone",
+    136, trayMax(), SHELL_DEFAULTS.dzBottomH));
 }
 
 // ---------- Views ----------

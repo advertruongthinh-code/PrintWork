@@ -270,6 +270,10 @@ html[data-theme="dark"] {
 .right-panel.floating,
 .btn,
 .btn-icon,
+.pw-hide-wash,
+.pw-hide-pill,
+.pw-drop-overlay,
+.pw-clip-host,
 .pw-sidebar { transition: none !important; }
 }
 
@@ -729,6 +733,15 @@ html[data-theme="dark"] .gh-fchip-op { border-color: rgba(171, 125, 248, 0.32); 
   flex: 1 1 0; min-height: 100px; border-left: none !important; border-right: none !important;
 }
 
+/* A pane pulled under its smallest size slides off its edge (js/core/pane-splitter.js) */
+.pw-clip-host.is-clipping { min-width: 0 !important; min-height: 0 !important; overflow: hidden !important; }
+.pw-clip-host.is-clipping-x > * {
+  width: var(--clip-min, 280px) !important; min-width: var(--clip-min, 280px) !important;
+}
+.pw-clip-host.is-clipping-x.clip-start > * { margin-left: var(--clip-shift, 0px); }
+.pw-clip-host.is-clipping-y.clip-start > :first-child { margin-top: var(--clip-shift, 0px); }
+.pw-clip-host.is-snap-back { transition: width 160ms var(--ease-out), flex-basis 160ms var(--ease-out); }
+
 /* Unified Flat Panel Header (47px, matched to Chi tiet lenh bao cao) */
 .pw-panel-head {
   height: 47px; min-height: 47px; padding: 0 10px 0 12px; background: var(--bg-canvas);
@@ -776,6 +789,7 @@ html[data-theme="dark"] .gh-fchip-op { border-color: rgba(171, 125, 248, 0.32); 
 .pw-splitter-h:focus-visible { box-shadow: none; }
 .pw-splitter-v:focus-visible::before { opacity: 1; transition-delay: 0ms; left: -1px; width: 3px; border-radius: 9999px; }
 .pw-splitter-h:focus-visible::before { opacity: 1; transition-delay: 0ms; top: -1px; height: 3px; border-radius: 9999px; }
+.pw-splitter.is-hiding::before { opacity: 1; transition-delay: 0ms; background: var(--cds-danger-fill); }
 .pw-splitter.clamp-min.pw-splitter-v { cursor: e-resize; }
 .pw-splitter.clamp-max.pw-splitter-v { cursor: w-resize; }
 .pw-splitter.clamp-min.pw-splitter-h { cursor: s-resize; }
@@ -783,6 +797,41 @@ html[data-theme="dark"] .gh-fchip-op { border-color: rgba(171, 125, 248, 0.32); 
 .pw-sidebar-edge { background: var(--border-line-muted); }
 
 /* Drag-to-Hide (An) Overlay */
+.pw-hide-wash {
+  position: fixed; z-index: 9000; pointer-events: none; background: var(--cds-danger-fill);
+  opacity: 0; transition: opacity var(--dur-snap) ease; display: none;
+}
+.pw-hide-wash.visible { display: block; opacity: 0.10; }
+.pw-hide-pill {
+  position: fixed; z-index: 9000; pointer-events: none; height: 24px; padding: 0 10px; border-radius: 9999px;
+  background: var(--cds-danger-fill); color: #ffffff; font-size: 13px; font-weight: 500; line-height: 24px;
+  white-space: nowrap; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28); opacity: 0; transition: opacity var(--dur-snap) ease;
+  display: none; transform: translateY(-50%);
+}
+.pw-hide-pill.visible { display: inline-flex; align-items: center; opacity: 1; }
+.pw-hide-pill.is-horiz { transform: translate(-50%, -50%); }
+.pw-drop-overlay {
+  position: fixed; z-index: 9001; pointer-events: none; display: none; align-items: center; justify-content: center;
+  border-radius: 8px; border: 1px solid var(--border-strong); background: var(--drop-bg);
+  box-shadow: inset 0 0 0 2px var(--cds-accent), inset 0 0 24px 0 var(--drop-glow);
+  transition: left var(--dur-snap) var(--ease-out-cubic), top var(--dur-snap) var(--ease-out-cubic), width var(--dur-snap) var(--ease-out-cubic), height var(--dur-snap) var(--ease-out-cubic), opacity var(--dur-snap) ease;
+}
+.pw-drop-overlay.visible { display: flex; opacity: 1; }
+.pw-drop-pill {
+  padding: 4px 12px; border-radius: 9999px; background: var(--cds-accent); color: #ffffff;
+  font-size: 13px; font-weight: 500; line-height: 18px; white-space: nowrap; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+}
+.pw-restore-chip {
+  height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border-control);
+  background: var(--bg-input); color: var(--ink-primary); font-family: inherit; font-size: 12px; font-weight: 500;
+  display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+  transition: background-color var(--dur-fast) ease;
+}
+.pw-restore-chip:hover { background: var(--fill-ghost-hover); }
+[data-panel-drag] { cursor: grab; user-select: none; }
+[data-panel-drag]:active { cursor: grabbing; }
+[data-panel-drag] button { cursor: pointer; }
+[data-panel-drag] input { cursor: text; }
 
 .toolbar {
   height: 46px; min-height: 46px; display: flex; align-items: center; justify-content: space-between;
@@ -797,6 +846,7 @@ html[data-theme="dark"] .gh-fchip-op { border-color: rgba(171, 125, 248, 0.32); 
   display: flex; flex-direction: column; flex-shrink: 0; width: 100%; overflow: hidden;
   background: var(--bg-sidebar); position: relative;
 }
+.pw-bottom-dock, .dropzone-drawer.floating.slot-bottom { max-height: max(160px, calc(100% - 180px)); } /* trayMax in shell.js */
 .pw-bottom-dock.hidden { display: none !important; }
 .pw-bottom-dock > .dropzone-drawer {
   width: 100% !important; min-width: 0 !important; max-width: none !important;

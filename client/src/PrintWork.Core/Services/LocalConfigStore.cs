@@ -183,6 +183,12 @@ namespace PrintWork.Core.Services
         [JsonPropertyName("dropzone_height")]
         public double DropzoneHeight { get; set; } = DefaultDropzoneHeight;
 
+        [JsonPropertyName("sidebar_closed_groups")]
+        public List<string> SidebarClosedGroups { get; set; } = new();
+
+        [JsonPropertyName("calendar_layout")]
+        public CalendarPaneLayout CalendarLayout { get; set; } = CalendarPaneLayout.Default;
+
         [JsonPropertyName("reports_layout")]
         public ReportsPaneLayout ReportsLayout { get; set; } = ReportsPaneLayout.Default;
 
@@ -192,7 +198,39 @@ namespace PrintWork.Core.Services
         public static bool IsSidebarMode(string? value) => value is "open" or "slim" or "shut";
         public static bool IsSidebarWidth(double value) => value is >= 232.0 and <= 360.0;
         public static bool IsInspectorWidth(double value) => value is >= 300.0 and <= 540.0;
-        public static bool IsDropzoneHeight(double value) => value is >= 136.0 and <= 360.0;
+        public static bool IsDropzoneHeight(double value) => PaneLayouts.IsSize(value) && value >= 136.0;
+        public static bool IsSidebarGroups(List<string>? value) => value is not null && value.Count <= 2 && value.All(g => g is "reports" or "catalog");
+    }
+
+    /// <summary>Shared checks of the Web split panes. A side is where the first pane stands; the page fits a size to its window when it opens.</summary>
+    public static class PaneLayouts
+    {
+        public static bool IsSide(string? value) => value is "top" or "bottom" or "left" or "right";
+        public static bool IsHidden(string? value) => value is "none" or "first" or "second";
+        public static bool IsSize(double? value) => value is >= 120.0 and <= 4000.0;
+    }
+
+    /// <summary>Month pane and agenda of the Web calendar tab; the fields are sent together. Range as calendar-view.js reads it.</summary>
+    public sealed class CalendarPaneLayout
+    {
+        [JsonPropertyName("mode")]
+        public string? Mode { get; set; }
+
+        [JsonPropertyName("split_dir")]
+        public string? SplitDir { get; set; }
+
+        /// <summary>Height or width of the month pane, by <see cref="SplitDir"/>; null fits it to its content.</summary>
+        [JsonPropertyName("left_size")]
+        public double? LeftSize { get; set; }
+
+        [JsonPropertyName("hidden")]
+        public string? Hidden { get; set; }
+
+        [JsonIgnore]
+        public bool IsValid => Mode is "month" or "week" && PaneLayouts.IsSide(SplitDir) && PaneLayouts.IsHidden(Hidden) &&
+            (LeftSize is null || PaneLayouts.IsSize(LeftSize));
+
+        public static CalendarPaneLayout Default => new() { Mode = "month", SplitDir = "top", Hidden = "none" };
     }
 
     /// <summary>Closed-versions pane of the Web reports tab; the three fields are sent together. Range as reports-view.js reads it.</summary>
@@ -208,12 +246,12 @@ namespace PrintWork.Core.Services
         public double? SnapSize { get; set; }
 
         [JsonIgnore]
-        public bool IsValid => SnapOpen is not null && SplitDir is "bottom" or "right" or "top" or "left" && SnapSize is >= 120.0 and <= 640.0;
+        public bool IsValid => SnapOpen is not null && PaneLayouts.IsSide(SplitDir) && PaneLayouts.IsSize(SnapSize);
 
         public static ReportsPaneLayout Default => new() { SnapOpen = true, SplitDir = "bottom", SnapSize = 192.0 };
     }
 
-    /// <summary>Printers pane above the finishes pane of the Web catalog tab, in percent. Range as catalog-admin-view.js reads it.</summary>
+    /// <summary>Printers pane and finishes pane of the Web catalog tab, the first one in percent. Range as catalog-admin-view.js reads it.</summary>
     public sealed class CatalogPaneLayout
     {
         [JsonPropertyName("split_dir")]
@@ -222,10 +260,13 @@ namespace PrintWork.Core.Services
         [JsonPropertyName("top_size")]
         public double? TopSize { get; set; }
 
-        [JsonIgnore]
-        public bool IsValid => SplitDir == "vertical" && TopSize is >= 20.0 and <= 80.0;
+        [JsonPropertyName("hidden")]
+        public string? Hidden { get; set; }
 
-        public static CatalogPaneLayout Default => new() { SplitDir = "vertical", TopSize = 58.0 };
+        [JsonIgnore]
+        public bool IsValid => PaneLayouts.IsSide(SplitDir) && PaneLayouts.IsHidden(Hidden) && TopSize is >= 5.0 and <= 95.0;
+
+        public static CatalogPaneLayout Default => new() { SplitDir = "top", TopSize = 58.0, Hidden = "none" };
     }
 
     /// <summary>
@@ -722,6 +763,8 @@ namespace PrintWork.Core.Services
             prefs.SidebarWidth = UiPreferences.IsSidebarWidth(prefs.SidebarWidth) ? prefs.SidebarWidth : UiPreferences.DefaultSidebarWidth;
             prefs.InspectorWidth = UiPreferences.IsInspectorWidth(prefs.InspectorWidth) ? prefs.InspectorWidth : UiPreferences.DefaultInspectorWidth;
             prefs.DropzoneHeight = UiPreferences.IsDropzoneHeight(prefs.DropzoneHeight) ? prefs.DropzoneHeight : UiPreferences.DefaultDropzoneHeight;
+            prefs.SidebarClosedGroups = UiPreferences.IsSidebarGroups(prefs.SidebarClosedGroups) ? prefs.SidebarClosedGroups : new List<string>();
+            prefs.CalendarLayout = prefs.CalendarLayout is { IsValid: true } calendar ? calendar : CalendarPaneLayout.Default;
             prefs.ReportsLayout = prefs.ReportsLayout is { IsValid: true } reports ? reports : ReportsPaneLayout.Default;
             prefs.CatalogLayout = prefs.CatalogLayout is { IsValid: true } catalog ? catalog : CatalogPaneLayout.Default;
             prefs.KanbanSortDirection = NormalizeChoice(prefs.KanbanSortDirection, UiPreferences.SortDescending, UiPreferences.SortAscending, UiPreferences.SortDescending);

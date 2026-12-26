@@ -1728,7 +1728,7 @@ export function initCatalogAdmin(app) {
     const applyRatio = (r) => {
       splitRatio = Math.max(0.2, Math.min(0.8, Number(r.toFixed(3))));
       syncCatSplit();
-      saveLayoutPart("catalog-layout", () => ({ patch: { catalog_layout: { split_dir: "vertical", top_size: Math.round(splitRatio * 100) } } }));
+      saveLayoutPart("catalog-layout", () => ({ patch: { catalog_layout: { split_dir: "top", hidden: "none", top_size: Math.round(splitRatio * 100) } } }));
     };
     spl.addEventListener("keydown", (e) => {
       const step = e.shiftKey ? 0.08 : 0.03;

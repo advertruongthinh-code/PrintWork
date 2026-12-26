@@ -9,8 +9,10 @@ export const API = {
   me: "/local/api/auth/me", // GET -> {status, user: {username, display_name, role}, deployment_id}
   settings: "/local/api/settings", // GET / PUT {theme_mode, ...}
   // GET -> {display_dim_unit, display_area_unit, sidebar_mode: open|slim|shut, sidebar_width, inspector_pinned, inspector_width, dropzone_pinned,
-  //   dropzone_height, tables: {orders: {columns: [{key, width, visible, frozen}]}}} of the signed-in account;
-  // PUT {table_id?, patch} -> the same after the save. patch is {columns} with table_id "orders", or any of the other fields without it.
+  //   dropzone_height, sidebar_closed_groups: [reports|catalog], calendar_layout: {mode: month|week, split_dir, left_size (null: fits its content), hidden},
+  //   reports_layout: {snap_open, split_dir, snap_size}, catalog_layout: {split_dir, top_size (percent), hidden}, tables: {orders: {columns: [{key, width, visible, frozen}]}}} of the signed-in account;
+  //   split_dir: top|bottom|left|right, the side of the first pane; hidden: none|first|second.
+  // PUT {table_id?, patch} -> the same after the save. patch is {columns} with a table_id (LayoutTableIds of OfficeBridge), or any of the other fields without it.
   // DELETE -> defaults for every table, units kept.
   uiLayout: "/local/api/ui-layout",
   orderStatistics: "/local/api/order-statistics", // GET ?from=YYYY-MM-DD&through=YYYY-MM-DD -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, catalogs_unavailable?, rows}

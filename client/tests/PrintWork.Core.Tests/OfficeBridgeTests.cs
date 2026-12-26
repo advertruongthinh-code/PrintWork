@@ -223,7 +223,7 @@ namespace PrintWork.Core.Tests
             foreach (string bad in new[]
             {
                 "\"sidebar_mode\":\"wide\"", "\"sidebar_width\":231", "\"sidebar_width\":361", "\"inspector_width\":299", "\"inspector_width\":541",
-                "\"dropzone_height\":135", "\"dropzone_height\":361", "\"inspector_pinned\":\"yes\"", "\"sidebar_width\":300,\"dropzone_height\":0", "\"other\":1",
+                "\"dropzone_height\":135", "\"dropzone_height\":4001", "\"inspector_pinned\":\"yes\"", "\"sidebar_width\":300,\"dropzone_height\":0", "\"other\":1", "\"sidebar_closed_groups\":[\"orders\"]",
             })
             {
                 await SendJsonAsync("PUT", "ui-layout", "{\"patch\":{" + bad + "}}", 400);
@@ -250,24 +250,27 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public async Task Report_and_catalog_panes_are_kept_checked_and_reset()
+        public async Task Calendar_report_and_catalog_panes_are_kept_checked_and_reset()
         {
-            // What reports-view.js and catalog-admin-view.js send, each on its own.
-            const string defaults = "{\"snap_open\":true,\"split_dir\":\"bottom\",\"snap_size\":192} {\"split_dir\":\"vertical\",\"top_size\":58}";
-            const string saved = "{\"snap_open\":false,\"split_dir\":\"left\",\"snap_size\":320} {\"split_dir\":\"vertical\",\"top_size\":35}";
-            static string Panes(JsonElement e) => e.GetProperty("reports_layout").GetRawText() + " " + e.GetProperty("catalog_layout").GetRawText();
+            // What calendar-view.js, reports-view.js and catalog-admin-view.js send, each on its own.
+            const string defaults = "{\"mode\":\"month\",\"split_dir\":\"top\",\"left_size\":null,\"hidden\":\"none\"} {\"snap_open\":true,\"split_dir\":\"bottom\",\"snap_size\":192} {\"split_dir\":\"top\",\"top_size\":58,\"hidden\":\"none\"}";
+            const string saved = "{\"mode\":\"week\",\"split_dir\":\"right\",\"left_size\":316,\"hidden\":\"second\"} {\"snap_open\":false,\"split_dir\":\"left\",\"snap_size\":900} {\"split_dir\":\"bottom\",\"top_size\":35,\"hidden\":\"first\"}";
+            static string Panes(JsonElement e) => string.Join(" ", new[] { "calendar_layout", "reports_layout", "catalog_layout" }.Select(k => e.GetProperty(k).GetRawText()));
             Assert.Equal(defaults, Panes(await SendAsync("GET", "ui-layout", null, 200)));
 
-            await SendAsync("PUT", "ui-layout", new { patch = new { reports_layout = new { snap_open = false, split_dir = "left", snap_size = 320 } } }, 200);
-            Assert.Equal(saved, Panes(await SendAsync("PUT", "ui-layout", new { patch = new { catalog_layout = new { split_dir = "vertical", top_size = 35 } } }, 200)));
+            await SendAsync("PUT", "ui-layout", new { patch = new { calendar_layout = new { mode = "week", split_dir = "right", left_size = 316, hidden = "second" } } }, 200);
+            await SendAsync("PUT", "ui-layout", new { patch = new { reports_layout = new { snap_open = false, split_dir = "left", snap_size = 900 } } }, 200);
+            Assert.Equal(saved, Panes(await SendAsync("PUT", "ui-layout", new { patch = new { catalog_layout = new { split_dir = "bottom", top_size = 35, hidden = "first" } } }, 200)));
             foreach (string bad in new[]
             {
+                "\"calendar_layout\":{\"mode\":\"day\",\"split_dir\":\"top\",\"hidden\":\"none\"}", "\"calendar_layout\":{\"split_dir\":\"top\",\"hidden\":\"none\"}",
+                "\"calendar_layout\":{\"mode\":\"month\",\"split_dir\":\"top\",\"hidden\":\"both\"}", "\"calendar_layout\":{\"mode\":\"month\",\"split_dir\":\"top\",\"hidden\":\"none\",\"left_size\":119}",
                 "\"reports_layout\":{\"snap_open\":true,\"split_dir\":\"middle\",\"snap_size\":184}", "\"reports_layout\":{\"snap_open\":true,\"split_dir\":\"top\",\"snap_size\":119}",
-                "\"reports_layout\":{\"snap_open\":true,\"split_dir\":\"top\",\"snap_size\":641}", "\"reports_layout\":{\"split_dir\":\"top\",\"snap_size\":184}",
+                "\"reports_layout\":{\"snap_open\":true,\"split_dir\":\"top\",\"snap_size\":4001}", "\"reports_layout\":{\"split_dir\":\"top\",\"snap_size\":184}",
                 "\"reports_layout\":{\"snap_open\":true,\"snap_size\":184}", "\"reports_layout\":{\"snap_open\":true,\"split_dir\":\"top\"}",
                 "\"reports_layout\":null",
-                "\"catalog_layout\":{\"split_dir\":\"vertical\",\"top_size\":19}", "\"catalog_layout\":{\"split_dir\":\"vertical\",\"top_size\":81}",
-                "\"catalog_layout\":{\"split_dir\":\"horizontal\",\"top_size\":50}", "\"catalog_layout\":{\"top_size\":50}",
+                "\"catalog_layout\":{\"split_dir\":\"top\",\"top_size\":4,\"hidden\":\"none\"}", "\"catalog_layout\":{\"split_dir\":\"top\",\"top_size\":96,\"hidden\":\"none\"}",
+                "\"catalog_layout\":{\"split_dir\":\"vertical\",\"top_size\":50,\"hidden\":\"none\"}", "\"catalog_layout\":{\"split_dir\":\"top\",\"top_size\":50}",
             })
             {
                 await SendJsonAsync("PUT", "ui-layout", "{\"patch\":{" + bad + "}}", 400);
@@ -277,10 +280,10 @@ namespace PrintWork.Core.Tests
             // A bad group in the file falls back alone, and a file written before these fields still opens with its other values.
             string path = _store.GetUiPrefsPath(Deployment, "ha.lt");
             string text = File.ReadAllText(path);
-            string broken = text.Replace("\"snap_size\": 320", "\"snap_size\": 9000");
+            string broken = text.Replace("\"snap_size\": 900", "\"snap_size\": 9000");
             Assert.NotEqual(text, broken);
             File.WriteAllText(path, broken);
-            Assert.Equal(defaults.Split(' ')[0] + " " + saved.Split(' ')[1], Panes(await SendAsync("GET", "ui-layout", null, 200)));
+            Assert.Equal(saved.Split(' ')[0] + " " + defaults.Split(' ')[1] + " " + saved.Split(' ')[2], Panes(await SendAsync("GET", "ui-layout", null, 200)));
             File.WriteAllText(path, "{\"sidebar_mode\":\"slim\",\"reports_layout\":null}");
             JsonElement old = await SendAsync("GET", "ui-layout", null, 200);
             Assert.Equal(defaults, Panes(old));

@@ -1037,6 +1037,20 @@
   <data name="Office_OtherDate" xml:space="preserve"><value>Ngày khác...</value></data>
   <data name="Office_Overdue" xml:space="preserve"><value>Quá hạn (trước hôm nay)</value></data>
   <data name="Office_PathOutsideRoot" xml:space="preserve"><value>Đường dẫn phải nằm trong {0}.</value></data>
+  <data name="Office_PaneHide" xml:space="preserve"><value>Ẩn</value></data>
+  <data name="Office_PaneHidden_Calendar" xml:space="preserve"><value>Đã ẩn Lịch tháng</value></data>
+  <data name="Office_PaneHidden_CalendarAgenda" xml:space="preserve"><value>Đã ẩn Lịch giao ngày</value></data>
+  <data name="Office_PaneHidden_Dropzone" xml:space="preserve"><value>Đã ẩn Khay nhập file in</value></data>
+  <data name="Office_PaneHidden_Finishes" xml:space="preserve"><value>Đã ẩn Gia công</value></data>
+  <data name="Office_PaneHidden_Inspector" xml:space="preserve"><value>Đã ẩn Chi tiết lệnh</value></data>
+  <data name="Office_PaneHidden_Printers" xml:space="preserve"><value>Đã ẩn Máy in &amp; Vật liệu</value></data>
+  <data name="Office_PaneHidden_Snapshots" xml:space="preserve"><value>Đã ẩn Lịch sử chốt tháng</value></data>
+  <data name="Office_PaneMoved" xml:space="preserve"><value>Đã cập nhật vị trí panel</value></data>
+  <data name="Office_PaneMoveHere" xml:space="preserve"><value>Chuyển vào đây</value></data>
+  <data name="Office_PaneShow_Calendar" xml:space="preserve"><value>Hiện lịch tháng</value></data>
+  <data name="Office_PaneShow_CalendarAgenda" xml:space="preserve"><value>Hiện lịch giao ngày</value></data>
+  <data name="Office_PaneShow_Finishes" xml:space="preserve"><value>Hiện Gia công</value></data>
+  <data name="Office_PaneShow_Printers" xml:space="preserve"><value>Hiện Máy in &amp; Vật liệu</value></data>
   <data name="Office_PinDropzone" xml:space="preserve"><value>Ghim khay nhập file</value></data>
   <data name="Office_PinInspector" xml:space="preserve"><value>Ghim chi tiết</value></data>
   <data name="Office_PickFiles" xml:space="preserve"><value>Chọn tệp</value></data>

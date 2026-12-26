@@ -40,7 +40,11 @@ namespace PrintWork.Desktop.Services
         public const int MaxConcurrentImages = 6;
         /// <summary>Orders read at once after an event; all Office PCs hear the same event together.</summary>
         public const int MaxConcurrentReads = 6;
-        private static readonly HashSet<string> LayoutTableIds = new(StringComparer.Ordinal) { "orders", "report-items", "archive-orders" };
+        private static readonly HashSet<string> LayoutTableIds = new(StringComparer.Ordinal)
+        {
+            "orders", "calendar-agenda", "report-items", "report-snapshots", "archive-list", "archive-orders",
+            "catalog-printers", "catalog-finishes", "sessions", "ad-mapping",
+        };
         /// <summary>An image waits this long for the server queue, then answers 503 so the browser socket is free again.</summary>
         public static readonly TimeSpan ImageWait = TimeSpan.FromSeconds(5);
         private readonly ApiClient _api;
@@ -1452,7 +1456,8 @@ namespace PrintWork.Desktop.Services
                     (patch.SidebarWidth is double sidebar && !UiPreferences.IsSidebarWidth(sidebar)) ||
                     (patch.InspectorWidth is double inspector && !UiPreferences.IsInspectorWidth(inspector)) ||
                     (patch.DropzoneHeight is double dropzone && !UiPreferences.IsDropzoneHeight(dropzone)) ||
-                    patch.ReportsLayout is { IsValid: false } || patch.CatalogLayout is { IsValid: false })
+                    (patch.SidebarClosedGroups is not null && !UiPreferences.IsSidebarGroups(patch.SidebarClosedGroups)) ||
+                    patch.CalendarLayout is { IsValid: false } || patch.ReportsLayout is { IsValid: false } || patch.CatalogLayout is { IsValid: false })
             {
                 throw new BridgeException(400, "validation_failed");
             }
@@ -1474,6 +1479,8 @@ namespace PrintWork.Desktop.Services
                 prefs.InspectorWidth = patch.InspectorWidth ?? prefs.InspectorWidth;
                 prefs.DropzonePinned = patch.DropzonePinned ?? prefs.DropzonePinned;
                 prefs.DropzoneHeight = patch.DropzoneHeight ?? prefs.DropzoneHeight;
+                prefs.SidebarClosedGroups = patch.SidebarClosedGroups ?? prefs.SidebarClosedGroups;
+                prefs.CalendarLayout = patch.CalendarLayout ?? prefs.CalendarLayout;
                 prefs.ReportsLayout = patch.ReportsLayout ?? prefs.ReportsLayout;
                 prefs.CatalogLayout = patch.CatalogLayout ?? prefs.CatalogLayout;
                 if (!scope.TrySave(prefs))
@@ -1497,6 +1504,8 @@ namespace PrintWork.Desktop.Services
                 ["inspector_width"] = prefs.InspectorWidth,
                 ["dropzone_pinned"] = prefs.DropzonePinned,
                 ["dropzone_height"] = prefs.DropzoneHeight,
+                ["sidebar_closed_groups"] = prefs.SidebarClosedGroups,
+                ["calendar_layout"] = prefs.CalendarLayout,
                 ["reports_layout"] = prefs.ReportsLayout,
                 ["catalog_layout"] = prefs.CatalogLayout,
                 ["tables"] = prefs.Tables.ToDictionary(t => t.Key, t => new
@@ -1706,6 +1715,12 @@ namespace PrintWork.Desktop.Services
             [JsonPropertyName("dropzone_height")]
             public double? DropzoneHeight { get; set; }
 
+            [JsonPropertyName("sidebar_closed_groups")]
+            public List<string>? SidebarClosedGroups { get; set; }
+
+            [JsonPropertyName("calendar_layout")]
+            public CalendarPaneLayout? CalendarLayout { get; set; }
+
             [JsonPropertyName("reports_layout")]
             public ReportsPaneLayout? ReportsLayout { get; set; }
 
@@ -1715,7 +1730,7 @@ namespace PrintWork.Desktop.Services
             [JsonIgnore]
             public bool HasShellOrUnits => DisplayDimUnit is not null || DisplayAreaUnit is not null || SidebarMode is not null || SidebarWidth is not null ||
                 InspectorPinned is not null || InspectorWidth is not null || DropzonePinned is not null || DropzoneHeight is not null ||
-                ReportsLayout is not null || CatalogLayout is not null;
+                SidebarClosedGroups is not null || CalendarLayout is not null || ReportsLayout is not null || CatalogLayout is not null;
         }
 
         private sealed class DoneAtRequest
