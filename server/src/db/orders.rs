@@ -3849,7 +3849,7 @@ impl Db {
                  FROM order_events e
                  JOIN orders o ON o.id = e.order_id
                  WHERE e.id > ?1 AND e.id <= ?2
-                   AND (o.deleted_at IS NULL OR e.event_type = 'cancelled')
+                   AND (o.deleted_at IS NULL OR e.event_type IN ('cancelled', 'offline_complete_conflict'))
                    AND (
                        e.event_type IN ('file_replaced', 'reopened', 'printer_changed', 'offline_complete_conflict')
                        OR (e.event_type = 'cancelled' AND o.published_at IS NOT NULL)

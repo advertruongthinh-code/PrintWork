@@ -1252,19 +1252,15 @@ pub async fn cancel_order(
         body.reason_text,
         MutationOrigin::new(auth.id, auth.network_zone),
     )?;
-    announce_cancelled(
-        &state,
-        std::slice::from_ref(&res.cancelled),
-        auth.network_zone,
-    )
-    .await;
+    let cancelled = std::slice::from_ref(&res.cancelled);
+    publish_cancelled_alerts(&state, cancelled, auth.network_zone);
     if !res.cancelled.was_published {
         state.events.publish(ServerEvent {
             event_type: ServerEventType::OrdersChanged,
             order_id: Some(id),
             order_ids: None,
             event_id: None,
-            target_username: res.cancelled.performer_username,
+            target_username: res.cancelled.performer_username.clone(),
             old_performer_username: None,
             session_id: None,
             file_version: Some(res.cancelled.file_version),
@@ -1272,6 +1268,7 @@ pub async fn cancel_order(
             network_zone: Some(auth.network_zone),
         });
     }
+    recycle_released_files(&state, cancelled).await;
     strip_detail_for_scope(&mut res.detail, &auth.scope);
     Ok(Json(attach_nas_status(&state, &auth, res.detail)))
 }
@@ -1292,19 +1289,26 @@ pub async fn soft_delete(
         body.reason_text,
         MutationOrigin::new(auth.id, auth.network_zone),
     )?;
-    announce_cancelled(&state, std::slice::from_ref(&deleted), auth.network_zone).await;
+    let deleted = std::slice::from_ref(&deleted);
+    warn_soft_deleted(&auth, deleted);
+    publish_cancelled_alerts(&state, deleted, auth.network_zone);
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrdersChanged,
         order_id: Some(id),
         order_ids: None,
         event_id: None,
-        target_username: None,
+        // As in a batch, the performer reloads too, except for a draft they never saw.
+        target_username: deleted
+            .iter()
+            .find(|s| s.was_published)
+            .and_then(|s| s.performer_username.clone()),
         old_performer_username: None,
         session_id: None,
         file_version: None,
         alert_kind: None,
         network_zone: Some(auth.network_zone),
     });
+    recycle_released_files(&state, deleted).await;
     Ok(StatusCode::OK)
 }
 
@@ -1365,13 +1369,29 @@ fn validate_batch_ids<T>(items: &[T], get_id: impl Fn(&T) -> i64) -> Result<(), 
     Ok(())
 }
 
-/// After a cancel, or a delete that cancelled first: recycles the released files, then alerts the
-/// performer of each published order. Orders cancelled earlier carry no `event_id` and stay silent.
-async fn announce_cancelled(state: &AppState, orders: &[BatchOrderSucceeded], zone: NetworkZone) {
+/// Makes a mass deletion by a stolen session visible in the server log.
+fn warn_soft_deleted(auth: &AuthSession, orders: &[BatchOrderSucceeded]) {
+    tracing::warn!(
+        actor = %auth.username,
+        session_id = auth.id,
+        order_count = orders.len(),
+        network_zone = auth.network_zone.as_str(),
+        "orders soft-deleted"
+    );
+}
+
+/// Recycles the files that a cancel released. It can wait long for a running transfer, and a caller
+/// that hangs up drops the handler here, so publish every event first. The hourly pass makes up for it.
+async fn recycle_released_files(state: &AppState, orders: &[BatchOrderSucceeded]) {
     if orders.iter().any(|s| !s.recycle_candidates.is_empty()) {
         let _ = crate::files::run_pending_recycle_pass(&state.db, &state.files, &state.sanxuat_dir)
             .await;
     }
+}
+
+/// After a cancel, or a delete that cancelled first: alerts the performer of each published order.
+/// Orders cancelled earlier carry no `event_id` and stay silent.
+fn publish_cancelled_alerts(state: &AppState, orders: &[BatchOrderSucceeded], zone: NetworkZone) {
     for s in orders {
         if !s.was_published || s.event_id.is_none() {
             continue;
@@ -1791,7 +1811,7 @@ pub async fn batch_cancel_orders(
         body.reason_text,
         MutationOrigin::new(auth.id, auth.network_zone),
     )?;
-    announce_cancelled(&state, &resp.succeeded, auth.network_zone).await;
+    publish_cancelled_alerts(&state, &resp.succeeded, auth.network_zone);
     let draft_cancelled: Vec<_> = resp
         .succeeded
         .iter()
@@ -1799,6 +1819,7 @@ pub async fn batch_cancel_orders(
         .cloned()
         .collect();
     publish_batch_orders_changed(&state, &draft_cancelled, auth.network_zone);
+    recycle_released_files(&state, &resp.succeeded).await;
     strip_batch_for_scope(&mut resp, &auth.scope);
     Ok(Json(resp))
 }
@@ -1858,8 +1879,9 @@ pub async fn batch_soft_delete_orders(
         body.reason_text,
         MutationOrigin::new(auth.id, auth.network_zone),
     )?;
-    announce_cancelled(&state, &resp.succeeded, auth.network_zone).await;
     if !resp.succeeded.is_empty() {
+        warn_soft_deleted(&auth, &resp.succeeded);
+        publish_cancelled_alerts(&state, &resp.succeeded, auth.network_zone);
         let deleted_ids: Vec<i64> = resp.succeeded.iter().map(|s| s.id).collect();
         state.events.publish(ServerEvent {
             event_type: ServerEventType::OrderDeleted,
@@ -1874,6 +1896,7 @@ pub async fn batch_soft_delete_orders(
             network_zone: Some(auth.network_zone),
         });
         publish_batch_orders_changed(&state, &resp.succeeded, auth.network_zone);
+        recycle_released_files(&state, &resp.succeeded).await;
     }
     strip_batch_for_scope(&mut resp, &auth.scope);
     Ok(Json(resp))
