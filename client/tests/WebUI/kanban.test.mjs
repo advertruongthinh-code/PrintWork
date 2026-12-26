@@ -650,6 +650,14 @@ test("a pinned card slides to its new place, and a wrong drop says why in the mo
   assert.equal(await toast(), "Kh\u00f4ng th\u1ec3 chuy\u1ec3n sang c\u1ed9t n\u00e0y theo quy tr\u00ecnh x\u01b0\u1edfng");
   const last = ids[Math.min(3, ids.length - 1)];
   await app.eval("(() => { const run = Element.prototype.animate; window.slid = []; Element.prototype.animate = function (...a) { if (this.dataset.flipKey) window.slid.push(this.dataset.flipKey); return run.apply(this, a); }; return true; })()");
-  await tap(act(last, "pin"));
-  assert.ok((await app.eval("window.slid")).includes(String(last)));
+  const motion = (value) => app.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value }] });
+  await tap(act(last, "pin")); // the pages of the suites ask for reduced motion
+  assert.deepEqual(await app.eval("window.slid"), []);
+  try {
+    await motion("no-preference");
+    await tap(act(last, "pin"));
+    assert.ok((await app.eval("window.slid")).includes(String(last)));
+  } finally {
+    await motion("reduce");
+  }
 });
