@@ -135,6 +135,10 @@ namespace PrintWork.Core.Services
         public const string SortAscending = "asc";
         public const string SortDescending = "desc";
 
+        /// <summary>Whose per-account file this is (<see cref="LocalConfigStore.ComputeScopeHash"/>); null in the shared file and in files of early test builds.</summary>
+        [JsonPropertyName("scope")]
+        public string? Scope { get; set; }
+
         [JsonPropertyName("inspector_dock_mode")]
         public string InspectorDockMode { get; set; } = DockModeDocked;
 
@@ -314,7 +318,7 @@ namespace PrintWork.Core.Services
         public int ResetCount => Volatile.Read(ref _resetCount);
         public bool IsCurrent => Volatile.Read(ref _closed) == 0 && _store.UiLayoutSessionGeneration == SessionGeneration;
 
-        public UiPreferences Load() => _store.LoadScopedUiPreferences(PrefsPath);
+        public UiPreferences Load() => _store.LoadScopedUiPreferences(this);
 
         public bool TrySave(UiPreferences prefs) => TrySave(prefs, ResetCount);
 
@@ -714,7 +718,7 @@ namespace PrintWork.Core.Services
 
         /// <summary>
         /// Layout store bound to one deployment, canonical account, session generation and window turn.
-        /// The first scope for an account imports the legacy shared <c>ui_prefs.json</c> once.
+        /// The first scope for an account takes theme and units from the shared <c>ui_prefs.json</c>, once: nobody knows whose layout that file holds.
         /// </summary>
         public UiLayoutScope CreateUiLayoutScope(Guid deploymentId, string username, long sessionGeneration, long windowTurn)
         {
@@ -725,15 +729,26 @@ namespace PrintWork.Core.Services
                 {
                     UiPreferences legacy = LoadJsonOrDefault<UiPreferences>(UiPrefsPath);
                     NormalizeUiPreferences(legacy);
-                    WriteJson(path, legacy);
+                    WriteJson(path, new UiPreferences
+                    {
+                        Scope = ComputeScopeHash(deploymentId, username),
+                        ThemeMode = legacy.ThemeMode,
+                        DisplayDimUnit = legacy.DisplayDimUnit,
+                        DisplayAreaUnit = legacy.DisplayAreaUnit,
+                    });
                 }
             }
             return new UiLayoutScope(this, deploymentId, username.Trim().ToLowerInvariant(), sessionGeneration, windowTurn, path);
         }
 
-        internal UiPreferences LoadScopedUiPreferences(string path)
+        internal UiPreferences LoadScopedUiPreferences(UiLayoutScope scope)
         {
-            UiPreferences prefs = LoadJsonOrDefault<UiPreferences>(path);
+            UiPreferences prefs = LoadJsonOrDefault<UiPreferences>(scope.PrefsPath);
+            if (prefs.Scope is not null && prefs.Scope != ComputeScopeHash(scope.DeploymentId, scope.CanonicalUsername))
+            {
+                LogWarning("The layout file belongs to another account, defaults are used.");
+                prefs = new UiPreferences();
+            }
             NormalizeUiPreferences(prefs);
             return prefs;
         }
@@ -741,6 +756,7 @@ namespace PrintWork.Core.Services
         internal bool TrySaveScopedUiPreferences(UiLayoutScope scope, UiPreferences prefs, Func<bool> stillOwned)
         {
             NormalizeUiPreferences(prefs);
+            prefs.Scope = ComputeScopeHash(scope.DeploymentId, scope.CanonicalUsername);
             lock (_fileLock)
             {
                 // Re-check control right before the replace; a stale window or account never overwrites.
