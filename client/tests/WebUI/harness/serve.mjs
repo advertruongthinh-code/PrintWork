@@ -384,7 +384,7 @@ async function workshopApi(req, res, path) {
   const one = /^\/local\/api\/orders\/(\d+)$/.exec(path);
   if (one && req.method === "GET" && !office.faults[one[1]]) {
     const o = workshop.visible(office).find((x) => x.id === Number(one[1]));
-    return o ? send(res, 200, Object.assign(detailFor(o), office.saved ? { offline: true } : {})) : send(res, 404, { error_code: "order_not_found", message: "Err_order_not_found" });
+    return o ? send(res, 200, Object.assign(detailFor(o), office.saved ? { offline: true } : {}, office.faults.catalogs ? { catalogs_unavailable: true } : {})) : send(res, 404, { error_code: "order_not_found", message: "Err_order_not_found" });
   }
   return null;
 }

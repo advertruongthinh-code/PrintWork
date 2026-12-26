@@ -203,6 +203,14 @@ test("opening a finished order tells Core only while its alert is up", async () 
   assert.deepEqual((await writes("/seen")).map((w) => Number(w.path.split("/")[4])), [raised]);
 });
 
+test("opening a card says that its names are missing while the catalogs cannot be read", async () => {
+  await app.openBoard({ rows: 60 });
+  await app.control({ catalogs_down: true });
+  assert.equal(await notice("catalogs"), null);
+  await tap(card((await cards("ready"))[0]) + " .k-card-material");
+  await shows("catalogs");
+});
+
 test("the panel is read-only for operators and does not repeat the buttons of the card", async () => {
   await app.openBoard({ rows: 60 });
   const id = (await cards("ready"))[0];
@@ -336,10 +344,11 @@ test("a queue that cannot be saved keeps the card and says why; a locked one clo
   assert.equal((await outcome())[0][0], "rejected");
   await app.key("Escape");
   assert.ok((await cards("ready")).includes(id));
-  assert.equal(await app.eval("document.querySelector('" + act(id, "done") + "').disabled"), false);
+  const closed = (want) => app.until(async () => (await app.eval("document.querySelector('" + act(id, "done") + "').disabled")) === want, "completing closed: " + want);
+  await closed(false);
   await app.control({ faults: { queue: "locked" }, workshop: true });
   await shows("outbox-locked");
-  assert.equal(await app.eval("document.querySelector('" + act(id, "done") + "').disabled"), true);
+  await closed(true);
   // No answer at all: nothing is claimed.
   await app.control({ faults: { save: { status: 503, error_code: "server_unavailable" } }, workshop: true });
   await gone("outbox-locked");
