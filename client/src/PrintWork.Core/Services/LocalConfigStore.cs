@@ -243,7 +243,7 @@ namespace PrintWork.Core.Services
         public static CalendarPaneLayout Default => new() { Mode = "month", SplitDir = "top", Hidden = "none" };
     }
 
-    /// <summary>Closed-versions pane of the Web reports tab; the three fields are sent together. Range as reports-view.js reads it.</summary>
+    /// <summary>Closed-versions pane and charts of the Web reports tab; the fields are sent together. Range as reports-view.js reads it.</summary>
     public sealed class ReportsPaneLayout
     {
         [JsonPropertyName("snap_open")]
@@ -254,6 +254,10 @@ namespace PrintWork.Core.Services
 
         [JsonPropertyName("snap_size")]
         public double? SnapSize { get; set; }
+
+        /// <summary>Folded when missing, as in a file written before this field.</summary>
+        [JsonPropertyName("charts_open")]
+        public bool ChartsOpen { get; set; }
 
         [JsonIgnore]
         public bool IsValid => SnapOpen is not null && PaneLayouts.IsSide(SplitDir) && PaneLayouts.IsSize(SnapSize);

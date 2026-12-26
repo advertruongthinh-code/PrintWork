@@ -183,13 +183,13 @@ const LAYOUT_KEYS = {
   dropzone_height: (v) => isNum(v, 136, 4000),
   sidebar_closed_groups: (v) => Array.isArray(v) && v.length <= 2 && v.every((g) => ["reports", "catalog"].includes(g)),
   calendar_layout: (v) => ["month", "week"].includes(v.mode) && SIDES.includes(v.split_dir) && HIDDEN.includes(v.hidden) && (v.left_size === null || isNum(v.left_size, 120, 4000)),
-  reports_layout: (v) => typeof v.snap_open === "boolean" && SIDES.includes(v.split_dir) && isNum(v.snap_size, 120, 4000),
+  reports_layout: (v) => typeof v.snap_open === "boolean" && SIDES.includes(v.split_dir) && isNum(v.snap_size, 120, 4000) && ["undefined", "boolean"].includes(typeof v.charts_open), // missing: folded
   catalog_layout: (v) => SIDES.includes(v.split_dir) && HIDDEN.includes(v.hidden) && isNum(v.top_size, 5, 95),
   // the types of KanbanLayout in OfficeBridge.Workshop.cs
   kanban: (k) => ["group_by", "sort_by", "sort_direction"].every((x) => typeof k[x] === "string") && ["collapsed_columns", "collapsed_groups"].every((x) => k[x].every((v) => typeof v === "string")) && k.pinned_order_ids.every(Number.isInteger)
 };
 const TABLE_IDS = ["orders", "calendar-agenda", "report-items", "report-snapshots", "archive-list", "archive-orders", "catalog-printers", "catalog-finishes", "sessions", "ad-mapping"];
-const PANE_DEFAULTS = { sidebar_closed_groups: [], calendar_layout: { mode: "month", split_dir: "top", left_size: null, hidden: "none" }, reports_layout: { snap_open: true, split_dir: "bottom", snap_size: 192 }, catalog_layout: { split_dir: "top", top_size: 58, hidden: "none" } };
+const PANE_DEFAULTS = { sidebar_closed_groups: [], calendar_layout: { mode: "month", split_dir: "top", left_size: null, hidden: "none" }, reports_layout: { snap_open: true, split_dir: "bottom", snap_size: 192, charts_open: false }, catalog_layout: { split_dir: "top", top_size: 58, hidden: "none" } };
 
 const documentId = () => String(documentNo).padStart(32, "0");
 async function officeApi(req, res, path, url) {
