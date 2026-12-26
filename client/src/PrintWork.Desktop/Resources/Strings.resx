@@ -826,6 +826,11 @@
   <data name="Kanban_NewOrders" xml:space="preserve"><value>Có {0} lệnh mới</value></data>
   <data name="Kanban_AlertNotListed" xml:space="preserve"><value>Có {0} lệnh cảnh báo không còn trong danh sách của bạn.</value></data>
   <data name="Kanban_LoadFailed" xml:space="preserve"><value>Chưa tải được danh sách lệnh xưởng.</value></data>
+  <data name="Kanban_CardModes" xml:space="preserve"><value>Kiểu thẻ</value></data>
+  <data name="Kanban_CardFull" xml:space="preserve"><value>Đầy đủ</value></data>
+  <data name="Kanban_CardCompact" xml:space="preserve"><value>Gọn</value></data>
+  <data name="Kanban_CardHeader" xml:space="preserve"><value>Tiêu đề</value></data>
+  <data name="Kanban_CardModeTo" xml:space="preserve"><value>Chuyển sang kiểu {0}: {1}</value></data>
   <data name="Kanban_WatcherFaulted" xml:space="preserve"><value>Chưa theo dõi được thư mục SanXuat trên DS918+. Trạng thái tệp có thể cập nhật chậm.</value></data>
   <data name="Calendar_Today" xml:space="preserve"><value>Hôm nay</value></data>
   <data name="Calendar_Month" xml:space="preserve"><value>Tháng</value></data>

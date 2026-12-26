@@ -60,6 +60,16 @@
 /* Toolbar */
 .w-kanban-group { width: 164px; justify-content: space-between; padding: 0 7px 0 9px; }
 .date-nav-mid.sort-nav-mid { border-left: none; min-width: 176px; }
+.card-mode-seg { border-radius: 7px; background: var(--border-hairline); box-shadow: none; }
+.card-mode-seg .seg-btn { padding: 0 10px; border-radius: 5px; font-size: 13px; font-weight: 400; }
+.card-mode-seg .seg-btn.active { font-weight: 600; }
+/* Narrow window with a wide sidebar: the drawings give way, every word and the search box stay. */
+@container (max-width: 735px) {
+  .w-kanban-group { width: 144px; }
+  .date-nav-mid.sort-nav-mid { min-width: 132px; }
+  :is(.w-kanban-group, .sort-nav-mid) .date-nav-mid-lead > :first-child { display: none; }
+  .card-mode-seg .seg-btn { padding: 0 8px; }
+}
 
 /* Tab 3: Flush v1 Kanban (.col-count and the text rules of .k-card-prod are in printwork-office.css) */
 .kanban-board { flex: 1; min-height: 0; display: flex; gap: 0; padding: 0; overflow-x: auto; overflow-y: hidden; background: var(--bg-canvas); }
@@ -69,7 +79,7 @@
 .kanban-col.drop-valid { outline: 2px solid var(--focus-blue); outline-offset: -2px; background: rgba(37, 125, 224, 0.06); }
 .kanban-col.drop-invalid { outline: 2px solid var(--danger); outline-offset: -2px; background: rgba(180, 35, 24, 0.06); }
 .kanban-col-head { height: 47px; min-height: 47px; padding: 0 10px 0 12px; background: var(--bg-sidebar); border-bottom: none; box-shadow: inset 0 -1px 0 var(--border-line); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.kanban-col-title { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kanban-col-title { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kanban-collapsed-label { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 12px; font-weight: 600; color: var(--ink-secondary); white-space: nowrap; margin-top: 10px; }
 .kanban-col-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
 .kanban-group { display: flex; flex-direction: column; gap: 8px; margin-bottom: 0; flex-shrink: 0; }
@@ -77,7 +87,7 @@
 .kanban-group-hdr {
   width: 100%; height: 28px; padding: 0 6px; border-radius: 7px;
   border: none; background: transparent;
-  color: var(--ink-primary); font-family: inherit; font-size: 12.5px; font-weight: 600;
+  color: var(--ink-primary); font-family: inherit; font-size: 13.5px; font-weight: 600;
   display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; text-align: left;
   transition: background-color 120ms var(--ease-snap), color 120ms var(--ease-snap);
 }
@@ -104,9 +114,9 @@
 .k-card.selected { background: var(--sel-bg); border-color: var(--focus-blue); }
 .k-card.dragging { opacity: 0.45; }
 .k-card-header {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 5px 10px; background: #E9E9E7; border-bottom: 1px solid var(--border-hairline); color: var(--ink-primary);
-  font-size: 11.5px; font-weight: 600; min-width: 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  padding: 5px 6px 5px 10px; background: #E9E9E7; border-bottom: 1px solid var(--border-hairline); color: var(--ink-primary);
+  font-size: 12.5px; font-weight: 600; min-width: 0;
 }
 .k-card[data-drag] .k-card-header { cursor: grab; user-select: none; }
 .k-card[data-drag] .k-card-header:active { cursor: grabbing; }
@@ -116,17 +126,25 @@ html[data-theme="dark"] .k-card-header { background: #2C2C2A; color: var(--ink-p
 html[data-theme="dark"] .k-card.selected .k-card-header { background: rgba(75, 150, 235, 0.18); color: #BFDBFE; }
 .k-card-header.overdue { background: rgba(180, 35, 24, 0.09); color: var(--danger); font-weight: 600; }
 html[data-theme="dark"] .k-card-header.overdue { background: rgba(248, 113, 113, 0.14); color: #FCA5A5; }
-.k-card-due-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.k-card-header-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.k-card-area { font-size: 11.5px; font-weight: 700; color: var(--ink-primary); white-space: nowrap; }
+.k-card.selected .k-card-header.overdue { background: rgba(180, 35, 24, 0.14); color: var(--danger); }
+html[data-theme="dark"] .k-card.selected .k-card-header.overdue { background: rgba(248, 113, 113, 0.2); color: #FCA5A5; }
+/* The area drops under the time when both do not fit in one line. */
+.k-card-lead { flex: 1; min-width: 0; margin-right: -4px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 4px; }
+.k-card-due-text { white-space: nowrap; }
+.k-card-name { display: none; font-size: 13.5px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+.k-card-header-right { display: flex; align-items: center; flex-shrink: 0; }
+.k-card-area { font-size: 12.5px; font-weight: 700; color: var(--ink-primary); white-space: nowrap; }
 .k-card-header.overdue .k-card-area { color: var(--danger); }
 html[data-theme="dark"] .k-card-header.overdue .k-card-area { color: #FCA5A5; }
-.k-card-body { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 0; }
-.k-card-ref { margin-top: 8px; display: flex; align-items: center; font-size: 12px; color: var(--ink-secondary); min-width: 0; }
+.k-card-body { padding: 9px 11px 11px; display: flex; flex-direction: column; gap: 0; }
+.k-card-ref { margin-top: 8px; display: flex; align-items: center; font-size: 13.5px; color: var(--ink-secondary); min-width: 0; }
 .k-card-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
-.k-card-actions .btn { height: 30px; font-size: 12px; line-height: 1.35; width: 100%; border-color: transparent; background: var(--bg-canvas); }
+.k-card-actions .btn { height: 36px; padding: 0 4px; gap: 4px; font-size: 13.5px; line-height: 1.35; width: 100%; border-color: transparent; background: var(--bg-canvas); }
 .k-card-actions .btn-success-ghost { background: var(--success-bg); color: var(--success); }
-.pin-btn { width: 20px; height: 20px; border: none; background: transparent; color: var(--ink-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 4px; padding: 0; opacity: 0.35; flex-shrink: 0; }
+.pin-btn, .mode-btn { width: 24px; height: 24px; border: none; background: transparent; color: var(--ink-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 4px; padding: 0; flex-shrink: 0; }
+.pin-btn { opacity: 0.35; }
+.mode-btn { color: var(--ink-secondary); }
+.k-card:not([data-mode="header"]) .mode-btn svg { transform: rotate(180deg); }
 .k-card:hover .pin-btn, .pin-btn.pinned { opacity: 1; }
 .pin-btn.pinned { color: var(--brand-orange); }
 .k-card.pin-drop-before { box-shadow: inset 0 2px 0 var(--brand-orange); }
@@ -134,8 +152,27 @@ html[data-theme="dark"] .k-card-header.overdue .k-card-area { color: #FCA5A5; }
 
 @container (min-width: 340px) {
   .k-card-actions { display: flex; justify-content: flex-end; gap: 6px; }
-  .k-card-actions .btn { width: 106px; }
+  .k-card-actions .btn { width: 124px; }
 }
+
+/* Medium text of the workshop card; the week calendar uses the same classes at its own sizes. */
+.k-card .k-card-spec-primary { font-size: 14.5px; }
+.k-card .k-card-material, .k-card .k-card-specs-line { font-size: 14px; }
+.k-card .k-finish-badge { font-size: 12.5px; }
+.k-card .k-card-spec-primary, .k-card .k-card-material, .k-card .k-card-cust { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+
+/* Three kinds of card: full (above), compact, header */
+.k-card:not([data-mode="full"]) .k-card-lead { margin-right: 0; }
+.k-card:not([data-mode="full"]) .k-card-name { display: block; }
+.k-card:not([data-mode="full"]) :is(.k-card-due-text, .k-card-area, .k-card-finishes, .k-card-ref) { display: none; }
+.k-card[data-mode="compact"] .k-card-body { padding: 6px 11px 9px; }
+.k-card[data-mode="compact"] .k-card-prod { flex-flow: row wrap; gap: 0 8px; line-height: 1.35; }
+.k-card[data-mode="compact"] .k-card-spec-primary { font-size: 14px; font-weight: 700; }
+.k-card[data-mode="compact"] .k-card-specs-line { flex-basis: 100%; }
+.k-card[data-mode="compact"] .k-card-actions { margin-top: 6px; }
+.k-card[data-mode="header"] .k-card-header { border-bottom: none; }
+.k-card[data-mode="header"] .k-card-body { padding: 0; }
+.k-card[data-mode="header"] :is(.k-card-prod, .k-card-actions) { display: none; }
 
 /* ---------- Additions ---------- */
 /* One notice bar for every view: a line made for one view shows only there. */
@@ -155,13 +192,18 @@ html[data-theme="dark"] .k-card-header.overdue .k-card-area { color: #FCA5A5; }
 .kanban-empty { padding: 20px 8px; text-align: center; color: var(--ink-secondary); font-size: 12px; }
 .kanban-group-name { white-space: nowrap; }
 /* Each card is a size container, which makes layout costly; cards out of view skip it. */
-.k-card { content-visibility: auto; contain-intrinsic-size: auto 150px; }
+.k-card { content-visibility: auto; contain-intrinsic-size: auto 210px; }
+.k-card[data-mode="compact"] { contain-intrinsic-size: 120px; }
+.k-card[data-mode="header"] { contain-intrinsic-size: 36px; }
+.k-card.is-far { content-visibility: hidden; }
 .k-card:focus-visible { outline: 2px solid var(--focus-blue); outline-offset: 1px; }
 .k-card.is-urgent { border-color: var(--danger); border-left-width: 3px; }
 .k-card:focus-within .pin-btn { opacity: 1; }
 .pin-btn.pinned svg { fill: currentColor; }
-.k-card-queue { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; font-size: 12px; color: var(--ink-secondary); }
+.k-card-queue { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; font-size: 12.5px; line-height: 1.35; color: var(--ink-secondary); }
 .k-card-queue.is-conflict { color: var(--danger); }
+.k-card[data-mode="compact"] .k-card-queue { margin-top: 6px; }
+.k-card[data-mode="header"] .k-card-queue { margin: 6px 11px 8px; }
 .is-card-dragging, .is-card-dragging * { cursor: grabbing !important; user-select: none; }
 .pw-queue { max-height: 320px; overflow-y: auto; font-size: 12.5px; }
 .pw-queue-line { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border-hairline); }

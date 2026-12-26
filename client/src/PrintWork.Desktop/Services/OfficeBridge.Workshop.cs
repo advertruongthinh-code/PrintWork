@@ -734,7 +734,7 @@ namespace PrintWork.Desktop.Services
             }
         }
 
-        /// <summary>The Kanban choices the WPF shell keeps in the same per-account file; all six are sent together.</summary>
+        /// <summary>The Kanban choices, six of them shared with the WPF shell in the same per-account file; all eight are sent together.</summary>
         private sealed class KanbanLayout
         {
             private const int MaxIds = 200;
@@ -757,13 +757,20 @@ namespace PrintWork.Desktop.Services
             [JsonPropertyName("pinned_order_ids")]
             public List<long>? PinnedOrderIds { get; set; }
 
+            [JsonPropertyName("card_mode")]
+            public string? CardMode { get; set; }
+
+            [JsonPropertyName("card_modes")]
+            public List<CardModeEntry?>? CardModes { get; set; }
+
             [JsonIgnore]
             public bool IsValid => GroupBy is "none" or "printer" or "material" or "customer" &&
                 SortBy is WorkshopKanbanProjector.Updated or WorkshopKanbanProjector.Delivery or WorkshopKanbanProjector.Area &&
                 SortDirection is UiPreferences.SortAscending or UiPreferences.SortDescending &&
                 CollapsedColumns?.All(k => k is not null && WorkshopKanbanProjector.LaneKeys.Contains(k)) == true &&
                 CollapsedGroups is { Count: <= MaxIds } && CollapsedGroups.All(k => k is { Length: > 0 and <= 300 }) &&
-                PinnedOrderIds is { Count: <= MaxIds };
+                PinnedOrderIds is { Count: <= MaxIds } &&
+                UiPreferences.IsCardMode(CardMode) && CardModes?.All(m => m is { IsValid: true }) == true; // the store keeps the newest ones
 
             public static KanbanLayout From(UiPreferences prefs) => new()
             {
@@ -773,6 +780,8 @@ namespace PrintWork.Desktop.Services
                 CollapsedColumns = prefs.KanbanCollapsedColumns.ToList<string?>(),
                 CollapsedGroups = prefs.KanbanCollapsedGroups.ToList<string?>(),
                 PinnedOrderIds = prefs.KanbanPinnedOrderIds.Select(id => long.TryParse(id, out long n) ? n : 0).Where(n => n > 0).ToList(),
+                CardMode = prefs.KanbanCardMode,
+                CardModes = prefs.KanbanCardModes.ToList<CardModeEntry?>(),
             };
 
             public void CopyTo(UiPreferences prefs)
@@ -783,6 +792,8 @@ namespace PrintWork.Desktop.Services
                 prefs.KanbanCollapsedColumns = CollapsedColumns!.Select(k => k!).ToList();
                 prefs.KanbanCollapsedGroups = CollapsedGroups!.Select(k => k!).ToList();
                 prefs.KanbanPinnedOrderIds = PinnedOrderIds!.Select(WorkshopKanbanProjector.OrderKey).ToList();
+                prefs.KanbanCardMode = CardMode!;
+                prefs.KanbanCardModes = CardModes!.Select(m => m!).ToList();
             }
         }
     }

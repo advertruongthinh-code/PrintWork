@@ -157,6 +157,16 @@
           ]
         },
         {
+          "heading": "Ba kiểu thẻ lệnh",
+          "body": "Nút 'Đầy đủ', 'Gọn', 'Tiêu đề' trên thanh công cụ đổi kiểu của mọi thẻ trên bảng. PrintWork nhớ lựa chọn theo tài khoản trên máy này.",
+          "bullets": [
+            "Thẻ Gọn có khách hàng, máy in, vật liệu, kích thước, số lượng và các nút; không có mã lệnh, giờ giao, diện tích và gia công.",
+            "Thẻ Tiêu đề chỉ có tên khách hàng. Mở thẻ ra mới có nút 'Mở tệp' và 'Hoàn thành'.",
+            "Mũi tên trên thẻ đổi riêng thẻ đó: Đầy đủ, Gọn, Tiêu đề, rồi về Đầy đủ. Bấm nút trên thanh công cụ thì mọi thẻ lại cùng một kiểu.",
+            "Lệnh trễ giữ dòng đầu màu đỏ ở cả ba kiểu. Xem giờ giao và gia công ở thẻ Đầy đủ hoặc khung Chi tiết."
+          ]
+        },
+        {
           "heading": "Xác nhận Hoàn thành & Chế độ ngoại tuyến",
           "body": "Sau khi in xong, bấm 'Hoàn thành' (hoặc chọn nhiều lệnh để Hoàn thành hàng loạt). Nếu mạng Internet tới văn phòng tạm gián đoạn, thao tác sẽ được xếp hàng đồng bộ tự động ngay khi có kết nối lại.",
           "bullets": [

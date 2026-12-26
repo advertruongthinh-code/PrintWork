@@ -178,6 +178,7 @@ function inPeriod(o, from, through) {
 const isNum = (v, lo, hi) => typeof v === "number" && v >= lo && v <= hi;
 const SIDES = ["bottom", "right", "top", "left"];
 const HIDDEN = ["none", "first", "second"];
+const CARD_MODES = ["full", "compact", "header"];
 const LAYOUT_KEYS = {
   display_dim_unit: (v) => ["mm", "cm", "m"].includes(v),
   display_area_unit: (v) => ["m2", "cm2"].includes(v),
@@ -191,8 +192,9 @@ const LAYOUT_KEYS = {
   calendar_layout: (v) => ["month", "week"].includes(v.mode) && SIDES.includes(v.split_dir) && HIDDEN.includes(v.hidden) && (v.left_size === null || isNum(v.left_size, 120, 4000)),
   reports_layout: (v) => typeof v.snap_open === "boolean" && SIDES.includes(v.split_dir) && isNum(v.snap_size, 120, 4000) && ["undefined", "boolean"].includes(typeof v.charts_open), // missing: folded
   catalog_layout: (v) => SIDES.includes(v.split_dir) && HIDDEN.includes(v.hidden) && isNum(v.top_size, 5, 95),
-  // the types of KanbanLayout in OfficeBridge.Workshop.cs
-  kanban: (k) => ["group_by", "sort_by", "sort_direction"].every((x) => typeof k[x] === "string") && ["collapsed_columns", "collapsed_groups"].every((x) => k[x].every((v) => typeof v === "string")) && k.pinned_order_ids.every(Number.isInteger)
+  // the types of KanbanLayout in OfficeBridge.Workshop.cs, and the values of its two card fields
+  kanban: (k) => ["group_by", "sort_by", "sort_direction"].every((x) => typeof k[x] === "string") && ["collapsed_columns", "collapsed_groups"].every((x) => k[x].every((v) => typeof v === "string")) && k.pinned_order_ids.every(Number.isInteger) &&
+    CARD_MODES.includes(k.card_mode) && k.card_modes.length <= 200 && k.card_modes.every((m) => m.order_id > 0 && CARD_MODES.includes(m.mode))
 };
 const TABLE_IDS = ["orders", "calendar-agenda", "report-items", "report-snapshots", "archive-list", "archive-orders", "catalog-printers", "catalog-finishes", "sessions", "ad-mapping"];
 const PANE_DEFAULTS = { sidebar_closed_groups: [], calendar_layout: { mode: "month", split_dir: "top", left_size: null, hidden: "none" }, reports_layout: { snap_open: true, split_dir: "bottom", snap_size: 192, charts_open: false }, catalog_layout: { split_dir: "top", top_size: 58, hidden: "none" } };
