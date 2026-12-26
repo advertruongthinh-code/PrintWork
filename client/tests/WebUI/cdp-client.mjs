@@ -2,7 +2,7 @@
 import net from "node:net";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,8 +27,29 @@ export function resolveChrome() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function isRunning(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code !== "ESRCH"; }
+}
+
+// A run that is killed cannot clean up, so the next one removes the profiles whose owner, named by its pid, is gone.
+export function createProfile() {
+  for (const name of readdirSync(tmpdir())) {
+    const owner = /^pw-profile-(\d+)-/.exec(name);
+    if (!owner || isRunning(Number(owner[1]))) continue;
+    try { rmSync(join(tmpdir(), name), { recursive: true, force: true }); } catch (e) { /* its Chrome is still going down: the next run takes it */ }
+  }
+  return mkdtempSync(join(tmpdir(), "pw-profile-" + process.pid + "-"));
+}
+
+// On a busy machine the child processes of Chrome hold the profile for many seconds after the browser process is gone.
+export async function removeProfile(dir) {
+  for (const end = Date.now() + 30000; existsSync(dir) && Date.now() < end; await sleep(100)) {
+    try { rmSync(dir, { recursive: true, force: true }); } catch (e) { /* still held */ }
+  }
+}
+
 export async function launchChrome(width, height) {
-  const dir = mkdtempSync(join(tmpdir(), "pw-cdp-"));
+  const dir = createProfile();
   const proc = spawn(resolveChrome(), [
     "--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + dir, "--no-first-run", "--no-default-browser-check",
     "--disable-gpu", "--hide-scrollbars",
@@ -42,8 +63,8 @@ export async function launchChrome(width, height) {
     try { lines = readFileSync(portFile, "utf8").split(/\r?\n/); } catch (e) { /* not there yet, or busy: Chrome is writing it */ }
   }
   // A browser left running would keep the test file from ending, and its error from being told.
-  const failed = (e) => { proc.kill(); throw e; };
-  if (!lines[1]) failed(new Error("Chrome did not write DevToolsActivePort, exit code " + proc.exitCode));
+  const failed = async (e) => { proc.kill(); await removeProfile(dir); throw e; };
+  if (!lines[1]) await failed(new Error("Chrome did not write DevToolsActivePort, exit code " + proc.exitCode));
   const port = Number(lines[0]);
   const browser = await connect(port, lines[1]).catch(failed);
   return {
@@ -62,7 +83,7 @@ export async function launchChrome(width, height) {
       browser.close();
       for (let i = 0; i < 40 && proc.exitCode === null; i++) await sleep(50);
       if (proc.exitCode === null) proc.kill();
-      try { rmSync(dir, { recursive: true, force: true }); } catch (e) { /* Chrome may still hold files */ }
+      await removeProfile(dir);
     }
   };
 }

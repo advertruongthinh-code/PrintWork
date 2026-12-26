@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as fullPath } from "node:path";
 import { fileURLToPath } from "node:url";
-import { connect, resolveChrome } from "../cdp-client.mjs";
+import { connect, createProfile, removeProfile, resolveChrome } from "../cdp-client.mjs";
 import { startHarness, waitLine } from "./start.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -35,7 +35,7 @@ export async function startDesktop(actor) {
 
 export async function launch(start = harnessHost) {
   const exe = resolveChrome();
-  const profile = mkdtempSync(join(tmpdir(), "pw-webui-"));
+  const profile = createProfile();
   const chrome = spawn(exe, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run",
     "--no-default-browser-check", "--force-color-profile=srgb", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   const starting = start();
@@ -49,6 +49,7 @@ export async function launch(start = harnessHost) {
   } catch (e) {
     chrome.kill();
     starting.then((h) => h.stop(), () => {}); // the one that did start, or the test file would not end
+    await removeProfile(profile);
     throw e;
   }
   const { send, on, close: disconnect } = link;
@@ -133,11 +134,7 @@ export async function launch(start = harnessHost) {
     await exited;
     disconnect();
     await host.stop();
-    try {
-      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    } catch (e) {
-      // A browser child process can hold the profile a little longer; the folder sits in the temp folder.
-    }
+    await removeProfile(profile);
   }
   return { open, close, host };
 }

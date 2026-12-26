@@ -1,0 +1,52 @@
+// The browser suites leave no Chrome profile in the temp folder, neither after a normal close nor after a run that was killed.
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createProfile, launchChrome, removeProfile } from "./cdp-client.mjs";
+import { launch } from "./harness/browser.mjs";
+
+let temp;
+const saved = {};
+before(() => {
+  temp = mkdtempSync(join(tmpdir(), "pw-profile-test-"));
+  for (const name of ["TEMP", "TMP", "TMPDIR"]) { saved[name] = process.env[name]; process.env[name] = temp; }
+});
+after(() => {
+  for (const name of Object.keys(saved)) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; }
+  rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+});
+const profiles = () => readdirSync(temp).filter((name) => name.startsWith("pw-"));
+
+test("closing either browser helper removes its profile", async () => {
+  const chrome = await launchChrome(800, 600);
+  const browser = await launch();
+  assert.equal(profiles().length, 2);
+  await chrome.close();
+  await browser.close();
+  assert.deepEqual(profiles(), []);
+});
+
+test("a profile still held by a process is removed once it is let go", async () => {
+  const dir = createProfile();
+  // Windows does not delete the file of a running program, as it does not delete what a Chrome child process holds.
+  const program = join(dir, "held.exe");
+  copyFileSync(process.execPath, program);
+  const holder = spawn(program, ["-e", "setTimeout(() => {}, 1500)"], { stdio: "ignore" });
+  await new Promise((resolve, reject) => holder.once("spawn", resolve).once("error", reject));
+  await removeProfile(dir);
+  assert.deepEqual(profiles(), []);
+});
+
+test("a new run removes the profile of a killed run and no other folder", () => {
+  const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+  const others = ["pw-cdp-AbCdEf", "pw-profile-" + process.pid + "-AbCdEf"];
+  for (const name of [...others, "pw-profile-" + dead + "-AbCdEf"]) {
+    mkdirSync(join(temp, name));
+    writeFileSync(join(temp, name, "Local State"), "{}");
+  }
+  const own = createProfile();
+  assert.deepEqual(profiles().sort(), [...others, own.slice(temp.length + 1)].sort());
+});
