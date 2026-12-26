@@ -143,23 +143,19 @@ function listResponse(orders, all) {
   return { ...names, load_id: complete ? (all ? "orders-" : "order-statistics-") + office.generation : null, generation: office.generation, complete, truncated, unsynced, rows };
 }
 const push = (event, data) => streams.forEach((s) => s.write("event: " + event + "\ndata: " + JSON.stringify(data || {}) + "\n\n"));
-const ALERT_KIND = { reopen: "order_reopened", cancel: "order_cancelled", "change-printer": "printer_changed", "replace-file": "file_replaced" };
+const ALERT_KIND = { reopen: "order_reopened", cancel: "order_cancelled", "change-printer": "printer_changed", "replace-file": "file_replaced", "soft-delete": "order_cancelled" };
 // Same order as OfficeBridge: new rows first (local.refresh per scope), then the server events in the shapes of
 // server/src/routes/orders.rs: a batch names its orders in order_ids with a null order_id, a published order that is reopened,
-// cancelled, moved or given a new file raises one alert each.
+// cancelled (also on its way to being deleted), moved or given a new file raises one alert each. Only a batch and a draft say order_deleted.
 function announce(ids, action, batch) {
   office.generation++;
   if (office.faults.silent) return;
   (office.actor.role === "operator" ? ["workshop", "orders"] : ["order-statistics", "orders"]).forEach((scope) => push("local.refresh", { scope, generation: office.generation }));
   const say = (event, list) => { if (list.length) push(event, batch ? { order_id: null, order_ids: list, target_username: null } : { order_id: list[0] }); };
-  if (["delete", "delete-drafts", "soft-delete"].includes(action)) {
-    say("order_deleted", ids);
-    if (batch && action === "soft-delete") say("orders_changed", ids);
-    return;
-  }
-  const loud = ALERT_KIND[action] ? ids.filter((id) => office.orders.find((o) => o.id === id).published_at) : [];
+  const loud = ALERT_KIND[action] ? ids.filter((id) => { const o = office.orders.find((x) => x.id === id); return o.published_at && (action !== "soft-delete" || o.cancelled_first); }) : [];
   loud.forEach((id) => push("order_urgent_alert", { order_id: id, alert_kind: ALERT_KIND[action], event_id: id * 100 + office.generation, target_username: null }));
-  say("orders_changed", ids.filter((id) => !loud.includes(id)));
+  if (["delete", "delete-drafts"].includes(action) || (batch && action === "soft-delete")) say("order_deleted", ids);
+  if (!["delete", "delete-drafts"].includes(action)) say("orders_changed", action === "soft-delete" ? ids : ids.filter((id) => !loud.includes(id)));
 }
 const reply = (o) => Object.assign(detailFor(o), office.faults.catalogs ? { catalogs_unavailable: true } : {}, { row: listResponse([o]).rows[0] });
 // Period rule of spec section 7: done by done_at day, other statuses by received_date (UTC+7).
@@ -326,8 +322,8 @@ async function officeApi(req, res, path, url) {
     if (again.length) return send(res, 409, { error_code: "duplicate_in_progress", message: "Err_duplicate_in_progress", order_ids: again });
     const out = writeBatch(office.orders, batch[1], body, role);
     if (!out) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
-    office.orders = office.orders.filter((o) => !o.deleted);
     announce((out.succeeded || out.results.filter((r) => r.status === "completed")).map((x) => x.id), batch[1], true);
+    office.orders = office.orders.filter((o) => !o.deleted);
     return send(res, 200, out);
   }
   const detail = /^\/local\/api\/orders\/(\d+)(?:\/([a-z-]+))?$/.exec(path);
@@ -348,8 +344,8 @@ async function officeApi(req, res, path, url) {
     if (req.method === "DELETE") body.expected_revision = Number(url.searchParams.get("expected_revision"));
     const failed = writeOrder(o, req.method === "DELETE" ? "delete" : detail[2] || "edit", body, role);
     if (failed) return send(res, failed.status, failed.body);
-    if (o.deleted) office.orders.splice(office.orders.indexOf(o), 1);
     announce([o.id], req.method === "DELETE" ? "delete" : detail[2] || "edit", false);
+    if (o.deleted) office.orders.splice(office.orders.indexOf(o), 1);
     return o.deleted ? send(res, 204, "") : send(res, 200, reply(o));
   }
   if (detail && !detail[2] && req.method === "GET") {

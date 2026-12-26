@@ -28,14 +28,14 @@ const openOrder = async (row) => {
 const footer = () => app.eval("Array.from(document.querySelectorAll('#rpFooter [data-act]')).map((b) => b.dataset.act)");
 const dialog = () => app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement) && document.getElementById('pwConfirmMsg').textContent"), "dialog");
 
-test("soft delete is offered for cancelled orders only, cancelled drafts included", async () => {
+test("the panel offers soft delete for every published order and a cancelled draft, a draft its own delete", async () => {
   await app.open({ rows: 60 });
   const all = await rows();
   const draft = all.find((r) => r.status === "draft");
   await app.control({ order: { id: draft.id, status: "cancelled" }, event: "local.refresh", data: { scope: "orders", generation: 50 } });
-  for (const [status, offered] of [["sync", false], ["ready", false], ["done", false], ["cancelled", true]]) {
-    await openOrder(all.find((r) => r.status === status));
-    assert.equal((await footer()).includes("soft-delete"), offered, status);
+  for (const [status, offered] of [["draft", ["delete"]], ["sync", ["soft-delete"]], ["ready", ["soft-delete"]], ["done", ["soft-delete"]], ["cancelled", ["soft-delete"]]]) {
+    await openOrder(all.find((r) => r.status === status && r.id !== draft.id));
+    assert.deepEqual((await footer()).filter((a) => a.endsWith("delete")), offered, status);
   }
   await openOrder(draft);
   assert.equal((await footer()).includes("soft-delete"), true, "cancelled draft");
@@ -52,6 +52,57 @@ test("soft delete is offered for cancelled orders only, cancelled drafts include
   await dialog();
   await app.click("#pwConfirmCard .btn-danger");
   await app.until(async () => (await rows()).length === 58, "both deleted");
+});
+
+const ask = (key, ...args) => app.eval("import('/js/core/store.js').then((m) => m.t(" + [key, ...args].map((x) => JSON.stringify(x)).join(", ") + "))");
+const deletes = async () => (await writes()).filter((w) => w.path.endsWith("/soft-delete"));
+test("deleting says that an order not cancelled yet is cancelled first, and only then asks the server to do so", async () => {
+  await app.open({ rows: 60 });
+  const all = await rows();
+  for (const [status, key, first] of [["ready", "Office_AskSoftDeleteOpenFormat", true], ["done", "Office_AskSoftDeleteOpenFormat", true], ["cancelled", "Office_AskSoftDeleteFormat", undefined]]) {
+    const row = all.find((r) => r.status === status);
+    await openOrder(row);
+    await app.click('#rpFooter [data-act="soft-delete"]');
+    assert.equal(await dialog(), await ask(key, row.code));
+    assert.equal(await app.eval("Boolean(document.querySelector('#pwConfirmCard .confirm-reason-pick'))"), true, "the coordinator owes a reason");
+    await app.click("#pwConfirmCard .btn-danger");
+    await app.until(async () => !(await rows()).some((r) => r.id === row.id), status + " deleted");
+    await app.until(() => app.eval("!document.getElementById('rpFooter')"), "panel empty");
+    const { body } = (await deletes()).pop();
+    assert.deepEqual([body.cancel_first, Boolean(body.reason_code)], [first, true], status);
+  }
+  // The server alerts whoever deleted it too: this page knows its own change.
+  assert.equal(await app.eval("Boolean(document.querySelector('[data-notice=alerts]'))"), false);
+});
+
+test("an order that changes while the question is open is asked about again, never deleted on the old answer", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  const row = (await rows()).find((r) => r.status === "ready");
+  await app.control({ order: { id: row.id, status: "cancelled" }, event: "local.refresh", data: { scope: "orders", generation: 50 } });
+  await openOrder(row);
+  await app.click('#rpFooter [data-act="soft-delete"]');
+  assert.equal(await dialog(), await ask("Office_AskSoftDeleteFormat", row.code));
+  await app.control({ order: { id: row.id, status: "pending" }, event: "orders_changed", data: { order_id: row.id } });
+  await app.until(() => app.eval("Boolean(document.querySelector('#rpHeaderTitle .badge-ready'))"), "the panel follows");
+  const { revision } = (await rows()).find((r) => r.id === row.id);
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => (await dialog()) === (await ask("Office_AskSoftDeleteOpenFormat", row.code)), "asked again, about the new state");
+  assert.equal((await deletes()).length, 0);
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => (await deletes()).length === 1, "sent");
+  assert.deepEqual([(await deletes())[0].body.cancel_first, (await deletes())[0].body.expected_revision], [true, revision]);
+});
+
+test("an order that stopped being cancelled unseen is refused, not deleted", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  const row = (await rows()).find((r) => r.status === "cancelled");
+  await openOrder(row);
+  await app.control({ order: { id: row.id, status: "done" } });
+  await app.click('#rpFooter [data-act="soft-delete"]');
+  await dialog();
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(() => app.eval("Boolean(document.querySelector('#rpHeaderTitle .badge-done'))"), "reloaded");
+  assert.equal((await rows()).some((r) => r.id === row.id), true);
 });
 
 test("an action refused because the status moved on reloads the order", async () => {
@@ -212,15 +263,18 @@ test("every button of the order fits in the panel with its whole text", async ()
   const all = await rows();
   for (const status of ["draft", "sync", "ready", "done", "cancelled"]) {
     await openOrder(all.find((r) => r.status === status));
-    const cut = await app.eval(`(() => {
-      const edge = document.getElementById("rpFooter").getBoundingClientRect();
-      return Array.from(document.querySelectorAll("#rpFooter button")).filter((b) => {
-        const r = b.getBoundingClientRect();
-        const text = b.querySelector(".btn-txt");
-        return r.right > edge.right || r.left < edge.left || (text && text.scrollWidth > text.clientWidth);
-      }).map((b) => b.dataset.act || b.id);
-    })()`);
-    assert.deepEqual(cut, [], status);
+    for (const width of [364, 349, 348, 300]) { // default, the last with texts, the first with icons, the narrowest
+      const cut = await app.eval(`(() => {
+        document.getElementById("rightDock").style.setProperty("width", "${width}px");
+        const edge = document.getElementById("rpFooter").getBoundingClientRect();
+        return Array.from(document.querySelectorAll("#rpFooter button")).filter((b) => {
+          const r = b.getBoundingClientRect();
+          const text = b.querySelector(".btn-txt");
+          return r.right > edge.right || r.left < edge.left || (text && text.scrollWidth > text.clientWidth);
+        }).map((b) => b.dataset.act || b.id);
+      })()`);
+      assert.deepEqual(cut, [], status + " at " + width);
+    }
   }
 });
 

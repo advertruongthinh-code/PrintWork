@@ -78,7 +78,10 @@ export function writeOrder(o, action, body, role) {
   } else if (action === "complete") {
     Object.assign(o, { status: "done", done_at: Date.parse("2026-12-16T09:00:00+07:00") });
   } else if (action === "soft-delete" || action === "delete") {
-    if (action === "soft-delete" && o.status !== "cancelled") return fail(422, "order_immutable_in_status");
+    if (action === "soft-delete" && o.status !== "cancelled") {
+      if (!published || body.cancel_first !== true) return fail(422, "order_immutable_in_status");
+      o.cancelled_first = true;
+    }
     o.deleted = true;
   } else if (action === "reopen") o.status = "pending";
   else if (action === "cancel") o.status = "cancelled";

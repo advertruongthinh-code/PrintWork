@@ -382,6 +382,30 @@ namespace PrintWork.Core.Tests
             await SendAsync("POST", $"orders/{Id(await FirstRowAsync("ready"))}/cancel", new { reason_code = "customer_cancelled" }, 400);
         }
 
+        [Theory]
+        [InlineData("ready")]
+        [InlineData("done")]
+        public async Task An_order_that_is_not_cancelled_is_deleted_only_when_the_page_says_cancel_first(string status)
+        {
+            List<JsonElement> rows = await RowsAsync(status);
+            string one = $"orders/{Id(rows[0])}/soft-delete";
+            Assert.Equal("order_immutable_in_status", (await SendAsync("POST", one, new { expected_revision = Revision(rows[0]), reason_code = "duplicate_order" }, 409)).GetProperty("error_code").GetString());
+            await SendAsync("POST", one, new { expected_revision = Revision(rows[0]), reason_code = "duplicate_order", cancel_first = true }, 204);
+
+            var items = new[] { new { id = Id(rows[1]), expected_revision = Revision(rows[1]) } };
+            JsonElement refused = await SendAsync("POST", "orders/batch/soft-delete", new { items, reason_code = "duplicate_order" }, 200);
+            Assert.Equal("order_immutable_in_status", refused.GetProperty("failed")[0].GetProperty("error_code").GetString());
+            JsonElement done = await SendAsync("POST", "orders/batch/soft-delete", new { items, reason_code = "duplicate_order", cancel_first = true }, 200);
+            Assert.Equal(Id(rows[1]), done.GetProperty("succeeded")[0].GetProperty("id").GetInt64());
+
+            // Unset stays off the wire, as from the WPF screens, which use the same request types.
+            foreach (string path in new[] { one, "orders/batch/soft-delete" })
+            {
+                Assert.Equal(new[] { false, true }, _http.Bodies("POST /api/" + path).Select(b => b.Contains("\"cancel_first\":true")));
+                Assert.DoesNotContain("cancel_first", _http.Bodies("POST /api/" + path)[0]);
+            }
+        }
+
         [Fact]
         public async Task A_draft_without_a_file_is_created_refused_for_publishing_and_takes_a_path_later()
         {
@@ -1243,6 +1267,7 @@ namespace PrintWork.Core.Tests
         [InlineData("reopen", "400 400 400 400", "409 409 ok 409", "only done orders can be reopened")]
         [InlineData("cancel", "ok 400 400 409", "ok ok ok 409", "order is already cancelled")]
         [InlineData("soft-delete", "400 400 400 400", "409 409 409 ok", "only cancelled orders can be soft-deleted")]
+        [InlineData("soft-delete cancel_first", "400 400 400 400", "409 ok ok ok", "only cancelled orders can be soft-deleted")]
         [InlineData("batch/publish", "ok 409 409 409", "ok 409 409 409", "order is already published or not pending")]
         [InlineData("batch/delete-drafts", "ok 409 409 409", "ok 409 409 409", "only unpublished pending v0 drafts without version or report dependencies can be hard-deleted")]
         [InlineData("batch/patch-fields", "ok 400 409 409", "ok ok 409 409", "cannot edit done or cancelled order")]
@@ -1251,9 +1276,13 @@ namespace PrintWork.Core.Tests
         [InlineData("batch/reopen", "400 400 400 400", "409 409 ok 409", "only done orders can be reopened")]
         [InlineData("batch/cancel", "ok 400 400 409", "ok ok ok 409", "order is already cancelled")]
         [InlineData("batch/soft-delete", "400 400 400 400", "409 409 409 ok", "only cancelled orders can be soft-deleted")]
+        [InlineData("batch/soft-delete cancel_first", "400 400 400 400", "409 ok ok ok", "only cancelled orders can be soft-deleted")]
         public async Task Qa_server_answers_each_action_like_the_real_one(string action, string asked, string free, string serverText)
         {
             Assert.Contains("\"" + serverText + "\"", File.ReadAllText(Path.Combine(RepoRoot(), "server", "src", "db", "orders.rs")));
+
+            bool cancelFirst = action.EndsWith(" cancel_first", StringComparison.Ordinal);
+            action = action.Split(' ')[0];
 
             async Task<string> CodesAsync(string role, bool reason)
             {
@@ -1271,7 +1300,7 @@ namespace PrintWork.Core.Tests
                     var body = new Dictionary<string, object?>
                     {
                         ["expected_revision"] = order.Revision, ["customer_name"] = "QA", ["dropzone_rel_path"] = "QA/poster-01.tif", ["done_at"] = 1797300000000,
-                        ["reason_code"] = reason ? "data_entry_correction" : null,
+                        ["reason_code"] = reason ? "data_entry_correction" : null, ["cancel_first"] = cancelFirst,
                         ["items"] = new[] { new { id = order.Id, expected_revision = order.Revision, expected_file_version = order.FileVersion, expected_file_generation = order.FileGeneration } },
                     };
                     if (action.EndsWith("change-printer", StringComparison.Ordinal))

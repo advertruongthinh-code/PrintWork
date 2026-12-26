@@ -18,8 +18,8 @@ function allowed(status, role) {
   const office = role === "manager" || role === "coordinator";
   const coord = role === "coordinator";
   if (status === "draft") return { publish: office, cancel: office, deleteDraft: office };
-  if (status === "sync" || status === "ready") return { complete: office || status === "ready", completeReason: coord, cancel: office, cancelReason: coord };
-  if (status === "done") return { reopen: office, reopenReason: coord, cancel: office, cancelReason: coord };
+  if (status === "sync" || status === "ready") return { complete: office || status === "ready", completeReason: coord, cancel: office, cancelReason: coord, softDelete: office, delReason: coord };
+  if (status === "done") return { reopen: office, reopenReason: coord, cancel: office, cancelReason: coord, softDelete: office, delReason: coord };
   if (status === "cancelled") return { softDelete: office, delReason: coord };
   return {};
 }
@@ -789,8 +789,9 @@ export function initInspector(app) {
     };
     const act = (action, opts) => async () => {
       if (action === "publish" && !readyToPublish()) return;
+      const cancelFirst = action === "soft-delete" && ord.status !== "cancelled"; // only what the question said is agreed to
       // Owner's rule: publishing never asks, completing asks only who owes a reason. The rest asks everyone.
-      const ok = action === "publish" || (action === "complete" && !opts.reason) ? {} : await requestConfirm({ message: askText(action, ord.code), danger: opts.danger, reasonGroup: opts.group, requireReason: Boolean(opts.reason) });
+      const ok = action === "publish" || (action === "complete" && !opts.reason) ? {} : await requestConfirm({ message: askText(action, ord.code, cancelFirst), danger: opts.danger, reasonGroup: opts.group, requireReason: Boolean(opts.reason) });
       if (!ok || !detail || detail.order.id !== ord.id) return;
       if (detail.order.revision !== ord.revision) { // the answer was about an older state: ask about the one now on screen, if it still allows this
         showToast(t("Office_OrderChangedReview", ord.code));
@@ -804,7 +805,7 @@ export function initInspector(app) {
       if (action === "duplicate") { app.views.orders.duplicateOne(now); return; }
       const res = action === "delete"
         ? await call("DELETE", API.order(now.id) + "?expected_revision=" + encodeURIComponent(now.revision))
-        : await call("POST", API.orderAction(now.id, action), { expected_revision: now.revision, expected_file_version: now.file_version, reason_code: ok.reason_code, reason_text: ok.reason_text });
+        : await call("POST", API.orderAction(now.id, action), { expected_revision: now.revision, expected_file_version: now.file_version, reason_code: ok.reason_code, reason_text: ok.reason_text, cancel_first: cancelFirst || undefined });
       // Complete goes through the batch route: 200 with one result, also for a conflict or a refusal.
       const one = res.ok && Array.isArray(res.data.results) ? res.data.results[0] : null;
       if (!res.ok || (one && one.status !== "completed")) {

@@ -466,7 +466,7 @@ html[data-theme="dark"] .badge-excel { background: #1D8A4E; }
 .date-nav-mid:hover:not(:disabled) { background: var(--fill-ghost-hover); }
 .date-nav-mid-lead { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
 .w-open-file { width: 92px; }
-.w-footer-act { flex: 0 1 112px; min-width: 0; padding: 0 8px; } /* gives way when a draft shows five buttons */
+.w-footer-act { flex: 0 1 112px; min-width: min-content; padding: 0 6px; } /* gives way when five buttons show, never into its text */
 .w-footer-save { width: 74px; }
 
 .toolbar .btn.adaptive-btn {
@@ -511,7 +511,7 @@ html[data-theme="dark"] .badge-excel { background: #1D8A4E; }
   .toolbar .adaptive-btn .btn-ico { display: inline-flex !important; margin-right: 0 !important; transform: translateX(-1px); }
   .toolbar .adaptive-btn .btn-txt { display: none !important; }
 }
-@container (max-width: 318px) {
+@container (max-width: 332px) {
   .rp-footer .adaptive-btn { width: 32px !important; padding: 0 !important; }
   .rp-footer .adaptive-btn .btn-ico { display: inline-flex !important; }
   .rp-footer .adaptive-btn .btn-txt { display: none !important; }

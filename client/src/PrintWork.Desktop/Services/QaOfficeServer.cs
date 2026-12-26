@@ -273,7 +273,8 @@ namespace PrintWork.Desktop.Services
         {
             RequireRevision(order, revision);
             bool published = order.PublishedAt is not null;
-            if (!Rules[action].Allowed(order) || (published && (bool?)body["draft_only"] == true))
+            bool cancelFirst = action == "soft-delete" && published && (bool?)body["cancel_first"] == true;
+            if (!(Rules[action].Allowed(order) || cancelFirst) || (published && (bool?)body["draft_only"] == true))
             {
                 throw new BridgeException(409, "order_immutable_in_status");
             }

@@ -274,6 +274,7 @@ test("the panel is read-only for operators and does not repeat the buttons of th
   assert.match(await text(".rp-sync-row"), /DS918\+: \u0110\u00e3 \u0111\u1ed3ng b\u1ed9/);
   await app.click('[data-tab="calendar"]'); // no cards there: the panel has them
   await app.until(() => app.eval("Boolean(document.getElementById('rpOpenFileBtn')) && document.querySelectorAll('#rpFooter .btn').length === 1"), "buttons in the panel");
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#rpFooter [data-act]')).map((b) => b.dataset.act)"), ["complete"]); // deleting is for the office
   await app.click("#rpFooter .btn");
   await confirmed();
   await app.until(async () => (await writes("/complete")).length === 1, "completed from the panel");

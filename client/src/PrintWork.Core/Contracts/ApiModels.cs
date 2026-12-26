@@ -991,6 +991,10 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("client_completed_at_ms")]
         public long? ClientCompletedAtMs { get; set; }
+
+        /// <summary>Soft delete only: also takes a published order that is not cancelled and cancels it first. Unset is not sent, and the server then deletes cancelled orders only.</summary>
+        [JsonPropertyName("cancel_first")]
+        public bool? CancelFirst { get; set; }
     }
 
     public sealed class OrderListQuery
@@ -1081,6 +1085,10 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("reason_text")]
         public string? ReasonText { get; set; }
+
+        /// <summary>Soft delete only, see <see cref="RevisionReasonRequest.CancelFirst"/>.</summary>
+        [JsonPropertyName("cancel_first")]
+        public bool? CancelFirst { get; set; }
     }
 
     public sealed class BatchCompleteItemsRequest

@@ -44,6 +44,7 @@ async function openRow(badge) {
   return r;
 }
 async function setInput(id, text) {
+  await page.eval("(" + q("#" + id) + ".scrollIntoView({ block: 'nearest' }), true)"); // the note can lie below the fold, where a click hits the footer
   await clickSelector(page, "#" + id);
   await page.eval(q("#" + id) + ".select()");
   await typeText(page, text);

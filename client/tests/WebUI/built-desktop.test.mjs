@@ -117,14 +117,14 @@ test("a batch publishes the selected drafts and clears the selection", async () 
   await filter("");
 });
 
-test("only cancelled orders can be soft-deleted: the panel offers it there alone, and the bridge refuses it elsewhere", async () => {
+test("the panel offers soft delete for every published order, and without cancel_first the bridge refuses one that is not cancelled", async () => {
   const { rows } = (await api("GET", "orders")).data;
   for (const status of ["ready", "done", "cancelled"]) {
     const row = rows.find((r) => r.status === status);
     await filter("ma_lenh:=" + row.code);
     await page.click('#ordersTbody tr[data-id="' + row.id + '"] td[data-col-key="code"]');
     await page.until("document.getElementById('rpFooter') && document.getElementById('rpHeaderTitle').textContent.includes('" + row.code + "')");
-    assert.equal(await page.run(() => Boolean(document.querySelector('#rpFooter [data-act="soft-delete"]'))), status === "cancelled", status);
+    assert.equal(await page.run(() => Boolean(document.querySelector('#rpFooter [data-act="soft-delete"]'))), true, status);
     if (status === "cancelled") continue;
     const res = await api("POST", "orders/" + row.id + "/soft-delete", { expected_revision: row.revision, reason_code: "duplicate_order", reason_text: null });
     assert.deepEqual([res.ok, res.data.error_code], [false, "order_immutable_in_status"]);
@@ -180,6 +180,13 @@ test("a file of the tray becomes a draft in the default view and is filled in an
   const { order } = (await api("GET", "orders/" + id)).data;
   assert.deepEqual([order.received_date, order.customer_name, order.width_mm, order.height_mm, order.quantity, order.performer_display_name, order.file_version], [fixture.todayIso, "Khach tu khay", 500, 700, 2, performer, 1]);
   await page.until("(() => { const n = document.querySelector('" + row + " td[data-col-key=version]'); return n && n.textContent === 'v1'; })()"); // still in the week
+
+  // Published by mistake: deleted from the panel without cancelling it first.
+  await page.click('#rpFooter [data-act="soft-delete"]');
+  await page.until("document.getElementById('pwConfirmModal').contains(document.activeElement)");
+  await page.click("#pwConfirmCard .btn-danger");
+  await page.until("!document.querySelector('" + row + "')");
+  assert.equal((await api("GET", "orders/" + id)).status, 404);
 });
 
 test("signing out shows the sign-in page and closes the bridge", async () => {

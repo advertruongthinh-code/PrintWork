@@ -975,6 +975,8 @@ namespace PrintWork.Core.Contracts
         public const string OfficeAskReopenManyFormat = "Office_AskReopenManyFormat";
         public const string OfficeAskSoftDeleteFormat = "Office_AskSoftDeleteFormat";
         public const string OfficeAskSoftDeleteManyFormat = "Office_AskSoftDeleteManyFormat";
+        public const string OfficeAskSoftDeleteManyOpenFormat = "Office_AskSoftDeleteManyOpenFormat";
+        public const string OfficeAskSoftDeleteOpenFormat = "Office_AskSoftDeleteOpenFormat";
         public const string OfficeAddSort = "Office_AddSort";
         public const string OfficeAgendaEmpty = "Office_AgendaEmpty";
         public const string OfficeAgendaEmptyMulti = "Office_AgendaEmptyMulti";

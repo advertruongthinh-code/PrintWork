@@ -298,8 +298,8 @@ test("Enter confirms from the reason field, the first reason is the one of the m
   await app.key("Enter");
   assert.equal(await has("#pwConfirmCard .confirm-reason-err:not(.hidden)"), true);
   await app.key("Escape");
-  const asks = await app.eval("import('/js/core/confirm-modal.js').then((m) => [m.askText('cancel', 'PW-1'), m.askText('cancel', 3), m.askText('complete', 'PW-1')])");
-  assert.deepEqual(asks, [await text("Office_AskCancelFormat", "PW-1"), await text("Office_AskCancelManyFormat", 3), await text("Office_AskCompleteFormat", 1)]);
+  const asks = await app.eval("import('/js/core/confirm-modal.js').then((m) => [m.askText('cancel', 'PW-1'), m.askText('cancel', 3), m.askText('complete', 'PW-1'), m.askText('soft-delete', 3), m.askText('soft-delete', 3, 2)])");
+  assert.deepEqual(asks, [await text("Office_AskCancelFormat", "PW-1"), await text("Office_AskCancelManyFormat", 3), await text("Office_AskCompleteFormat", 1), await text("Office_AskSoftDeleteManyFormat", 3), await text("Office_AskSoftDeleteManyOpenFormat", 3, 2)]);
 });
 
 test("the month picker starts on the chosen month, has a way back to now and locks later months", async () => {
