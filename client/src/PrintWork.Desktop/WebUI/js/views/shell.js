@@ -486,7 +486,7 @@ function openAccountMenu(btn, app) {
   };
   const logout = async () => {
     closePopover();
-    if ((app.views.inspector.dirty() || (app.views.orders && app.views.orders.unsaved())) && !(await requestConfirm({ message: t("Office_LogoutDirty"), danger: true }))) return;
+    if ((app.views.inspector.dirty() || ["orders", "catalog"].some((id) => app.views[id] && app.views[id].unsaved())) && !(await requestConfirm({ message: t("Office_LogoutDirty"), danger: true }))) return;
     if (app.views.kanban && app.views.kanban.pending() && !(await requestConfirm({ message: t("Msg_LogoutPendingOutboxConfirm"), danger: true }))) return;
     await flushLayout();
     const res = await call("POST", API.logout);
