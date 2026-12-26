@@ -521,7 +521,7 @@
   .date-nav-mid:hover:not(:disabled) { background: var(--fill-ghost-hover); }
   .date-nav-mid-lead { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
   .w-open-file { width: 92px; }
-  .w-footer-act { width: 112px; }
+  .w-footer-act { flex: 0 1 112px; min-width: min-content; padding: 0 6px; } /* gives way when five buttons show, never into its text */
   .w-footer-save { width: 74px; }
 
   .toolbar .btn.adaptive-btn {
@@ -564,7 +564,7 @@
     .toolbar .adaptive-btn .btn-ico { display: inline-flex !important; margin-right: 0 !important; transform: translateX(-1px); }
     .toolbar .adaptive-btn .btn-txt { display: none !important; }
   }
-  @container (max-width: 318px) {
+  @container (max-width: 332px) { /* a panel narrower than 348px */
     .rp-footer .adaptive-btn { width: 32px !important; padding: 0 !important; }
     .rp-footer .adaptive-btn .btn-ico { display: inline-flex !important; }
     .rp-footer .adaptive-btn .btn-txt { display: none !important; }
@@ -1453,6 +1453,19 @@
   .kpi-box { padding: 8px 10px; border-radius: 6px; background: var(--bg-canvas); border: 1px solid var(--border-hairline); }
   .kpi-lbl { font-size: 11px; color: var(--ink-secondary); }
   .kpi-val { font-size: 15px; font-weight: 650; margin-top: 2px; }
+  /* Two area charts under the KPI strip, folded until their button in the bottom bar opens them */
+  .rep-charts-strip { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; border-bottom: 1px solid var(--border-hairline); background: var(--bg-sidebar); flex-shrink: 0; }
+  .rep-chart-card { padding: 8px 10px; border-radius: 6px; background: var(--bg-canvas); border: 1px solid var(--border-hairline); display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .rep-chart-title { font-size: 11.5px; font-weight: 600; color: var(--ink-secondary); }
+  .rep-chart-list { display: flex; flex-direction: column; gap: 4px; max-height: 88px; overflow-y: auto; }
+  .rep-chart-row { display: grid; grid-template-columns: minmax(72px, 128px) 1fr auto; align-items: center; gap: 8px; font-size: 12px; }
+  .rep-chart-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rep-chart-track { height: 6px; border-radius: 3px; background: var(--bg-input); overflow: hidden; }
+  .rep-chart-fill { height: 100%; border-radius: 3px; background: var(--focus-blue); min-width: 2px; }
+  .rep-chart-fill.is-printer { background: var(--brand-navy); }
+  html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-ink); }
+  .rep-chart-val { font-size: 11.5px; color: var(--ink-secondary); white-space: nowrap; }
+  .rep-chart-empty { font-size: 12px; color: var(--ink-secondary); padding: 4px 0; }
   .arch-tabs-bar {
     display: flex; align-items: center; gap: 3px; flex: 1 1 0; min-width: 0;
     height: 32px; padding: 0 2px;
@@ -1636,7 +1649,7 @@
 
   .rp-footer { border-top: 1px solid var(--border-hairline); background: var(--bg-sidebar); padding: 8px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
   .rp-footer-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .rp-footer-actions { display: flex; align-items: center; gap: 6px; }
+  .rp-footer-actions { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
 
   /* Confirmation Modal Dialog (z-index 70: below .popover 80 & .pw-tooltip 95) */
   .pw-modal-backdrop {
@@ -1712,7 +1725,8 @@
   .pw-tooltip { position: fixed; z-index: 99; padding: 3px 8px; border-radius: 6px; background: var(--tooltip-bg); color: var(--tooltip-ink); font-size: 12.5px; line-height: 18px; pointer-events: none; display: none; white-space: nowrap; box-shadow: var(--tooltip-shadow); }
   .pw-tooltip kbd { margin-left: 6px; color: var(--tooltip-kbd); font-family: var(--font-mono); font-size: 11.5px; }
   .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 98; padding: 8px 14px; border-radius: 8px; background: var(--ink-primary); color: var(--bg-canvas); font-size: 12.5px; font-weight: 500; box-shadow: var(--shadow-toast); display: none; align-items: center; gap: 10px; }
-  .toast.show { display: flex; }
+  .toast.show { display: flex; pointer-events: none; } /* lets a click through to the bar under it, except on its button */
+  .toast .btn { pointer-events: auto; }
 
   .hidden { display: none !important; }
 </style>
@@ -1890,6 +1904,7 @@
           </button>
           <button type="button" class="date-nav-step" id="calNextBtn" data-tip="Tháng sau" aria-label="Tháng sau"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></button>
         </div>
+        <button type="button" class="gh-fchip hidden" id="calPrinterChip"><span class="gh-fchip-vals" id="calPrinterChipText"></span><span class="gh-fchip-x"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span></button>
       </div>
       <div class="search-box hidden" id="calSearchWrap" style="flex:1 1 0;min-width:96px;width:auto;">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--ink-muted)" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
@@ -2091,6 +2106,7 @@
         <!-- Monthly Reporting Sub-view -->
         <div id="repMonthlyView" style="display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;">
           <div class="report-kpi-strip" id="repKpiStrip"></div>
+          <div class="rep-charts-strip hidden" id="repChartsStrip"></div>
           <div class="rep-split-wrap" id="repSplitWrap">
             <div class="pw-split-pane pw-clip-host" id="repSnapPane" style="flex:0 0 192px;">
               <div class="pw-panel-head rep-pane-bar" data-panel-drag="rep-snaps">
@@ -2124,6 +2140,10 @@
                   <span class="ico-notif-badge badge-blue num" id="repSnapBtnCount">2</span>
                 </span>
                 <span class="btn-txt">Lịch sử chốt tháng</span>
+              </button>
+              <button type="button" class="btn adaptive-btn btn-tb-neutral" id="toggleRepChartsBtn" data-tip="Hiện biểu đồ sản lượng" aria-label="Biểu đồ sản lượng tháng (m²)" aria-expanded="false" aria-controls="repChartsStrip">
+                <span class="btn-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg></span>
+                <span class="btn-txt">Biểu đồ</span>
               </button>
               <button class="btn btn-primary adaptive-btn" id="repFinalizeBtn" data-tip="Chốt tháng">
                 <span class="btn-ico"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/></svg></span>
@@ -2345,6 +2365,7 @@
     change_printer: ["printer_maintenance_switch", "printer_load_balance", "data_entry_correction"],
     complete: ["late_completion_cover", "data_entry_correction"],
     reopen: ["print_defect_reprint", "customer_file_updated", "data_entry_correction"],
+    done_at: [], // a written reason only
     cancel_delete: ["customer_cancelled", "duplicate_order", "data_entry_correction"]
   };
   function getReasonsForGroup(groupKey) {
@@ -2737,6 +2758,7 @@
           repSnapW: Math.round(normNum(pl.repSnapW, 280, 900, basePl.repSnapW)),
           repSnapHidden,
           repItemsHidden,
+          repChartsOpen: normBool(pl.repChartsOpen, false),
           repHorizontal: normBool(pl.repHorizontal, false),
           repReversed: normBool(pl.repReversed, true),
           catSplitRatio: Number(normNum(pl.catSplitRatio, 0.10, 0.90, basePl.catSplitRatio).toFixed(4)),
@@ -3690,23 +3712,13 @@
     return (o.status === "ready" || o.status === "sync") && o.dueDate && (o.dueDate < TODAY || (o.dueDate === TODAY && o.dueTime === "10:15 AM"));
   }
   function uncPath(o) {
+    if (!o.relPath) return "";
     const root = state.role === "operator" ? "\\\\192.168.1.10\\SanXuat\\" : "\\\\10.0.0.10\\SanXuat\\";
     return o.relPath.startsWith("XuatFile/") ? `\\\\10.0.0.10\\${o.relPath.replace(/\//g, "\\")}` : `${root}${o.relPath.replace(/\//g, "\\")}`;
   }
 
   function isSuppressed(actionKey) {
-    const key = `${state.role}:${actionKey}`;
-    if (state.sessionSuppressed.has(key)) return true;
-    try {
-      const raw = localStorage.getItem(`pw_sup_${key}`);
-      if (raw && Number(raw) > Date.now()) return true;
-    } catch (_) {}
-    return false;
-  }
-  function setSuppressed(actionKey, scope) {
-    const key = `${state.role}:${actionKey}`;
-    if (scope === "session") state.sessionSuppressed.add(key);
-    else if (scope === "day") try { localStorage.setItem(`pw_sup_${key}`, String(Date.now() + 86400000)); } catch (_) {}
+    return state.sessionSuppressed.has(actionKey); // until the page closes or the account changes, stored nowhere
   }
 
   let toastTimer = null;
@@ -3714,12 +3726,15 @@
     $("toastMsg").textContent = msg;
     $("toastResetSupBtn").classList.toggle("hidden", !withReset);
     $("pwToast").classList.add("show");
+    toastFor(3200);
+  }
+  // It stays while the pointer or the focus is on its button.
+  function toastFor(ms) {
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => $("pwToast").classList.remove("show"), 3200);
+    toastTimer = setTimeout(() => { if ($("pwToast").matches(":hover, :focus-within")) toastFor(400); else $("pwToast").classList.remove("show"); }, ms);
   }
   $("toastResetSupBtn").onclick = () => {
     state.sessionSuppressed.clear();
-    try { Object.keys(localStorage).filter((k) => k.startsWith("pw_sup_")).forEach((k) => localStorage.removeItem(k)); } catch (_) {}
     showToast("Đã bật lại toàn bộ xác nhận");
   };
 
@@ -4319,6 +4334,13 @@
         <button type="button" class="gh-menu-item" id="resetUiLayoutBtn">
           <span class="gh-menu-left">${resetIco}<span>Đặt lại bố cục mặc định</span></span>
         </button>
+        <div class="pop-sep"></div>
+        <button type="button" class="gh-menu-item" id="openHelpBtn">
+          <span class="gh-menu-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg><span>Hướng dẫn sử dụng (F1)</span></span>
+        </button>
+        <button type="button" class="gh-menu-item" id="logoutBtn">
+          <span class="gh-menu-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg><span>Đăng xuất</span></span>
+        </button>
       </div>
     `, false);
     pop.querySelectorAll("[data-role]").forEach((b) => {
@@ -4328,6 +4350,7 @@
         saveCurrentUserLayout(true);
         state.role = nextRole;
         try { localStorage.setItem(ACTIVE_ROLE_STORAGE_KEY, nextRole); } catch (_) {}
+        state.sessionSuppressed.clear();
         clearConfirmHost();
         closePopover();
         loadUserUiLayout(state.role);
@@ -4344,6 +4367,13 @@
     });
     if ($("saveUiLayoutBtn")) $("saveUiLayoutBtn").onclick = () => { saveCurrentUserLayout(false); closePopover(); };
     if ($("resetUiLayoutBtn")) $("resetUiLayoutBtn").onclick = () => { resetCurrentUserUiLayout(); };
+    $("openHelpBtn").onclick = () => { closePopover(); showToast("Mở Hướng dẫn sử dụng PrintWork"); };
+    $("logoutBtn").onclick = () => {
+      const leave = () => { location.href = "printwork-client-v2-login-mockup.html"; };
+      closePopover();
+      if (!state.panelDirty) { leave(); return; }
+      requestConfirm({ host: "panel", actionKey: "logout", message: "Có thay đổi chưa lưu. Bỏ thay đổi và đăng xuất?", danger: true, requireReason: false, allowSuppress: false, onConfirm: leave });
+    };
   };
 
   function isInspectorSupportedTab() {
@@ -4727,11 +4757,11 @@
     if (k === "printer") return o.printer;
     if (k === "material") return o.material;
     if (k === "performer") return o.performer;
-    if (k === "area") return formatAreaNum(computeAreaMm2(o.widthMm, o.heightMm, o.qty));
+    if (k === "area") return o.widthMm && o.heightMm ? formatAreaNum(computeAreaMm2(o.widthMm, o.heightMm, o.qty)) : "";
     if (k === "due") return o.dueDate ? `${formatShortDateVN(o.dueDate)} ${o.dueTime}` : "";
     if (k === "received") return o.received ? formatShortDateVN(o.received) : "";
     if (k === "doneAt") return o.doneAt || "";
-    if (k === "dims") return formatDimPair(o.widthMm, o.heightMm);
+    if (k === "dims") return o.widthMm && o.heightMm ? formatDimPair(o.widthMm, o.heightMm) : "";
     if (k === "qty") return String(o.qty ?? "");
     if (k === "finishes") return Array.isArray(o.finishes) && o.finishes.length ? o.finishes.join(", ") : "—";
     if (k === "assignee") return o.assignee || "—";
@@ -6367,7 +6397,7 @@
       performer: o.performer || "",
       widthMm: o.widthMm,
       heightMm: o.heightMm,
-      qty: o.qty ?? 1,
+      qty: o.qty,
       dueDate: o.dueDate || "",
       received: o.received || "",
       finishes: Array.isArray(o.finishes) ? [...o.finishes] : [],
@@ -6391,7 +6421,7 @@
       } else if (f === "heightMm") {
         const n = parseFloat(val);
         if (Number.isFinite(n) && n > 0) draft.heightMm = Math.round(n * mul);
-      } else if (f === "qty") draft.qty = Math.max(1, parseInt(val, 10) || 1);
+      } else if (f === "qty") draft.qty = val === "" ? o.qty : Math.max(1, parseInt(val, 10) || 1);
       else if (f === "dueDate") draft.dueDate = val || "";
       else if (f === "received" && val) draft.received = val;
       else if (f === "finishes") draft.finishes = val.split(",").map((x) => x.trim()).filter(Boolean);
@@ -6405,7 +6435,7 @@
       || draft.performer !== (o.performer || "")
       || draft.widthMm !== o.widthMm
       || draft.heightMm !== o.heightMm
-      || draft.qty !== (o.qty ?? 1)
+      || draft.qty !== o.qty
       || draft.dueDate !== (o.dueDate || "")
       || draft.received !== (o.received || "")
       || finishesChanged
@@ -6433,18 +6463,19 @@
       return;
     }
     const prObj = PRINTERS.find((p) => p.name === draft.printer);
-    if (prObj && Math.min(draft.widthMm, draft.heightMm) > prObj.width) {
-      showToast(`Kích thước vượt quá khổ tối đa (${prObj.width} mm) của máy ${prObj.name}`);
+    if (prObj && Math.min(draft.widthMm, draft.heightMm) > prObj.maxWidthMm) {
+      showToast(`Kích thước vượt quá khổ tối đa (${prObj.maxWidthMm} mm) của máy ${prObj.name}`);
       return;
     }
     const matObj = MATERIALS.find((m) => m.name === draft.material);
-    if (matObj && !matObj.printers.includes(draft.printer)) {
+    if (matObj && draft.printer && !matObj.printers.includes(draft.printer)) {
       showToast(`Vật liệu ${draft.material} không tương thích với máy ${draft.printer}`);
       return;
     }
 
     const applySave = (reasonText) => {
       Object.assign(o, draft);
+      if (o.dueDate && !o.dueTime) o.dueTime = "05:00 PM";
       o.updated = Date.now();
       const actor = state.role === "manager" ? "Quản lý sản xuất - Phạm Minh" : "Lê Thu Hà";
       if (o.version === 0) {
@@ -6478,7 +6509,7 @@
     requestConfirm({
       host: "orders",
       actionKey: "inline_edit_published",
-      reasonGroup: "edit",
+      reasonGroup: draft.printer !== (o.printer || "") ? "change_printer" : "edit",
       message: `Lưu thay đổi lệnh đã phát hành ${o.code}?`,
       danger: false,
       requireReason: true,
@@ -6503,7 +6534,7 @@
   function renderOrderRowHtml(o, visCols, frozenOffsets, lastFrozenKey, ctx = ORDERS_VIEWS.orders) {
     const sel = state[ctx.selectedIdsKey].has(o.id);
     const isEd = !ctx.readOnly && state.editingOrderId === o.id;
-    const areaVal = formatAreaNum(computeAreaMm2(o.widthMm, o.heightMm, o.qty));
+    const areaVal = orderColVal(o, "area");
     const dueStr = o.dueDate ? `${formatShortDateVN(o.dueDate)} ${o.dueTime}` : "";
     const cells = visCols.map((c) => {
       const fClass = c.frozen ? `col-frozen ${c.key === lastFrozenKey ? "col-frozen-edge" : ""}` : "";
@@ -6516,12 +6547,12 @@
         if (c.key === "performer") return `<td ${tdAttr}><button type="button" class="pw-cell-pick is-edit" data-edit-field="performer" data-val="${esc(o.performer || "")}" data-pop-trigger="1"><span class="pw-cell-pick-val"><span>${esc(o.performer || "")}</span></span><span class="pw-cell-pick-ico">${ICON_CHEVRON}</span></button></td>`;
         if (c.key === "dims") {
           const mul = dimDivisor();
-          const wDisp = Math.round((o.widthMm / mul) * 100) / 100;
-          const hDisp = Math.round((o.heightMm / mul) * 100) / 100;
+          const wDisp = o.widthMm ? Math.round((o.widthMm / mul) * 100) / 100 : "";
+          const hDisp = o.heightMm ? Math.round((o.heightMm / mul) * 100) / 100 : "";
           return `<td ${tdAttr}><div style="display:flex;align-items:center;gap:4px;"><input type="number" step="any" min="0.01" class="inline-edit-inp num" data-edit-field="widthMm" value="${esc(String(wDisp))}" style="min-width:0;" /><span style="color:var(--ink-secondary);font-size:11px;">x</span><input type="number" step="any" min="0.01" class="inline-edit-inp num" data-edit-field="heightMm" value="${esc(String(hDisp))}" style="min-width:0;" /></div></td>`;
         }
-        if (c.key === "qty") return `<td ${tdAttr}><input type="number" min="1" class="inline-edit-inp num" data-edit-field="qty" value="${esc(String(o.qty ?? 1))}" /></td>`;
-        if (c.key === "due") return `<td ${tdAttr}>${renderDateBtnHtml("inlineEditDue", o.dueDate || TODAY, "Giao dự kiến", 'data-edit-field="dueDate" data-allow-clear="1" style="height:26px;font-size:12px;"')}</td>`;
+        if (c.key === "qty") return `<td ${tdAttr}><input type="number" min="1" class="inline-edit-inp num" data-edit-field="qty" value="${esc(String(o.qty ?? ""))}" /></td>`;
+        if (c.key === "due") return `<td ${tdAttr}>${renderDateBtnHtml("inlineEditDue", o.dueDate, "Giao dự kiến", 'data-edit-field="dueDate" data-allow-clear="1" style="height:26px;font-size:12px;"')}</td>`;
         if (c.key === "received") return `<td ${tdAttr}>${renderDateBtnHtml("inlineEditRec", o.received || TODAY, "Ngày nhận", 'data-edit-field="received" style="height:26px;font-size:12px;"')}</td>`;
         if (c.key === "finishes") return `<td ${tdAttr}><input type="text" class="inline-edit-inp" data-edit-field="finishes" value="${esc((o.finishes || []).join(", "))}" /></td>`;
         if (c.key === "note") return `<td ${tdAttr}><input type="text" class="inline-edit-inp" data-edit-field="note" value="${esc(o.note || "")}" /></td>`;
@@ -6537,7 +6568,7 @@
       if (c.key === "due") return `<td data-col-key="due" class="num ${isOverdue(o) ? "cell-overdue" : "cell-muted"} ${fClass}" ${fStyle}>${dueStr}</td>`;
       if (c.key === "received") return `<td data-col-key="received" class="num cell-muted ${fClass}" ${fStyle}>${esc(o.received ? formatShortDateVN(o.received) : "—")}</td>`;
       if (c.key === "doneAt") return `<td data-col-key="doneAt" class="num cell-muted ${fClass}" ${fStyle}>${esc(o.doneAt || "—")}</td>`;
-      if (c.key === "dims") return `<td data-col-key="dims" class="num cell-secondary ${fClass}" ${fStyle}>${esc(formatDimPair(o.widthMm, o.heightMm))}</td>`;
+      if (c.key === "dims") return `<td data-col-key="dims" class="num cell-secondary ${fClass}" ${fStyle}>${esc(orderColVal(o, "dims") || "—")}</td>`;
       if (c.key === "qty") return `<td data-col-key="qty" class="align-right num cell-primary ${fClass}" ${fStyle}>${esc(String(o.qty ?? ""))}</td>`;
       if (c.key === "finishes") return `<td data-col-key="finishes" class="${fClass}" ${fStyle}>${Array.isArray(o.finishes) && o.finishes.length ? `<div class="finish-chips-cell">${o.finishes.map((fn) => `<span class="finish-chip">${esc(fn)}</span>`).join("")}</div>` : `<span class="cell-muted">—</span>`}</td>`;
       if (c.key === "assignee") return `<td data-col-key="assignee" class="cell-secondary ${fClass}" ${fStyle}>${esc(o.assignee || "—")}</td>`;
@@ -6767,9 +6798,9 @@
             const curH = hInp && parseFloat(hInp.value) > 0 ? Math.round(parseFloat(hInp.value) * mul) : (edOrder ? edOrder.heightMm : 0);
             let opts = [];
             if (f === "printer") {
-              opts = PRINTERS.filter((p) => p.active && Math.min(curW, curH) <= p.width).map((p) => ({ value: p.name, label: `${p.name} (${p.width})` }));
+              opts = PRINTERS.filter((p) => p.active && Math.min(curW, curH) <= p.maxWidthMm).map((p) => ({ value: p.name, label: `${p.name} (${p.width})` }));
             } else if (f === "material") {
-              opts = MATERIALS.filter((m) => m.active && m.printers.includes(curPrinter)).map((m) => ({ value: m.name, label: m.name }));
+              opts = MATERIALS.filter((m) => m.active && (!curPrinter || m.printers.includes(curPrinter))).map((m) => ({ value: m.name, label: m.name }));
             } else if (f === "performer") {
               opts = PERFORMERS.map((u) => ({ value: u.display, label: u.display }));
             }
@@ -6785,7 +6816,7 @@
                 const matPick = edTr.querySelector('[data-edit-field="material"]');
                 if (matPick) {
                   const compat = MATERIALS.filter((m) => m.active && m.printers.includes(nextVal));
-                  if (compat.length && !compat.some((m) => m.name === matPick.dataset.val)) {
+                  if (matPick.dataset.val && compat.length && !compat.some((m) => m.name === matPick.dataset.val)) {
                     matPick.dataset.val = compat[0].name;
                     const mSpan = matPick.querySelector(".pw-cell-pick-val span");
                     if (mSpan) mSpan.textContent = compat[0].name;
@@ -6822,6 +6853,19 @@
     return rows;
   }
 
+  // What the server wants before it publishes: every one of these filled in, and a file.
+  function missingToPublish(o) {
+    return [[o.customer, "Khách hàng"], [o.performer, "Thợ in"], [o.received, "Ngày nhận"], [o.printer, "Máy in"], [o.material, "Vật liệu in"], [o.widthMm && o.heightMm, "Kích thước"], [o.qty, "Số lượng"], [o.relPath, "Tệp in"]]
+      .filter((x) => !x[0]).map((x) => x[1]);
+  }
+  // An order that is not cancelled yet is cancelled first and deleted in the same step.
+  function askSoftDelete(targets, batch) {
+    const open = targets.filter((o) => o.status !== "cancelled").length;
+    const what = !batch ? `Xóa lệnh ${targets[0].code}?` : `Xóa ${targets.length} lệnh đã chọn?`;
+    const first = !open ? "" : `${!batch ? "Lệnh chưa hủy nên" : `${open} lệnh chưa hủy`} sẽ được hủy trước rồi xóa, và thẻ biến khỏi màn hình xưởng. `;
+    return `${what} ${first}Lệnh đã xóa không khôi phục được.`;
+  }
+
   function renderOrderBatchGroup(bar, selectedSet, hostKey, idPrefix, onClear) {
     if (!bar) return false;
     const list = ORDERS.filter((o) => selectedSet.has(o.id));
@@ -6833,11 +6877,12 @@
       return false;
     }
     const hasDraft = list.some((o) => o.status === "draft");
-    const hasEditable = list.some((o) => o.status !== "cancelled");
+    const isEditable = (o) => o.status !== "done" && o.status !== "cancelled"; // a completed order is reopened first
+    const hasEditable = list.some(isEditable);
     const hasPendingPub = list.some((o) => o.status === "ready" || o.status === "sync");
     const hasDone = list.some((o) => o.status === "done");
     const hasNonCancel = list.some((o) => o.status !== "cancelled");
-    const hasPubOrCancel = list.some((o) => o.version > 0);
+    const hasPubOrCancel = list.some((o) => o.status !== "draft");
     const isCoord = state.role === "coordinator";
     const closeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
     const pubId = `${idPrefix}BatchPublishBtn`;
@@ -6868,9 +6913,11 @@
     `;
 
     $(pubId).onclick = () => {
-      const drafts = list.filter((o) => o.status === "draft");
+      const all = list.filter((o) => o.status === "draft");
+      const drafts = all.filter((o) => !missingToPublish(o).length);
+      const held = all.filter((o) => !drafts.includes(o));
       drafts.forEach((o) => { o.status = "ready"; o.version = 1; o.ds923 = "Có tệp"; o.ds918 = "Đã đồng bộ"; o.events.unshift(`Phát hành · ${state.role === "manager" ? "Quản lý" : "Điều phối viên"}`); });
-      showToast(`Đã phát hành ${drafts.length} lệnh`);
+      showToast(held.length ? `Thành công ${drafts.length} mục, lỗi ${held.length} mục. ${held.map((o) => `${o.code}: Chưa gửi, còn thiếu: ${missingToPublish(o).join(", ")}`).join(". ")}` : `Đã phát hành ${drafts.length} lệnh`);
       renderAll();
     };
     $(perfId).onclick = () => {
@@ -6878,7 +6925,7 @@
       pop.querySelectorAll("[data-obp]").forEach((b) => b.onclick = () => {
         const nextPerf = b.dataset.obp;
         closePopover();
-        const targets = list.filter((o) => o.status !== "cancelled");
+        const targets = list.filter(isEditable);
         const applyPerf = (r) => {
           const actor = state.role === "manager" ? "Quản lý sản xuất - Phạm Minh" : "Lê Thu Hà";
           targets.forEach((o) => {
@@ -6888,11 +6935,8 @@
           });
           showToast(`Đã giao cho ${nextPerf}`); renderAll();
         };
-        if (isCoord && targets.some((o) => o.version > 0)) {
-          requestConfirm({ host: hostKey, actionKey: "batch_performer", reasonGroup: "edit", message: `Giao thợ in "${nextPerf}" cho ${targets.length} lệnh (gồm lệnh đã phát hành)?`, danger: false, requireReason: true, allowSuppress: false, onConfirm: applyPerf });
-        } else {
-          applyPerf("");
-        }
+        const hasPub = targets.some((o) => o.version > 0);
+        requestConfirm({ host: hostKey, actionKey: "batch_performer", reasonGroup: "edit", message: `Giao thợ in "${nextPerf}" cho ${targets.length} lệnh${hasPub ? " (gồm lệnh đã phát hành)" : ""}?`, danger: false, requireReason: isCoord && hasPub, allowSuppress: false, onConfirm: applyPerf });
       });
     };
     $(prId).onclick = () => {
@@ -6901,9 +6945,9 @@
         const nextPr = b.dataset.obpr;
         closePopover();
         const prObj = PRINTERS.find((p) => p.name === nextPr);
-        const targets = list.filter((o) => o.status !== "cancelled");
-        if (prObj && targets.some((o) => Math.min(o.widthMm, o.heightMm) > prObj.width)) {
-          showToast(`Có lệnh vượt khổ tối đa (${prObj.width} mm) của máy ${nextPr}`);
+        const targets = list.filter(isEditable);
+        if (prObj && targets.some((o) => Math.min(o.widthMm, o.heightMm) > prObj.maxWidthMm)) {
+          showToast(`Có lệnh vượt khổ tối đa (${prObj.maxWidthMm} mm) của máy ${nextPr}`);
           return;
         }
         const applyPr = (r) => {
@@ -6911,23 +6955,20 @@
           const compat = MATERIALS.filter((m) => m.active && m.printers.includes(nextPr));
           targets.forEach((o) => {
             o.printer = nextPr;
-            if (compat.length && !compat.some((m) => m.name === o.material)) o.material = compat[0].name;
+            if (o.material && compat.length && !compat.some((m) => m.name === o.material)) o.material = compat[0].name;
             o.updated = Date.now();
             if (o.version > 0) o.events.unshift(`Đổi máy in ${nextPr} · ${actor} (${state.role === "manager" ? "manager_override" : r})`);
           });
           showToast("Đã đổi máy in hàng loạt"); renderAll();
         };
-        if (isCoord && targets.some((o) => o.version > 0)) {
-          requestConfirm({ host: hostKey, actionKey: "batch_printer", reasonGroup: "change_printer", message: `Đổi máy in sang "${nextPr}" cho ${targets.length} lệnh đã chọn?`, danger: false, requireReason: true, allowSuppress: false, onConfirm: applyPr });
-        } else {
-          applyPr("");
-        }
+        requestConfirm({ host: hostKey, actionKey: "batch_printer", reasonGroup: "change_printer", message: `Đổi máy in sang "${nextPr}" cho ${targets.length} lệnh đã chọn?`, danger: false, requireReason: isCoord && targets.some((o) => o.version > 0), allowSuppress: false, onConfirm: applyPr });
       });
     };
     $(stId).onclick = () => {
       const items = [
         hasPendingPub ? `<button class="pop-item" data-obs="done"><span>Hoàn thành</span></button>` : "",
         hasDone ? `<button class="pop-item" data-obs="reopen"><span>Mở lại</span></button>` : "",
+        `<button class="pop-item" data-obs="duplicate"><span>Nhân bản thành Nháp</span></button><div class="pop-sep"></div>`,
         hasNonCancel ? `<button class="pop-item" data-obs="cancelled" style="color:var(--danger);"><span>Hủy lệnh</span></button>` : "",
         hasDraft ? `<button class="pop-item" data-obs="del_draft" style="color:var(--danger);"><span>Xóa nháp</span></button>` : "",
         hasPubOrCancel ? `<button class="pop-item" data-obs="soft_del" style="color:var(--danger);"><span>Xóa mềm</span></button>` : ""
@@ -6950,6 +6991,13 @@
           }});
           return;
         }
+        if (act === "duplicate") {
+          requestConfirm({ host: hostKey, actionKey: "batch_duplicate", message: `Nhân bản ${list.length} lệnh thành nháp?`, danger: false, requireReason: false, allowSuppress: false, onConfirm: () => {
+            list.forEach((o) => { duplicateAsDraft(o); state.selectedTableIds.delete(o.id); state.calSelectedIds.delete(o.id); });
+            showToast(`Nhân bản thành Nháp. Thành công ${list.length} mục, lỗi 0 mục.`); renderAll();
+          }});
+          return;
+        }
         if (act === "cancelled") {
           const targets = list.filter((o) => o.status !== "cancelled");
           const needReason = isCoord && targets.some((o) => o.status !== "draft");
@@ -6969,10 +7017,11 @@
           return;
         }
         if (act === "soft_del") {
-          const targets = list.filter((o) => o.version > 0);
-          requestConfirm({ host: hostKey, actionKey: "batch_soft_del", reasonGroup: "cancel_delete", message: `Xóa mềm ${targets.length} lệnh đã phát hành?`, danger: true, requireReason: isCoord, allowSuppress: false, onConfirm: () => {
+          const targets = list.filter((o) => o.status !== "draft");
+          const held = list.filter((o) => o.status === "draft");
+          requestConfirm({ host: hostKey, actionKey: "batch_soft_del", reasonGroup: "cancel_delete", message: askSoftDelete(targets, true) + (held.length ? ` ${held.length} lệnh nháp đang chọn không bị xóa ở bước này.` : ""), danger: true, requireReason: isCoord, allowSuppress: false, onConfirm: () => {
             targets.forEach((t) => { const idx = ORDERS.indexOf(t); if (idx >= 0) ORDERS.splice(idx, 1); state.selectedTableIds.delete(t.id); state.calSelectedIds.delete(t.id); });
-            showToast(`Đã xóa mềm ${targets.length} lệnh`); renderAll();
+            showToast(`Xóa mềm. Thành công ${targets.length} mục, lỗi ${held.length} mục.${held.length ? ` ${held.map((o) => o.code).join(", ")}: Chưa xóa: lệnh nháp dùng mục Xóa nháp` : ""}`); renderAll();
           }});
         }
       });
@@ -7187,6 +7236,7 @@
       state.lastAnchorId = oid;
       openOrderInspectorPinned(oid, true);
       renderOrdersTable();
+      showToast("Không thể thực hiện thao tác ở trạng thái hiện tại của lệnh.");
       return;
     }
     if (state.editingOrderId) commitInlineOrderEdit(true, true);
@@ -7200,21 +7250,25 @@
     renderOrdersTable();
   }
   $("exportOrdersBtn").onclick = () => showToast(state.selectedTableIds.size > 0 ? `Đã xuất ${state.selectedTableIds.size} lệnh đã chọn` : `Đã xuất ${getFilteredOrders().length} lệnh`);
+  // A new draft carries only its date and the office user who made it; the caller adds the file, or the values it copies.
+  function addDraft(extra) {
+    const no = Math.max(0, ...ORDERS.map((o) => Number(o.code.slice(-3)))) + 1;
+    const o = Object.assign({
+      id: `o${Date.now()}_${no}`, version: 0, customer: "", status: "draft", printer: "", material: "", widthMm: null, heightMm: null, qty: null, dimUnit: "mm", areaUnit: "m2",
+      finishes: [], performer: "", assignee: getUserProfile().name, received: TODAY, dueDate: "", dueTime: "", relPath: "", ds923: "Chờ tệp", ds918: "Chưa phát hành", zone: "office_lan", note: ""
+    }, extra, { code: `PW-2612-${String(no).padStart(3, "0")}`, updated: Date.now(), versions: [] });
+    ORDERS.unshift(o);
+    return o;
+  }
+  // The copy keeps the values and waits for its own file; it has no delivery date.
+  function duplicateAsDraft(o) {
+    const { customer, printer, material, widthMm, heightMm, qty, finishes, performer, received, note } = o;
+    addDraft({ customer, printer, material, widthMm, heightMm, qty, finishes: [...finishes], performer, received, note, events: [`Nhân bản nháp · ${getUserProfile().name}`] });
+  }
   $("newOrderBtn").onclick = () => {
     const picked = DROPZONE_FILES.filter((f) => state.dzSelectedIds.has(f.id));
     if (picked.length > 0) {
-      const createdIds = [];
-      picked.forEach((f, idx) => {
-        const id = `o${Date.now()}${idx}`;
-        createdIds.push(id);
-        ORDERS.unshift({
-          id, code: `PW-2612-0${ORDERS.length + 1}`, version: 0, customer: "Khách mới (Nhập file in)", status: "draft",
-          printer: "Taimes T5", material: "Bạt Hiflex 3.2m", widthMm: 2000, heightMm: 3000, qty: 1, dimUnit: "mm", areaUnit: "m2",
-          finishes: [], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: TODAY, dueDate: TODAY, dueTime: "05:00 PM",
-          updated: Date.now(), relPath: f.relPath, ds923: "Trong khay nhập", ds918: "Chưa phát hành", zone: "office_lan",
-          note: "", versions: [], events: ["Vừa tạo nháp từ khay nhập file in"]
-        });
-      });
+      const createdIds = picked.map((f) => addDraft({ relPath: f.relPath, ds923: "Trong khay nhập", events: ["Vừa tạo nháp từ khay nhập file in"] }).id);
       state.dzSelectedIds.clear();
       state.dzAnchorId = null;
       state.selectedTableIds = new Set(createdIds);
@@ -7224,17 +7278,11 @@
       renderAll();
       return;
     }
-    const id = `o${Date.now()}`;
-    ORDERS.unshift({
-      id, code: `PW-2612-0${ORDERS.length + 1}`, version: 0, customer: "", status: "draft",
-      printer: "Taimes T5", material: "Bạt Hiflex 3.2m", widthMm: 1000, heightMm: 1000, qty: 1, dimUnit: "mm", areaUnit: "m2",
-      finishes: [], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: TODAY, dueDate: TODAY, dueTime: "05:00 PM",
-      updated: Date.now(), relPath: `2026-12/PW-2612-0${ORDERS.length + 1}.tif`, ds923: "Chờ tệp", ds918: "Chưa phát hành", zone: "office_lan",
-      note: "", versions: [], events: ["Tạo nháp mới"]
-    });
+    const { id, code } = addDraft({ events: ["Tạo nháp mới"] });
     state.selectedTableIds = new Set([id]);
     state.lastAnchorId = id;
     selectOrderForInspector(id, true);
+    showToast(`Đã tạo lệnh nháp ${code}`);
     renderAll();
   };
 
@@ -7258,8 +7306,15 @@
 
   /* ---------- Tab 2: Calendar ---------- */
   const WEEKDAY_NAMES = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"];
+  const ofCalPrinter = (o) => !state.calFilterPrinter || o.printer === state.calFilterPrinter;
+  // The sample totals cover every printer; with one chosen, the day counts its own orders.
+  function dayMetrics(iso) {
+    if (!state.calFilterPrinter) return DAY_METRICS[iso];
+    const list = ORDERS.filter((o) => o.dueDate === iso && ofCalPrinter(o));
+    return list.length ? { orders: list.length, unprintedM2: list.filter((o) => o.status === "ready" || o.status === "sync").reduce((n, o) => n + computeAreaMm2(o.widthMm, o.heightMm, o.qty) / 1_000_000, 0) } : null;
+  }
   function getHeatClass(iso) {
-    const m = DAY_METRICS[iso];
+    const m = dayMetrics(iso);
     if (!m || m.unprintedM2 <= 0) return "";
     if (m.unprintedM2 >= 90) return "heat-4";
     if (m.unprintedM2 >= 30) return "heat-3";
@@ -7360,6 +7415,9 @@
   function renderCalendar() {
     $("calMonthLabel").textContent = `Tháng ${state.calMonth + 1}/${state.calYear}`;
     const isWeek = state.calMode === "week";
+    $("calPrinterChip").classList.toggle("hidden", !state.calFilterPrinter);
+    $("calPrinterChipText").textContent = `Đang lọc: ${state.calFilterPrinter}`;
+    $("calPrinterChip").setAttribute("aria-label", `Bỏ lọc máy in ${state.calFilterPrinter}`);
     if ($("calSearchWrap")) $("calSearchWrap").classList.toggle("hidden", !isWeek);
     if ($("calStatusFilters")) $("calStatusFilters").classList.toggle("hidden", !isWeek);
     $("calMonthView").classList.toggle("hidden", isWeek);
@@ -7377,7 +7435,7 @@
     for (let i = 0; i < startOffset; i++) cells += `<button class="cal-day empty" tabindex="-1"></button>`;
     for (let d = 1; d <= daysInMonth; d++) {
       const iso = `${state.calYear}-${String(state.calMonth + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-      const m = DAY_METRICS[iso];
+      const m = dayMetrics(iso);
       const tip = m ? `${formatDateVN(iso)}: ${m.orders} đơn · ${m.unprintedM2.toFixed(1)} m² chưa in` : `${formatDateVN(iso)}: Không có đơn`;
       const isSel = selDateSet.has(iso);
       cells += `<button class="cal-day ${getHeatClass(iso)} ${iso === TODAY ? "today" : ""} ${isSel ? "selected" : ""}" data-iso="${iso}" data-tip="${tip}" aria-selected="${isSel ? "true" : "false"}">${d}</button>`;
@@ -7389,19 +7447,20 @@
     let totalOrders = 0;
     let unprintedM2 = 0;
     selDates.forEach((iso) => {
-      const m = DAY_METRICS[iso];
+      const m = dayMetrics(iso);
       if (m) {
         totalOrders += m.orders;
         unprintedM2 += m.unprintedM2;
       } else {
-        const list = ORDERS.filter((o) => o.dueDate === iso);
+        const list = ORDERS.filter((o) => o.dueDate === iso && ofCalPrinter(o));
         totalOrders += list.length;
         unprintedM2 += list.filter((o) => o.status === "ready" || o.status === "sync")
           .reduce((s, o) => s + computeAreaMm2(o.widthMm, o.heightMm, o.qty) / 1_000_000, 0);
       }
     });
-    const doneCount = dayOrders.filter((o) => o.status === "done").length;
-    const pct = dayOrders.length ? Math.round((doneCount / dayOrders.length) * 100) : 0;
+    const counted = dayOrders.filter(ofCalPrinter);
+    const doneCount = counted.filter((o) => o.status === "done").length;
+    const pct = counted.length ? Math.round((doneCount / counted.length) * 100) : 0;
 
     const printerM2 = {};
     dayOrders.forEach((o) => {
@@ -7442,7 +7501,7 @@
       if (k === "area") return formatAreaNum(computeAreaMm2(o.widthMm, o.heightMm, o.qty));
       return "";
     };
-    const baseAgendaRows = dayOrders.filter((o) => !state.calFilterPrinter || o.printer === state.calFilterPrinter);
+    const baseAgendaRows = dayOrders.filter(ofCalPrinter);
     const agendaRows = applyColFiltersAndSort(baseAgendaRows, state.calAgendaColFilters, calAgendaVal);
 
     const aCols = state.calAgendaCols;
@@ -7489,14 +7548,14 @@
       weekDates.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
     }
     const weekDateSet = new Set(weekDates);
-    renderCalStatusFilters(ORDERS.filter((o) => weekDateSet.has(o.dueDate)));
+    renderCalStatusFilters(ORDERS.filter((o) => weekDateSet.has(o.dueDate) && ofCalPrinter(o)));
     let html = "";
     for (let i = 0; i < 7; i++) {
       const iso = weekDates[i];
       const items = ORDERS.filter((o) => {
         if (o.dueDate !== iso) return false;
         if (state.calFilterStatus && o.status !== state.calFilterStatus) return false;
-        if (state.calFilterPrinter && o.printer !== state.calFilterPrinter) return false;
+        if (!ofCalPrinter(o)) return false;
         if (q && !stripAccents(`${o.code} ${o.customer} ${o.material} ${o.printer} ${o.performer} ${STATUS_META[o.status].label}`).includes(q)) return false;
         return true;
       });
@@ -7704,6 +7763,13 @@
     state.calFilterStatus = state.calFilterStatus === st.dataset.calSt ? null : st.dataset.calSt;
     renderCalendar();
   });
+  function clearCalPrinter() {
+    state.calFilterPrinter = null;
+    renderCalendar();
+    $("calMonthBtn").focus(); // the chip is gone
+  }
+  $("calPrinterChip").onclick = clearCalPrinter;
+  $("calPrinterChip").onkeydown = (e) => { if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); clearCalPrinter(); } };
   $("calDaySummary").addEventListener("click", (e) => {
     const pr = e.target.closest("[data-cal-pr]");
     if (pr) { state.calFilterPrinter = state.calFilterPrinter === pr.dataset.calPr ? null : pr.dataset.calPr; renderCalendar(); }
@@ -8136,6 +8202,37 @@
   $("kanbanSearchClear").onclick = () => { state.kanbanQuery = ""; $("kanbanSearch").value = ""; $("kanbanSearchClear").classList.add("hidden"); renderKanban(); };
 
   /* ---------- Tab 4: Reports & Monthly Packaging ---------- */
+  function areaStats(rows, key) {
+    const sums = new Map();
+    rows.forEach((o) => {
+      const name = String(o[key] || "").trim() || "-";
+      const b = sums.get(name) || { name, mm2: 0, orders: 0 };
+      b.mm2 += computeAreaMm2(o.widthMm, o.heightMm, o.qty);
+      b.orders += 1;
+      sums.set(name, b);
+    });
+    return [...sums.values()].sort((a, b) => b.mm2 - a.mm2);
+  }
+  function renderRepCharts() {
+    const open = state.panelLayout.repChartsOpen;
+    const btn = $("toggleRepChartsBtn");
+    btn.classList.toggle("active", open);
+    btn.setAttribute("aria-expanded", String(open));
+    btn.dataset.tip = open ? "Ẩn biểu đồ sản lượng" : "Hiện biểu đồ sản lượng";
+    $("repChartsStrip").classList.toggle("hidden", !open);
+    const done = open ? ORDERS.filter((o) => o.status === "done") : [];
+    $("repChartsStrip").innerHTML = !open ? "" : [["Sản lượng m² theo nhân viên in", "performer", ""], ["Sản lượng m² theo máy in", "printer", " is-printer"]].map(([title, key, cls]) => {
+      const stats = areaStats(done, key);
+      const rows = stats.map((b) => `<div class="rep-chart-row"><span class="rep-chart-name" title="${esc(b.name)}">${esc(b.name)}</span><div class="rep-chart-track"><div class="rep-chart-fill${cls}" style="width:${Math.max(2, Math.round((b.mm2 / (stats[0].mm2 || 1)) * 100))}%;"></div></div><span class="rep-chart-val num">${formatArea(b.mm2)} · ${b.orders} đơn</span></div>`).join("");
+      return `<div class="rep-chart-card"><div class="rep-chart-title">${title}</div>${rows ? `<div class="rep-chart-list">${rows}</div>` : `<div class="rep-chart-empty">Chưa có lệnh hoàn thành trong kỳ này để vẽ biểu đồ.</div>`}</div>`;
+    }).join("");
+  }
+  $("toggleRepChartsBtn").onclick = () => {
+    state.panelLayout.repChartsOpen = !state.panelLayout.repChartsOpen;
+    renderRepCharts();
+    scheduleSaveUserLayout();
+  };
+
   function renderReports() {
     renderArchTabsBar();
     const isArch = state.repSub === "archive";
@@ -8156,6 +8253,7 @@
       <div class="kpi-box"><div class="kpi-lbl">Bản chốt mới nhất</div><div class="kpi-val">${MONTHLY_REPORTS[0].rev}</div></div>
       <div class="kpi-box"><div class="kpi-lbl">Đối soát</div><div class="kpi-val" style="color:var(--success);">Khớp hoàn toàn</div></div>
     `;
+    renderRepCharts();
 
     const snapVal = (r, k) => k === "rev" ? r.rev : k === "createdAt" ? r.createdAt : k === "by" ? r.by : k === "orders" ? String(r.orders) : k === "area" ? formatAreaNum(r.areaM2 * 1_000_000) : r.div;
     const filteredSnaps = applyColFiltersAndSort(MONTHLY_REPORTS, state.repSnapColFilters, snapVal);
@@ -9271,6 +9369,7 @@
     state.selectedOrderId = oid;
     state.panelDraft = JSON.parse(JSON.stringify(o));
     state.panelDirty = false;
+    state.panelToPublish = false;
     clearConfirmHost();
     renderInspector();
   }
@@ -9309,7 +9408,7 @@
     }
     if (o.status === "done") {
       return {
-        canEdit: isOffice, editReason: isCoord,
+        canEdit: false, canEditDoneAt: isOffice, editReason: isCoord, // reopen first; only the completion time stays editable
         canPublish: false, canComplete: false,
         canReopen: isOffice, reopenReason: isCoord,
         canCancel: isOffice, cancelReason: isCoord,
@@ -9321,7 +9420,7 @@
     return {
       canEdit: false, editReason: false,
       canPublish: false, canComplete: false, canReopen: false, canCancel: false,
-      canSoftDelete: isOffice, delReason: isCoord && o.version > 0,
+      canSoftDelete: isOffice, delReason: isCoord,
       canReplaceFile: false
     };
   }
@@ -9369,7 +9468,9 @@
     }
 
     const perms = getAllowedOrderActions(o, state.role);
-    const ro = !perms.canEdit; // STRICT READ-ONLY in Workshop AND Cancelled!
+    const ro = !perms.canEdit; // STRICT READ-ONLY in Workshop, Cancelled AND Done!
+    const missing = state.panelToPublish && o.status === "draft" ? missingToPublish(o) : [];
+    const need = (label) => missing.includes(label) ? `<div class="prop-error">Cần có ${label} trước khi phát hành.</div>` : "";
     const isKanbanReady = state.tab === "kanban" && o.status === "ready";
     const areaMm2 = computeAreaMm2(o.widthMm, o.heightMm, o.qty);
     const printerObj = PRINTERS.find((p) => p.name === o.printer);
@@ -9383,7 +9484,7 @@
       ${badgeHtml(o.status)}
     `;
 
-    const ext = (o.relPath || "").split(".").pop().toUpperCase() || "TIF";
+    const ext = (o.relPath || "").split(".").pop().toUpperCase();
     const pathStr = uncPath(o);
     const showOpenFileBtn = !isKanbanReady; // Zero duplicate with Kanban Sẵn sàng in card!
     const dispW = formatDimVal(o.widthMm);
@@ -9396,7 +9497,7 @@
     const histCnt = (o.versions ? o.versions.length : 0) + (o.events ? o.events.length : 0);
     const fileBlockHtml = `
       <div class="rp-file-block">
-        <div class="rp-preview-box" id="rpPreviewBox" data-tip="Mở tệp (${esc(ext)})">
+        <div class="rp-preview-box" id="rpPreviewBox" data-tip="${ext ? `Mở tệp (${esc(ext)})` : "Chờ tệp"}">
           <svg width="100%" height="100%" viewBox="0 0 320 152" preserveAspectRatio="xMidYMid meet" style="display:block;">
             <rect x="0" y="0" width="320" height="152" fill="var(--bg-subtle)" />
             <g transform="translate(${((320 - artW) / 2).toFixed(1)}, ${((152 - artH) / 2).toFixed(1)})">
@@ -9404,20 +9505,21 @@
               <rect x="6" y="6" width="${(artW - 12).toFixed(1)}" height="${Math.max(18, artH - 12).toFixed(1)}" rx="2" fill="var(--sel-bg)" stroke="var(--focus-blue)" stroke-opacity="0.35" stroke-dasharray="3 2" />
               <path d="M-6 0h5M0 -6v5 M${(artW + 1).toFixed(1)} 0h5M${artW.toFixed(1)} -6v5 M-6 ${artH.toFixed(1)}h5M0 ${(artH + 1).toFixed(1)}v5 M${(artW + 1).toFixed(1)} ${artH.toFixed(1)}h5M${artW.toFixed(1)} ${(artH + 1).toFixed(1)}v5" stroke="var(--ink-muted)" stroke-width="1" />
               <text x="${(artW / 2).toFixed(1)}" y="${(artH / 2 - 4).toFixed(1)}" text-anchor="middle" fill="var(--ink-primary)" font-size="12" font-weight="650">${esc(o.customer || o.code).slice(0, 24)}</text>
-              <text x="${(artW / 2).toFixed(1)}" y="${(artH / 2 + 14).toFixed(1)}" text-anchor="middle" fill="var(--ink-secondary)" font-size="11" font-family="var(--font-mono)">${dispW} × ${dispH} ${state.displayDimUnit} · SL ${o.qty}</text>
+              <text x="${(artW / 2).toFixed(1)}" y="${(artH / 2 + 14).toFixed(1)}" text-anchor="middle" fill="var(--ink-secondary)" font-size="11" font-family="var(--font-mono)">${o.widthMm && o.heightMm ? `${dispW} × ${dispH} ${state.displayDimUnit} · SL ${o.qty || ""}` : ""}</text>
             </g>
           </svg>
-          <span class="mono" style="position:absolute;top:8px;right:8px;padding:2px 6px;border-radius:4px;background:var(--bg-canvas);border:1px solid var(--border-hairline);font-size:10.5px;font-weight:700;color:var(--navy-text);">${esc(ext)}</span>
+          ${ext ? `<span class="mono" style="position:absolute;top:8px;right:8px;padding:2px 6px;border-radius:4px;background:var(--bg-canvas);border:1px solid var(--border-hairline);font-size:10.5px;font-weight:700;color:var(--navy-text);">${esc(ext)}</span>` : ""}
         </div>
         <div class="rp-sync-row">
           <span class="badge ${o.ds923 === "Có tệp" ? "badge-done" : "badge-draft"}"><span class="badge-dot"></span><span>DS923+: ${esc(o.ds923)}</span></span>
           <span class="badge ${o.ds918 === "Đã đồng bộ" ? "badge-done" : "badge-sync"}"><span class="badge-dot"></span><span>DS918+: ${esc(o.ds918)}</span></span>
         </div>
         <div class="rp-file-row">
-          ${ro ? `<span class="rp-path-input" style="display:block;line-height:28px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(pathStr)}">${esc(pathStr)}</span>` : `<input class="rp-path-input" id="rpPathInput" type="text" value="${esc(pathStr)}" title="${esc(pathStr)}" ${o.status !== "draft" ? "readonly" : ""} />`}
-          ${showOpenFileBtn ? `<button class="btn adaptive-btn w-open-file" id="rpOpenFileBtn" data-tip="Mở tệp"><span class="btn-ico">${ICON_OPEN}</span><span class="btn-txt">Mở tệp</span></button>` : ""}
+          ${ro ? `<span class="rp-path-input" style="display:block;line-height:28px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(pathStr)}">${esc(pathStr)}</span>` : `<input class="rp-path-input" id="rpPathInput" type="text" aria-label="Đường dẫn tệp" value="${esc(pathStr)}" title="${esc(pathStr)}" ${o.status !== "draft" ? "readonly" : ""} />`}
+          ${showOpenFileBtn ? `<button class="btn adaptive-btn w-open-file" id="rpOpenFileBtn" data-tip="Mở tệp" ${o.relPath ? "" : "disabled"}><span class="btn-ico">${ICON_OPEN}</span><span class="btn-txt">Mở tệp</span></button>` : ""}
           ${perms.canReplaceFile ? `<button class="btn-icon" id="rpReplaceFileBtn" data-tip="Thay tệp"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 10V3M5 5.5L8 2.5l3 3M2.5 11.5v2h11v-2"/></svg></button>` : ""}
         </div>
+        ${missing.includes("Tệp in") ? `<div class="prop-error" style="padding-left:0;">Cần gắn tệp in trước khi phát hành.</div>` : ""}
       </div>
     `;
     const tabsBarHtml = `
@@ -9461,6 +9563,7 @@
             ${ro ? `<span style="font-size:15px;font-weight:650;">${esc(o.customer)}</span>` : `<input class="rp-hero-cust" id="rpCustInput" type="text" value="${esc(o.customer)}" placeholder="Tên khách hàng..." />`}
             <span class="num" id="rpAreaReadout" style="font-size:15px;font-weight:700;color:var(--navy-text);white-space:nowrap;">${formatArea(areaMm2)}</span>
           </div>
+          ${need("Khách hàng")}
 
           <div class="prop-row">
             <span class="prop-label">Giao dự kiến</span>
@@ -9474,7 +9577,7 @@
           ${o.status === "done" ? `
           <div class="prop-row">
             <span class="prop-label">Hoàn thành</span>
-            ${ro ? `<span class="prop-val-static num">${esc(o.doneAt || "02/12/2026 09:30 AM")}</span>` : `<input class="prop-val-input num" id="rpDoneAtInput" type="text" value="${esc(o.doneAt || "02/12/2026 09:30 AM")}" />`}
+            ${!perms.canEditDoneAt ? `<span class="prop-val-static num">${esc(o.doneAt || "02/12/2026 09:30 AM")}</span>` : `<input class="prop-val-input num" id="rpDoneAtInput" type="text" value="${esc(o.doneAt || "02/12/2026 09:30 AM")}" />`}
           </div>` : ""}
 
           <div class="rp-section-sep"></div>
@@ -9483,22 +9586,26 @@
             <span class="prop-label">Máy in</span>
             ${ro ? `<span class="prop-val-static">${esc(o.printer)}</span>` : `<button class="prop-val-btn" id="rpPrinterBtn" data-pop-trigger="1"><span>${esc(o.printer)}</span>${ICON_CHEVRON}</button>`}
           </div>
+          ${need("Máy in")}
           <div class="prop-row">
             <span class="prop-label">Vật liệu in</span>
             ${ro ? `<span class="prop-val-static">${esc(o.material)}</span>` : `<button class="prop-val-btn" id="rpMaterialBtn" data-pop-trigger="1"><span>${esc(o.material)}</span>${ICON_CHEVRON}</button>`}
           </div>
+          ${need("Vật liệu in")}
           <div class="prop-row prop-row-stack">
             <span class="prop-label">Kích thước &amp; SL</span>
             ${ro ? `<span class="prop-val-static num">${dispW} × ${dispH} ${state.displayDimUnit} · SL ${o.qty}</span>` : `
               <div class="dim-grid">
-                <input class="dim-input num" id="rpWInput" type="number" step="any" value="${dispW}" />
-                <input class="dim-input num" id="rpHInput" type="number" step="any" value="${dispH}" />
+                <input class="dim-input num" id="rpWInput" type="number" step="any" aria-label="Rộng" value="${o.widthMm ? dispW : ""}" />
+                <input class="dim-input num" id="rpHInput" type="number" step="any" aria-label="Dài" value="${o.heightMm ? dispH : ""}" />
                 <span class="dim-unit-static num">${state.displayDimUnit}</span>
-                <input class="dim-input num" id="rpQtyInput" type="number" value="${o.qty}" />
+                <input class="dim-input num" id="rpQtyInput" type="number" aria-label="Số lượng" value="${o.qty || ""}" />
               </div>
             `}
           </div>
           ${widthErr ? `<div class="prop-error">${widthErr}</div>` : ""}
+          ${need("Kích thước")}
+          ${need("Số lượng")}
           <div class="prop-row" style="align-items:start;">
             <span class="prop-label" style="padding-top:4px;">Gia công</span>
             <div class="pp-chips" id="rpFinishes">
@@ -9515,6 +9622,7 @@
             <span class="prop-label">Thợ in</span>
             ${ro ? `<span class="prop-val-static">${esc(o.performer)}</span>` : `<button class="prop-val-btn" id="rpPerformerBtn" data-pop-trigger="1"><span>${esc(o.performer)}</span>${ICON_CHEVRON}</button>`}
           </div>
+          ${need("Thợ in")}
           <div class="prop-row">
             <span class="prop-label">Phụ trách</span>
             <span class="prop-val-static" style="color:var(--ink-secondary);">${esc(o.assignee)}</span>
@@ -9572,12 +9680,13 @@
       }
     };
 
-    if (!ro && $("rpPathInput") && !$("rpPathInput").readOnly) $("rpPathInput").oninput = (e) => { o.relPath = e.target.value; state.panelDirty = true; renderInspectorFooter(o, widthErr, dueErr, isKanbanReady, perms); };
+    if (!ro && $("rpPathInput") && !$("rpPathInput").readOnly) $("rpPathInput").oninput = (e) => { o.relPath = e.target.value.trim().replace(/^\\\\10\.0\.0\.10\\(SanXuat\\)?/i, "").replace(/\\/g, "/"); state.panelDirty = true; renderInspectorFooter(o, widthErr, dueErr, isKanbanReady, perms); };
+
+    if ($("rpDoneAtInput")) $("rpDoneAtInput").oninput = (e) => { o.doneAt = e.target.value; state.panelDirty = true; renderInspectorFooter(o, widthErr, dueErr, isKanbanReady, perms); };
 
     if (!ro && $("rpCustInput")) {
       $("rpCustInput").oninput = (e) => { o.customer = e.target.value; state.panelDirty = true; renderInspectorFooter(o, widthErr, dueErr, isKanbanReady, perms); };
       if ($("rpNoteInput")) $("rpNoteInput").oninput = (e) => { o.note = e.target.value; state.panelDirty = true; renderInspectorFooter(o, widthErr, dueErr, isKanbanReady, perms); };
-      if ($("rpDoneAtInput")) $("rpDoneAtInput").oninput = (e) => { o.doneAt = e.target.value; state.panelDirty = true; renderInspectorFooter(o, widthErr, dueErr, isKanbanReady, perms); };
       ["rpWInput", "rpHInput", "rpQtyInput"].forEach((id) => {
         if ($(id)) $(id).oninput = () => {
           const mul = dimDivisor();
@@ -9594,12 +9703,12 @@
         pop.querySelectorAll("[data-val]").forEach((b) => b.onclick = () => {
           o.printer = b.dataset.val;
           const compat = MATERIALS.filter((m) => m.active && m.printers.includes(o.printer));
-          if (compat.length && !compat.some((m) => m.name === o.material)) o.material = compat[0].name;
+          if (o.material && compat.length && !compat.some((m) => m.name === o.material)) o.material = compat[0].name;
           state.panelDirty = true; closePopover(); renderInspector();
         });
       };
       if ($("rpMaterialBtn")) $("rpMaterialBtn").onclick = () => {
-        const compat = MATERIALS.filter((m) => m.active && m.printers.includes(o.printer));
+        const compat = MATERIALS.filter((m) => m.active && (!o.printer || m.printers.includes(o.printer)));
         openPopover($("rpMaterialBtn"), compat.map((m) => `<button class="pop-item ${o.material === m.name ? "active" : ""}" data-val="${esc(m.name)}"><span>${esc(m.name)}</span></button>`).join(""));
         pop.querySelectorAll("[data-val]").forEach((b) => b.onclick = () => { o.material = b.dataset.val; state.panelDirty = true; closePopover(); renderInspector(); });
       };
@@ -9623,12 +9732,12 @@
             <div><div class="pop-title">Giờ (12h)</div>${times.map((t) => `<button class="pop-item ${o.dueTime === t ? "active" : ""}" data-dt="${t}"><span class="num">${t}</span></button>`).join("")}</div>
           </div>
         `, true);
-        pop.querySelectorAll("[data-dd]").forEach((b) => b.onclick = () => { o.dueDate = b.dataset.dd; state.panelDirty = true; closePopover(); renderInspector(); });
-        pop.querySelectorAll("[data-dt]").forEach((b) => b.onclick = () => { o.dueTime = b.dataset.dt; state.panelDirty = true; closePopover(); renderInspector(); });
+        pop.querySelectorAll("[data-dd]").forEach((b) => b.onclick = () => { o.dueDate = b.dataset.dd; o.dueTime = o.dueTime || "05:00 PM"; state.panelDirty = true; closePopover(); renderInspector(); });
+        pop.querySelectorAll("[data-dt]").forEach((b) => b.onclick = () => { o.dueTime = b.dataset.dt; o.dueDate = o.dueDate || o.received; state.panelDirty = true; closePopover(); renderInspector(); });
       };
     }
 
-    if ($("rpPreviewBox")) $("rpPreviewBox").onclick = () => showToast(`Đang mở tệp: ${pathStr}`);
+    if ($("rpPreviewBox")) $("rpPreviewBox").onclick = () => { if (o.relPath) showToast(`Đang mở tệp: ${uncPath(o)}`); };
     renderInspectorFooter(o, widthErr, dueErr, isKanbanReady, perms);
   }
 
@@ -9656,15 +9765,23 @@
           ${perms.canComplete ? `<button class="btn btn-success-ghost adaptive-btn sec w-footer-act" id="rpCompleteBtn" data-tip="Hoàn thành"><span class="btn-ico">${ICON_CHECK}</span><span class="btn-txt">Hoàn thành</span></button>` : ""}
           ${perms.canReopen ? `<button class="btn adaptive-btn sec w-footer-act" id="rpReopenBtn" data-tip="Mở lại lệnh"><span class="btn-ico"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 8a5 5 0 1 1 1.5 3.5M3 4.5V8h3.5"/></svg></span><span class="btn-txt">Mở lại</span></button>` : ""}
           ${perms.canCancel ? `<button class="btn btn-danger-ghost adaptive-btn sec w-footer-act" id="rpCancelBtn" data-tip="Hủy lệnh"><span class="btn-ico"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4l8 8M12 4l-8 8"/></svg></span><span class="btn-txt">Hủy lệnh</span></button>` : ""}
-          ${perms.canDeleteDraft ? `<button class="btn-icon" id="rpDelDraftBtn" style="color:var(--danger);box-shadow:inset 0 0 0 1px var(--border-control);" data-tip="Xóa lệnh nháp"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.6 8.5h4.8l.6-8.5"/></svg></button>` : ""}
-          ${perms.canSoftDelete ? `<button class="btn-icon" id="rpSoftDelBtn" style="color:var(--danger);box-shadow:inset 0 0 0 1px var(--border-control);" data-tip="Xóa mềm lệnh"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.6 8.5h4.8l.6-8.5"/></svg></button>` : ""}
+          <button class="btn-icon" id="rpDupBtn" style="box-shadow:inset 0 0 0 1px var(--border-control);" data-tip="Nhân bản thành Nháp" aria-label="Nhân bản thành Nháp"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg></button>
+          ${perms.canDeleteDraft ? `<button class="btn-icon" id="rpDelDraftBtn" style="color:var(--danger);box-shadow:inset 0 0 0 1px var(--border-control);" data-tip="Xóa lệnh nháp" aria-label="Xóa lệnh nháp"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.6 8.5h4.8l.6-8.5"/></svg></button>` : ""}
+          ${perms.canSoftDelete ? `<button class="btn-icon" id="rpSoftDelBtn" style="color:var(--danger);box-shadow:inset 0 0 0 1px var(--border-control);" data-tip="Xóa mềm lệnh" aria-label="Xóa mềm lệnh"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.6 8.5h4.8l.6-8.5"/></svg></button>` : ""}
         </div>
-        ${perms.canEdit ? `<button class="btn ${state.panelDirty ? "btn-primary" : ""} adaptive-btn w-footer-save" id="rpSaveBtn" ${state.panelDirty ? "" : "disabled"} data-tip="Lưu thay đổi"><span class="btn-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg></span><span class="btn-txt">Lưu</span></button>` : ""}
+        ${perms.canEdit || perms.canEditDoneAt ? `<button class="btn ${state.panelDirty ? "btn-primary" : ""} adaptive-btn w-footer-save" id="rpSaveBtn" ${state.panelDirty ? "" : "disabled"} data-tip="Lưu thay đổi"><span class="btn-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg></span><span class="btn-txt">Lưu</span></button>` : ""}
       </div>
     `;
 
     if ($("rpPubBtn")) $("rpPubBtn").onclick = () => {
       if (widthErr || dueErr) return;
+      if (missingToPublish(o).length) {
+        state.panelToPublish = true;
+        state.panelTab = "info";
+        renderInspector();
+        showToast(`Lệnh ${o.code} chưa đủ thông tin để phát hành, chưa gửi gì.`);
+        return;
+      }
       const target = ORDERS.find((x) => x.id === state.selectedOrderId);
       if (target) { Object.assign(target, o, { status: "ready", version: 1, ds923: "Có tệp", ds918: "Đã đồng bộ" }); target.events.unshift(`Phát hành · ${state.role === "manager" ? "Quản lý" : "Điều phối viên"}`); selectOrderForInspector(target.id, true); renderAll(); showToast(`Đã phát hành ${target.code}`); }
     };
@@ -9672,14 +9789,22 @@
     if ($("rpCompleteBtn")) $("rpCompleteBtn").onclick = () => triggerCompleteFlow([state.selectedOrderId], "panel");
     if ($("rpCancelBtn")) $("rpCancelBtn").onclick = () => requestConfirm({ host: "panel", actionKey: "cancel_order", reasonGroup: "cancel_delete", message: `Hủy lệnh ${o.code}?`, danger: true, requireReason: perms.cancelReason, allowSuppress: false, onConfirm: (r) => { const t = ORDERS.find((x) => x.id === state.selectedOrderId); if (t) { const hadPub = t.version > 0; t.status = "cancelled"; if (hadPub) t.events.unshift(`Đã hủy · ${state.role === "manager" ? "Quản lý sản xuất - Phạm Minh (manager_override)" : `Lê Thu Hà (${r})`}`); } selectOrderForInspector(t.id, true); renderAll(); showToast(`Đã hủy ${o.code}`); } });
     if ($("rpReopenBtn")) $("rpReopenBtn").onclick = () => requestConfirm({ host: "panel", actionKey: "reopen_order", reasonGroup: "reopen", message: `Mở lại lệnh ${o.code}?`, danger: false, requireReason: perms.reopenReason, allowSuppress: false, onConfirm: (r) => { const t = ORDERS.find((x) => x.id === state.selectedOrderId); if (t) { t.status = "ready"; t.events.unshift(`Mở lại · ${state.role === "manager" ? "Quản lý sản xuất - Phạm Minh (manager_override)" : `Lê Thu Hà (${r})`}`); } selectOrderForInspector(t.id, true); renderAll(); showToast(`Đã mở lại ${o.code}`); } });
-    if ($("rpSoftDelBtn")) $("rpSoftDelBtn").onclick = () => requestConfirm({ host: "panel", actionKey: "soft_del", reasonGroup: "cancel_delete", message: `Xóa mềm lệnh ${o.code}?`, danger: true, requireReason: perms.delReason, allowSuppress: false, onConfirm: () => { ORDERS.splice(ORDERS.findIndex((x) => x.id === state.selectedOrderId), 1); state.selectedOrderId = null; state.selectedTableIds.clear(); selectOrderForInspector(null, true); renderAll(); showToast("Đã xóa lệnh"); } });
+    if ($("rpSoftDelBtn")) $("rpSoftDelBtn").onclick = () => requestConfirm({ host: "panel", actionKey: "soft_del", reasonGroup: "cancel_delete", message: askSoftDelete([o]), danger: true, requireReason: perms.delReason, allowSuppress: false, onConfirm: () => { ORDERS.splice(ORDERS.findIndex((x) => x.id === state.selectedOrderId), 1); state.selectedOrderId = null; state.selectedTableIds.clear(); selectOrderForInspector(null, true); renderAll(); showToast("Đã xóa lệnh"); } });
+    $("rpDupBtn").onclick = () => requestConfirm({ host: "panel", actionKey: "duplicate_order", message: `Nhân bản lệnh ${o.code} thành nháp?`, danger: false, requireReason: false, allowSuppress: false, onConfirm: () => {
+      duplicateAsDraft(o);
+      renderAll();
+      showToast(`Đã thực hiện "Nhân bản thành Nháp" cho ${o.code}`);
+    } });
     if ($("rpSaveBtn")) $("rpSaveBtn").onclick = () => {
       if (widthErr || dueErr) { showToast(widthErr || dueErr); return; }
-      if (!o.customer.trim()) { showToast("Vui lòng nhập tên khách hàng"); return; }
+      const doneDay = parseDoneAtIso(o.doneAt);
+      if (perms.canEditDoneAt && (!doneDay || doneDay < o.received || doneDay > TODAY)) { showToast("Thời điểm hoàn thành phải từ ngày nhận đến thời điểm hiện tại."); return; }
+      if (o.version > 0 && !o.customer.trim()) { showToast("Vui lòng nhập tên khách hàng"); return; }
       const doSave = (r) => {
         const t = ORDERS.find((x) => x.id === state.selectedOrderId);
         if (t) {
           Object.assign(t, JSON.parse(JSON.stringify(o)));
+          if (t.ds923 === "Chờ tệp" && t.relPath) t.ds923 = "Có tệp";
           t.updated = Date.now();
           const actor = state.role === "manager" ? "Quản lý sản xuất - Phạm Minh" : "Lê Thu Hà";
           if (t.version > 0) {
@@ -9690,9 +9815,9 @@
             t.events.unshift(`Sửa nháp · ${actor}`);
           }
         }
-        state.panelDirty = false; renderAll(); showToast(`Đã lưu ${o.code}`);
+        selectOrderForInspector(t.id, true); renderAll(); showToast(`Đã lưu ${o.code}`);
       };
-      if (perms.editReason) requestConfirm({ host: "panel", actionKey: "edit_published", reasonGroup: "edit", message: `Lưu thay đổi lệnh đã phát hành ${o.code}?`, danger: false, requireReason: true, allowSuppress: false, onConfirm: doSave });
+      if (perms.editReason) requestConfirm({ host: "panel", actionKey: "edit_published", reasonGroup: perms.canEditDoneAt ? "done_at" : "edit", message: `Lưu thay đổi lệnh đã phát hành ${o.code}?`, danger: false, requireReason: true, allowSuppress: false, onConfirm: doSave });
       else doSave("");
     };
   }
@@ -9702,10 +9827,11 @@
     const needReason = state.role === "coordinator";
     if (!isWorkshop && !needReason) { applyComplete(ids); return; }
     if (isWorkshop && isSuppressed("workshop_complete")) { applyComplete(ids); return; }
+    const one = ids.length === 1 && findOrderById(ids[0]);
     requestConfirm({
       host, actionKey: isWorkshop ? "workshop_complete" : "coord_complete",
       reasonGroup: "complete",
-      message: isWorkshop ? `Hoàn thành ${ids.length} lệnh? Thợ in không thể hoàn tác.` : `Hoàn thành thay cho xưởng (${ids.length} lệnh)?`,
+      message: isWorkshop ? `Hoàn thành ${one ? `lệnh ${one.code} — ${one.customer}` : `${ids.length} lệnh`}? Thợ in không thể hoàn tác.` : `Hoàn thành thay cho xưởng (${ids.length} lệnh)?`,
       danger: false, requireReason: needReason, allowSuppress: isWorkshop,
       onConfirm: (r) => applyComplete(ids, r)
     });
@@ -9717,7 +9843,7 @@
     state.kanbanSelectedIds.clear();
     if (state.selectedOrderId && ids.includes(state.selectedOrderId)) selectOrderForInspector(state.selectedOrderId, true);
     renderAll();
-    showToast(`Đã hoàn thành ${ids.length} lệnh`, state.role === "operator");
+    showToast(`Đã hoàn thành ${ids.length} lệnh`, state.role === "operator" && isSuppressed("workshop_complete"));
   }
 
   function requestConfirm(cfg) {
@@ -9758,13 +9884,13 @@
           <input class="confirm-reason-input ${defaultReason === "__custom__" ? "" : "hidden"}" id="confirmReasonInput" type="text" placeholder="Nhập lý do..." />
           <div id="confirmReasonErr" class="hidden" style="font-size:11.5px;color:var(--danger);">Lý do cần ít nhất 5 ký tự chữ hoặc số.</div>
         ` : ""}
+        ${cfg.allowSuppress ? `<div class="confirm-suppress-row"><label class="confirm-check-label"><input type="checkbox" id="confirmSupCheck" /><span>Không hỏi lại trong phiên này</span></label></div>` : ""}
         <div class="confirm-btns"><button type="button" class="btn" id="confirmEscBtn" style="min-width:92px;">Hủy (Esc)</button><button type="button" class="btn ${cfg.danger ? "btn-danger" : "btn-primary"}" id="confirmOkBtn" style="min-width:124px;">Xác nhận (Enter)</button></div>
       </div>
     `;
   }
   function bindConfirmEvents(container, cfg) {
-    let scope = "session";
-    const bar = container.querySelector(".confirm-bar"), reasonSel = container.querySelector("#confirmReasonSelect"), reasonEl = container.querySelector("#confirmReasonInput"), errEl = container.querySelector("#confirmReasonErr"), supCheck = container.querySelector("#confirmSupCheck"), scopeGroup = container.querySelector("#confirmSupScope");
+    const bar = container.querySelector(".confirm-bar"), reasonSel = container.querySelector("#confirmReasonSelect"), reasonEl = container.querySelector("#confirmReasonInput"), errEl = container.querySelector("#confirmReasonErr"), supCheck = container.querySelector("#confirmSupCheck");
     if (reasonSel && reasonEl) {
       const reasonOpts = [
         ...getReasonsForGroup(cfg.reasonGroup).map((r) => ({ value: r.label, label: r.label })),
@@ -9782,7 +9908,6 @@
         });
       };
     }
-    if (scopeGroup) scopeGroup.onclick = (e) => { const b = e.target.closest("[data-scope]"); if (b) { scope = b.dataset.scope; scopeGroup.querySelectorAll(".seg-btn").forEach((x) => x.classList.toggle("active", x === b)); } };
     const doSubmit = () => {
       let reason = "";
       if (cfg.requireReason) {
@@ -9796,7 +9921,7 @@
         }
       }
       if (errEl) errEl.classList.add("hidden");
-      if (cfg.allowSuppress && supCheck && supCheck.checked) setSuppressed(cfg.actionKey, scope);
+      if (supCheck && supCheck.checked) state.sessionSuppressed.add(cfg.actionKey);
       const cb = cfg.onConfirm;
       clearConfirmHost(cfg.host);
       cb(reason);
@@ -9804,7 +9929,8 @@
     container.querySelector("#confirmOkBtn").onclick = doSubmit;
     container.querySelector("#confirmEscBtn").onclick = () => clearConfirmHost(cfg.host);
     bar.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.target.closest("#confirmEscBtn")) { e.preventDefault(); doSubmit(); }
+      if (e.key === "Enter" && e.repeat) e.preventDefault(); // still held from the button that opened the question
+      else if (e.key === "Enter" && !e.target.closest("#confirmEscBtn")) { e.preventDefault(); doSubmit(); }
       else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (pop.classList.contains("open")) closePopover(); else clearConfirmHost(cfg.host); }
     });
     setTimeout(() => (reasonSel || reasonEl || bar).focus(), 0);

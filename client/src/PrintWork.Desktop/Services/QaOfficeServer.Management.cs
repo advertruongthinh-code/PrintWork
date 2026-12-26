@@ -177,6 +177,8 @@ namespace PrintWork.Desktop.Services
                 Quantity = o.Quantity ?? 0,
                 AreaMm2 = o.AreaMm2 ?? 0,
                 DoneAt = o.DoneAt ?? 0,
+                FileVersion = o.FileVersion,
+                ExpectedDeliveryAt = o.ExpectedDeliveryAt,
                 LastNetworkZone = o.LastNetworkZone,
             }).ToList();
             return new MonthlyReportsView
@@ -217,6 +219,8 @@ namespace PrintWork.Desktop.Services
                 NetworkZone = "office_lan",
             };
             _reports.Add(report);
+            // A closed month keeps neither value.
+            view.LiveItems.ForEach(i => (i.FileVersion, i.ExpectedDeliveryAt) = (null, null));
             return new MonthlyReportDetail { Report = ForRole(report), Items = view.LiveItems };
         }
 

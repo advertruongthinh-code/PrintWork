@@ -35,6 +35,10 @@ namespace PrintWork.Core.Services
         [JsonPropertyName("web_only")]
         public bool WebOnly { get; set; }
 
+        /// <summary>Describes a WPF screen that looks or works differently on the Web; the Web has its own chapter under the same id.</summary>
+        [JsonPropertyName("wpf_only")]
+        public bool WpfOnly { get; set; }
+
         [JsonPropertyName("sections")]
         public List<HelpSection> Sections { get; set; } = new();
     }
@@ -83,6 +87,10 @@ namespace PrintWork.Core.Services
         /// <summary>The help of the WPF shells.</summary>
         public HelpContentService WithoutWebOnly() =>
             new(new HelpDocumentCatalog { Chapters = _catalog.Chapters.Where(c => !c.WebOnly).ToList() });
+
+        /// <summary>The help of the Web screens.</summary>
+        public HelpContentService WithoutWpfOnly() =>
+            new(new HelpDocumentCatalog { Chapters = _catalog.Chapters.Where(c => !c.WpfOnly).ToList() });
 
         public static HelpContentService Parse(string? json)
         {

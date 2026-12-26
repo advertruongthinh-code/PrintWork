@@ -84,6 +84,8 @@ namespace PrintWork.Core.Tests
         {
             ["PrinterMaterialsPayload.expected_token"] = "sent only in the request",
             ["OrderFileVersionRecord.last_network_zone"] = "client bug #216: the server sends network_zone",
+            ["ReportSnapshotItem.file_version"] = "sent once the server part of #210 is merged; then drop this line",
+            ["ReportSnapshotItem.expected_delivery_at"] = "sent once the server part of #210 is merged; then drop this line",
         };
 
         private static readonly Dictionary<string, JsonNode> Contracts = LoadContracts();

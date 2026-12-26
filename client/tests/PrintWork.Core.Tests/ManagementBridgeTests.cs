@@ -52,6 +52,9 @@ namespace PrintWork.Core.Tests
             Assert.Equal("not_finalized", Text(month, "reconciliation"));
             Assert.Equal(23.9, Items(month, "printer_area").Sum(b => b.GetProperty("area_m2").GetDouble()), 3);
             Assert.All(Items(month, "live_items"), i => Assert.False(i.TryGetProperty("last_network_zone", out _)));
+            Assert.Equal(new long[] { 1, 3, 1, 2 }, Items(month, "live_items").Select(i => i.GetProperty("file_version").GetInt64()));
+            Assert.Equal(new long?[] { 1796871600, 1796443200, null, 1797242400 },
+                Items(month, "live_items").Select(i => i.TryGetProperty("expected_delivery_at", out JsonElement due) && due.ValueKind == JsonValueKind.Number ? due.GetInt64() : (long?)null));
 
             JsonElement previous = await MonthAsync(f, "2026-11");
             Assert.Equal(new long[] { 2, 1 }, Items(previous, "reports").Select(r => r.GetProperty("revision_no").GetInt64()));
@@ -609,6 +612,11 @@ namespace PrintWork.Core.Tests
             Assert.Equal("reports-area", Text(await f.SendAsync("GET", "help?screen=office-reports", null, 200), "initial_chapter_id"));
             Assert.Equal("login-connect", Text(await f.SendAsync("GET", "help?screen=workshop", null, 200), "initial_chapter_id"));
             Assert.Empty(f.Http.All());
+
+            // The Web never gets the chapters on WPF screens, and each subject comes once.
+            List<JsonElement> office = Items(await f.SendAsync("GET", "help?screen=office-orders", null, 200), "chapters");
+            Assert.Equal(new[] { "login-connect", "office-orders", "reports-area", "shortcuts-troubleshoot", "catalog-admin" }, office.Select(ch => Text(ch, "id")));
+            Assert.Contains("'T\u1EA1o nh\u00E1p'", Text(office[1].GetProperty("sections")[0], "body"));
         }
 
         // ---- --qa --mock ---------------------------------------------------------------------------------------------

@@ -96,6 +96,6 @@ export { counts };
 
 const CHAPTER = { login: "login-connect", settings: "login-connect", "office-reports": "reports-area", "office-orders": "office-orders", "office-admin": "catalog-admin", "office-system": "system-access", workshop: "workshop-print" };
 export function help(docs, screen, role) {
-  const chapters = docs.chapters.filter((c) => c.roles.includes(role)).map(({ id, title, screens, sections }) => ({ id, title, screens, sections }));
+  const chapters = docs.chapters.filter((c) => !c.wpf_only && c.roles.includes(role)).map(({ id, title, screens, sections }) => ({ id, title, screens, sections }));
   return { initial_chapter_id: CHAPTER[screen] || "shortcuts-troubleshoot", chapters };
 }

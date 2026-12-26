@@ -30,7 +30,7 @@ namespace PrintWork.Core.Tests
         public void Embedded_Help_Json_Loads_All_Chapters_And_Handles_Invalid_Json()
         {
             HelpContentService service = HelpContentService.Parse(File.ReadAllText(FindHelpJsonPath()));
-            Assert.Equal(7, service.Chapters.Count);
+            Assert.Equal(11, service.Chapters.Count);
 
             HelpContentService fallback = HelpContentService.Parse("{not-valid-json");
             Assert.Empty(fallback.Chapters);
@@ -42,7 +42,7 @@ namespace PrintWork.Core.Tests
             HelpContentService service = HelpContentService.Parse(File.ReadAllText(FindHelpJsonPath()));
 
             var emptyResults = service.Search(string.Empty);
-            Assert.Equal(7, emptyResults.Count);
+            Assert.Equal(11, emptyResults.Count);
 
             var dStrokeResults = service.Search("dang nhap");
             Assert.Contains(dStrokeResults, r => r.Chapter.Id == "login-connect");
@@ -60,12 +60,37 @@ namespace PrintWork.Core.Tests
             string help = FindHelpJsonPath();
             var labels = new HashSet<string>(XDocument.Load(Path.Combine(Path.GetDirectoryName(help)!, "Strings.resx"))
                 .Descendants("data").Select(d => d.Element("value")!.Value));
-            IEnumerable<string> quoted = HelpContentService.Parse(File.ReadAllText(help)).Chapters
-                .SelectMany(c => c.Sections)
-                .SelectMany(s => s.Bullets.Concat(new[] { s.Heading, s.Body }))
-                .SelectMany(text => Regex.Matches(text, "'([^']+)'").Cast<Match>().Select(m => m.Groups[1].Value));
+            Assert.DoesNotContain(Quoted(HelpContentService.Parse(File.ReadAllText(help))), label => !labels.Contains(label));
+        }
 
-            Assert.Empty(quoted.Where(label => !labels.Contains(label)).Distinct());
+        private static IEnumerable<string> Quoted(HelpContentService help) => help.Chapters
+            .SelectMany(c => c.Sections)
+            .SelectMany(s => s.Bullets.Concat(new[] { s.Heading, s.Body }))
+            .SelectMany(text => Regex.Matches(text, "'([^']+)'").Cast<Match>().Select(m => m.Groups[1].Value))
+            .Distinct();
+
+        [Fact]
+        public void Every_label_quoted_in_the_web_help_is_shown_by_the_web_pages()
+        {
+            string help = FindHelpJsonPath();
+            string resources = Path.GetDirectoryName(help)!;
+            string pages = string.Join("\n", Directory.EnumerateFiles(Path.Combine(resources, "..", "WebUI"), "*.*", SearchOption.AllDirectories)
+                .Where(f => f.EndsWith(".js", StringComparison.Ordinal) || f.EndsWith(".html", StringComparison.Ordinal)).Select(File.ReadAllText));
+            var keys = new HashSet<string>(Regex.Matches(pages, "\"([A-Za-z0-9]+_\\w+)\"").Cast<Match>().Select(m => m.Groups[1].Value));
+            var labels = new HashSet<string>(XDocument.Load(Path.Combine(resources, "Strings.resx"))
+                .Descendants("data").Where(d => keys.Contains(d.Attribute("name")!.Value)).Select(d => d.Element("value")!.Value));
+
+            Assert.DoesNotContain(Quoted(HelpContentService.Parse(File.ReadAllText(help)).WithoutWpfOnly()), label => !labels.Contains(label));
+        }
+
+        [Fact]
+        public void Each_surface_reads_one_chapter_per_subject_and_none_of_the_other_surface()
+        {
+            HelpContentService all = HelpContentService.Parse(File.ReadAllText(FindHelpJsonPath()));
+            HelpContentService web = all.WithoutWpfOnly();
+            Assert.DoesNotContain(web.Chapters, c => c.WpfOnly);
+            Assert.DoesNotContain(all.WithoutWebOnly().Chapters, c => c.WebOnly);
+            Assert.Equal(new[] { "login-connect", "office-orders", "workshop-print", "reports-area", "shortcuts-troubleshoot", "catalog-admin", "system-access" }, web.Chapters.Select(c => c.Id));
         }
 
         [Fact]

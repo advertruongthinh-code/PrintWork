@@ -1,6 +1,6 @@
 // Monthly Reports view (Lat 3a, spec items 14-15): KPI strip, operator & printer area charts,
 // 4-way split snapshot history, read-only GitHub-filtered live table, month finalize, CSV/XLSX exports.
-import { $, t, el, ico, clear, call, errorText, store, fmtDateTime, areaNum, fmtArea, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, badge, zoneLabel } from "../core/store.js";
+import { $, t, el, ico, clear, call, errorText, store, fmtDateTime, fmtShort, time12, dueIso, areaNum, fmtArea, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, badge, zoneLabel } from "../core/store.js";
 import { createTable } from "../core/table-controller.js";
 import { createSimpleTable } from "../core/simple-table.js";
 import { glyph } from "../core/popover-menu.js";
@@ -19,15 +19,17 @@ const EP = {
   liveExport: "/local/api/reports/monthly/live/export"
 };
 
-// Columns available on ReportSnapshotItem, in the order of the mockup. It has no file version, due date or finishes, so those are not offered.
+// Columns available on ReportSnapshotItem, in the order of the mockup. It has no finishes, so those are not offered.
 const REPORT_COLS = [
   ["code", "Col_Code", 146, true, true],
+  ["version", "Col_FileVersion", 84, true],
   ["customer", "Col_Customer", 164, true],
   ["status", "Col_Status", 122, true],
   ["printer", "Col_Printer", 128, true],
   ["material", "Col_Material", 154, true],
   ["performer", "Col_Performer", 118, true],
   ["area", "Kpi_TotalAreaShort", 120, true, false, true],
+  ["due", "Office_Col_Due", 128, true],
   ["dims", "Col_Dimensions", 128, false],
   ["qty", "Detail_Quantity", 84, false, false, true],
   ["doneAt", "Col_DoneAt", 152, true],
@@ -74,9 +76,14 @@ export function evaluateReconciliation(reports) {
 
 export function projectReportItem(item, includeZone) {
   const mm2 = item.area_mm2 === null || item.area_mm2 === undefined ? null : Number(item.area_mm2);
+  const due = item.expected_delivery_at || null; // epoch seconds, unlike done_at; absent from an older server, like file_version
   const row = {
     id: item.order_id,
     code: item.order_code || "",
+    version: item.file_version ? "V" + item.file_version : null,
+    version_sort: item.file_version || null,
+    due: due ? fmtDateTime(due * 1000) : null,
+    due_sort: due,
     status: "done", // the report lists finished orders only
     customer: item.customer_name || null,
     printer: item.printer_name || item.printer_code || null,
@@ -338,6 +345,8 @@ export function initReports(app) {
   // ---------- Live Items Table (read-only) ----------
   function cellText(r, key) {
     switch (key) {
+      case "version": return r.version_sort ? "v" + r.version_sort : "";
+      case "due": return r.due_sort ? fmtShort(dueIso(r)) + " " + time12(r.due_sort * 1000) : "";
       case "area": return r.area_sort === null || r.area_sort === undefined ? "" : areaNum(r.area_sort);
       case "dims": return dimsMm(r) ? dimsMm(r).map(fmtDim).join("\u00d7") + " " + units.dim : r.dims || "";
       case "qty": return r.qty === null || r.qty === undefined ? "" : String(r.qty);
@@ -347,11 +356,11 @@ export function initReports(app) {
     }
   }
   const CELL_CLASS = {
-    code: "cell-code num", customer: "cell-primary", printer: "cell-secondary", material: "cell-secondary",
+    code: "cell-code num", version: "num cell-secondary", due: "num cell-muted", customer: "cell-primary", printer: "cell-secondary", material: "cell-secondary",
     performer: "cell-secondary", assignee: "cell-secondary", area: "num cell-primary",
     doneAt: "num cell-muted", dims: "num cell-secondary", qty: "num cell-primary", zone: "cell-secondary"
   };
-  const DASHED = new Set(["printer", "material", "performer", "assignee", "doneAt", "dims"]);
+  const DASHED = new Set(["version", "due", "printer", "material", "performer", "assignee", "doneAt", "dims"]);
 
   function cellOf(r, c) {
     if (c.key === "status") return { k: "s" + r.status, make: (td) => td.appendChild(badge(r.status)) };
@@ -392,6 +401,8 @@ export function initReports(app) {
     emptyText: () => loadError || t("Office_EmptyOrders"),
     sortValue: (r, key) => {
       if (key === "area") return r.area_sort;
+      if (key === "version") return r.version_sort;
+      if (key === "due") return r.due_sort;
       if (key === "doneAt") return r.doneAt_sort;
       if (key === "qty") return r.qty;
       if (key === "dims") return dimsMm(r) ? dimsMm(r)[0] * dimsMm(r)[1] : null;

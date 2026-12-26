@@ -393,6 +393,16 @@
   }
   .sub-title { font-size: 13px; font-weight: 580; color: var(--ink-primary); }
 
+  .unc-section { flex-shrink: 0; }
+  .unc-toggle {
+    width: 100%; height: 24px; padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--ink-secondary);
+    display: flex; align-items: center; gap: 6px; font-family: inherit; cursor: pointer;
+  }
+  .unc-toggle:hover { background: var(--fill-ghost-hover); }
+  .unc-toggle svg { width: 14px; height: 14px; display: block; }
+  .unc-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+  .unc-fields { padding-top: 8px; }
+
   .settings-body {
     flex: 1;
     min-height: 0;
@@ -713,6 +723,27 @@
           </div>
 
           <div class="ep-list" id="epList"></div>
+          <div class="unc-section">
+            <button type="button" class="unc-toggle" id="uncToggle" aria-expanded="false" aria-controls="uncFields">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+              <span class="sub-title">Thư mục mạng</span>
+            </button>
+            <div class="unc-fields hidden" id="uncFields" role="group" aria-labelledby="uncToggle">
+              <div class="field">
+                <label for="uncSanXuatInput">Đường dẫn SMB SanXuat (Văn phòng)</label>
+                <input id="uncSanXuatInput" class="input-ctrl mono" type="text" value="\\10.0.0.10\SanXuat" spellcheck="false" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="uncDropzoneInput">Đường dẫn SMB XuatFile (Văn phòng)</label>
+                <input id="uncDropzoneInput" class="input-ctrl mono" type="text" value="\\10.0.0.10\XuatFile" spellcheck="false" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="uncWorkshopInput">Đường dẫn SMB NAS xưởng</label>
+                <input id="uncWorkshopInput" class="input-ctrl mono" type="text" value="\\192.168.1.10\SanXuat" spellcheck="false" autocomplete="off" />
+              </div>
+              <div class="ep-form-err hidden" id="uncErr" role="alert">Đường dẫn SMB phải có dạng \\máy\thư mục.</div>
+            </div>
+          </div>
         </div>
 
         <div class="settings-footer">
@@ -1009,6 +1040,26 @@
     setFormMessage("", "");
   }
 
+  // Folded every time Settings opens; a wrong folder opens it at the field.
+  const uncToggle = document.getElementById("uncToggle"), uncFields = document.getElementById("uncFields");
+  function showUncFields(open) {
+    uncToggle.setAttribute("aria-expanded", String(open));
+    uncFields.classList.toggle("hidden", !open);
+    if (open) uncFields.scrollIntoView({ block: "nearest" });
+  }
+  function checkUnc() {
+    const bad = Array.from(uncFields.querySelectorAll("input")).filter(function (input) {
+      const wrong = !/^\\\\[^\\/:*?"<>|\s]+\\[^\\/:*?"<>|]+(\\[^\\/:*?"<>|]+)*\\?$/.test(input.value.trim()) || input.value.indexOf("..") >= 0;
+      input.classList.toggle("invalid", wrong);
+      input.setAttribute("aria-invalid", String(wrong));
+      return wrong;
+    });
+    document.getElementById("uncErr").classList.toggle("hidden", !bad.length);
+    if (bad.length) { showUncFields(true); bad[0].focus(); }
+    return !bad.length;
+  }
+  uncToggle.addEventListener("click", function () { showUncFields(uncToggle.getAttribute("aria-expanded") !== "true"); });
+
   function switchView(next) {
     state.view = next;
     if (next === "settings") {
@@ -1017,6 +1068,7 @@
       clearEpFormValidation();
       epForm.classList.add("hidden");
       settingsBody.insertBefore(epForm, epListEl);
+      showUncFields(false);
       loginView.classList.add("hidden");
       settingsView.classList.remove("hidden");
       settingsBtn.classList.add("active");
@@ -1047,7 +1099,7 @@
   });
 
   saveSettingsBtn.addEventListener("click", function () {
-    if (!draftEndpoints.length) return;
+    if (!draftEndpoints.length || !checkUnc()) return;
     state.endpoints = draftEndpoints.map(function (e) { return Object.assign({}, e); });
     if (!state.endpoints.some(function (e) { return e.id === state.selectedId; })) {
       state.selectedId = state.endpoints[0].id;

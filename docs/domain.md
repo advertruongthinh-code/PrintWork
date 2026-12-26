@@ -87,7 +87,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 ## Sửa lệnh và version
 
 - Nháp: sửa mọi trường trừ người phụ trách; không bắt lý do, không tạo version.
-- Đã phát hành và Chưa hoàn thành: sửa mọi trường, bắt buộc lý do, trừ quản lý; hệ thống lưu `order_versions` trước khi ghi đè.
+- Đã phát hành và Chưa hoàn thành: sửa mọi trường, bắt buộc lý do, trừ quản lý; mỗi lần sửa ghi vào `order_events` cả nội dung trước và sau.
 - Hoàn thành: phải Mở lại trước rồi mới sửa; riêng Thời điểm hoàn thành sửa được ngay như trên.
 - Đã hủy: không sửa.
 
@@ -151,7 +151,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 - Thiết kế đặt file xuất in vào chia sẻ SMB `XuatFile` trên `DS923+` và tự quản lý, tự dọn dẹp thư mục này. PrintWork **không bao giờ xóa file gốc trong `XuatFile`**.
 - Quản lý và Điều phối viên duyệt trên SMB rồi **kéo thả nhiều file cùng lúc** vào ngăn Dropzone hoặc **nhấn để mở hộp thoại chọn nhiều file** từ `XuatFile` (hỗ trợ UNC lẫn ổ đĩa ánh xạ; chặn `#recycle`, `@eaDir` và file tạm).
 - Khay chờ Dropzone lưu danh sách dùng chung trên máy chủ và theo dõi tình trạng từng file (`Sẵn sàng`, `Đang ghi`, `Đã gắn nháp`, `Tồn quá 7 ngày`, `Không tìm thấy nữa`). Khi phát hành hoặc thay file, server `FICLONE` bản in vào `SanXuat/<YYYY-MM-DD>/` và gỡ mục khỏi khay chờ.
-- Giao diện Dropzone hỗ trợ hai chế độ xem `Chi tiết` (`Details`) và `Nội dung` (`Content`), chọn nhiều kiểu Explorer (`Ctrl+A`, giữ vùng chọn khi chuột phải), xác nhận khi thao tác `> 5` tệp (gỡ tới 5 tệp thì chạy ngay), chặn tạo nháp quá `100` tệp mỗi lượt và tự chia đoạn `<= 100` tệp khi gỡ khỏi khay chờ.
+- Khay Dropzone có một kiểu danh sách ở Client v2; hai chế độ xem `Chi tiết` (`Details`) và `Nội dung` (`Content`) chỉ có ở màn hình WPF. Khay hỗ trợ chọn nhiều kiểu Explorer (`Ctrl+A`, giữ vùng chọn khi chuột phải), xác nhận khi thao tác `> 5` tệp (gỡ tới 5 tệp thì chạy ngay), chặn tạo nháp quá `100` tệp mỗi lượt và tự chia đoạn `<= 100` tệp khi gỡ khỏi khay chờ.
 
 ## Ảnh xem trước (Đợt 3)
 
@@ -171,7 +171,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 | PrintWork Server trên DS923+ | Docker container (Rust `axum` + SQLite WAL), xác thực qua Synology Directory Server, quản lý Dropzone, polling trạng thái đồng bộ `DS918+` mỗi 15 giây |
 | DS918+ tại xưởng | Đang vận hành: gia nhập domain DS923+ qua Tailscale, đồng bộ một chiều `SanXuat` từ DS923+ qua Synology Shared Folder Sync trên Tailscale (chạy trên nền `rsync`), DS923+ kiểm trạng thái đồng bộ mỗi 15 giây, phục vụ máy xưởng qua SMB (`192.168.1.10`); không chạy PrintWork, không giữ database |
 | PrintWork Deployer (đã duyệt thiết kế, chưa phát hành) | Công cụ WPF chạy trên máy quản trị (gói `PrintWork-Deployer-<ver>-x64.zip`, cùng khóa ký với gói client): triển khai, nâng cấp, chẩn đoán, sao lưu, khôi phục và xóa PrintWork trên DS923+ (và DS918+ khi cần) qua SSH; ghi `role-mapping.json`. Chỉ nạp gói có `deploy-manifest.json` ký hợp lệ |
-| Client | C# WPF (`.NET Framework 4.8`) qua HTTPS/WebSocket tới server DS923+; mở và theo dõi file qua SMB trên LAN cục bộ; **0 máy trạm văn phòng/xưởng cài Tailscale** (chỉ 2 NAS và máy dev có Tailscale) |
+| Client | Client v2: lõi C# (`.NET Framework 4.8`) và giao diện Web nhúng trên `127.0.0.1`, còn màn hình WPF cho tới khi gỡ ở Lát 3b; nối tới server DS923+ qua HTTPS và kênh đẩy (SSE hoặc WebSocket); mở và theo dõi file qua SMB trên LAN cục bộ; **0 máy trạm văn phòng/xưởng cài Tailscale** (chỉ 2 NAS và máy dev có Tailscale) |
 
 - Database SQLite nằm trong `Setup/PrintWork/data`, loại khỏi ShareSync; WAL và SHM không để công cụ đồng bộ chạm vào.
 - Script DSM chạy `sqlite3 .backup` ra `Setup/PrintWork/backup` hằng ngày, giữ 14 bản; Hyper Backup chép thư mục này lên Google Drive. Không có job backup trong app.
@@ -189,7 +189,7 @@ Một gói **Portable duy nhất (`PrintWork-Portable-<ver>-x64.zip`)** giải n
 - Sau đăng nhập, client chọn shell theo role: quản lý và điều phối viên vào shell văn phòng, nhân viên in vào shell xưởng.
 - Shell văn phòng: tạo và phát hành lệnh, xem lịch sử, chốt báo cáo, export, Settings.
 - Shell xưởng: danh sách lệnh, chi tiết, mở đường dẫn, đổi trạng thái.
-- Chạy ẩn dưới khay, giữ WebSocket; bật tắt thông báo theo máy.
+- Chạy ẩn dưới khay, giữ kênh đẩy (SSE hoặc WebSocket); bật tắt thông báo theo máy.
 - **Kiểm tra cập nhật phiên bản mới:** client gọi `GET /api/version` khi khởi động, sau khi đăng nhập, khi người dùng bấm kiểm tra trong Settings và ở màn hình cập nhật bắt buộc (HTTP `426`); không hỏi định kỳ theo thời gian (chủ dự án duyệt 2026-12-25); thay vào đó mỗi lần nối SSE `/api/events`, Server gửi trước tiên sự kiện `server.hello` kèm `latest_version` và `min_supported_version`, client so với bản đang chạy để nhắc bản mới (Server chỉ đổi phiên bản khi triển khai lại, lúc đó mọi luồng SSE rớt và nối lại). Server trả `latest_version`, `min_supported_version`, `download_url`, `sha256`, `signature`, `release_notes`. Dưới `min_supported_version` thì bắt buộc cập nhật (khóa thao tác ghi); còn lại chỉ nhắc mềm để không gián đoạn in ấn. Luôn kiểm khớp `SHA-256` và chữ ký `RSA-SHA256` trước khi giải nén gói Portable `.zip` mới, thay thế tệp trong thư mục đang chạy và khởi động lại; không ép khởi động lại máy xưởng đang chạy RIP.
 - **Kiến trúc Client v2 (Embedded Web UI, ADR #128):** Dải phiên bản phát triển là `0.x.x` lấy từ `VERSION`. Lõi C# `.NET Framework 4.8` (`PrintWork.Core`) giữ phiên máy chủ, mở SMB, xuất Excel, kiểm chữ ký cập nhật và quản lý khay; Embedded Web UI trên `127.0.0.1` (WebView2 trên Win10/11, Chrome 109 `--app=` trên Win7 x64) chỉ gọi thao tác được phép. Giữ dò 3 tuyến mạng (văn phòng mặc định hiển thị 2 tuyến về DS923+); giữ WPF tới khi đạt mốc gỡ 3b. Chức năng đóng sổ/lưu trữ ZIP trên bản thật vẫn chờ wave Server riêng (xem [printwork-client-v2-webui.md](designs/printwork-client-v2-webui.md)).
 - Một phiên bản chạy tại một thời điểm; mở lần hai thì đưa cửa sổ cũ lên.

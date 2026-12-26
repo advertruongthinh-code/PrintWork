@@ -272,6 +272,8 @@ namespace PrintWork.Core.Tests
                 Item(1, code: "PW-1", areaMm2: 333_333, qty: 2, customer: "  =SUM(A1)", zone: "office_lan"),
                 Item(2, code: "PW-2", areaMm2: 333_333, qty: 1, customer: "", performer: "", printer: "Wit", widthMm: 0, heightMm: 0, zone: null),
                 Item(3, code: "PW-3", areaMm2: 333_333, qty: 3, customer: "Khach C", zone: "workshop_lan"));
+            view.LiveItems[0].FileVersion = 12;
+            view.LiveItems[0].ExpectedDeliveryAt = 1797445800; // 2026-12-16 18:30 UTC, the next day in Vietnam
             using var handler = JsonHandler(view);
             (ApiClient api, TempDirScope tmp, TestLocalizationProvider loc) = CreateHarness(handler);
             using (tmp)
@@ -320,14 +322,18 @@ namespace PrintWork.Core.Tests
                 Assert.Contains(loc.Get(LocalizationKeys.ColLastNetworkZone), rows[0].ToString());
                 Assert.Equal("PW-3", CellText(rows[1], 0));
                 Assert.Equal("PW-1", CellText(rows[2], 0));
-                Assert.Equal("'  =SUM(A1)", CellText(rows[2], 4));
-                Assert.Equal("n", rows[2].Elements(NsMain + "c").ElementAt(7).Attribute("t")?.Value);
-                Assert.Equal("2", rows[2].Elements(NsMain + "c").ElementAt(7).Element(NsMain + "v")?.Value);
+                Assert.Contains(loc.Get(LocalizationKeys.ColFileVersion), rows[0].Elements(NsMain + "c").ElementAt(1).ToString());
+                Assert.Contains(loc.Get(LocalizationKeys.ColExpectedDelivery), rows[0].Elements(NsMain + "c").ElementAt(10).ToString());
+                Assert.Equal("V12", CellText(rows[2], 1));
+                Assert.Equal("17/12/2026 01:30 AM", CellText(rows[2], 10));
+                Assert.Equal("'  =SUM(A1)", CellText(rows[2], 5));
                 Assert.Equal("n", rows[2].Elements(NsMain + "c").ElementAt(8).Attribute("t")?.Value);
-                Assert.Equal("0.333333", rows[2].Elements(NsMain + "c").ElementAt(8).Element(NsMain + "v")?.Value);
-                Assert.Equal(loc.Get(LocalizationKeys.ZoneOfficeLan), CellText(rows[2], 9));
-                Assert.Equal("\u2014", CellText(rows[3], 6));
-                Assert.Equal(loc.Get(LocalizationKeys.ZoneUnknown), CellText(rows[3], 9));
+                Assert.Equal("2", rows[2].Elements(NsMain + "c").ElementAt(8).Element(NsMain + "v")?.Value);
+                Assert.Equal("n", rows[2].Elements(NsMain + "c").ElementAt(9).Attribute("t")?.Value);
+                Assert.Equal("0.333333", rows[2].Elements(NsMain + "c").ElementAt(9).Element(NsMain + "v")?.Value);
+                Assert.Equal(loc.Get(LocalizationKeys.ZoneOfficeLan), CellText(rows[2], 11));
+                Assert.Equal("\u2014", CellText(rows[3], 7));
+                Assert.Equal(loc.Get(LocalizationKeys.ZoneUnknown), CellText(rows[3], 11));
 
                 XDocument sheet2 = LoadXml(zip, "xl/worksheets/sheet2.xml");
                 var meta = sheet2.Descendants(NsMain + "row")
@@ -380,8 +386,8 @@ namespace PrintWork.Core.Tests
                 FilteredExportDocument doc = svc.BuildDocument(Request("xlsx", snap.LoadId, 7), "manager", loc, "Mgr");
                 Assert.Single(doc.Rows);
                 Assert.Equal("PW-7", doc.Rows[0][0].TextValue);
-                Assert.Equal("\u2014", doc.Rows[0][6].TextValue);
-                Assert.Equal(loc.Get(LocalizationKeys.ZoneUnknown), doc.Rows[0][9].TextValue);
+                Assert.All(new[] { 1, 7, 10 }, i => Assert.Equal("\u2014", doc.Rows[0][i].TextValue));
+                Assert.Equal(loc.Get(LocalizationKeys.ZoneUnknown), doc.Rows[0][11].TextValue);
             }
         }
 
