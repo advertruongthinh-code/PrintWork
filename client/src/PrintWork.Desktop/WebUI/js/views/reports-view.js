@@ -280,7 +280,18 @@ function ensureDom() {
     expBtn.appendChild(expIcoWrap);
     expBtn.appendChild(el("span", "btn-txt", t("Rep_ExportBtn")));
 
+    const chartsBtn = el("button", "btn adaptive-btn btn-tb-neutral");
+    chartsBtn.type = "button";
+    chartsBtn.id = "toggleRepChartsBtn";
+    chartsBtn.setAttribute("aria-label", t("Report_ChartsTitle"));
+    chartsBtn.setAttribute("aria-controls", "repChartsStrip");
+    const chartsIco = el("span", "btn-ico");
+    chartsIco.appendChild(ico("chart-column", 15));
+    chartsBtn.appendChild(chartsIco);
+    chartsBtn.appendChild(el("span", "btn-txt", t("Rep_ChartsBtn")));
+
     botGrp.appendChild(snapBtn);
+    botGrp.appendChild(chartsBtn);
     botGrp.appendChild(finBtn);
     botGrp.appendChild(expBtn);
     bot.appendChild(botGrp);
@@ -320,7 +331,7 @@ export function initReports(app) {
   let reconciliation = "not_finalized";
   const snapSel = new Set();
   let selectedIds = [];
-  const layoutState = { snapOpen: true, splitDir: "bottom", snapSize: 192 };
+  const layoutState = { snapOpen: true, splitDir: "bottom", snapSize: 192, chartsOpen: false };
 
   const wrap = $("repItemsTableWrap");
 
@@ -430,6 +441,7 @@ export function initReports(app) {
     });
   }
   function saveTableLayout() {
+    fitted = true;
     saveLayoutPart("report-items", () => ({
       table_id: "report-items",
       patch: { columns: cols.map((c) => ({ key: c.key, width: c.width, visible: c.visible, frozen: c.frozen })) }
@@ -437,12 +449,13 @@ export function initReports(app) {
   }
   function saveReportsPaneLayout() {
     saveLayoutPart("reports-layout", () => ({
-      patch: { reports_layout: { snap_open: layoutState.snapOpen, split_dir: layoutState.splitDir, snap_size: layoutState.snapSize } }
+      patch: { reports_layout: { snap_open: layoutState.snapOpen, split_dir: layoutState.splitDir, snap_size: layoutState.snapSize, charts_open: layoutState.chartsOpen } }
     }));
   }
   function applyLayout(data) {
     if (!data) return;
     defaultColumns();
+    fitted = false;
     const saved = data.tables && data.tables["report-items"] && data.tables["report-items"].columns;
     if (Array.isArray(saved) && saved.length) {
       const at = new Map(saved.map((c, i) => [c.key, i]));
@@ -453,7 +466,8 @@ export function initReports(app) {
       });
     }
     const rl = data.reports_layout;
-    if (rl) Object.assign(layoutState, { snapOpen: rl.snap_open, splitDir: rl.split_dir, snapSize: rl.snap_size });
+    if (rl) Object.assign(layoutState, { snapOpen: rl.snap_open, splitDir: rl.split_dir, snapSize: rl.snap_size, chartsOpen: rl.charts_open === true });
+    renderCharts();
     if (Array.isArray(saved) && saved.length) fitted = true;
     syncSplitLayout();
     table.render();
@@ -541,9 +555,14 @@ export function initReports(app) {
   }
 
   function renderCharts() {
-    const strip = $("repChartsStrip");
-    if (!strip) return;
-    clear(strip);
+    const open = layoutState.chartsOpen;
+    const strip = clear($("repChartsStrip"));
+    strip.classList.toggle("hidden", !open);
+    const btn = $("toggleRepChartsBtn");
+    btn.classList.toggle("active", open);
+    btn.setAttribute("aria-expanded", String(open));
+    btn.dataset.tip = t(open ? "Rep_ChartsHideTip" : "Rep_ChartsShowTip");
+    if (!open) return;
     const opStats = buildAreaStats(liveItemsRaw, (i) => i.performer_display_name);
     const prStats = buildAreaStats(liveItemsRaw, (i) => i.printer_name);
     renderChartCard(strip, "Report_ChartByOperator", opStats, false, "operator");
@@ -582,7 +601,6 @@ export function initReports(app) {
       list.forEach((r) => {
         const tr = el("tr");
         tr.dataset.snapId = String(r.id);
-        tr.tabIndex = 0;
         sCols.forEach((c) => {
           const td = el("td", c.right ? "align-right num" : "");
           if (c.key === "rev") {
@@ -660,6 +678,11 @@ export function initReports(app) {
       saveReportsPaneLayout();
     };
     if ($("toggleRepSnapBtn")) $("toggleRepSnapBtn").addEventListener("click", toggleSnaps);
+    $("toggleRepChartsBtn").addEventListener("click", () => {
+      layoutState.chartsOpen = !layoutState.chartsOpen;
+      renderCharts();
+      saveReportsPaneLayout();
+    });
     bindSplitter($("repSplitter"), t("Office_ResizeSnapshots"), () => {
       const wide = sideBySide(layoutState.splitDir);
       const room = $("repSplitWrap")[wide ? "clientWidth" : "clientHeight"] - 1;
@@ -896,11 +919,7 @@ export function initReports(app) {
 
   const inspBtn = $("tb-reports") && $("tb-reports").querySelector("[data-inspector-toggle]");
   if (inspBtn && app && app.layout && app.syncDocks) {
-    inspBtn.addEventListener("click", () => {
-      app.layout.inspectorDocked = !app.layout.inspectorDocked;
-      app.layout.inspectorFloatOpen = false;
-      app.syncDocks();
-    });
+    inspBtn.addEventListener("click", () => app.toggleInspectorDock());
   }
   store.on("units", () => {
     renderKpis();
@@ -924,12 +943,14 @@ export function initReports(app) {
   initSplitControls();
   setMonthLabel(yearMonth);
   syncSplitLayout();
+  renderCharts();
   if (app && app.savedLayout) applyLayout(app.savedLayout);
 
   return {
     render: () => {
       syncSplitLayout();
       table.render();
+      fitOnce(); // the layout may have been reset on another view
       if (!wrap.dataset.loadedMonth && !loading) reload();
     },
     reload,

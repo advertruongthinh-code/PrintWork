@@ -253,13 +253,13 @@ namespace PrintWork.Core.Tests
         public async Task Calendar_report_and_catalog_panes_are_kept_checked_and_reset()
         {
             // What calendar-view.js, reports-view.js and catalog-admin-view.js send, each on its own.
-            const string defaults = "{\"mode\":\"month\",\"split_dir\":\"top\",\"left_size\":null,\"hidden\":\"none\"} {\"snap_open\":true,\"split_dir\":\"bottom\",\"snap_size\":192} {\"split_dir\":\"top\",\"top_size\":58,\"hidden\":\"none\"}";
-            const string saved = "{\"mode\":\"week\",\"split_dir\":\"right\",\"left_size\":316,\"hidden\":\"second\"} {\"snap_open\":false,\"split_dir\":\"left\",\"snap_size\":900} {\"split_dir\":\"bottom\",\"top_size\":35,\"hidden\":\"first\"}";
+            const string defaults = "{\"mode\":\"month\",\"split_dir\":\"top\",\"left_size\":null,\"hidden\":\"none\"} {\"snap_open\":true,\"split_dir\":\"bottom\",\"snap_size\":192,\"charts_open\":false} {\"split_dir\":\"top\",\"top_size\":58,\"hidden\":\"none\"}";
+            const string saved = "{\"mode\":\"week\",\"split_dir\":\"right\",\"left_size\":316,\"hidden\":\"second\"} {\"snap_open\":false,\"split_dir\":\"left\",\"snap_size\":900,\"charts_open\":true} {\"split_dir\":\"bottom\",\"top_size\":35,\"hidden\":\"first\"}";
             static string Panes(JsonElement e) => string.Join(" ", new[] { "calendar_layout", "reports_layout", "catalog_layout" }.Select(k => e.GetProperty(k).GetRawText()));
             Assert.Equal(defaults, Panes(await SendAsync("GET", "ui-layout", null, 200)));
 
             await SendAsync("PUT", "ui-layout", new { patch = new { calendar_layout = new { mode = "week", split_dir = "right", left_size = 316, hidden = "second" } } }, 200);
-            await SendAsync("PUT", "ui-layout", new { patch = new { reports_layout = new { snap_open = false, split_dir = "left", snap_size = 900 } } }, 200);
+            await SendAsync("PUT", "ui-layout", new { patch = new { reports_layout = new { snap_open = false, split_dir = "left", snap_size = 900, charts_open = true } } }, 200);
             Assert.Equal(saved, Panes(await SendAsync("PUT", "ui-layout", new { patch = new { catalog_layout = new { split_dir = "bottom", top_size = 35, hidden = "first" } } }, 200)));
             foreach (string bad in new[]
             {
@@ -288,6 +288,10 @@ namespace PrintWork.Core.Tests
             JsonElement old = await SendAsync("GET", "ui-layout", null, 200);
             Assert.Equal(defaults, Panes(old));
             Assert.Equal("slim", old.GetProperty("sidebar_mode").GetString());
+
+            // Written before the charts could be folded: they start folded, the rest of the group stays.
+            File.WriteAllText(path, "{\"reports_layout\":{\"snap_open\":false,\"split_dir\":\"left\",\"snap_size\":900}}");
+            Assert.Equal(saved.Split(' ')[1].Replace("true", "false"), (await SendAsync("GET", "ui-layout", null, 200)).GetProperty("reports_layout").GetRawText());
 
             File.WriteAllText(path, text);
             Assert.Equal(defaults, Panes(await SendAsync("DELETE", "ui-layout", null, 200)));

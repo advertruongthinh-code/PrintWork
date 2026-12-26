@@ -424,6 +424,8 @@ export function createAdminMock(fixture, office, url) {
       const expTok = reqUrl.searchParams.get("expected_token");
       const expAct = reqUrl.searchParams.get("expected_action");
       office.writes.push({ method: "DELETE", path, expTok, expAct });
+      // faults.catalogDeleteFailsFrom: this delete and the later ones fail, counted from 1
+      if (office.faults.catalogDeleteFailsFrom && --office.faults.catalogDeleteFailsFrom <= 0) return send(res, 503, { error_code: "server_unavailable", message: "Err_server_unavailable" });
       if (expTok !== item.read_token || expAct !== item.delete_action) return send(res, 409, { error_code: "revision_conflict", message: "Err_revision_conflict" });
       if (expAct === "hard_deleted") list.splice(list.indexOf(item), 1);
       else {

@@ -130,6 +130,9 @@ namespace PrintWork.Core.Contracts
         public const string KanbanLoadFailed = "Kanban_LoadFailed";
         public const string KanbanWatcherFaulted = "Kanban_WatcherFaulted";
         public const string RepSelectedSnapBanner = "Rep_SelectedSnapBanner";
+        public const string RepChartsBtn = "Rep_ChartsBtn";
+        public const string RepChartsShowTip = "Rep_ChartsShowTip";
+        public const string RepChartsHideTip = "Rep_ChartsHideTip";
         public const string RepSnapHideTip = "Rep_SnapHideTip";
         public const string RepSnapShowTip = "Rep_SnapShowTip";
         public const string RepSnapEmpty = "Rep_SnapEmpty";

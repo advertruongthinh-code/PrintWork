@@ -130,8 +130,12 @@ export function createSimpleTable(o) {
   // ---------- Row selection (mockup bindTableMultiSelect) ----------
   const pick = o.select;
   let anchor = null;
+  let stop = null; // the row Tab reaches; the arrow keys go to the others
   function paint() {
-    if (pick) dataRows().forEach((tr, i) => {
+    if (!pick) return;
+    const at = Math.max(0, shown.findIndex((r) => pick.id(r) === stop));
+    dataRows().forEach((tr, i) => {
+      tr.tabIndex = i === at ? 0 : -1;
       const on = pick.set.has(pick.id(shown[i]));
       tr.classList.toggle("selected", on);
       tr.setAttribute("aria-selected", String(on));
@@ -197,8 +201,19 @@ export function createSimpleTable(o) {
       const row = pick.open && !e.target.closest(INERT) && rowAt(e.target);
       if (row) pick.open(row);
     });
+    tbody.addEventListener("focusin", (e) => {
+      const row = e.target.tagName === "TR" && rowAt(e.target);
+      if (row) { stop = pick.id(row); paint(); }
+    });
     tbody.addEventListener("keydown", (e) => {
       const row = e.target.tagName === "TR" && rowAt(e.target);
+      const step = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity }[e.key];
+      if (row && step) {
+        e.preventDefault();
+        const list = dataRows();
+        list[Math.max(0, Math.min(list.length - 1, list.indexOf(e.target) + step))].focus();
+        return;
+      }
       if (!row || (e.key !== "Enter" && e.key !== " ")) return;
       e.preventDefault();
       anchor = pick.id(row);

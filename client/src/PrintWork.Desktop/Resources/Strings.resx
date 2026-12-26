@@ -1280,6 +1280,9 @@
   <data name="Rep_SnapShowTip" xml:space="preserve">
     <value>Hiện lịch sử chốt tháng</value>
   </data>
+  <data name="Rep_ChartsBtn" xml:space="preserve"><value>Biểu đồ</value></data>
+  <data name="Rep_ChartsShowTip" xml:space="preserve"><value>Hiện biểu đồ sản lượng</value></data>
+  <data name="Rep_ChartsHideTip" xml:space="preserve"><value>Ẩn biểu đồ sản lượng</value></data>
   <data name="Rep_SnapEmpty" xml:space="preserve">
     <value>Không có bản chốt phù hợp.</value>
   </data>
