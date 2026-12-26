@@ -1009,6 +1009,7 @@ namespace PrintWork.Core.Contracts
         public const string OfficeColDs918 = "Office_Col_Ds918";
         public const string OfficeColDs923 = "Office_Col_Ds923";
         public const string OfficeColDue = "Office_Col_Due";
+        public const string OfficeFinishUnnamed = "Office_FinishUnnamed";
         public const string OfficeColSeenAt = "Office_Col_SeenAt";
         public const string ColDelivery = "Col_Delivery";
         public const string DeliveryDevicesAriaLabel = "Delivery_DevicesAriaLabel";

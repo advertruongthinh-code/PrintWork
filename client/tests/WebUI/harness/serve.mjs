@@ -113,7 +113,7 @@ function resetOffice(dataset, actorId, theme, url) {
     orders: dataset === "fixture" ? fixture.orders.map((o) => Object.assign({}, o)) : office2000.map((o) => Object.assign({}, o)),
     today: dataset === "fixture" ? fixture.todayIso : "2026-12-16",
     generation: 1,
-    faults: { catalogs: Boolean(url) && url.searchParams.has("catalogsDown"), settings: Boolean(url) && url.searchParams.has("settingsDown") },
+    faults: { catalogs: Boolean(url) && url.searchParams.has("catalogsDown"), settings: Boolean(url) && url.searchParams.has("settingsDown"), catalogs_delay_ms: Number(url && url.searchParams.get("catalogsDelay")) || 0 },
     duplicates: [],
     update: url && url.searchParams.has("update") ? { state: url.searchParams.get("update"), min_supported_version: "0.9.0", latest_version: "0.9.2", can_retry: true } : {},
     writes: [],
@@ -259,6 +259,7 @@ async function officeApi(req, res, path, url) {
     }
     return send(res, 200, saved);
   }
+  if (path === "/local/api/catalogs" && office.faults.catalogs_delay_ms) await new Promise((r) => setTimeout(r, office.faults.catalogs_delay_ms));
   if (office.admin) {
     const adminHandled = await office.admin.handle(req, res, path, url, send, readBody, push);
     if (adminHandled !== null) return adminHandled;
@@ -425,7 +426,7 @@ async function workshopApi(req, res, path) {
   const one = /^\/local\/api\/orders\/(\d+)$/.exec(path);
   if (one && req.method === "GET" && !office.faults[one[1]]) {
     const o = workshop.visible(office).find((x) => x.id === Number(one[1]));
-    return o ? send(res, 200, Object.assign(detailFor(o), office.saved ? { offline: true } : {}, office.faults.catalogs ? { catalogs_unavailable: true } : {})) : send(res, 404, { error_code: "order_not_found", message: "Err_order_not_found" });
+    return o ? send(res, 200, Object.assign(detailFor(o), { row: projectOrder(o, false) }, office.saved ? { offline: true } : {}, office.faults.catalogs ? { catalogs_unavailable: true } : {})) : send(res, 404, { error_code: "order_not_found", message: "Err_order_not_found" });
   }
   return null;
 }

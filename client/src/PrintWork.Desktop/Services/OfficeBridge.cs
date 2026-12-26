@@ -255,6 +255,9 @@ namespace PrintWork.Desktop.Services
                 switch (ev.Type)
                 {
                     case "stream_ready":
+                        // A catalog.updated may have been missed before this connection.
+                        Interlocked.Increment(ref _catalogEpoch);
+                        PushEvent(new ServerEventMessage { Type = "catalog.updated" });
                         await (office ? OnStreamReadyAsync(actor, ev, ct) : OnWorkshopStreamReadyAsync(actor, ev, ct)).ConfigureAwait(false);
                         break;
                     case "orders_changed" when ids.Count == 0 && !office:

@@ -165,7 +165,7 @@ export function generateOffice2000(seed = 20261225, anchorIso = "2026-12-16", co
 // Order detail for GET /local/api/orders/{id} (OrderDetailResponse shape, ApiModels.cs).
 const idOf = (list, name) => list.indexOf(name) + 1 || null;
 export function detailFor(o) {
-  const postIds = (o.post_process_names || []).map((name) => idOf(OFFICE_POST, name)).filter(Boolean);
+  const postIds = o.post_process_ids || (o.post_process_names || []).map((name) => idOf(OFFICE_POST, name)).filter(Boolean);
   const versions = [];
   for (let v = 1; v <= (o.file_version || 0); v++) {
     versions.push({

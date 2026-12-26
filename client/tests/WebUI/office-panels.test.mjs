@@ -566,3 +566,42 @@ test("the detail tells how far an order came at the workshop, PC by PC, and noth
 
   assert.equal(await show("", null, [], { status: "pending", done_at: null }), null); // the server has nothing to tell, as for a cancelled order
 });
+
+test("The office panel shows the names of the order while the catalogs are late, without a false error, and keeps the input", async () => {
+  await page.navigate(harness.base + "/office/office2000-coord-1/?theme=light&catalogsDelay=2500");
+  await waitFor("document.querySelectorAll('#ordersTbody tr[data-row-idx]').length > 4", "rows");
+  await openRow("ready");
+  const here = "import('/js/core/store.js').then((m) => Boolean(m.store.catalogs))";
+  const shown = () => page.eval("[" + q("#rpPrinterBtn") + ".textContent, " + q("#rpMaterialBtn") + ".textContent]");
+  const chips = () => page.eval("Array.from(document.querySelectorAll('#rpFinishes .pp-chip.active')).map((n) => n.textContent).sort()");
+  const errors = () => page.eval("Array.from(document.querySelectorAll('#rpContent [id$=Err]')).filter((n) => n.textContent).map((n) => n.id)");
+  await setInput("rpCustInput", "Khach moi");
+  const early = [await shown(), await chips(), await errors()];
+  assert.equal(await page.eval(here), false, "the catalogs came too early for this test");
+  // The printer list waits for the catalogs, which draw the panel again under it.
+  await clickSelector(page, "#rpPrinterBtn");
+  await waitFor(here, "catalogs");
+  await waitFor("Boolean(document.querySelector('#rpFinishes button'))", "drawn with the catalogs");
+  assert.match(early[0].join(), /^(Taimes|Mimaki|Roland|HP)[^\u2014]*,[^\u2014]+$/);
+  assert.deepEqual([await shown(), await chips(), await errors()], early);
+  assert.deepEqual(early[2], []);
+  assert.equal(await page.eval(q("#rpCustInput") + ".value"), "Khach moi");
+  await waitFor("Array.from(document.querySelectorAll('#sharedPopover [role=menuitem], #sharedPopover button')).some((n) => /Mimaki/.test(n.textContent))", "printers");
+  const gap = await page.eval("(() => { const b = " + q("#rpPrinterBtn") + ".getBoundingClientRect(); const p = document.getElementById('sharedPopover').getBoundingClientRect(); return Math.min(Math.abs(p.top - b.bottom), Math.abs(b.top - p.bottom)); })()");
+  assert.ok(gap < 20, "the list is " + gap + " px away from its button");
+  await press(page, "Escape");
+});
+
+test("The comparison after a server change names both printers while this page knows neither", async () => {
+  await boot();
+  const { id } = await openRow("ready");
+  await setInput("rpQtyInput", "7");
+  await page.eval("import('/js/core/store.js').then(({ store }) => { store.catalogs.printers = []; return true; })");
+  const names = await page.eval("import('/js/core/store.js').then(({ store }) => Array.from(new Set(store.rows.map((r) => r.printer).filter(Boolean))))");
+  const mine = await page.eval("import('/js/core/store.js').then(({ store }) => store.rows.find((r) => r.id === " + Number(id) + ").printer)");
+  const theirs = names.find((n) => n !== mine);
+  await control({ order: { id: Number(id), printer_name: theirs }, event: "orders_changed", data: { order_ids: [Number(id)] } });
+  await waitFor("Boolean(" + q("#rpConflict") + ")", "comparison");
+  const cells = await page.eval("Array.from(document.querySelectorAll('#rpConflict tbody tr')).map((r) => Array.from(r.querySelectorAll('td')).map((c) => c.textContent))");
+  assert.ok(cells.some((c) => c[0] === mine && c[1] === theirs), JSON.stringify(cells));
+});

@@ -1273,6 +1273,7 @@
   <data name="Office_ExportFilterError" xml:space="preserve"><value>Bộ lọc đang gõ có lỗi nên chưa áp dụng. Sửa hoặc xóa điều kiện rồi xuất Excel.</value></data>
   <data name="Office_FilterNotApplied" xml:space="preserve"><value>Bộ lọc này chưa áp dụng, bảng vẫn theo điều kiện trước. Xuất Excel và thao tác hàng loạt tạm khóa.</value></data>
   <data name="Office_DupWaiting" xml:space="preserve"><value>chưa có kết quả nhân bản, xem dòng báo trên bảng.</value></data>
+  <data name="Office_FinishUnnamed" xml:space="preserve"><value>Chưa rõ tên gia công</value></data>
   <data name="Office_CatalogsDown" xml:space="preserve"><value>Chưa đọc được danh mục máy in, vật liệu và gia công nên bảng có thể thiếu tên.</value></data>
   <data name="Office_PickRejected" xml:space="preserve"><value>{0} tệp không vào được khay</value></data>
   <data name="Office_PickWhy_directory_not_allowed" xml:space="preserve"><value>là thư mục, chỉ nhận tệp</value></data>

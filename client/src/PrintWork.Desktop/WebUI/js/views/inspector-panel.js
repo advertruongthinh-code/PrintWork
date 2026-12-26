@@ -431,16 +431,25 @@ export function initInspector(app) {
   }
   const scroller = (items) => { const s = el("div", "pw-pop-scroll"); items.forEach((n) => s.appendChild(n)); return s; };
 
-  async function openPrinters(btn) {
-    if (!store.catalogs) await loadCatalogs();
+  // Reading the catalogs draws the panel again: the list then opens at the new button, if there still is one.
+  async function withCatalogs(btn) {
+    if (store.catalogs) return btn;
+    const id = ids[0];
+    await loadCatalogs();
+    return ids[0] === id ? $(btn.id) : null;
+  }
+  async function openPrinters(from) {
+    const btn = await withCatalogs(from);
+    if (!btn) return;
     const items = catalog("printers").filter((p) => p.active !== false || p.id === draft.printer).map((p) => popItem(printerLabel(p), {
       active: p.id === draft.printer,
       onClick: () => choose("rpPrinterBtn", fields.withPrinter(p.id, draft, base))
     }));
     openPopover(btn, scroller(items.length ? items : [popTitle(t("Office_None"))]), { focus: true, minWidth: btn.offsetWidth });
   }
-  async function openMaterials(btn) {
-    if (!store.catalogs) await loadCatalogs();
+  async function openMaterials(from) {
+    const btn = await withCatalogs(from);
+    if (!btn) return;
     const items = fields.materialsFor(draft.printer).map((m) => popItem(m.name, { active: m.id === draft.material, onClick: () => choose("rpMaterialBtn", { material: m.id }) }));
     openPopover(btn, scroller(items.length ? items : [popTitle(t("Office_None"))]), { focus: true, minWidth: btn.offsetWidth });
   }
@@ -513,6 +522,22 @@ export function initInspector(app) {
     openPopover(btn, nodes, { focus: true, alignRight: true });
   }
 
+  // The order carries the names of its own printer and material; the catalogs of this page can be late or old. What cannot be edited
+  // is told as the order has it (a package: as it was then), an editable field as the catalogs do.
+  const OWN_NAME = { printers: ["printer_id", "printer_name", "printer_code"], materials: ["material_id", "material_name"] };
+  function nameFor(kind, id, ownFirst) {
+    const [idKey, ...keys] = OWN_NAME[kind];
+    const d = [detail, conflict].find((x) => x && (x.order[idKey] || null) === id);
+    const own = d ? keys.map((k) => d.order[k]).find(Boolean) || "" : "";
+    return ownFirst ? own || nameOf(kind, id) : nameOf(kind, id) || own;
+  }
+  // Core names the finishes in its row, in the order of the ids, and writes "#id" for one it does not know.
+  function finishName(id) {
+    const at = (detail.post_process_ids || []).indexOf(id);
+    const own = (at >= 0 && detail.row && detail.row.finishes[at]) || "";
+    return (own !== "#" + id && own) || nameOf("post_processes", id) || t("Office_FinishUnnamed");
+  }
+
   function infoBody(ro) {
     const ord = detail.order;
     const b = el("div", "rp-body");
@@ -550,9 +575,8 @@ export function initInspector(app) {
       b.appendChild(errorRow("rpDoneErr"));
     }
     b.appendChild(el("div", "rp-section-sep"));
-    // A package keeps the names of its time; the catalogs may have changed since.
-    const printer = source.load ? ord.printer_name || ord.printer_code : draft.printer ? nameOf("printers", draft.printer) : "";
-    const material = source.load ? ord.material_name : draft.material ? nameOf("materials", draft.material) : "";
+    const printer = nameFor("printers", draft.printer, ro);
+    const material = nameFor("materials", draft.material, ro);
     b.appendChild(row(t("Col_Printer"), ro ? fixed(printer) : pick("rpPrinterBtn", printer, openPrinters)));
     b.appendChild(errorRow("rpPrinterErr"));
     b.appendChild(row(t("Office_Material"), ro ? fixed(material) : pick("rpMaterialBtn", material, openMaterials)));
@@ -578,10 +602,11 @@ export function initInspector(app) {
     chips.setAttribute("role", "group");
     chips.setAttribute("aria-label", t("Col_PostProcesses"));
     if (source.load) ((rowById(ord.id) || {}).finishes || []).forEach((name) => chips.appendChild(el("span", "pp-chip active ro", name)));
-    const known = source.load ? [] : catalog("post_processes").filter((p) => draft.finishes.indexOf(p.id) >= 0 || (!ro && p.active !== false)).map((p) => p.id);
-    known.forEach((id) => { // an id without a name cannot be shown; it stays in the draft
+    const listed = source.load ? [] : catalog("post_processes").filter((p) => draft.finishes.indexOf(p.id) >= 0 || (!ro && p.active !== false)).map((p) => p.id);
+    const unlisted = source.load ? [] : draft.finishes.filter((id) => listed.indexOf(id) < 0); // of the order, but not in the catalogs of this page
+    listed.concat(unlisted).forEach((id) => {
       const on = draft.finishes.indexOf(id) >= 0;
-      if (ro) { chips.appendChild(el("span", "pp-chip active ro", nameOf("post_processes", id))); return; }
+      if (ro || unlisted.indexOf(id) >= 0) { chips.appendChild(el("span", "pp-chip active ro", finishName(id))); return; }
       const c = el("button", "pp-chip" + (on ? " active" : ""), nameOf("post_processes", id));
       c.type = "button";
       c.id = "rpPp" + id;
@@ -645,7 +670,9 @@ export function initInspector(app) {
     table.appendChild(thead);
     const tb = el("tbody");
     KEYS.filter((k) => differs(k, draft, theirs)).forEach((k) => {
-      const [labelKey, show] = FIELDS[k];
+      const [labelKey, plain] = FIELDS[k];
+      const kind = { printer: "printers", material: "materials" }[k];
+      const show = kind ? (v) => nameFor(kind, v[k], true) : plain;
       const tr = el("tr");
       const th = el("th", null, t(labelKey));
       th.scope = "row";
@@ -862,7 +889,7 @@ export function initInspector(app) {
       s.disabled = !on || saving;
     }
     if ($("rpAreaReadout")) $("rpAreaReadout").textContent = areaText();
-    const p = problems(toPublish && draft.status === "draft");
+    const p = isOffice() ? problems(toPublish && draft.status === "draft") : {}; // an operator cannot do anything about them
     if (!toPublish) { // told by the toast of Save, except a material the new printer has emptied
       p.customer = "";
       if (draft.material) p.material = "";
@@ -957,6 +984,12 @@ export function initInspector(app) {
   $("rightPanel").addEventListener("dblclick", (e) => { if (!e.target.closest("button, input, textarea")) app.pinInspector(); });
   store.on("rows", () => { if (ids.length > 1) render(); });
   ["units", "today"].forEach((evt) => store.on(evt, () => { if (ids.length) render(); }));
+  let drawnFrom = store.catalogs;
+  store.on("catalogs", () => { // also told with every load of the rows
+    if (store.catalogs === drawnFrom) return;
+    drawnFrom = store.catalogs;
+    if (ids.length) render();
+  });
   render();
 
   return {
