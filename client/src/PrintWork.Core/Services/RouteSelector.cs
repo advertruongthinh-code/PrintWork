@@ -504,9 +504,9 @@ namespace PrintWork.Core.Services
 
                 EndpointProbeResult[] probes = endpoints.Select((endpoint, i) =>
                     observed[i] ?? new EndpointProbeResult(endpoint, null, null)).ToArray();
-                // A server that answers as another deployment may still bring an update, but only when no matching one answers.
-                TrustedEndpoint? update = data ?? probes.Where(probe => probe.RoundtripMs.HasValue &&
-                        probe.Endpoint.ExpectedDeploymentId != Guid.Empty)
+                // A route confirmed for this deployment may still bring an update when its server answers with another id, but only when no
+                // matching one answers. A route confirmed for another deployment never does: its minimum version would lock this client.
+                TrustedEndpoint? update = data ?? probes.Where(probe => probe.RoundtripMs.HasValue && CanUse(probe.Endpoint))
                     .OrderByDescending(probe => probe.DeploymentMatches).ThenByDescending(probe => probe.Endpoint == requested)
                     .ThenBy(probe => probe.RoundtripMs).FirstOrDefault()?.Endpoint;
                 ct.ThrowIfCancellationRequested();
