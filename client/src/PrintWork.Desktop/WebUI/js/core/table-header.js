@@ -341,6 +341,7 @@ export function createHeader(o, tb) {
     measureCtx.font = font;
     return Math.ceil(measureCtx.measureText(text).width);
   }
+  const fontOf = (n) => { const s = getComputedStyle(n); return s.fontWeight + " " + s.fontSize + " " + s.fontFamily; };
   function autoFit(only) {
     const family = getComputedStyle(o.table).fontFamily;
     tb.info().forEach((c, i) => {
@@ -358,7 +359,7 @@ export function createHeader(o, tb) {
         if (chips.length) chips.forEach((ch) => { cw += ch.getBoundingClientRect().width; });
         else if (input) cw = textPx(input.value || input.placeholder, "400 12.5px " + getComputedStyle(input).fontFamily) + around(input) + 12;
         else if (pick) cw = textPx(pick.textContent, "400 12.5px " + family) + around(pick);
-        else cw = textPx(cell.textContent, (cell.classList.contains("cell-code") ? "650" : "500") + " 13px " + family) + 28 + (cell.querySelector(".badge") ? 30 : 0) + (i === 0 ? 6 : 0);
+        else cw = textPx(cell.textContent, fontOf(cell)) + 28 + (cell.querySelector(".badge") ? 30 : 0) + (i === 0 ? 6 : 0);
         if (cw > w) w = cw;
       });
       colOf(c.key).width = Math.max(MIN_W, Math.min(MAX_W, Math.ceil(w)));

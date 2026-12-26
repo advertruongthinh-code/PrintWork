@@ -7,6 +7,10 @@
 const NS = "http://www.w3.org/2000/svg";
 
 const ICONS = {
+  archive: [
+    ["rect", { x: "2", y: "3", width: "20", height: "5", rx: "1" }], ["path", { d: "M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" }],
+    ["path", { d: "M10 12h4" }]
+  ],
   // Exact SVG children of the approved login mockup (docs/designs/mockups/printwork-client-v2-login-mockup.html).
   "sliders-vertical": [
     ["line", { x1: "4", y1: "21", x2: "4", y2: "14" }], ["line", { x1: "4", y1: "10", x2: "4", y2: "3" }],

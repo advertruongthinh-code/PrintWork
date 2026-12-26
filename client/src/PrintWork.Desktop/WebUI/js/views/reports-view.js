@@ -6,6 +6,7 @@ import { createSimpleTable } from "../core/simple-table.js";
 import { glyph } from "../core/popover-menu.js";
 import { openPopover, closePopover, popoverOpen, popItem, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { setNotice } from "../core/notice-bar.js";
+import { bindSplitter, bindPaneDrag, syncSplit, sideBySide } from "../core/pane-splitter.js";
 import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import { createFilterBar, filterBarNode } from "./filter-bar.js";
@@ -38,7 +39,6 @@ const READ_ONLY = new Set(REPORT_COLS.map((c) => c[0]));
 const LABEL_KEY = Object.fromEntries(REPORT_COLS.map((c) => [c[0], c[1]]));
 const colLabel = (key) => t(LABEL_KEY[key] || key);
 const headLabel = (c) => (c.key === "area" ? t("Office_AreaColUnit", colLabel("area"), areaUnitText()) : colLabel(c.key));
-const SPLIT_DIRS = ["bottom", "right", "top", "left"];
 
 // Pure chart grouping matching LiveReportExportService.BuildOperatorAreaStats / BuildPrinterAreaStats:
 // trim ends, blank -> "-", group OrdinalIgnoreCase, sum integer mm2 before unit conversion, sort descending.
@@ -102,7 +102,7 @@ function shiftYm(ym, delta) {
 }
 
 // "12/2026", for sentences that already say the word for month.
-const fmtMonth = (ym) => ym.slice(5, 7) + "/" + ym.slice(0, 4);
+export const fmtMonth = (ym) => ym.slice(5, 7) + "/" + ym.slice(0, 4);
 function fmtMonthLabel(ym) {
   return t("Office_MonthYearFormat", Number(ym.slice(5, 7)), Number(ym.slice(0, 4)));
 }
@@ -189,17 +189,11 @@ function ensureDom() {
     const split = el("div", "rep-split-wrap");
     split.id = "repSplitWrap";
 
-    const snapPane = el("div", "pw-split-pane pw-clip-host rep-snap-pane");
+    const snapPane = el("div", "pw-split-pane pw-clip-host");
     snapPane.id = "repSnapPane";
     const snapHead = el("div", "pw-panel-head rep-pane-bar");
+    snapHead.id = "repSnapHead";
     snapHead.appendChild(el("span", "cat-pane-title", t("Rep_HistoryTitle")));
-    const splitBtn = el("button", "btn-icon");
-    splitBtn.type = "button";
-    splitBtn.id = "repSplitDirBtn";
-    splitBtn.dataset.tip = t("Rep_SplitOrientation");
-    splitBtn.setAttribute("aria-label", t("Rep_SplitOrientation"));
-    splitBtn.appendChild(ico("rows-2", 14));
-    snapHead.appendChild(splitBtn);
     snapPane.appendChild(snapHead);
     const snapWrap = el("div", "table-wrap");
     snapWrap.id = "repSnapTableWrap";
@@ -215,17 +209,13 @@ function ensureDom() {
     snapWrap.appendChild(snapTbl);
     snapPane.appendChild(snapWrap);
 
-    const spl = el("div", "pw-splitter pw-splitter-h");
+    const spl = el("div", "pw-splitter");
     spl.id = "repSplitter";
     spl.tabIndex = 0;
     spl.setAttribute("role", "separator");
-    spl.setAttribute("aria-orientation", "horizontal");
 
     const itemsPane = el("div", "pw-split-pane pw-clip-host rep-items-pane");
     itemsPane.id = "repItemsPane";
-    const liveBanner = el("div", "rep-live-banner");
-    liveBanner.id = "repLiveLabel";
-    itemsPane.appendChild(liveBanner);
     const snapBanner = el("div", "rep-live-banner-snap hidden");
     snapBanner.id = "repSnapBanner";
     itemsPane.appendChild(snapBanner);
@@ -328,7 +318,7 @@ export function initReports(app) {
   let liveTotalOrders = 0;
   let liveTotalAreaMm2 = 0;
   let reconciliation = "not_finalized";
-  let selectedSnapId = null;
+  const snapSel = new Set();
   let selectedIds = [];
   const layoutState = { snapOpen: true, splitDir: "bottom", snapSize: 192 };
 
@@ -402,11 +392,11 @@ export function initReports(app) {
     onSelect: (ids, _anchor, live) => {
       selectedIds = ids;
       syncActionButtons();
-      if (!live && app && app.views && app.views.inspector) app.views.inspector.showFor(ids);
+      if (!live && app && app.views && app.views.inspector) app.views.inspector.showFor(ids, { rows });
     },
     onOpen: (row) => {
       if (app && app.pinInspector) app.pinInspector();
-      if (app && app.views && app.views.inspector) app.views.inspector.showFor([row.id], { pinned: true });
+      if (app && app.views && app.views.inspector) app.views.inspector.showFor([row.id], { rows, pinned: true });
     },
     onHeaderMenu: (col, btn) => openColumnMenu(menus, col, btn),
     onColumnFilter: (col, btn) => filter.openColumnFilter(col, btn),
@@ -463,11 +453,7 @@ export function initReports(app) {
       });
     }
     const rl = data.reports_layout;
-    if (rl && typeof rl === "object") {
-      if (typeof rl.snap_open === "boolean") layoutState.snapOpen = rl.snap_open;
-      if (SPLIT_DIRS.indexOf(rl.split_dir) >= 0) layoutState.splitDir = rl.split_dir;
-      if (Number.isFinite(rl.snap_size) && rl.snap_size >= 120 && rl.snap_size <= 640) layoutState.snapSize = Math.round(rl.snap_size);
-    }
+    if (rl) Object.assign(layoutState, { snapOpen: rl.snap_open, splitDir: rl.split_dir, snapSize: rl.snap_size });
     if (Array.isArray(saved) && saved.length) fitted = true;
     syncSplitLayout();
     table.render();
@@ -568,7 +554,7 @@ export function initReports(app) {
   const revNo = (r) => t("Rep_RevFormat", r.revision_no);
   const recOf = (r) => t(r.has_post_finalize_changes ? "Kpi_HasDivergence" : "Rep_ReconcileOk");
   function snapCols() {
-    const list = [
+    return [
       { key: "rev", label: t("Rep_ColRevision"), width: 150, text: revNo, sort: (r) => Number(r.revision_no) },
       { key: "createdAt", label: t("Rep_ColCreatedAt"), width: 155, text: (r) => fmtDateTime(r.created_at), sort: (r) => Number(r.created_at) },
       { key: "by", label: t("Report_CreatedBy"), width: 150, text: (r) => r.created_by_display_name || r.created_by_username || "" },
@@ -576,10 +562,11 @@ export function initReports(app) {
       { key: "area", label: t("Rep_TotalAreaCol", areaUnitText()), width: 116, right: true, text: (r) => areaNum(r.total_area_mm2), sort: (r) => Number(r.total_area_mm2) },
       { key: "div", label: t("Rep_Reconcile"), width: 140, text: recOf }
     ];
-    if (isManager()) list.push({ key: "zone", label: t("Col_FinalizeNetworkZone"), width: 132, text: (r) => zoneLabel(r.network_zone) });
-    return list;
   }
-  const snapTable = createSimpleTable({ wrap: $("repSnapTableWrap"), table: $("repSnapshotsTable"), redraw: () => renderSnapshots() });
+  const snapTable = createSimpleTable({
+    app, tableId: "report-snapshots", wrap: $("repSnapTableWrap"), table: $("repSnapshotsTable"), redraw: () => renderSnapshots(),
+    select: { set: snapSel, id: (r) => r.id, changed: () => { renderSnapBanner(); syncActionButtons(); } }
+  });
 
   function renderSnapshots() {
     const sCols = snapCols();
@@ -593,11 +580,9 @@ export function initReports(app) {
       tbody.appendChild(tr);
     } else {
       list.forEach((r) => {
-        const isSel = selectedSnapId === r.id;
-        const tr = el("tr", isSel ? "selected" : "");
+        const tr = el("tr");
         tr.dataset.snapId = String(r.id);
         tr.tabIndex = 0;
-        tr.setAttribute("aria-selected", String(isSel));
         sCols.forEach((c) => {
           const td = el("td", c.right ? "align-right num" : "");
           if (c.key === "rev") {
@@ -617,16 +602,6 @@ export function initReports(app) {
           tr.appendChild(td);
         });
         tr.appendChild(el("td", "gh-fill-spacer"));
-        const choose = () => {
-          selectedSnapId = selectedSnapId === r.id ? null : r.id;
-          renderSnapshots();
-          renderLiveBanners();
-          syncActionButtons();
-        };
-        tr.addEventListener("click", choose);
-        tr.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); }
-        });
         tbody.appendChild(tr);
       });
     }
@@ -637,21 +612,13 @@ export function initReports(app) {
       cnt.textContent = String(reports.length);
       cnt.classList.toggle("hidden", reports.length <= 0);
     }
-    renderLiveBanners();
+    renderSnapBanner();
   }
 
-  function selectedSnapshot() {
-    if (selectedSnapId !== null) {
-      const hit = reports.find((r) => r.id === selectedSnapId);
-      if (hit) return hit;
-    }
-    return null;
-  }
+  // The banner and the export speak of one closing; with several picked they have none.
+  const selectedSnapshot = () => (snapSel.size === 1 && reports.find((r) => snapSel.has(r.id))) || null;
 
-  // Always labels the live table as live current-month data (never renamed to an older snapshot).
-  function renderLiveBanners() {
-    const liveLbl = $("repLiveLabel");
-    if (liveLbl) liveLbl.textContent = t("Rep_LiveTableLabel", fmtMonth(shownMonth));
+  function renderSnapBanner() {
     const sb = $("repSnapBanner");
     if (!sb) return;
     const snap = selectedSnapshot();
@@ -673,17 +640,11 @@ export function initReports(app) {
     const spl = $("repSplitter");
     const btn = $("toggleRepSnapBtn");
     if (!split || !pane || !spl) return;
-    const horiz = layoutState.splitDir === "left" || layoutState.splitDir === "right";
-    const rev = layoutState.splitDir === "bottom" || layoutState.splitDir === "right";
-    split.classList.toggle("is-horizontal", horiz);
-    split.classList.toggle("is-reversed", rev);
+    syncSplit(split, spl, layoutState.splitDir);
     split.dataset.splitDir = layoutState.splitDir;
-    spl.classList.toggle("pw-splitter-v", horiz);
-    spl.classList.toggle("pw-splitter-h", !horiz);
-    spl.setAttribute("aria-orientation", horiz ? "vertical" : "horizontal");
     pane.classList.toggle("pw-pane-hidden", !layoutState.snapOpen);
     spl.classList.toggle("pw-pane-hidden", !layoutState.snapOpen);
-    pane.style.setProperty("flex", "0 0 " + layoutState.snapSize + "px");
+    pane.style.setProperty("flex", "0 1 " + layoutState.snapSize + "px");
     if (btn) {
       btn.classList.toggle("active", layoutState.snapOpen);
       btn.setAttribute("aria-pressed", String(layoutState.snapOpen));
@@ -691,58 +652,33 @@ export function initReports(app) {
     }
   }
 
+  const snapNormal = () => (sideBySide(layoutState.splitDir) ? 380 : 192);
   function initSplitControls() {
-    if ($("toggleRepSnapBtn")) {
-      $("toggleRepSnapBtn").addEventListener("click", () => {
-        layoutState.snapOpen = !layoutState.snapOpen;
-        syncSplitLayout();
-        saveReportsPaneLayout();
-      });
-    }
-    if ($("repSplitDirBtn")) {
-      $("repSplitDirBtn").addEventListener("click", () => {
-        layoutState.splitDir = SPLIT_DIRS[(SPLIT_DIRS.indexOf(layoutState.splitDir) + 1) % SPLIT_DIRS.length];
-        layoutState.snapSize = layoutState.splitDir === "left" || layoutState.splitDir === "right" ? 380 : 192; // the size belongs to the other axis
-        syncSplitLayout();
-        saveReportsPaneLayout();
-      });
-    }
-    const spl = $("repSplitter");
-    if (!spl) return;
-    const applySize = (v) => {
-      layoutState.snapSize = Math.max(120, Math.min(540, Math.round(v)));
+    const toggleSnaps = () => {
+      layoutState.snapOpen = !layoutState.snapOpen;
       syncSplitLayout();
       saveReportsPaneLayout();
     };
-    spl.addEventListener("keydown", (e) => {
-      const horiz = layoutState.splitDir === "left" || layoutState.splitDir === "right";
-      const rev = layoutState.splitDir === "bottom" || layoutState.splitDir === "right";
-      const sign = rev ? -1 : 1;
-      const step = (e.shiftKey ? 32 : 8) * sign;
-      if (e.key === (horiz ? "ArrowRight" : "ArrowDown")) applySize(layoutState.snapSize + step);
-      else if (e.key === (horiz ? "ArrowLeft" : "ArrowUp")) applySize(layoutState.snapSize - step);
-      else if (e.key === "Home") applySize(120);
-      else if (e.key === "End") applySize(540);
-      else return;
-      e.preventDefault();
-    });
-    spl.addEventListener("mousedown", (e) => {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      const horiz = layoutState.splitDir === "left" || layoutState.splitDir === "right";
-      const rev = layoutState.splitDir === "bottom" || layoutState.splitDir === "right";
-      const sign = rev ? -1 : 1;
-      const start = horiz ? e.clientX : e.clientY;
-      const base = layoutState.snapSize;
-      spl.classList.add("dragging");
-      const move = (ev) => applySize(base + sign * ((horiz ? ev.clientX : ev.clientY) - start));
-      const up = () => {
-        spl.classList.remove("dragging");
-        document.removeEventListener("mousemove", move);
-        document.removeEventListener("mouseup", up);
+    if ($("toggleRepSnapBtn")) $("toggleRepSnapBtn").addEventListener("click", toggleSnaps);
+    bindSplitter($("repSplitter"), t("Office_ResizeSnapshots"), () => {
+      const wide = sideBySide(layoutState.splitDir);
+      const room = $("repSplitWrap")[wide ? "clientWidth" : "clientHeight"] - 1;
+      const min = wide ? 280 : 144;
+      const max = Math.max(min + 40, room - (wide ? 360 : 220));
+      return {
+        side: layoutState.splitDir, pane: $("repSnapPane"), min, max, normal: snapNormal(),
+        get: () => Math.min(max, layoutState.snapSize), // a size saved in a larger window
+        set: (v) => { layoutState.snapSize = v; syncSplitLayout(); },
+        commit: saveReportsPaneLayout,
+        hide: () => { toggleSnaps(); showToast(t("Office_PaneHidden_Snapshots")); }
       };
-      document.addEventListener("mousemove", move);
-      document.addEventListener("mouseup", up);
+    });
+    bindPaneDrag($("repSnapHead"), $("repSplitWrap"), true, (dir) => {
+      const turned = sideBySide(dir) !== sideBySide(layoutState.splitDir);
+      layoutState.splitDir = dir;
+      if (turned) layoutState.snapSize = snapNormal(); // the size belongs to the other axis
+      syncSplitLayout();
+      saveReportsPaneLayout();
     });
   }
 
@@ -876,7 +812,7 @@ export function initReports(app) {
   function switchMonth(nextYm) {
     yearMonth = nextYm;
     setMonthLabel(yearMonth);
-    selectedSnapId = null;
+    snapSel.clear();
     reload();
   }
   if ($("repPrevBtn")) $("repPrevBtn").addEventListener("click", () => switchMonth(shiftYm(yearMonth, -1)));
@@ -884,7 +820,10 @@ export function initReports(app) {
   if ($("repMonthBtn")) {
     $("repMonthBtn").addEventListener("click", (e) => {
       e.stopPropagation();
-      openCalendar(e.currentTarget, yearMonth, (ym) => { if (ym) switchMonth(ym); }, { todayIso: store.todayIso, mode: "month", focus: true });
+      openCalendar(e.currentTarget, yearMonth, (ym) => { if (ym) switchMonth(ym); }, {
+        todayIso: store.todayIso, mode: "month", focus: true,
+        quickLabel: t("FilterOp_ThisMonth"), onQuick: () => switchMonth(thisMonth())
+      });
     });
   }
 
@@ -916,7 +855,6 @@ export function initReports(app) {
         liveTotalOrders = 0;
         liveTotalAreaMm2 = 0;
         reconciliation = "not_finalized";
-        selectedSnapId = null;
         renderAll();
       }
       setNotice("reports-load", {
@@ -941,7 +879,6 @@ export function initReports(app) {
     liveTotalOrders = Number(d.live_total_orders !== undefined ? d.live_total_orders : liveItemsRaw.length) || 0;
     liveTotalAreaMm2 = Number(d.live_total_area_mm2 !== undefined ? d.live_total_area_mm2 : liveItemsRaw.reduce((s, i) => s + (Number(i.area_mm2) || 0), 0)) || 0;
     reconciliation = reports.length ? evaluateReconciliation(reports) : (d.reconciliation || "not_finalized");
-    if (selectedSnapId !== null && !reports.some((r) => r.id === selectedSnapId)) selectedSnapId = null;
     wrap.dataset.loadedMonth = shownMonth;
     settleFinalize(readAt);
     renderAll();

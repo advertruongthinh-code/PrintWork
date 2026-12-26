@@ -89,9 +89,25 @@ namespace PrintWork.Desktop.Services
                 detail.Order.LastNetworkZone = null;
                 detail.Events.ForEach(e => e.NetworkZone = null);
             }
+            DateTime month = OfficeQaDataset.DefaultAnchorDay.AddDays(1 - OfficeQaDataset.DefaultAnchorDay.Day);
             return new
             {
-                archives = doc.Archives.Select(a => new { archive_id = a.ArchiveId, rows = a.Orders.Select(projector.Project).ToList(), details = a.Details }).ToList(),
+                archives = doc.Archives.Select((a, i) =>
+                {
+                    // Two closed months each, older than the two the page offers to pack first.
+                    DateTime from = month.AddMonths(-4 - 2 * i);
+                    DateTime to = from.AddMonths(1);
+                    return new
+                    {
+                        archive_id = a.ArchiveId,
+                        file = FormattableString.Invariant($"archive-{from:yyyy-MM}_{to:yyyy-MM}.zip"),
+                        range = FormattableString.Invariant($"{from:MM/yyyy} \u2013 {to:MM/yyyy}"),
+                        created_at = new DateTimeOffset(to.AddMonths(1).AddDays(4), TimeSpan.FromHours(7)).AddHours(9).ToUnixTimeMilliseconds(),
+                        created_by = doc.Actors.Find(x => x.Role == "manager")?.DisplayName,
+                        rows = a.Orders.Select(projector.Project).ToList(),
+                        details = a.Details,
+                    };
+                }).ToList(),
             };
         }
 

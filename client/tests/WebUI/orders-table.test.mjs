@@ -73,7 +73,11 @@ test("sort levels add up, flip and clear", async () => {
   assert.equal(await app.eval("document.querySelectorAll('#ordersThead [data-sort-flip]').length"), 0);
 });
 
+// The page helper asks for reduced motion, under which nothing slides.
+const motion = (value) => app.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value }] });
+
 test("a contiguous block of columns drags together, with stacked cards; Escape cancels", async () => {
+  await motion("no-preference");
   await app.open({ rows: 200 });
   const before = await heads();
   await app.click('#ordersThead th[data-col-key="customer"] .th-label');
@@ -95,6 +99,7 @@ test("a contiguous block of columns drags together, with stacked cards; Escape c
   assert.ok(await app.eval("document.getAnimations().some((a) => !(a instanceof CSSTransition) && a.effect.target.matches('#ordersThead th'))"), "the heads slide to their place");
   assert.deepEqual((await heads()).slice(0, 4), ["code", "customer", "status", "version"]);
   assert.equal(await app.eval("Boolean(document.querySelector('.dnd-col-ghost, .col-drop-indicator'))"), false);
+  await motion("reduce");
 });
 
 test("select all columns, resize them together, move and freeze from the menu", async () => {
@@ -389,6 +394,7 @@ test("the detail panel follows the box while it is drawn", async () => {
 });
 
 test("the list of columns slides while a row is dragged", async () => {
+  await motion("no-preference");
   await app.open({ rows: 60 });
   await app.click("#ordersColsBtn");
   const row = (key) => app.center('#sharedPopover [data-pcol-row="' + key + '"]');
@@ -399,6 +405,7 @@ test("the list of columns slides while a row is dragged", async () => {
   assert.ok(await app.eval("document.getAnimations().some((a) => !(a instanceof CSSTransition) && a.effect.target.matches('.col-pick-row'))"));
   await app.mouse("mouseReleased", { x: to.x, y: to.top + 3 });
   assert.deepEqual((await heads()).slice(0, 4), ["code", "version", "status", "customer"]);
+  await motion("reduce");
 });
 
 test("an export says how many orders it holds", async () => {

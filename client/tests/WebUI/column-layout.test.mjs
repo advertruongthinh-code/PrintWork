@@ -189,3 +189,13 @@ test("the new row of Catalog follows its columns when they are moved and resized
   assert.equal((await at("p_name")).box[1] - moved.box[1], 40);
   for (const key of ["p_code", "p_name"]) { const n = await at(key); assert.deepEqual(n.cell, n.box, key); }
 });
+
+test("fitting a column to its content measures each cell in its own font", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  await app.click('#mainNav .sb-sub-btn[data-tab="archives"]');
+  const cell = "#archListTbody td.mono";
+  await app.until(() => app.eval("Boolean(document.querySelector('" + cell + "'))"), "archive list");
+  await app.eval("(document.querySelector('" + cell + "').textContent = 'W'.repeat(3) + 'i'.repeat(30), true)"); // narrow letters only in the normal font
+  await app.dblclick("#" + await app.eval("document.querySelector('" + cell + "').closest('table').id") + " [data-col-resize]");
+  assert.deepEqual(await app.eval("(() => { const n = document.querySelector('" + cell + "'); return [n.scrollWidth <= n.clientWidth, n.offsetWidth < 400]; })()"), [true, true]);
+});

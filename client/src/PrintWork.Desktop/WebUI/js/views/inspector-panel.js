@@ -92,6 +92,7 @@ export function initInspector(app) {
   let tab = "info";
   let reqGen = 0;
   let passive = false;
+  let source = {}; // {rows, load} of the screen that asked, see showFor
   let marking = null; // the order object whose seen mark was sent
   // The board shows Open file and Complete on the card itself, so the panel next to it does not repeat them.
   const onCard = () => role() === "operator" && app.layout.tab === "kanban" && draft.status === "ready";
@@ -100,13 +101,16 @@ export function initInspector(app) {
   const head = $("rpHeaderTitle");
   const body = $("rpContent");
 
-  const rowById = (id) => store.rows.find((r) => r.id === id);
+  const rowById = (id) => (source.rows || store.rows).find((r) => r.id === id);
+  const boardRow = (id) => store.rows.find((r) => r.id === id);
   const roots = () => app.uncRoots || {};
   const role = () => (store.user ? store.user.role : "");
   const isOffice = () => role() === "manager" || role() === "coordinator";
   const dirtyKeys = () => (draft ? fields.changedKeys(KEYS, base, draft) : []);
   // Server rule (patch_order): only pending orders take field edits; a done order only takes its completion time.
-  const canEdit = (d) => isOffice() && d.order.status === "pending";
+  const canEdit = (d) => !locked() && isOffice() && d.order.status === "pending";
+  // Reports and archive packages show orders; nothing is changed from there.
+  const locked = () => Boolean(source.load) || app.layout.tab === "reports";
 
   function uncOf(o) {
     const r = roots();
@@ -115,7 +119,7 @@ export function initInspector(app) {
   }
   // At the workshop the board knows from its own check whether the file is there.
   function laneOf(d) {
-    const row = role() === "operator" && d.order.status === "pending" ? rowById(d.order.id) || d.row : null;
+    const row = role() === "operator" && d.order.status === "pending" ? boardRow(d.order.id) || d.row : null;
     return row ? row.status : statusOf(d);
   }
   function toDraft(d) {
@@ -137,16 +141,21 @@ export function initInspector(app) {
   }
 
   // opts.passive: shown as a side effect of something else, which does not count as opening the order.
+  // opts.rows: the rows of the calling screen, for several orders at once. Without it the rows of Orders.
+  // opts.load(id) -> {ok, data} as GET API.order(id): an order of an archive package, read-only. Pass the same function for the same package.
   async function showFor(nextIds, opts) {
     let next = (nextIds || []).slice();
+    const from = { rows: opts && opts.rows, load: opts && opts.load };
     const sideEffect = Boolean(opts && opts.passive);
-    if (!(opts && opts.force) && same(next, ids) && (detail || !next.length)) {
+    const stays = same(next, ids) && from.load === source.load;
+    if (!(opts && opts.force) && stays && (detail || !next.length)) {
+      source = from;
       if (!sideEffect) passive = false;
       render();
       if (detail) markSeen();
       return;
     }
-    if (dirtyKeys().length && !same(next, ids)) {
+    if (dirtyKeys().length && !stays) {
       if (asking) return;
       asking = true;
       const ok = await requestConfirm({ message: t("Office_DiscardConfirm"), danger: true });
@@ -155,6 +164,7 @@ export function initInspector(app) {
     }
     discard();
     ids = next;
+    source = from;
     passive = sideEffect;
     if (ids.length === 1) load(ids[0]); else render();
   }
@@ -162,7 +172,7 @@ export function initInspector(app) {
   // One GET bound to the selected ID and the request; null when either moved on. A closed session never answers (store.js).
   async function fetchDetail(id) {
     const gen = ++reqGen;
-    const res = await call("GET", API.order(id));
+    const res = await (source.load ? source.load(id) : call("GET", API.order(id)));
     if (gen !== reqGen || ids.length !== 1 || ids[0] !== id) return null;
     if (res.ok && res.data.order) return res.data;
     if (res.status === 403 || res.status === 404) gone(errorText(res));
@@ -209,10 +219,10 @@ export function initInspector(app) {
   // Seen mark only when the assignee opens the detail of the version shown (spec item 12); hover or prefetch never writes.
   async function markSeen() {
     const ord = detail.order;
-    if (!store.user || !onScreen() || passive) return;
+    if (!store.user || !onScreen() || passive || source.load) return;
     store.emit("opened", ord); // whatever waited for the user to open this order is dealt with
     if (marking === ord || !ord.published_at) return;
-    if ((ord.status !== "pending" || ord.seen_at) && !(rowById(ord.id) || {}).urgent) return; // over or seen before; with an alert Core still wants to know that it was opened
+    if ((ord.status !== "pending" || ord.seen_at) && !(boardRow(ord.id) || {}).urgent) return; // over or seen before; with an alert Core still wants to know that it was opened
     if (role() !== "operator" || ord.performer_username !== store.user.username) return;
     marking = ord;
     const res = await call("POST", API.orderAction(ord.id, "seen"), { expected_file_version: ord.file_version });
@@ -230,7 +240,7 @@ export function initInspector(app) {
     clear(head).appendChild(el("span", "rp-code num", t("Office_SelectedOrders", list.length)));
     const b = el("div", "rp-body");
     const stats = el("div", "sum-stats");
-    [["Calendar_TotalOrders", String(list.length)], ["Office_TotalArea", fmtAreaUnit(list.reduce((s, r) => s + (r.area_sort || 0), 0))]].forEach(([k, v]) => {
+    [["Col_OrderCount", String(list.length)], ["Office_TotalArea", fmtAreaUnit(list.reduce((s, r) => s + (r.area_sort || 0), 0))]].forEach(([k, v]) => {
       const bx = el("div", "sum-stat-box");
       bx.appendChild(el("div", "sum-stat-label", t(k)));
       bx.appendChild(el("div", "sum-stat-val num", v));
@@ -251,7 +261,7 @@ export function initInspector(app) {
   let shot = null; // {url, img, retried}: kept across renders, so typing in a field does not load it again
   function picture(box) {
     const ord = detail.order;
-    if (!ord.thumb_key || ord.file_version < 1) return;
+    if (!ord.thumb_key || ord.file_version < 1 || source.load) return; // a package holds no images
     const url = orderImageUrl(ord.id, ord.thumb_key);
     if (!shot || shot.url !== url) {
       const img = el("img", "rp-preview-img hidden");
@@ -295,12 +305,14 @@ export function initInspector(app) {
     box.appendChild(svg);
     picture(box);
     if (ext) box.appendChild(el("span", "mono pw-ext-tag", ext));
-    if (detail.order.file_version >= 1) box.addEventListener("click", smbOpen); // mouse shortcut of #rpOpenFileBtn
+    if (canOpen()) box.addEventListener("click", smbOpen); // mouse shortcut of #rpOpenFileBtn
     return box;
   }
   const dimsText = () => (draft.width && draft.height ? dimFromMm(draft.width) + " \u00d7 " + dimFromMm(draft.height) + " " + units.dim : "\u2014") + (draft.qty ? " \u00b7 " + t("Col_Quantity") + " " + draft.qty : "");
   const areaText = () => (positive(draft.width) && positive(draft.height) && positive(draft.qty) ? fmtAreaUnit(draft.width * draft.height * draft.qty) : "");
 
+  // The server no longer knows an archived order, so its file cannot be opened from here.
+  const canOpen = () => detail.order.file_version >= 1 && !source.load;
   function fileBlock(ro) {
     const ord = detail.order;
     const nas = detail.nas_status || {};
@@ -329,7 +341,7 @@ export function initInspector(app) {
     oi.appendChild(ico("external-link", 14));
     open.appendChild(oi);
     open.appendChild(el("span", "btn-txt", t("Btn_OpenFile")));
-    open.disabled = !(ord.file_version >= 1);
+    open.disabled = !canOpen();
     open.addEventListener("click", smbOpen);
     if (!onCard()) fileRow.appendChild(open);
     if (!ro && ord.file_version >= 1) {
@@ -515,12 +527,13 @@ export function initInspector(app) {
     b.appendChild(errorRow("rpReceivedErr"));
     if (draft.status === "done") {
       const doneText = draft.doneAt ? fmtDateTime(draft.doneAt) : "";
-      b.appendChild(row(t("Col_DoneAt"), !isOffice() || conflict ? fixed(doneText, "num") : pick("rpDoneAtBtn", doneText, (btn) => openMoment(btn, draft.doneAt, (ms) => ({ doneAt: ms }), { from: addDays(store.todayIso, -4), fallback: store.todayIso }), "num")));
+      b.appendChild(row(t("Col_DoneAt"), !isOffice() || conflict || locked() ? fixed(doneText, "num") : pick("rpDoneAtBtn", doneText, (btn) => openMoment(btn, draft.doneAt, (ms) => ({ doneAt: ms }), { from: addDays(store.todayIso, -4), fallback: store.todayIso }), "num")));
       b.appendChild(errorRow("rpDoneErr"));
     }
     b.appendChild(el("div", "rp-section-sep"));
-    const printer = draft.printer ? nameOf("printers", draft.printer) : "";
-    const material = draft.material ? nameOf("materials", draft.material) : "";
+    // A package keeps the names of its time; the catalogs may have changed since.
+    const printer = source.load ? ord.printer_name || ord.printer_code : draft.printer ? nameOf("printers", draft.printer) : "";
+    const material = source.load ? ord.material_name : draft.material ? nameOf("materials", draft.material) : "";
     b.appendChild(row(t("Col_Printer"), ro ? fixed(printer) : pick("rpPrinterBtn", printer, openPrinters)));
     b.appendChild(errorRow("rpPrinterErr"));
     b.appendChild(row(t("Office_Material"), ro ? fixed(material) : pick("rpMaterialBtn", material, openMaterials)));
@@ -545,7 +558,8 @@ export function initInspector(app) {
     chips.id = "rpFinishes";
     chips.setAttribute("role", "group");
     chips.setAttribute("aria-label", t("Col_PostProcesses"));
-    const known = catalog("post_processes").filter((p) => draft.finishes.indexOf(p.id) >= 0 || (!ro && p.active !== false)).map((p) => p.id);
+    if (source.load) ((rowById(ord.id) || {}).finishes || []).forEach((name) => chips.appendChild(el("span", "pp-chip active ro", name)));
+    const known = source.load ? [] : catalog("post_processes").filter((p) => draft.finishes.indexOf(p.id) >= 0 || (!ro && p.active !== false)).map((p) => p.id);
     known.forEach((id) => { // an id without a name cannot be shown; it stays in the draft
       const on = draft.finishes.indexOf(id) >= 0;
       if (ro) { chips.appendChild(el("span", "pp-chip active ro", nameOf("post_processes", id))); return; }
@@ -737,6 +751,7 @@ export function initInspector(app) {
     const p = allowed(draft.status, role());
     const f = el("div", "rp-footer");
     f.id = "rpFooter";
+    if (locked()) { f.classList.add("hidden"); return f; }
     const line = el("div", "rp-footer-row");
     const acts = el("div", "rp-footer-actions");
     const mk = (cls, iconName, labelKey, action, opts) => {
@@ -922,14 +937,14 @@ export function initInspector(app) {
       if (now === shownOn) return;
       shownOn = now;
       if (!detail) return;
-      if (role() === "operator") render();
+      render(); // what can be done with the order depends on the view
       markSeen();
     },
     dirty: () => dirtyKeys().length > 0,
     currentIds: () => ids.slice(),
     // Event touched these IDs (null = reconnect); refresh or drop the open detail.
     touched(changed, deleted) {
-      if (ids.length !== 1) return;
+      if (ids.length !== 1 || source.load) return;
       if (changed && changed.map(String).indexOf(String(ids[0])) < 0) return;
       if (deleted) gone(t("Office_OrderRemoved")); else refresh();
     }
