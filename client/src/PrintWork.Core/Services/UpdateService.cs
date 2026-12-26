@@ -170,23 +170,24 @@ namespace PrintWork.Core.Services
         }
 
         /// <summary>Concurrent callers (WPF and Web) share one in-flight request; no timer is started.</summary>
-        public Task<UpdateEvaluationResult> CheckForUpdatesAsync(CancellationToken ct = default)
+        public Task<UpdateEvaluationResult> CheckForUpdatesAsync(CancellationToken ct = default, TrustedEndpoint? chosen = null)
         {
             lock (_sync)
             {
-                if (_inflightCheck is { IsCompleted: false } running)
+                // One under way may be asking another server than the chosen one.
+                if (chosen is null && _inflightCheck is { IsCompleted: false } running)
                 {
                     return running;
                 }
-                return _inflightCheck = CheckCoreAsync(ct);
+                return _inflightCheck = CheckCoreAsync(ct, chosen);
             }
         }
 
-        private async Task<UpdateEvaluationResult> CheckCoreAsync(CancellationToken ct)
+        private async Task<UpdateEvaluationResult> CheckCoreAsync(CancellationToken ct, TrustedEndpoint? chosen)
         {
             try
             {
-                ReleaseManifestResponse manifest = await _apiClient.GetVersionAsync(ct);
+                ReleaseManifestResponse manifest = await _apiClient.GetVersionAsync(ct, chosen);
                 UpdateEvaluationResult result = EvaluateManifest(_apiClient.ClientVersion, manifest);
                 Publish(result.Status, manifest.LatestVersion);
                 return result;

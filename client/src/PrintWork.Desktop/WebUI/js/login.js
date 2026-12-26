@@ -80,7 +80,7 @@ const clipped = (tag, className, text) => {
 
 const ui = {
   loginView: $("loginView"), settingsView: $("settingsView"), updateView: $("updateView"),
-  settingsBtn: $("settingsBtn"), updatePill: $("updatePill"),
+  setUpdBtn: $("setUpdBtn"), setUpdText: $("setUpdText"), settingsBtn: $("settingsBtn"), updatePill: $("updatePill"),
   form: $("loginForm"), username: $("usernameInput"), password: $("passwordInput"), pwToggle: $("pwToggle"),
   remember: $("rememberChk"), probeBtn: $("probeBtn"), routeShell: $("routeListShell"), routeList: $("routeList"),
   routeThumb: $("routeScrollThumb"), formMsg: $("formMsg"), submit: $("submitBtn"),
@@ -94,7 +94,8 @@ const ui = {
 const state = {
   view: "login", theme: "auto", routes: [], revision: null, selectedId: null, probing: false, busy: false,
   authenticated: false, draft: [], draftRevision: null, editingIndex: -1, settings: null,
-  update: null, updateRequired: false, userStartedUpdate: false, currentVersion: null, softVersion: null
+  update: null, updateRequired: false, userStartedUpdate: false, currentVersion: null, softVersion: null,
+  checkShown: false, updateFound: false, viewBeforeUpdate: "login"
 };
 
 // ---------- i18n, icons, theme ----------
@@ -631,6 +632,8 @@ function openSettings() {
   state.editingIndex = -1;
   clearEpError();
   setSettingsMsg("", "");
+  state.checkShown = false;
+  showCheck({});
   ui.epForm.classList.add("hidden");
   showView("settings");
   renderSettingsList();
@@ -826,7 +829,8 @@ let updateView = null;
 const IN_FLIGHT = ["preparing", "ready_to_handoff", "handing_off"];
 
 function syncUpdatePill() {
-  ui.updatePill.classList.toggle("hidden", !state.softVersion || state.updateRequired || state.view === "update");
+  const told = state.view === "settings" && state.updateFound; // the footer says it already
+  ui.updatePill.classList.toggle("hidden", !state.softVersion || state.updateRequired || state.view === "update" || told);
 }
 
 function applyUpdateStatus(s) {
@@ -838,15 +842,49 @@ function applyUpdateStatus(s) {
   if (s.state === "up_to_date") state.softVersion = null;
   const gate = state.updateRequired || IN_FLIGHT.includes(s.state) || (state.userStartedUpdate && s.state === "checking");
   if (gate) {
-    if (state.view !== "update") { showView("update"); updateView.render(s, state.updateRequired); updateView.focus(); }
+    if (state.view !== "update") { state.viewBeforeUpdate = state.view; showView("update"); updateView.render(s, state.updateRequired); updateView.focus(); }
     else updateView.render(s, state.updateRequired);
     return;
   }
-  if (state.view === "update") { showView("login"); syncSubmitState(); ui.username.focus(); }
-  if (state.userStartedUpdate && (s.state === "failed" || s.state === "manifest_error")) setMsg("error", t(s.error_key || "Update_Failed"));
+  const back = state.view === "update";
+  if (back) showView(state.viewBeforeUpdate);
+  const inSettings = state.view === "settings"; // its unsaved changes are still there
+  if (back && !inSettings) { syncSubmitState(); ui.username.focus(); }
+  const inFooter = inSettings && state.checkShown && s.state === "manifest_error"; // showCheck says it
+  if (state.userStartedUpdate && !inFooter && (s.state === "failed" || s.state === "manifest_error")) (inSettings ? setSettingsMsg : setMsg)("error", t(s.error_key || "Update_Failed"));
+  if (state.checkShown) showCheck(s);
+  if (back && inSettings) (ui.settingsMsg.textContent ? ui.saveSettings : ui.setUpdBtn).focus();
   state.userStartedUpdate = false;
   syncUpdatePill();
 }
+
+// The line beside the button in Settings: the running version until a check is asked for, then its result.
+function showCheck(s) {
+  const found = state.checkShown && s.state === "optional_available";
+  const checking = state.checkShown && s.state === "checking";
+  const [key, tone, version] = !state.checkShown ? ["Settings_CurrentVersion", "", state.currentVersion]
+    : checking ? ["Settings_CheckingVersion", ""]
+    : found ? ["Settings_NewVersion", "", s.latest_version]
+    : s.state === "up_to_date" ? ["Settings_LatestVersion", "ok", s.current_version] : ["Settings_CheckFailed", "err"];
+  state.updateFound = found;
+  ui.setUpdBtn.textContent = t(found ? "Login_UpdateNow" : "Btn_CheckUpdate");
+  ui.setUpdBtn.disabled = checking;
+  ui.setUpdText.className = "set-upd-text" + (tone ? " " + tone : "");
+  ui.setUpdText.textContent = ui.setUpdText.title = t(key, version || "");
+  syncUpdatePill();
+}
+
+async function checkFromSettings() {
+  if (state.updateFound) { updateAction(API.updateStart); return; }
+  state.checkShown = true;
+  showCheck({ state: "checking" });
+  const res = await call("POST", API.updateCheck, chosenRoute());
+  if (res.ok) applyUpdateStatus(res.data); else showCheck({ state: "manifest_error" });
+  if (document.activeElement === document.body) ui.setUpdBtn.focus(); // it was disabled meanwhile
+}
+
+// Core asks the server chosen in this window and no other; a required update may come from any confirmed one.
+const chosenRoute = () => (state.selectedId && !state.updateRequired ? { endpoint_id: state.selectedId } : undefined);
 
 async function refreshUpdateStatus() {
   const res = await call("GET", API.updateStatus);
@@ -856,7 +894,7 @@ async function refreshUpdateStatus() {
 
 async function updateAction(path) {
   if (path === API.updateStart) state.userStartedUpdate = true;
-  const res = await call("POST", path);
+  const res = await call("POST", path, path === API.updateExit ? undefined : chosenRoute());
   if (res.ok && res.data && typeof res.data.state === "string") { applyUpdateStatus(res.data); return; }
   if (res.ok) { await refreshUpdateStatus(); return; }
   if (state.view === "update" && state.update) {
@@ -949,6 +987,7 @@ function bind() {
   ui.epUrl.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); saveEpForm(); }
   });
+  ui.setUpdBtn.addEventListener("click", checkFromSettings);
   ui.saveSettings.addEventListener("click", saveSettings);
   ui.updatePill.addEventListener("click", offerSoftUpdate);
   updateView = createUpdateView(ui.updateView, {

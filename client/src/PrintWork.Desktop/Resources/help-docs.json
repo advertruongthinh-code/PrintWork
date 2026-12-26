@@ -48,6 +48,7 @@
           "bullets": [
             "Bấm 'Dò lại máy chủ' cạnh danh sách 'Máy chủ' để kiểm tra lại kết nối và độ trễ tới từng tuyến.",
             "Bấm 'Cài đặt máy chủ' ở góc trên màn hình đăng nhập để thêm, sửa hoặc xóa địa chỉ. Bấm 'Lưu cài đặt' để dùng danh sách mới, hoặc 'Đóng cài đặt máy chủ' để bỏ thay đổi.",
+            "Bấm 'Kiểm tra cập nhật' ở chân phần Cài đặt để hỏi máy chủ đang chọn xem có bản mới không. Khi có, nút đổi thành 'Cập nhật ngay'; chỉ khi bấm nút đó PrintWork mới tải và cài bản mới.",
             "Đổi chế độ màu có hiệu lực ngay."
           ]
         }

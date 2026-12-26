@@ -298,7 +298,7 @@ namespace PrintWork.Desktop.Services
             }
         }
 
-        public async Task<UpdateStatusView> CheckForUpdateAsync(CancellationToken ct)
+        public async Task<UpdateStatusView> CheckForUpdateAsync(CancellationToken ct, string? endpointId = null)
         {
             bool locked = _updates.IsMandatoryLocked;
             ReleaseManifestResponse? start = null;
@@ -314,7 +314,7 @@ namespace PrintWork.Desktop.Services
             UpdateEvaluationResult result;
             try
             {
-                result = await _updates.CheckForUpdatesAsync(ct);
+                result = await _updates.CheckForUpdatesAsync(ct, endpointId is null ? null : Find(endpointId));
             }
             catch (Exception ex)
             {
@@ -355,7 +355,7 @@ namespace PrintWork.Desktop.Services
         }
 
         /// <summary>Reads the manifest first: a reminder of the server brings none, and an earlier one may be out of date.</summary>
-        public UpdateStatusView StartUpdate()
+        public UpdateStatusView StartUpdate(string? endpointId = null)
         {
             lock (_updateLock)
             {
@@ -365,7 +365,7 @@ namespace PrintWork.Desktop.Services
                 }
                 _startWanted = true; // a check already under way takes it along
             }
-            _ = CheckForUpdateAsync(CancellationToken.None);
+            _ = CheckForUpdateAsync(CancellationToken.None, endpointId);
             return GetUpdateStatus();
         }
 

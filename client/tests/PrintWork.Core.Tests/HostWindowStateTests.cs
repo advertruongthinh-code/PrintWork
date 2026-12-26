@@ -213,7 +213,7 @@ namespace PrintWork.Core.Tests
                 http.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
                 await http.GetStreamAsync(LocalWebHost.LifecycleStreamPath + "?window=" + window + "&document=" + document);
             }).GetAwaiter().GetResult();
-            Assert.True(host.HasOpenPage);
+            Assert.True(SpinWait.SpinUntil(() => host.HasOpenPage, 5000)); // the headers leave before the host notes the stream
             return http;
         }
 
