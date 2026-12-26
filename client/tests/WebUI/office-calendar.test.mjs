@@ -42,6 +42,38 @@ test("a printer chosen in the calendar stays visible in both views and the count
   assert.equal(await app.eval("document.activeElement.id"), "calMonthBtn");
 });
 
+test("Week keeps its day, filters and scroll while the detail panel closes and another order opens it again", async () => {
+  await app.open({ rows: 2000 });
+  await app.click('[data-tab="calendar"]');
+  await app.until(() => app.eval("document.querySelectorAll('#calAgendaTbody tr[data-oid]').length > 1"), "month");
+  await app.click("#calAgendaTbody tr[data-oid]");
+  await app.click('[data-cal-pr="' + (await app.eval("document.querySelector('#calAgendaTbody tr[data-oid] td:nth-child(4)').textContent")) + '"]');
+  await app.click('[data-cal-mode="week"]');
+  await app.click('[data-cal-st="done"]');
+  const state = () => app.eval("[document.getElementById('calMonthLabel').textContent, document.getElementById('calPrinterChip').textContent, document.querySelector('.cal-st-btn.active').dataset.calSt, document.querySelector('[data-cal-mode].active').dataset.calMode, Array.from(document.querySelectorAll('.week-item')).map((n) => n.dataset.oid).join()]");
+  const panelLeft = () => app.eval("(() => { const n = document.getElementById('rightPanel'); return n.matches('.floating:not(.floating-open)') ? null : Math.round(n.getBoundingClientRect().left); })()");
+  const was = await state();
+  const left = await panelLeft();
+  const scrolled = await app.eval("(() => { const w = document.getElementById('calWeekView'); w.scrollLeft = 9999; return w.scrollLeft; })()");
+  assert.ok(left > 0 && scrolled > 0);
+  assert.equal(await panelLeft(), left); // only the seven days move
+  await app.key(".", { ctrl: true });
+  assert.equal(await panelLeft(), null);
+  assert.deepEqual(await state(), was);
+  const across = () => app.eval("document.getElementById('calWeekView').scrollLeft");
+  const wider = await across(); // the board has the room of the panel now
+  // An order of the last day that is only in sight because the day is scrolled.
+  const id = await app.eval("(() => { const n = Array.from(document.querySelectorAll('.week-item')).pop(); n.closest('.week-col-body').scrollTop = 9999; return n.dataset.oid; })()");
+  const down = () => app.eval("document.querySelector('.week-item[data-oid=\"" + id + "\"]').closest('.week-col-body').scrollTop");
+  const depth = await down();
+  await app.dblclick('.week-item[data-oid="' + id + '"]');
+  const code = (await app.orders()).rows.find((r) => r.id === Number(id)).code;
+  await app.until(() => app.eval("document.getElementById('rpHeaderTitle') && document.getElementById('rpHeaderTitle').textContent.includes('" + code + "')"), "opened again");
+  assert.equal(await panelLeft(), left);
+  assert.deepEqual(await state(), was);
+  assert.deepEqual([await across(), await down()], [wider, depth]);
+});
+
 test("the heat map and its day tips count the same orders as the totals of the chosen printer", async () => {
   await app.open({ rows: 2000 });
   await app.click('[data-tab="calendar"]');
