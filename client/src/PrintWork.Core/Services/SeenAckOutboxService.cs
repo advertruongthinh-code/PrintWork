@@ -27,7 +27,7 @@ namespace PrintWork.Core.Services
                 DurableLoadStatus status = store.ReadBytesDurable(_path, raw =>
                     raw.Length != 0 && (loaded = JsonSerializer.Deserialize<List<DeliveryAckItem>>(raw, LocalConfigStore.JsonOptions)) is not null);
                 _locked = status == DurableLoadStatus.Unreadable && File.Exists(_path); // held by another program
-                if (status == DurableLoadStatus.Unreadable && !_locked)
+                if (status == DurableLoadStatus.Unreadable && !_locked && File.Exists(_path + ".bak"))
                 {
                     // Both copies are damaged: the backup goes aside as well, or no mark could be saved on this PC again.
                     File.Move(_path + ".bak", $"{_path}.bak.corrupt-{DateTime.UtcNow:yyyyMMdd'T'HHmmssfff'Z'}");

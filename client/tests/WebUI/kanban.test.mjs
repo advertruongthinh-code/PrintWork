@@ -277,6 +277,24 @@ test("a mark names the delivery on screen: a newer one is read first and marked 
   assert.deepEqual(await marked(), ["d1", "d2"]);
 });
 
+test("a newer delivery that could not be read at once is asked for again by the next press on the same card", async () => {
+  await app.openBoard({ rows: 400 });
+  const r = (await board("ready"))[0];
+  const wave = (delivery_id) => ({ delivery_id, delivery_seq: 1, file_version: 1, state: "received", sent_at: 1, received_at: 1, seen_at: null, seen_queued_offline: false });
+  const marked = async () => (await writes("/seen")).map((w) => w.body.delivery_id);
+  await app.key(".", { ctrl: true });
+  await app.control({ order: { id: r.id, my_delivery: wave("d1") } });
+  await openCard(r.id, r.code);
+  await app.control({ order: { id: r.id, my_delivery: wave("d2") }, faults: { [r.id]: { status: 503, error_code: "server_unavailable" } } });
+  await app.key(".", { ctrl: true });
+  await app.until(async () => (await marked()).length === 1, "first mark");
+  await new Promise((done) => setTimeout(done, 200)); // the re-read has failed
+  await app.control({ faults: {} });
+  await tap(card(r.id) + " .k-card-material");
+  await app.until(async () => (await marked()).length === 2, "asked again");
+  assert.deepEqual(await marked(), ["d1", "d1"]);
+});
+
 test("opening a finished order tells Core only while its alert is up", async () => {
   await app.openBoard({ rows: 60 });
   const [raised, quiet] = (await board("done")).map((r) => r.id);
@@ -1254,6 +1272,45 @@ test("while Core only polls, an open panel follows every change of the order and
   await app.control({ order: { id: open, note: "tu lich" }, event: "local.refresh", data: { scope: "orders", generation: 987654 } });
   await app.until(async () => (await panel()).includes("tu lich"), "calendar follows");
   assert.equal((await writes("/seen")).length, before);
+});
+
+const reads = (id) => app.eval("performance.getEntriesByType('resource').filter((e) => e.name.endsWith('/local/api/orders/" + id + "')).length");
+
+test("while Core only polls, an order given to somebody else leaves the panel, also when the first look failed", async () => {
+  await app.openBoard({ rows: 60 });
+  const r = (await board("ready"))[0];
+  await openCard(r.id, r.code);
+  const before = await reads(r.id);
+  await app.control({ order: { id: r.id, performer_username: "khac" }, faults: { [r.id]: { status: 503, error_code: "server_unavailable" } }, workshop: true });
+  await app.until(async () => (await reads(r.id)) > before, "first look");
+  assert.equal(await app.eval("Boolean(document.getElementById('rpTabPanel'))"), true);
+  await app.control({ faults: { [r.id]: { status: 403, error_code: "forbidden_role" } }, workshop: true });
+  await app.until(() => app.eval("!document.getElementById('rpTabPanel')"), "panel lets go");
+});
+
+test("an open order that the board never had is not read again with every load of the board", async () => {
+  await app.openBoard({ rows: 60 });
+  const all = (await board("ready")).map((r) => r.id);
+  await app.openBoard({ rows: 60, cards: 5 });
+  const held = (await app.board()).rows.map((r) => r.id);
+  const id = all.find((x) => !held.includes(x));
+  const today = await app.eval("import('/js/core/store.js').then(({ store }) => Date.parse(store.todayIso + 'T15:00:00+07:00') / 1000)");
+  await app.control({ order: { id, performer_username: (await app.board()).rows[0].performer_username, expected_delivery_at: today, seen_at: null } }); // the board does not hear of it, the calendar reads later
+  await app.click('[data-tab="calendar"]');
+  await app.click('#calAgendaTbody [data-oid="' + id + '"]');
+  await app.until(() => app.eval("Boolean(document.getElementById('rpTabPanel'))"), "detail");
+  await app.until(async () => (await writes("/seen")).length === 1, "seen");
+  await new Promise((r) => setTimeout(r, 200)); // the panel reads once more after its mark
+  await app.control({ order: { id, performer_username: "khac" } });
+  const before = await reads(id);
+  const loads = async () => (await app.control({})).loads.filter((l) => l.endsWith("/workshop/board")).length;
+  for (const generation of [987654, 987655]) {
+    const was = await loads();
+    await app.control({ event: "local.refresh", data: { scope: "workshop", generation } });
+    await app.until(async () => (await loads()) > was, "board");
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  assert.equal(await reads(id), before);
 });
 
 test("a finish without a name is said in words on its card, as in the panel", async () => {

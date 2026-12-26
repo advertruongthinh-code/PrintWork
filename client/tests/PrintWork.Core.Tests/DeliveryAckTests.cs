@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
@@ -181,8 +182,14 @@ namespace PrintWork.Core.Tests
             f.Away = false;
             Give(f.Data, 2);
             var saved = new List<bool>();
+            var answered = new List<string>();
+            f.Http.Gate = r => r.RequestUri.AbsolutePath == "/api/deliveries/ack" ? Task.Delay(100) : Task.CompletedTask;
             f.Reply = r =>
             {
+                if (r.Method == HttpMethod.Post)
+                {
+                    answered.Add(r.RequestUri.AbsolutePath);
+                }
                 if (r.RequestUri.AbsolutePath == "/api/deliveries/ack")
                 {
                     saved.Add(f.Store.LoadOrdersCache(BridgeFixture.Deployment, "an.nv").Items!.Any(o => o.MyDelivery?.DeliveryId == "d-2"));
@@ -192,7 +199,7 @@ namespace PrintWork.Core.Tests
             f.Http.Clear();
             await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready" });
             Assert.True(Assert.Single(saved));
-            Assert.Equal(new[] { "POST /api/deliveries/ack", "POST /api/orders/batch/complete" }, f.Http.Paths("POST "));
+            Assert.Equal(new[] { "/api/deliveries/ack", "/api/orders/batch/complete" }, answered);
         }
 
         [Fact]
@@ -241,6 +248,43 @@ namespace PrintWork.Core.Tests
             Assert.Equal("seen", f.Data.Orders.Single(o => o.Id == 2).MyDelivery!.State);
             Assert.Equal("received", f.Data.Orders.Single(o => o.Id == 3).MyDelivery!.State);
             Assert.Equal(2, f.Retries.Count);
+        }
+
+        [Fact]
+        public async Task A_lone_seen_that_failed_while_the_stream_is_up_goes_out_again()
+        {
+            using var f = new BridgeFixture(d => Give(d, 2));
+            f.SignIn("op-1");
+            f.Bridge.SetLive(true);
+            // The connection reads the board twice; the second read ends with an ack that starts the wait as well, so it is held.
+            var held = new TaskCompletionSource<bool>();
+            int boards = 0;
+            f.Http.Gate = r => r.RequestUri.AbsolutePath == "/api/orders" && Interlocked.Increment(ref boards) > 1 ? held.Task : Task.CompletedTask;
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready" });
+            f.Reply = r => r.RequestUri.AbsolutePath == "/api/deliveries/ack" ? StubHttpHandler.JsonResponse(HttpStatusCode.BadGateway, "{}") : null;
+            await f.SendAsync("POST", "orders/2/seen", new { expected_file_version = 1, delivery_id = "d-2" }, 200);
+            f.Reply = null;
+            Assert.Single(f.Retries).SetResult(true);
+            await BridgeFixture.WaitAsync(() => f.Data.Orders.Single(o => o.Id == 2).MyDelivery!.SeenAt is not null, "seen of the retry");
+            held.SetResult(true);
+        }
+
+        [Fact]
+        public async Task An_older_server_that_calls_the_mark_stale_keeps_the_alert()
+        {
+            using var f = new BridgeFixture();
+            f.SignIn("op-1");
+            f.Data.Orders.Single(o => o.Id == 2).SeenAt = null;
+            await f.SendAsync("GET", "workshop/board", null, 200);
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "order_urgent_alert", OrderId = 2, EventId = 40, AlertKind = "file_replaced" });
+            f.Reply = r => r.RequestUri.AbsolutePath == "/api/orders/2/seen"
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"order_id\":2,\"file_version\":2,\"seen_at\":null,\"revision\":9,\"ignored_stale\":true}")
+                : null;
+            await f.SendAsync("POST", "orders/2/seen", new { expected_file_version = 1 }, 200);
+            Assert.Contains(2, f.Workshop.UrgentAlertOrderIds);
+            f.Reply = null;
+            await f.SendAsync("POST", "orders/2/seen", new { expected_file_version = 1 }, 200);
+            Assert.DoesNotContain(2, f.Workshop.UrgentAlertOrderIds);
         }
 
         [Fact]
@@ -407,18 +451,23 @@ namespace PrintWork.Core.Tests
             Assert.False(f.Service.HasWaitingAcks);
         }
 
-        [Fact]
-        public async Task A_queue_file_damaged_together_with_its_backup_is_moved_aside_and_marks_are_saved_again()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task A_damaged_queue_file_with_no_good_backup_is_moved_aside_and_marks_are_saved_again(bool backup)
         {
             using var f = new Server();
             string path = f.Store.GetSeenAckOutboxPath(DeploymentId, "in01", f.Store.LoadConfig().DeviceId);
             File.WriteAllText(path, "{damaged");
-            File.WriteAllText(path + ".bak", "{damaged too");
+            if (backup)
+            {
+                File.WriteAllText(path + ".bak", "{damaged too");
+            }
             f.Attach();
             await f.Service.MarkSeenAsync(Opened(1), "in01", 1, offline: true);
             f.Attach();
             Assert.True(f.Service.HasWaitingAcks);
-            Assert.Equal(new[] { "{damaged", "{damaged too" },
+            Assert.Equal(backup ? new[] { "{damaged", "{damaged too" } : new[] { "{damaged" },
                 Directory.GetFiles(Path.GetDirectoryName(path)!, "*.corrupt-*").Select(File.ReadAllText).OrderBy(t => t.Length));
         }
 

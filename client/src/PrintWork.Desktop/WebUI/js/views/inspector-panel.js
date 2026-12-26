@@ -186,7 +186,7 @@ export function initInspector(app) {
     const gen = ++reqGen;
     const res = await (source.load ? source.load(id) : call("GET", API.order(id)));
     if (gen !== reqGen || ids.length !== 1 || ids[0] !== id) return null;
-    if (res.ok && res.data.order) return res.data;
+    if (res.ok && res.data.order) { left = null; return res.data; }
     if (res.status === 403 || res.status === 404) gone(errorText(res));
     else if (detail) showToast(errorText(res));
     else { failure = errorText(res); render(); }
@@ -222,10 +222,17 @@ export function initInspector(app) {
     render();
   }
   // Without the event stream only the rows tell that the open order changed. Every write raises its revision, a new delivery too.
-  function rowsRead(rows) {
+  // An order that left the rows (from: which set) may be somebody else's now: asked until the server has answered.
+  const lastRows = {};
+  let left = null;
+  function rowsRead(rows, from) {
+    const before = lastRows[from] || [];
+    lastRows[from] = rows;
     if (ids.length !== 1 || !detail || source.load) return;
-    const r = rows.find((x) => x.id === ids[0]);
-    if (r && r.revision > (conflict || detail).order.revision) refresh();
+    const open = (x) => x.id === ids[0];
+    const r = rows.find(open);
+    if (!r && before.some(open)) left = ids[0];
+    if (r ? r.revision > (conflict || detail).order.revision : left === ids[0]) refresh();
   }
   function gone(message) {
     discard();
@@ -247,8 +254,8 @@ export function initInspector(app) {
     marking = ord;
     const res = await call("POST", API.orderAction(ord.id, "seen"),
       Object.assign({ expected_file_version: ord.file_version }, detail.my_delivery && { delivery_id: detail.my_delivery.delivery_id }));
-    if (!res.ok) marking = null; // no confirmation, so the next time it is opened tries again
-    else if (detail && detail.order === ord) refresh();
+    if (!res.ok || res.data.ignored_stale) marking = null; // no confirmation, so the next time it is opened tries again
+    if (res.ok && detail && detail.order === ord) refresh();
   }
 
   function renderEmpty() {
@@ -990,7 +997,7 @@ export function initInspector(app) {
 
   // Double-click pins the inspector (spec item 13).
   $("rightPanel").addEventListener("dblclick", (e) => { if (!e.target.closest("button, input, textarea")) app.pinInspector(); });
-  store.on("rows", () => { if (ids.length > 1) render(); else rowsRead(store.rows); });
+  store.on("rows", () => { if (ids.length > 1) render(); rowsRead(store.rows, "board"); });
   ["units", "today"].forEach((evt) => store.on(evt, () => { if (ids.length) render(); }));
   let drawnFrom = store.catalogs;
   store.on("catalogs", () => { // also told with every load of the rows

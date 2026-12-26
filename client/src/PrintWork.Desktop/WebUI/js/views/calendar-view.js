@@ -57,7 +57,7 @@ export function initCalendar(app) {
     loaded = true;
     render();
     if (selected().length > 1) show(selected().filter((id) => rows.some((r) => r.id === id)), { passive: true });
-    else app.views.inspector.rowsRead(rows);
+    app.views.inspector.rowsRead(rows, "calendar");
     selectFirst();
   }
 
