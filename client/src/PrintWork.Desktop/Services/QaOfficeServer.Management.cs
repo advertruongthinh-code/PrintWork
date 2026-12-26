@@ -19,7 +19,8 @@ namespace PrintWork.Desktop.Services
     /// </summary>
     internal sealed partial class QaOfficeServer
     {
-        // Sessions and closed versions must look alive whatever day the QA run happens on: 2030-01-01T00:00:00Z.
+        // Sessions must look alive, and young enough to save the AD mapping (15 minutes on the clock of the PC), whatever day the QA run
+        // happens on: 2030-01-01T00:00:00Z.
         private const long FarFutureMs = 1_893_456_000_000;
         private readonly QaOrdersFixture? _fixture;
         private readonly Dictionary<long, List<long>> _matrix = new();
@@ -79,15 +80,15 @@ namespace PrintWork.Desktop.Services
 
         private static string ServerAction(string action) => action.StartsWith("hard", StringComparison.Ordinal) ? "hard_deleted" : "archived";
 
-        private SessionRecord Session(long id, string username, string displayName, string role, string zone) => new()
+        private static SessionRecord Session(long id, string username, string displayName, string role, string zone) => new()
         {
             Id = id,
             Username = username,
             DisplayName = displayName,
             RoleCode = role,
             DeviceId = "QA-PC-" + id.ToString("000", CultureInfo.InvariantCulture),
-            CreatedAt = _nowMs - id * 60_000,
-            ExpiresAt = FarFutureMs,
+            CreatedAt = FarFutureMs - id * 60_000,
+            ExpiresAt = FarFutureMs - id * 60_000 + 8 * 3_600_000,
             CreatedNetworkZone = zone,
             LastNetworkZone = zone,
         };

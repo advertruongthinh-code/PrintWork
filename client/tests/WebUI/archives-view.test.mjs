@@ -14,6 +14,8 @@ after(async () => { if (app) await app.close(); });
 const clipped = (table) => app.eval("Array.from(document.querySelectorAll('" + table + " th .th-label, " + table + " tbody td, " + table + " tbody input, " + table + " tbody .pw-cell-pick-val')).filter((n) => n.getClientRects().length && !n.classList.contains('gh-fill-spacer') && n.scrollWidth > n.clientWidth + 1).map((n) => n.textContent || n.value || n.placeholder)");
 const lowText = (root) => app.eval("(" + lowContrast + ")(" + JSON.stringify(root) + ")");
 
+const panel = () => app.eval("document.getElementById('rightPanel').textContent");
+
 async function openArchives(q) {
   await app.open(Object.assign({ actor: "coord-1", rows: 20 }, q));
   await app.click('#mainNav .sb-sub-btn[data-tab="archives"]');
@@ -43,13 +45,12 @@ test("two open mock archives with duplicate order ID 101 keep completely isolate
   await app.key("Enter");
   await app.until(async () => (await app.eval("document.getElementById('archDetailFilterBox').dataset.resultCount")) === "1", "arc-a filtered to 1");
   await app.click('#archTbody tr[data-row-idx="0"] td[data-col-key="customer"]');
-  await app.until(() => app.eval("document.getElementById('archDetailPane').dataset.orderId === '101'"), "arc-a detail 101");
-  const detailA = await app.eval("document.getElementById('archDetailBody').textContent");
+  await app.until(async () => (await panel()).includes("PW-101"), "arc-a detail 101");
+  const detailA = await panel();
   assert.ok(detailA.includes("Kh\u00e1ch G\u00f3i A"));
-  assert.ok(detailA.includes("from A"));
-  assert.ok(!detailA.includes("from B"));
   // An event reads as in the order inspector: its name in Vietnamese, the reason, who and when.
-  assert.match(await app.eval("document.querySelector('#archDetailBody .rp-hist-item').textContent"), /^T\u1ea1o nh\u00e1p \(from A\) \u00b7 L\u00ea Thu H\u00e0 \u00b7 \d\d\/\d\d\/\d{4}/);
+  await app.click('#rightPanel [data-rp-tab="history"]');
+  assert.match(await app.eval("document.querySelector('#rightPanel .rp-hist-item').textContent"), /^T\u1ea1o nh\u00e1p \(from A\) \u00b7 L\u00ea Thu H\u00e0 \u00b7 \d\d\/\d\d\/\d{4}/);
 
   // Switch back to list tab and open arc-b.
   await app.click('#archTabsBar [data-arch-tab="list"]');
@@ -69,17 +70,14 @@ test("two open mock archives with duplicate order ID 101 keep completely isolate
   await app.key("Enter");
   await app.until(async () => (await app.eval("document.getElementById('archDetailFilterBox').dataset.resultCount")) === "1", "arc-b PW-101");
   await app.click('#archTbody tr[data-row-idx="0"] td[data-col-key="customer"]');
-  await app.until(() => app.eval("document.getElementById('archDetailPane').dataset.archiveId === 'arc-b'"), "arc-b detail 101");
-  const detailB = await app.eval("document.getElementById('archDetailBody').textContent");
+  await app.until(async () => (await panel()).includes("PW-101"), "arc-b detail 101");
+  const detailB = await panel();
   assert.ok(detailB.includes("Kh\u00e1ch G\u00f3i B"));
-  assert.ok(detailB.includes("from B"));
-  assert.ok(!detailB.includes("from A"));
 
   // Switch back to arc-a tab -> its own filter, selection and detail (from A) are preserved!
   await app.click('#archTabsBar [data-arch-tab="arc-a"]');
-  await app.until(() => app.eval("document.getElementById('archDetailPane').dataset.archiveId === 'arc-a'"), "back to arc-a");
+  await app.until(async () => (await panel()).includes("Kh\u00e1ch G\u00f3i A"), "back to arc-a");
   assert.equal(await app.eval("document.getElementById('archDetailFilterBox').dataset.resultCount"), "1");
-  assert.ok((await app.eval("document.getElementById('archDetailBody').textContent")).includes("from A"));
 
   // Close arc-a tab and reopen it -> its previous filter is cleared.
   await app.click('#archTabsBar [data-arch-close="arc-a"]');
@@ -95,21 +93,21 @@ test("going from a package to another keeps what was picked in each", async () =
     const idx = await app.eval("Array.from(document.querySelectorAll('#archTbody tr[data-row-idx]')).findIndex((r) => r.textContent.includes('" + code + "'))");
     await app.click('#archTbody tr[data-row-idx="' + idx + '"] td[data-col-key="customer"]');
   };
-  const picked = () => app.eval("[document.getElementById('archDetailPane').dataset.archiveId || '', document.getElementById('archDetailPane').dataset.orderId || '', document.querySelectorAll('#archTbody tr.selected').length].join()");
+  const picked = () => app.eval("[(document.querySelector('#rpHeaderTitle .rp-code.num') || {}).textContent || '', document.querySelectorAll('#archTbody tr.selected').length].join()");
   await app.until(() => app.eval("Boolean(document.querySelector('#archListTbody tr[data-archive-id]'))"), "list");
   await app.dblclick('#archListTbody tr[data-archive-id="arc-b"]');
   await app.until(() => app.eval("document.querySelectorAll('#archTbody tr[data-row-idx]').length === 1"), "arc-b rows");
   await pick("PW-101");
-  await app.until(async () => (await picked()) === "arc-b,101,1", "picked in B");
+  await app.until(async () => (await picked()) === "PW-101,1", "picked in B");
   await app.click('#archTabsBar [data-arch-tab="list"]');
   await app.dblclick('#archListTbody tr[data-archive-id="arc-a"]');
   await app.until(() => app.eval("document.querySelectorAll('#archTbody tr[data-row-idx]').length === 2"), "arc-a rows");
-  assert.equal(await picked(), ",,0"); // both packages hold order 101
+  assert.equal(await picked(), ",0"); // both packages hold order 101
   await pick("PW-102"); // only A holds it
-  await app.until(async () => (await picked()) === "arc-a,102,1", "picked in A");
+  await app.until(async () => (await picked()) === "PW-102,1", "picked in A");
   await app.click('#archTabsBar [data-arch-tab="arc-b"]');
   await app.until(() => app.eval("document.querySelectorAll('#archTbody tr[data-row-idx]').length === 1"), "back in B");
-  assert.equal(await picked(), "arc-b,101,1");
+  assert.equal(await picked(), "PW-101,1");
 });
 
 test("403 permission loss clears archives and shows notice", async () => {
@@ -127,17 +125,58 @@ test("an open package follows the mockup: details beside the filter bar, hidden 
   assert.equal(await app.eval("document.getElementById('archInspectorToggle').getClientRects().length"), 0);
   await app.dblclick('#archListTbody tr[data-archive-id="arc-a"]');
   await app.until(() => app.eval("document.querySelectorAll('#archTbody tr[data-row-idx]').length === 2"), "arc-a rows");
-  const box = await app.eval("(() => { const p = document.getElementById('archDetailPane').getBoundingClientRect(), q = document.getElementById('archDetailQueryBar').getBoundingClientRect(); return { top: p.top - q.top, gap: p.left - q.right, w: p.width }; })()");
-  assert.deepEqual(box, { top: 0, gap: 0, w: 364 });
   assert.equal(await app.eval("document.querySelectorAll('#archTable .col-ro-ico').length"), 0);
   await app.click('#archTbody tr[data-row-idx="0"] td[data-col-key="customer"]');
-  await app.until(() => app.eval("document.querySelector('#archDetailTitle .badge') !== null"), "order header");
-  assert.match(await app.eval("document.getElementById('archDetailBody').textContent"), /4000 \u00d7 1500 mm \u00b7 SL 2/);
-  const shown = () => app.eval("document.getElementById('archDetailPane').getClientRects().length");
+  await app.until(() => app.eval("document.querySelector('#rpHeaderTitle .badge') !== null"), "order header");
+  assert.match(await panel(), /4000 \u00d7 1500 mm/);
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#rightPanel input:not([readonly]), #rightPanel textarea, #rightPanel .rp-footer .btn')).filter((n) => n.getClientRects().length).map((n) => n.outerHTML)"), []); // nothing changes a package
+  const shown = () => app.eval("document.getElementById('rightPanel').getClientRects().length");
+  assert.equal(await shown(), 1);
   await app.click("#archInspectorToggle");
-  assert.equal(await shown(), 0);
+  assert.equal(await app.eval("document.getElementById('rightDock').getClientRects().length"), 0);
   await app.key(".", { ctrl: true });
   assert.equal(await shown(), 1);
+  // Several rows: the sums come from the rows of the package, not from Orders.
+  await app.click('#archTbody tr[data-row-idx="0"] td[data-col-key="customer"]');
+  await app.key("a", { ctrl: true });
+  await app.until(async () => /14\.40 m\u00b2.*PW-101.*PW-102/.test(await panel()), "summary of the two rows");
+  await app.click('#archTabsBar [data-arch-tab="list"]');
+  assert.equal(await shown(), 0);
+});
+
+test("months are packed from the bottom bar: presets, overlap, clamp and the new package on top", async () => {
+  await openArchives();
+  await app.until(() => app.eval("document.querySelectorAll('#archListTbody tr[data-archive-id]').length === 2"), "2 archives listed");
+  const range = () => app.eval("document.getElementById('archRangeLabel').textContent");
+  const said = () => app.eval("document.getElementById('toastMsg').textContent");
+  assert.equal(await range(), "10/2026 \u2013 11/2026");
+  await app.click("#archRangeBtn");
+  const presets = await app.eval("Array.from(document.querySelectorAll('#sharedPopover .pop-item')).map((n) => Array.from(n.querySelectorAll('span')).filter((x) => !x.children.length).map((x) => x.textContent).join('|'))");
+  assert.deepEqual(presets, [
+    "Th\u00e1ng tr\u01b0\u1edbc|11/2026|1 th\u00e1ng",
+    "2 th\u00e1ng g\u1ea7n nh\u1ea5t|10/2026 \u2013 11/2026|2 th\u00e1ng",
+    "Qu\u00fd tr\u01b0\u1edbc|Qu\u00fd 3/2026 \u00b7 07/2026 \u2013 09/2026|\u0110\u00e3 \u0111\u00f3ng",
+    "6 th\u00e1ng tr\u01b0\u1edbc|06/2026 \u2013 11/2026|\u0110\u00e3 \u0111\u00f3ng",
+    "N\u0103m tr\u01b0\u1edbc|01/2025 \u2013 12/2025|12 th\u00e1ng"
+  ]);
+  await app.click("#sharedPopover .pop-item:nth-of-type(3)");
+  assert.equal(await range(), "07/2026 \u2013 09/2026");
+  await app.click("#archCreateBtn");
+  assert.match(await app.until(said, "overlap"), /archive-2026-08_2026-09\.zip/);
+
+  // Two months picked by hand: the wrong way round they are swapped, the running month is never reached.
+  await app.click("#archRangeBtn");
+  await app.eval("(document.getElementById('archCustomFrom').dataset.monthVal = '2026-12', document.getElementById('archCustomTo').dataset.monthVal = '2026-10', true)");
+  await app.click("#archRangeCustomApply");
+  assert.equal(await range(), "10/2026 \u2013 11/2026");
+  assert.match(await said(), /11\/2026/);
+
+  await app.click("#archCreateBtn");
+  await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "question");
+  assert.match(await app.eval("document.getElementById('pwConfirmMsg').textContent"), /10\/2026 \u2013 11\/2026/);
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(() => app.eval("document.querySelectorAll('#archListTbody tr[data-archive-id]').length === 3"), "third package");
+  assert.match(await app.eval("document.querySelector('#archListTbody tr').textContent"), /archive-2026-10_2026-11\.zip/);
 });
 
 for (const theme of ["light", "dark"]) {
@@ -149,7 +188,7 @@ for (const theme of ["light", "dark"]) {
     await app.until(() => app.eval("document.querySelectorAll('#archTbody tr[data-row-idx]').length === 2"), "arc-a rows");
     assert.deepEqual(await lowText("#view-archives"), []);
     await app.click('#archTbody tr[data-row-idx="0"] td[data-col-key="customer"]');
-    await app.until(() => app.eval("document.querySelector('#archDetailTitle .badge') !== null"), "order header");
+    await app.until(() => app.eval("document.querySelector('#rpHeaderTitle .badge') !== null"), "order header");
     assert.deepEqual(await lowText("#view-archives"), []);
     await openArchives({ theme, archives: "off" });
     assert.deepEqual(await lowText("#view-archives"), []);

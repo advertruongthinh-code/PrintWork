@@ -383,6 +383,8 @@ namespace PrintWork.Core.Tests
             JsonElement zones = sessions.GetProperty("active_by_zone");
             Assert.Equal((3, 1, 1), (zones.GetProperty("office_lan").GetInt32(), zones.GetProperty("workshop_lan").GetInt32(), zones.GetProperty("external_internet").GetInt32()));
             Assert.Equal(1, sessions.GetProperty("current_session_id").GetInt64());
+            // Young enough for the page to offer saving the AD mapping (15 minutes on the clock of the PC).
+            Assert.True(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - Items(sessions, "items").Single(s => s.GetProperty("id").GetInt64() == 1).GetProperty("created_at").GetInt64() < 15 * 60_000);
 
             await f.SendAsync("POST", "admin/sessions/102/revoke", null, 204);
             JsonElement batch = await f.SendAsync("POST", "admin/sessions/batch-revoke", new { session_ids = new[] { 101, 102, 999 } }, 200);
@@ -575,6 +577,9 @@ namespace PrintWork.Core.Tests
             List<JsonElement> archives = Items((await SendAsync("GET", "archives/mock")).Body, "archives");
 
             Assert.Equal(new[] { "arc-a", "arc-b" }, archives.Select(a => Text(a, "archive_id")));
+            Assert.Equal(new[] { "archive-2026-08_2026-09.zip", "archive-2026-06_2026-07.zip" }, archives.Select(a => Text(a, "file")));
+            Assert.Equal("08/2026 \u2013 09/2026", Text(archives[0], "range"));
+            Assert.All(archives, a => Assert.True(a.GetProperty("created_at").GetInt64() > 0 && Text(a, "created_by")!.Length > 0));
             // The same order ID in two archives stays two different records.
             string[] customers = archives.Select(a => Text(Named(a, "rows", 101), "customer")!).ToArray();
             Assert.NotEqual(customers[0], customers[1]);
