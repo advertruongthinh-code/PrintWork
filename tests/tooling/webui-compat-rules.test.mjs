@@ -128,13 +128,13 @@ for (const ext of Object.keys(BAD)) {
   });
 }
 
-test('stage 2 refuses a tree without one of the Office browser suites', () => {
+test('stage 3a refuses a tree without one of the browser suites of stages 2 and 3a', () => {
   const root = mkdtempSync(join(tmpdir(), 'pw-stage-'));
   const git = (...args) => assert.equal(spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.hooksPath=', ...args]).status, 0, args[0]);
   try {
     mkdirSync(join(root, 'scripts/tooling'), { recursive: true });
     mkdirSync(join(root, 'client/src/PrintWork.Desktop/Resources'), { recursive: true });
-    writeFileSync(join(root, 'scripts/tooling/ui-baselines.json'), '{"webui_stage":"2"}');
+    writeFileSync(join(root, 'scripts/tooling/ui-baselines.json'), '{"webui_stage":"3a"}');
     writeFileSync(join(root, 'client/src/PrintWork.Desktop/Resources/Strings.resx'), '<root/>');
     git('init', '-q');
     git('add', '-A');
@@ -145,7 +145,9 @@ test('stage 2 refuses a tree without one of the Office browser suites', () => {
     const missing = ['orders-table', 'orders-edit', 'orders-batch', 'office-panels', 'office-states', 'office-layout',
       'office-actions', 'office-tray', 'office-keyboard', 'office-calendar', 'office-contrast', 'built-desktop']
       .filter((name) => !run.stderr.includes('stage 2: client/tests/WebUI/' + name + '.test.mjs'));
-    assert.deepEqual(missing, []);
+    const missing3a = ['kanban', 'reports-view', 'catalog-admin-view', 'archives-view', 'help-view', 'filter-bar', 'column-layout']
+      .filter((name) => !run.stderr.includes('stage 3a: client/tests/WebUI/' + name + '.test.mjs'));
+    assert.deepEqual([missing, missing3a], [[], []]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

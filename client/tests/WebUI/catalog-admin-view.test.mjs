@@ -82,6 +82,8 @@ test("coordinator can CRUD printers, materials matrix and finishes, but never se
   await app.type("Bo goc");
   await app.key("Enter");
   await app.until(() => app.eval("Array.from(document.querySelectorAll('#ppTbody input[data-pp-edit]')).some((i) => i.value === 'Bo goc')"), "finish added");
+  const { loads, writes } = await app.control({});
+  assert.deepEqual(loads.concat(writes.map((w) => w.path)).filter((p) => p.includes("/admin/")), []);
 });
 
 test("concurrent catalog edit (409 revision_conflict) shows comparison and re-applies on confirm", async () => {
@@ -255,7 +257,8 @@ test("saving the materials of a printer another user changed meanwhile asks firs
   await app.until(panel, "comparison");
   assert.equal((await sent("PUT", "/materials")).length, 1);
   await app.click("#catConflictReapplyBtn");
-  await app.until(async () => !(await panel()), "reapplied");
+  await app.until(async () => (await sent("PUT", "/materials")).length === 2, "reapplied"); // the panel closes before it is sent
+  assert.equal(await panel(), "");
   assert.deepEqual((await sent("PUT", "/materials"))[1].body.material_ids, on.concat(off[0]).sort((a, b) => a - b));
 });
 
@@ -271,6 +274,23 @@ test("a material added in the popover keeps both the ticks not saved yet and the
   const put = await app.until(async () => (await sent("PUT", "/materials"))[0], "saved");
   assert.deepEqual(put.body.material_ids.slice(0, -1), on.concat(off[0], off[1]).sort((a, b) => a - b));
   assert.equal(await panel(), "");
+});
+
+test("closing the popover of materials without saving keeps the printer as it was, and a material added there stays", async () => {
+  const { off } = await openCompat();
+  const cell = () => app.eval("document.querySelector('[data-pr-compat=\"1\"]').textContent");
+  const was = await cell();
+  await app.click('[data-pc-chk="' + off[0] + '"]');
+  await app.click("#pcNewMatName");
+  await app.type("Decal 3M");
+  await app.click("#pcAddMatBtn");
+  await app.until(() => app.eval("document.getElementById('pcList').textContent.includes('Decal 3M')"), "material created");
+  await app.click("#pcCancelBtn");
+  assert.equal(await cell(), was);
+  assert.equal((await sent("PUT", "/materials")).length, 0);
+  await app.click('[data-pr-compat="1"]');
+  await app.until(() => app.eval("Boolean(document.getElementById('pcList'))"), "open again");
+  assert.deepEqual(await app.eval("[document.querySelector('[data-pc-chk=\"" + off[0] + "\"]').checked, document.getElementById('pcList').textContent.includes('Decal 3M')]"), [false, true]);
 });
 
 test("the minus of a material asks before it deletes, and the popover returns with its ticks", async () => {
@@ -589,6 +609,13 @@ test("an AD label left as it was takes the mapping read meanwhile, and a role pi
   const pick = before.includes("\u0110i\u1ec1u ph\u1ed1i") ? "operator" : "coordinator";
   await app.eval("(document.querySelector('#sharedPopover [data-pick=\"" + pick + "\"]').click(), true)");
   await app.until(async () => (await app.eval("document.querySelector('" + role + "').textContent")) !== before, "picked role shown");
+});
+
+test("a field picked before the popover of materials has settled keeps the focus", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await app.eval("(document.querySelector('#prTbody [data-pr-compat=\"1\"]').click(), document.getElementById('pcNewMatName').focus(), true)");
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(await app.eval("document.activeElement.id"), "pcNewMatName");
 });
 
 test("a new material half typed in the popover survives the reply to a rename", async () => {

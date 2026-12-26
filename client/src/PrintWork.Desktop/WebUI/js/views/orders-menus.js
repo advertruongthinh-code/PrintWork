@@ -152,19 +152,34 @@ export function openColumnPicker(ctx, anchor) {
         draw(null, key);
       }
     };
-    const up = () => {
+    const before = ctx.cols.slice();
+    const end = (keep) => {
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);
-      document.removeEventListener("pointercancel", up);
+      document.removeEventListener("pointercancel", cancel);
+      document.removeEventListener("keydown", onKey, true);
       if (!ghost) return;
       ghost.remove();
+      if (keep) ctx.saveLayout();
+      else {
+        ctx.cols.splice(0, ctx.cols.length, ...before);
+        ctx.table.render();
+      }
       draw(key);
-      ctx.saveLayout();
       setTimeout(() => { dragged = false; }, 0); // after the click that ends the drag
+    };
+    const up = () => end(true);
+    const cancel = () => end(false);
+    const onKey = (ev) => {
+      if (ev.key !== "Escape" || !ghost) return; // no drag yet: Escape closes the picker
+      ev.preventDefault();
+      ev.stopPropagation();
+      cancel();
     };
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", up);
-    document.addEventListener("pointercancel", up);
+    document.addEventListener("pointercancel", cancel);
+    document.addEventListener("keydown", onKey, true);
   });
   draw();
   openMenu(anchor, [popTitle(t("Office_VisibleColumns")), list, popSep(), popItem(t("Office_ResetColumns"), { onClick: () => { ctx.resetColumns(); draw("code"); } })],

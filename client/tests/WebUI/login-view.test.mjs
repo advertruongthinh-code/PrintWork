@@ -156,13 +156,69 @@ test("servers can be added, edited and deleted, then saved together", async () =
   await page.close();
 });
 
+test("signing in asks for both fields, says a wrong password and sends the remember choice", async () => {
+  const page = await browser.open("lan-ok");
+  // Bodies of the sign-in requests; the page leaves this harness unchanged when it succeeds.
+  await page.run(() => { const f = window.fetch; window.sent = []; window.fetch = (u, o) => { if (String(u).endsWith("/auth/login")) window.sent.push(JSON.parse(o.body)); return f(u, o); }; });
+  const message = () => page.run(() => document.getElementById("formMsg").textContent);
+  const word = (key) => page.run(async (k) => (await import("/local/i18n.js")).I18N[k], key);
+  await click(page, "#usernameInput");
+  await page.type("an.nv");
+  await page.key("Enter");
+  assert.equal(await message(), await word("Login_NeedCredentials"));
+  assert.deepEqual(await page.run(() => window.sent), []);
+  await click(page, "#passwordInput");
+  await page.type("wrong");
+  await page.key("Enter");
+  const refused = await word("Err_ad_invalid_credentials");
+  await page.until("document.getElementById('formMsg').textContent === " + JSON.stringify(refused));
+  await page.run(() => document.getElementById("passwordInput").select());
+  await page.type("dung-mat-khau");
+  await click(page, "#rememberChk");
+  await page.key("Enter");
+  await page.until("window.sent.filter((b) => b.step === 'credentials').length === 2");
+  assert.deepEqual(await page.run(() => window.sent.filter((b) => b.step === "credentials").map((b) => [b.username, b.password, b.remember])), [["an.nv", "wrong", true], ["an.nv", "dung-mat-khau", false]]);
+  await page.until("document.getElementById('submitBtn').disabled");
+  await page.close();
+});
+
+test("closing Settings without saving drops the added server and changes nothing", async () => {
+  const page = await openSettings();
+  const rows = () => page.run(() => Array.from(document.querySelectorAll(".route-row .route-name"), (n) => n.textContent));
+  const cards = () => page.run(() => document.querySelectorAll(".ep-card").length);
+  const was = [await rows(), await cards()];
+  await click(page, "#addEpBtn");
+  await page.type("May nhap");
+  await page.key("Enter");
+  await page.type("may-nhap.local");
+  await page.key("Enter");
+  assert.equal(await cards(), was[1] + 1);
+  await page.key("Escape");
+  assert.deepEqual(await rows(), was[0]);
+  await click(page, "#settingsBtn");
+  assert.equal(await cards(), was[1]);
+  await page.close();
+});
+
+test("the automatic theme follows Windows, also while the page is open", async () => {
+  const page = await browser.open("lan-ok");
+  assert.deepEqual(await page.run(() => Array.from(document.querySelectorAll("[data-theme-choice]"), (n) => n.dataset.themeChoice).sort()), ["auto", "dark", "light"]);
+  await click(page, '[data-theme-choice="auto"]');
+  for (const scheme of ["dark", "light"]) {
+    await page.scheme(scheme);
+    await page.until("document.documentElement.dataset.theme === '" + scheme + "'");
+  }
+  await page.close();
+});
+
 test("Settings opens only once the server list has loaded, and saving then keeps every server", async () => {
   const page = await browser.open("slow-routes", { ready: "document.documentElement.classList.contains('pw-ready')" });
   assert.equal(await page.run(() => document.getElementById("settingsBtn").disabled), true);
+  assert.equal(await page.run(() => document.getElementById("submitBtn").disabled), true); // no server verified yet
   await click(page, "#settingsBtn");
   assert.equal(await shown(page, "settingsView"), false);
   await page.run(() => fetch("/qa/release").then(() => null));
-  await page.until("!document.getElementById('settingsBtn').disabled");
+  await page.until("!document.getElementById('settingsBtn').disabled && !document.getElementById('submitBtn').disabled");
   const before = await page.run(() => document.querySelectorAll(".route-row").length);
   await click(page, "#settingsBtn");
   assert.equal((await savedRoutes(page)).length, before);

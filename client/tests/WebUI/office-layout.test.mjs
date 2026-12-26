@@ -14,6 +14,8 @@ test("the account menu names the user and puts the default layout back for good"
   const defaults = await heads();
   await app.menuItem("material", "eye-off");
   assert.notDeepEqual(await heads(), defaults);
+  // The answer to the reset comes late: the save still waiting would then store the old columns after it.
+  await app.eval("(() => { const f = window.fetch; window.fetch = async (u, o) => { const r = await f(u, o); if (o && o.method === 'DELETE') await new Promise((d) => setTimeout(d, 400)); return r; }; return true; })()");
   await app.click("#roleBtn");
   assert.ok((await app.eval("document.getElementById('sharedPopover').textContent")).includes(await app.eval("document.getElementById('roleUserName').textContent")));
   await app.eval("(document.querySelectorAll('#sharedPopover .gh-menu-item')[0].click(), true)"); // inside the 160 ms before the save

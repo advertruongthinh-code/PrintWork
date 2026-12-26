@@ -152,6 +152,55 @@ test("completing without a drag: the card's button, the keyboard and the batch b
   await app.until(() => app.eval("document.activeElement.dataset.act === 'done'"), "focus back on the button");
 });
 
+test("a picked batch shrinks with what the operator clicks, folds away or leaves, and drags as a whole", async () => {
+  await app.openBoard({ rows: 120 });
+  await wide();
+  const lane = (key) => app.eval("Math.round(document.querySelector('[data-col=\"" + key + "\"]').getBoundingClientRect().width)");
+  assert.ok((await lane("ready")) >= 240);
+  await app.click('[data-fold="cancelled"]');
+  assert.equal(await lane("cancelled"), 38);
+  const picked = () => app.eval("Array.from(document.querySelectorAll('.k-card.selected')).map((n) => Number(n.dataset.oid))");
+  const pickTwo = async (a, b) => { await tap(card(a) + " .k-card-material"); await tap(card(b) + " .k-card-material", { ctrl: true }); assert.deepEqual((await picked()).sort(), [a, b].sort()); };
+  const [a, b] = await cards("ready");
+  await pickTwo(a, b);
+  await tap(card(b) + " .k-card-material");
+  assert.deepEqual(await picked(), [b]);
+  await pickTwo(a, b);
+  const other = (await cards("done"))[0];
+  await tap(card(other) + " .k-card-material");
+  assert.deepEqual(await picked(), [other]);
+  assert.equal(await text("#kanbanBatchActions .orders-batch-count"), null);
+  // Folding the group of one card leaves the other.
+  await app.click("#kanbanGroupBtn");
+  await app.eval("(document.querySelectorAll('#sharedPopover .pop-item')[1].click(), true)");
+  const [first, second] = await app.eval("Array.from(document.querySelectorAll('[data-col=\"ready\"] .kanban-group')).slice(0, 2).map((g) => Number(g.querySelector('.k-card').dataset.oid))");
+  await pickTwo(first, second);
+  await tap('[data-col="ready"] .kanban-group-hdr');
+  assert.deepEqual(await picked(), [second]);
+  await tap('[data-col="ready"] .kanban-group-hdr');
+  assert.deepEqual(await picked(), [second]); // unfolding does not pick it again
+  // Pressing the header of a picked card takes the whole batch along.
+  await pickTwo(first, second);
+  await dragTo(second, "done");
+  await confirmed();
+  await inLane(first, "done");
+  assert.deepEqual((await writes("/batch/complete"))[0].body.items.map((i) => i.id).sort(), [first, second].sort());
+});
+
+test("completing one order while another is opened leaves the panel on the one opened last", async () => {
+  await app.openBoard({ rows: 60 });
+  const [a, b] = await cards("ready");
+  const code = (await app.board()).rows.find((r) => r.id === b).code;
+  await app.control({ faults: { save: { delay_ms: 500 } } });
+  await tap(act(a, "done"));
+  await confirmed();
+  await tap(card(b) + " .k-card-material");
+  await inLane(a, "done");
+  await new Promise((r) => setTimeout(r, 200)); // a late refresh of the panel
+  assert.ok((await text("#rpHeaderTitle")).includes(code));
+  assert.equal(await app.eval("document.querySelector('.k-card.selected').dataset.oid"), String(b));
+});
+
 test("pinned cards change places by drag and with Alt and the arrows", async () => {
   await app.openBoard({ rows: 120 });
   const ids = await cards("ready");

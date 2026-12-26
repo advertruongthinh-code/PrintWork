@@ -663,6 +663,33 @@ Lát 0 là việc mức Nặng theo `AGENTS.md` §4: lập kế hoạch rủi ro
 - Lát 2 sửa `DeliveryCalendarProjectorTests.cs`, `DropzoneV2Tests.cs`, `OfficeInspectorTests.cs`, `OrderViewModelTests.cs`, `TableFilterEngineTests.cs`, `ThumbnailClientTests.cs`, `Wave5BatchCoreTests.cs`, `Wave7ColumnAndExportTests.cs`, `InlineNewRecordAndPersistenceTests.cs`. Ở 3a sửa `CrossStatsViewModelTests.cs`, `WorkshopKanbanProjectorTests.cs`. Chạy lại các ca từ cả 19 tệp sau mỗi lần chuyển nơi dùng ở 3b. Giữ kiểm tra ảnh và bộ nhớ độc lập.
 - Ở 3a sửa `client/tests/PrintWork.InteractiveAudit/Program.cs` và `ColumnLayoutAudit.cs` cùng thư mục. Chuyển các ca sang điều khiển Desktop Release `--qa --mock` qua Chrome DevTools. Kiểm hủy kéo không ghi, lưu sau khi ngừng kéo kể cả khi đóng sớm, khôi phục thứ tự và chiều rộng, đặt lại hủy ghi đang chờ và giữ bảng khác, cột theo vai trò, cột bắt buộc, menu bàn phím và phần thêm nhanh khi cố định cột. Lập bảng ghép từng ca cũ với ID ca mới, kết quả và ảnh nếu cần.
 
+##### Bảng ghép ca kiểm WPF với ca Web
+
+Đếm theo từng phép kiểm trong mã: `Program.cs` 170, `ColumnLayoutAudit.cs` 22, cộng 192. Cột "Đã có" là ca Web có từ trước, "Mới" là ca viết thêm ở 3a, "Không áp dụng" là hành vi chỉ có ở WPF hoặc đã đổi theo mẫu được duyệt. Tệp nằm trong `client/tests/WebUI/`, bỏ đuôi `.test.mjs`. Ca WPF giữ nguyên tới 3b.
+
+| Nhóm ca cũ | Số | Đã có | Mới | Không áp dụng | Ca Web giữ hành vi |
+| --- | --- | --- | --- | --- | --- |
+| Lịch giao Văn phòng (QA41, cuộn Tuần) | 7 | 2 | 4 | 1: ảo hóa danh sách ngày | `office-calendar`: a printer chosen in the calendar..., Week keeps its day, filters and scroll... (mới); `office-panels`: Calendar keeps the selected order..., Leaving an edited order asks first |
+| Bảng Kanban xưởng (Flow8) | 20 | 8 | 9 | 3: hỏi "vẫn hoàn thành" khi thiếu tệp; trên Web chỉ lệnh Sẵn sàng mới có nút | `kanban`: four columns..., grouping, sorting, folding and pins..., a file that arrives..., the workshop calendar..., a picked batch shrinks... (mới), completing one order while another is opened... (mới) |
+| Thao tác theo lô, phiên (Flow9) | 20 | 14 | 2 | 4: hộp sửa vật liệu và gia công theo lô, không có trong mẫu | `orders-batch`: publish goes out in chunks..., after a reload the batch bar sends the revisions...; `kanban`: opening a card marks it seen..., a picked batch shrinks... (mới); `catalog-admin-view`: manager views and revokes active system sessions... |
+| Ảnh thu nhỏ, Khay (Flow7) | 13 | 3 | 0 | 10: bộ nhớ ảnh WPF, hai chế độ xem; ngưỡng 5 và 100 tệp xem ghi chú 1 | `office-panels`: The tray opens at the mockup height...; `orders-table`: the server's image covers the drawing...; `office-tray` |
+| Đăng nhập (Flow1) | 24 | 0 | 9 | 15: gõ địa chỉ tự do, chữ gợi ý và con trỏ của WPF, ô ghi nhớ mặc định tắt (mẫu Web bật sẵn) | `login-view`: signing in asks for both fields... (mới), Settings opens only once the server list has loaded... (thêm: nút Đăng nhập khóa tới khi có máy chủ đã kiểm) |
+| Cài đặt (Flow2) | 8 | 5 | 2 | 1: ẩn nút Tự động trên Win7; Web luôn hiện, không đọc được chủ đề thì dùng Sáng | `login-view`: servers can be added, edited and deleted..., closing Settings without saving... (mới), the automatic theme follows Windows... (mới) |
+| Lệnh, lọc, ngày giao (Flow3) | 25 | 23 | 2 | 0 | `office-tray`: a draft from the tray is received today...; `orders-table`: the funnel lists values...; `office-contrast`; `office-panels`: Save sends only the changed fields..., The delivery date is set by keyboard... (thêm: xóa ngày); `column-layout`: default columns... (mới: thứ tự cột mặc định) |
+| Báo cáo, xuất Excel (Flow4) | 4 | 4 | 0 | 0 | `reports-view`: filter live table, export filtered...; nội dung tệp: `LiveReportExportServiceTests`, `ClientXlsxExporterTests` |
+| Danh mục, quyền điều phối (Flow5 và ba hàm phụ) | 42 | 30 | 2 | 10: hỏi khi rời tab còn dấu tích vật liệu (ghi chú 2), dòng thêm mới ẩn với điều phối viên (nay được sửa Danh mục), cỡ chữ, dòng và hộp lọc của WPF | `catalog-admin-view`: coordinator can CRUD printers... (thêm: không gọi `/admin/`), a material added in the popover..., closing the popover of materials without saving... (mới), Catalog has no strip above it...; `reports-view`: the funnel of a snapshot column... |
+| Cảnh báo bị lọc ẩn, tìm kiếm (Flow6) | 7 | 6 | 0 | 1: độ lệch con trỏ của WPF | `kanban`: an alert the filter hides is still announced and can be brought back |
+| Bố cục cột (`ColumnLayoutAudit`) | 22 | 1 | 17 | 4: nguồn nhập WPF, cột Khách bị ép hiện vì thêm nhanh, khóa cột Máy in và Vật liệu (Web chỉ khóa Mã lệnh) | `column-layout`: cả 8 ca (mới); `office-layout`: the account menu names the user... (thêm: đặt lại hủy lượt ghi đang chờ); `orders-table`: keyboard: grid cursor... |
+
+Trên bản Desktop Release thật, `built-desktop` có thêm hai ca: thợ in hoàn thành một lệnh trên bảng; quản lý mở Báo cáo, Danh mục, Ánh xạ AD, Phiên, Kho lưu trữ có dữ liệu và không lỗi console, F1 không gọi ra ngoài máy, cột vừa kéo được ghi xuống đĩa dù trang đóng ngay.
+
+Ghi chú, chờ chủ dự án quyết:
+
+1. Khay trên Web chưa hỏi lại khi tạo nháp trên 5 tệp và chưa chặn trên 100 tệp như `docs/domain.md` ghi.
+2. Hộp vật liệu của máy in trên Web đóng là bỏ dấu tích chưa lưu, không hỏi; WPF có hỏi khi rời tab.
+
+Hành vi chốt cùng đợt: nhấn Escape khi đang kéo đổi chỗ, kéo độ rộng cột hay kéo dòng trong menu Cột thì trở về như cũ và không ghi; bấm chọn lệnh ở Lịch giao Tuần không làm mất vị trí cuộn, nhấn đúp mở lại bảng Chi tiết.
+
 #### Lát 3b · Gỡ WPF khỏi Desktop khi đạt cả hai mốc ở mục 16
 
 - Trong `client/src/PrintWork.Core/`, tạo `Contracts/VietnamTime.cs`, sửa `Services/ClientXlsxExporter.cs` và `PrintWork.Core.csproj`. Chuyển hết nơi dùng sang các kiểu mới nêu ở mục 16 trước khi gỡ. Đối chiếu kết quả bộ dữ liệu chuẩn trước và sau.

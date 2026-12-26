@@ -237,7 +237,11 @@ export function initCalendar(app) {
       b.appendChild(el("span", "cal-st-cnt num", String(all.filter((r) => r.status === st).length)));
       bar.appendChild(b);
     });
-    const grid = clear($("calWeekView"));
+    const grid = $("calWeekView");
+    // Opening an order draws the week again: the board and its days stay where they were scrolled to.
+    const at = grid.dataset.week === mon ? [grid].concat(Array.from(grid.querySelectorAll(".week-col-body"))).map((n) => [n.scrollLeft, n.scrollTop]) : [];
+    grid.dataset.week = mon;
+    clear(grid);
     week.forEach((iso, i) => {
       const items = (byDay.get(iso) || []).filter((r) => (!statusFilter || r.status === statusFilter) && listed(r));
       const col = el("div", "week-col");
@@ -279,6 +283,7 @@ export function initCalendar(app) {
       col.appendChild(body);
       grid.appendChild(col);
     });
+    if (at.length) [grid].concat(Array.from(grid.querySelectorAll(".week-col-body"))).forEach((n, i) => { [n.scrollLeft, n.scrollTop] = at[i]; });
   }
 
   function render() {
@@ -307,8 +312,9 @@ export function initCalendar(app) {
   }
 
   async function selectOrder(id, opts) {
+    const was = selected().join();
     await app.views.inspector.showFor([id], opts);
-    render();
+    if (selected().join() !== was) render(); // a redraw on the second click would take the node away before its dblclick
   }
   function pinOrder(id) {
     app.pinInspector();
