@@ -92,8 +92,9 @@ test("concurrent catalog edit (409 revision_conflict) shows comparison and re-ap
   // Coordinator edits printer #1 name -> triggers 409 revision_conflict -> comparison panel appears.
   await app.eval(`(() => {
     const inp = document.querySelector('#prTbody input[data-pr-edit="1:name"]');
+    inp.focus();
     inp.value = 'Taimes T5 X';
-    inp.dispatchEvent(new Event('change', { bubbles: true }));
+    inp.blur();
   })()`);
   await app.until(() => app.eval("!document.getElementById('catConflictPanel').classList.contains('hidden')"), "409 conflict panel");
   const txt = await app.eval("document.getElementById('catConflictPanel').textContent");
@@ -149,8 +150,9 @@ test("manager AD role mapping enforces >=1 manager, confirms with zone counts, h
   // Label-only edit saves without revoking sessions.
   await app.eval(`(() => {
     const inp = document.querySelector('#catTbody tr[data-ad-key="${mgrKey}"] input[data-ad-edit$=":display"]');
+    inp.focus();
     inp.value = 'Admin Group Renamed';
-    inp.dispatchEvent(new Event('change', { bubbles: true }));
+    inp.blur();
   })()`);
   await app.until(() => app.eval("!document.getElementById('adMappingSaveBar').classList.contains('hidden')"), "dirty bar shown");
   await app.click("#adSaveBtn");
@@ -441,6 +443,77 @@ test("two cells of a row changed faster than the server answers are both saved",
   await known("printers", 1, "Fast");
   await app.until(async () => (await panel()) || app.eval("import('/js/core/store.js').then((m) => m.store.catalogs.printers[0].max_width_mm === 1700)"), "width answered");
   assert.equal(await panel(), "");
+});
+
+// Another browser tab comes to the front, and the page back again.
+async function away() {
+  const { targetId } = await app.page.send("Target.createTarget", { url: "about:blank" });
+  await app.page.send("Target.activateTarget", { targetId });
+  await app.until(() => app.eval("!document.hasFocus()"), "window left");
+  await new Promise((r) => setTimeout(r, 200));
+  await app.page.send("Page.bringToFront");
+  await app.page.send("Target.closeTarget", { targetId });
+  await app.until(() => app.eval("document.hasFocus()"), "window back");
+}
+
+test("leaving the window in the middle of typing saves nothing; finishing the text and leaving the cell saves it once", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await into(WIDTH1);
+  await app.type("160");
+  await away();
+  assert.equal((await sent("PATCH", "/catalogs/")).length, 0);
+  assert.equal(await typed(WIDTH1), "160");
+  await app.type("0");
+  await app.click("#prNewCode");
+  await app.until(async () => (await sent("PATCH", "/catalogs/")).length, "saved");
+  await into(NAME1);
+  await app.type("Once");
+  await app.key("Enter");
+  await away(); // Enter saved it already
+  await app.click("#prNewCode");
+  await known("printers", 1, "Once");
+  assert.deepEqual((await sent("PATCH", "/catalogs/")).map((w) => w.body.max_width_mm || w.body.name), [1600, "Once"]);
+});
+
+test("a refused save puts the stored value back, unless the user types on", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await app.control({ faults: { catalogRefuse: true, catalogDelay: 300 } });
+  const was = await app.eval("document.querySelector('" + NAME1 + "').value");
+  await into(NAME1);
+  await app.type("Refused");
+  await app.key("Enter");
+  await app.until(async () => (await typed(NAME1)) === was, "stored value back");
+  await into(NAME1);
+  await app.type("Refused"); // the same text again is a new try
+  await app.key("Enter");
+  await app.until(async () => (await sent("PATCH", "/printers/1")).length === 2, "sent again");
+  await app.until(async () => (await typed(NAME1)) === was, "stored value back again");
+  await into(NAME1);
+  await app.type("Refused");
+  await app.key("Enter");
+  await app.type(" but typing on");
+  await app.until(async () => (await sent("PATCH", "/printers/1")).length === 3, "sent a third time");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await typed(NAME1), "Refused but typing on");
+});
+
+test("signing out asks while a catalog save is on its way or AD edits are unsaved", async () => {
+  const logout = async () => { await app.click("#roleBtn"); await app.eval("(Array.from(document.querySelectorAll('#sharedPopover .gh-menu-item')).pop().click(), true)"); };
+  await openCatalog("coord-1", "catalogs");
+  await app.control({ faults: { catalogDelay: 1500 } });
+  await into(NAME1);
+  await app.type("On its way");
+  await logout(); // the click on the menu leaves the cell
+  assert.match(await confirmText(), /ch\u01b0a l\u01b0u/);
+  await app.key("Escape");
+  await known("printers", 1, "On its way");
+  await openAd();
+  await into(adDisplay(1));
+  await app.type("Mine");
+  await logout();
+  assert.match(await confirmText(), /ch\u01b0a l\u01b0u/);
+  await app.key("Escape");
+  assert.equal((await sent("POST", "/auth/logout")).length, 0);
 });
 
 test("a postponed redraw does not eat the click that ends the typing", async () => {

@@ -410,6 +410,7 @@ export function createAdminMock(fixture, office, url) {
         const body = await readBody(req);
         office.writes.push({ method: "PATCH", path, body });
         if (body.expected_token !== item.read_token) return send(res, 409, { error_code: "revision_conflict", message: "Err_revision_conflict" });
+        if (office.faults.catalogRefuse) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
         if (body.name !== undefined) item.name = String(body.name).trim();
         if (body.max_width_mm !== undefined) item.max_width_mm = Number(body.max_width_mm);
         if (body.active !== undefined) item.active = Boolean(body.active);

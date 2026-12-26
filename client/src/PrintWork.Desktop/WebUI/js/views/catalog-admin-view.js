@@ -381,8 +381,8 @@ export function initCatalogAdmin(app) {
     });
   }
 
-  // Taking a focused input off the page makes Chrome fire its change, which would save a half-typed value. So a table waits with
-  // its redraw while one of its rows is typed in, or the mouse is down (a redraw between press and release loses the click).
+  // Taking a focused input off the page makes it lose focus, which would save a half-typed value. So a table waits with its
+  // redraw while one of its rows is typed in, or the mouse is down (a redraw between press and release loses the click).
   const late = new Map(); // tbody id -> its redraw
   let held = false;
   let drawing = false;
@@ -398,9 +398,24 @@ export function initCatalogAdmin(app) {
   ["pointerup", "pointercancel"].forEach((n) => document.addEventListener(n, () => { held = false; drawLate(); }, true));
   $("view-catalog").addEventListener("focusout", drawLate);
 
+  // Runs with a cell's new text on Enter or on leaving the cell. Not on change: Chrome fires that also when the window loses
+  // focus in the middle of typing. defaultValue holds the text last handled, so the same one is not taken twice.
+  function onCommit(inp, run) {
+    inp.defaultValue = inp.value;
+    const take = () => {
+      if (drawing || inp.value === inp.defaultValue) return;
+      inp.defaultValue = inp.value;
+      run(inp.value);
+    };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") take(); });
+    inp.addEventListener("focusout", () => { if (document.hasFocus()) take(); });
+  }
+  const putBack = (inp, value) => { inp.value = inp.defaultValue = String(value); };
+
   // An inline cell of an existing row. find(id): the row as the store has it now, since the drawn one may be older;
   // read(text): the value, or null for one that is not allowed; save(row, patch) resolves to true once written.
   let saves = Promise.resolve(); // one after the other: the next save of a row needs the token the previous one leaves
+  let saving = 0;
   function inlineCell(inp, row, key, find, read, save) {
     let seen = row;
     const commit = async (text) => {
@@ -408,14 +423,15 @@ export function initCatalogAdmin(app) {
       // Another user changed this very value under the caret: the token it was read with brings the comparison.
       const from = now && now[key] === seen[key] ? now : seen;
       const v = read(text);
-      if (v === null || v === from[key]) {
-        if (inp.value === text) inp.value = String(from[key]);
-      } else if (await save(from, { [key]: v })) seen = Object.assign({}, from, { [key]: v });
+      const same = v === null || v === from[key];
+      if (!same && await save(from, { [key]: v })) { seen = Object.assign({}, from, { [key]: v }); return; }
+      if (inp.value !== text) return; // the user types on
+      if (!same) seen = find(row.id) || from; // refused: the cell shows what is stored
+      putBack(inp, seen[key]);
     };
-    inp.addEventListener("change", () => {
-      if (drawing) return;
-      const text = inp.value;
-      saves = saves.catch(() => {}).then(() => commit(text)); // a failed one must not stop the rest
+    onCommit(inp, (text) => {
+      saving++;
+      saves = saves.then(() => commit(text)).catch(() => {}).then(() => { saving--; }); // a failed one must not stop the rest
     });
   }
   const nameOf = (text) => text.trim() || null;
@@ -1361,12 +1377,12 @@ export function initCatalogAdmin(app) {
         inSid.disabled = disabled;
         inSid.dataset.adEdit = m._k + ":sid";
         inSid.setAttribute("aria-label", t("Admin_AdSidCol"));
-        inSid.addEventListener("change", () => {
-          if (drawing) return;
-          const v = inSid.value.trim();
-          if (!SID_RE.test(v)) { showToast(t("Admin_AdInvalidSid")); inSid.value = m.sid; return; }
-          if (adDraft.some((x) => x !== m && x.sid.toUpperCase() === v.toUpperCase())) { showToast(t("Admin_AdDuplicateSid")); inSid.value = m.sid; return; }
-          if (isBroadSid(v)) { showToast(t("Admin_AdBroadSid", v)); inSid.value = m.sid; return; }
+        onCommit(inSid, (text) => {
+          const v = text.trim();
+          if (!SID_RE.test(v)) { showToast(t("Admin_AdInvalidSid")); putBack(inSid, m.sid); return; }
+          if (adDraft.some((x) => x !== m && x.sid.toUpperCase() === v.toUpperCase())) { showToast(t("Admin_AdDuplicateSid")); putBack(inSid, m.sid); return; }
+          if (isBroadSid(v)) { showToast(t("Admin_AdBroadSid", v)); putBack(inSid, m.sid); return; }
+          if (v === m.sid) return;
           m.sid = v;
           adDirty = true;
           renderAdSaveBar();
@@ -1438,10 +1454,9 @@ export function initCatalogAdmin(app) {
         inDisp.disabled = disabled;
         inDisp.dataset.adEdit = m._k + ":display";
         inDisp.setAttribute("aria-label", t("Admin_AdDisplayCol"));
-        inDisp.addEventListener("change", () => {
-          if (drawing) return;
-          const v = inDisp.value.trim();
-          if (!isValidDisplayName(v)) { showToast(t("Admin_AdDisplayTooLong")); inDisp.value = m.display_name_snapshot || ""; return; }
+        onCommit(inDisp, (text) => {
+          const v = text.trim();
+          if (!isValidDisplayName(v)) { showToast(t("Admin_AdDisplayTooLong")); putBack(inDisp, m.display_name_snapshot || ""); return; }
           if (v === (m.display_name_snapshot || "")) return;
           m.display_name_snapshot = v;
           adDirty = true;
@@ -1777,6 +1792,6 @@ export function initCatalogAdmin(app) {
     setSubTab,
     reload,
     applyLayout,
-    dirty: () => adDirty
+    unsaved: () => saving > 0 || adDirty
   };
 }

@@ -316,7 +316,7 @@ export function initReports(app) {
   let loadId = null;
   let loading = false;
   let again = false; // the month changed on the server while it was loading
-  let known = true; // false: the shown month could not be read, so it has no figures
+  let known = false; // the shown month was read; without that it has no figures
   const finalizing = new Set(); // months with a finalize request running
   const unsure = new Map(); // month -> {before: its newest revision before a finalize whose answer was lost, missedAt: first read without a newer one}
   const newestRev = () => (reports.length ? Number(reports[0].revision_no) : 0);
@@ -897,7 +897,7 @@ export function initReports(app) {
 
     if (!res.ok) {
       loadError = errorText(res);
-      if (res.status === 403 || wantYm !== shownMonth) {
+      if (res.status === 403 || wantYm !== shownMonth || !known) {
         shownMonth = wantYm;
         known = false;
         liveItemsRaw = [];
