@@ -51,7 +51,7 @@ Lấy `objectSid` trên DS923+ bằng SSH (cần `sudo`, và PATH của SSH khô
 
 ## Lệnh sản xuất
 
-- Mỗi lệnh có khách hàng, đúng một nhân viên phụ trách, ngày nhận, đúng một file xuất in, chiều dài, chiều rộng, số lượng, máy in, vật liệu và các post-process.
+- Mỗi lệnh có khách hàng, đúng một nhân viên phụ trách, ngày nhận, chiều dài, chiều rộng, số lượng, máy in, vật liệu và các post-process. Lệnh đã phát hành có đúng một file xuất in; lệnh nháp có thể chưa có file, và chưa phát hành được cho tới khi có file.
 - Người dùng nhập chiều dài và chiều rộng trước; số lượng, máy in, vật liệu chỉ mở sau khi hai trường này hợp lệ.
 - Database lưu chiều dài và chiều rộng bằng mm; diện tích lưu bằng m², tính bằng `dài × rộng × số lượng / 1 000 000`, làm tròn 6 chữ số.
 - Mỗi lệnh lưu hai đơn vị hiển thị riêng: một cho dài rộng (mm, cm, m) và một cho diện tích (mm², cm², m²).
@@ -151,7 +151,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 - Thiết kế đặt file xuất in vào chia sẻ SMB `XuatFile` trên `DS923+` và tự quản lý, tự dọn dẹp thư mục này. PrintWork **không bao giờ xóa file gốc trong `XuatFile`**.
 - Quản lý và Điều phối viên duyệt trên SMB rồi **kéo thả nhiều file cùng lúc** vào ngăn Dropzone hoặc **nhấn để mở hộp thoại chọn nhiều file** từ `XuatFile` (hỗ trợ UNC lẫn ổ đĩa ánh xạ; chặn `#recycle`, `@eaDir` và file tạm).
 - Khay chờ Dropzone lưu danh sách dùng chung trên máy chủ và theo dõi tình trạng từng file (`Sẵn sàng`, `Đang ghi`, `Đã gắn nháp`, `Tồn quá 7 ngày`, `Không tìm thấy nữa`). Khi phát hành hoặc thay file, server `FICLONE` bản in vào `SanXuat/<YYYY-MM-DD>/` và gỡ mục khỏi khay chờ.
-- Giao diện Dropzone hỗ trợ hai chế độ xem `Chi tiết` (`Details`) và `Nội dung` (`Content`), chọn nhiều kiểu Explorer (`Ctrl+A`, giữ vùng chọn khi chuột phải), xác nhận khi thao tác `> 5` tệp, chặn tạo nháp quá `100` tệp mỗi lượt và tự chia đoạn `<= 100` tệp khi gỡ khỏi khay chờ.
+- Giao diện Dropzone hỗ trợ hai chế độ xem `Chi tiết` (`Details`) và `Nội dung` (`Content`), chọn nhiều kiểu Explorer (`Ctrl+A`, giữ vùng chọn khi chuột phải), xác nhận khi thao tác `> 5` tệp (gỡ tới 5 tệp thì chạy ngay), chặn tạo nháp quá `100` tệp mỗi lượt và tự chia đoạn `<= 100` tệp khi gỡ khỏi khay chờ.
 
 ## Ảnh xem trước (Đợt 3)
 

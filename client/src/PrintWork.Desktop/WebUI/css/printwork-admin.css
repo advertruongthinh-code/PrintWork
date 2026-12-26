@@ -173,6 +173,8 @@ html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-
   min-height: 46px;
   padding: 8px;
 }
+.pw-panel-head.rep-pane-bar.has-expanded-filter { align-items: flex-start; }
+.pw-panel-head.rep-pane-bar.has-expanded-filter .cat-pane-title { line-height: 30px; }
 .cat-pane-title {
   padding-left: 0;
   font-size: 13px;

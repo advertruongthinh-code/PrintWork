@@ -1,7 +1,7 @@
 // "Lenh san xuat" view: 20-column windowed table, GitHub-style filter bar (gh-filter-engine.js), scope, columns, batch bar, export.
-import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, loadOrders, scopeBounds, fmtDate, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, STATUS_META, nasLabel, zoneLabel } from "../core/store.js";
+import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, loadOrders, scopeBounds, dueIso, isoFromMs, time12, fmtDate, fmtShort, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, STATUS_META, nasLabel, zoneLabel } from "../core/store.js";
 import { createTable } from "../core/table-controller.js";
-import { openPopover, closePopover, popoverOpen, popItem, popTitle, popSep, showToast } from "../core/confirm-modal.js";
+import { openPopover, closePopover, popoverOpen, popItem, popSep, showToast } from "../core/confirm-modal.js";
 import { setNotice, partialNotice } from "../core/notice-bar.js";
 import { openMenu } from "../core/popover-menu.js";
 import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
@@ -27,7 +27,7 @@ const colLabel = (key) => t(LABEL_KEY[key] || key);
 // The header names the area unit; the filter bar and the menus use the plain column name.
 const headLabel = (c) => (c.key === "area" ? t("Office_AreaColUnit", colLabel("area"), areaUnitText()) : colLabel(c.key));
 const SCOPES = ["today", "current_week", "current_month", "current_quarter", "all_server"];
-const SCOPE_KEYS = { today: "FilterOp_Today", current_week: "Office_Scope_Week", current_month: "Office_Scope_Month", current_quarter: "Office_Scope_Quarter", all_server: "Filter_All", custom: "Office_Scope_Custom" };
+const SCOPE_KEYS = { today: "FilterOp_Today", current_week: "Office_Scope_Week", current_month: "Office_Scope_Month", current_quarter: "Office_Scope_Quarter", all_server: "Filter_All" };
 export function initOrders(app) {
   const cols = COLS.map(([key, , width, visible, frozen, right]) => ({ key, width, visible, frozen: Boolean(frozen), right: Boolean(right) }));
   const isManager = () => store.user && store.user.role === "manager";
@@ -67,9 +67,9 @@ export function initOrders(app) {
     groupNode,
     onSelect: (ids, anchorId, live) => {
       selected = ids;
-      batch.render(ids);
+      syncBatch();
       syncExportBadge();
-      if (!live) app.views.inspector.showFor(ids);
+      if (!live || !app.views.inspector.dirty()) app.views.inspector.showFor(ids); // no question in the middle of a drag
     },
     // Double click or Enter pins the detail and, where the order can still change, edits the row at that cell.
     onOpen: (row, colKey) => {
@@ -91,6 +91,8 @@ export function initOrders(app) {
     onStale: (id) => { reload(); app.views.inspector.touched([id]); }
   });
   const batch = createBatchBar({ bar: $("ordersBatchActions"), left: $("ordersLeftActions"), table, wrap, reload, isManager, locked: () => filter.notApplied });
+  const syncBatch = () => batch.render(app.layout.tab === "orders" ? selected : []);
+  new ResizeObserver(syncBatch).observe($("view-orders")); // leaving the tab empties the bar: Calendar has the same button ids
   const menus = {
     table, cols, wrap, label: (c) => colLabel(c.key),
     openFilter: (col, btn) => filter.openColumnFilter(col, btn),
@@ -148,6 +150,8 @@ export function initOrders(app) {
       case "version": return r.version_sort > 0 ? "v" + r.version_sort : "\u2014";
       case "status": return t(STATUS_META[r.status].key);
       case "area": return r.area_sort === null || r.area_sort === undefined ? "" : areaNum(r.area_sort);
+      case "due": return r.due_sort ? fmtShort(dueIso(r)) + " " + time12(r.due_sort * 1000) : "";
+      case "received": return fmtShort(r.received_sort);
       case "dims": return dimsMm(r) ? dimsMm(r).map(fmtDim).join("\u00d7") + " " + units.dim : r.dims || "";
       case "qty": return r.qty === null || r.qty === undefined ? "" : String(r.qty);
       case "finishes": return (r.finishes || []).join(", ");
@@ -213,12 +217,23 @@ export function initOrders(app) {
     id: "orders", tab: "orders", table, wrap, cols, label: colLabel, rows: () => store.rows,
     notApplied: t("Office_FilterNotApplied"),
     onFilter: syncExportBadge,
-    onNotApplied: () => { syncExportBadge(); batch.render(selected); }
+    onNotApplied: () => { syncExportBadge(); syncBatch(); }
   });
   $("ordersColsBtn").setAttribute("aria-expanded", "false");
   $("ordersColsBtn").addEventListener("click", (e) => { e.stopPropagation(); openColumnPicker(menus, e.currentTarget); });
 
-  const scopeText = (p) => (p.scope === "custom" ? fmtDate(p.custom.from) + " \u2013 " + fmtDate(p.custom.through) : t(SCOPE_KEYS[p.scope]));
+  const scopeText = (p) => (p.scope === "custom" ? fmtShort(p.custom.from) + "\u2013" + fmtShort(p.custom.through) : t(p.scope === "all_server" ? "Office_Scope_AllServer" : SCOPE_KEYS[p.scope]));
+  const scopeDesc = (s, b) => (s === "today" ? fmtDate(b[0]) : s === "current_quarter" ? t("Office_QuarterFormat", Math.ceil(+b[0].slice(5, 7) / 3), b[0].slice(0, 4))
+    : fmtShort(b[0]) + " \u2013 " + (s === "current_month" ? fmtDate : fmtShort)(b[1]));
+  // shortcut: counted from the rows on screen, so only for periods inside the loaded one; every period needs a count from the server.
+  function scopeCount(b) {
+    if (!store.loadId || !shown) return undefined;
+    const held = scopeBounds(shown.scope, store.todayIso, shown.custom);
+    if (!b) return held ? undefined : store.rows.length;
+    if (held && (b[0] < held[0] || b[1] > held[1])) return undefined;
+    return store.rows.filter((r) => { const d = r.status === "done" ? r.doneAt_sort && isoFromMs(r.doneAt_sort) : r.received_sort; return d && d >= b[0] && d <= b[1]; }).length;
+  }
+  let range = null; // the two dates of the menu: the last period with bounds
   function setScope(p) {
     ({ scope, custom } = p);
     $("ordersScopeLabel").textContent = scopeText(p);
@@ -227,45 +242,49 @@ export function initOrders(app) {
     e.stopPropagation();
     const btn = e.currentTarget;
     if (btn.classList.contains("is-open")) { closePopover(); return; }
-    const items = [popTitle(t("Office_Scope"))];
+    const items = [];
     SCOPES.forEach((s) => {
       const b = scopeBounds(s, store.todayIso, null);
       const item = popItem(t(SCOPE_KEYS[s]), {
         active: scope === s,
-        desc: b ? (b[0] === b[1] ? fmtDate(b[0]) : fmtDate(b[0]) + " \u2013 " + fmtDate(b[1])) : t("Office_Scope_AllDesc"),
+        desc: b && scopeDesc(s, b),
+        count: scopeCount(b),
         onClick: () => { closePopover(); setScope({ scope: s, custom }); reload(); }
       });
       item.dataset.scope = s;
       items.push(item);
     });
-    items.push(popSep(), popTitle(t("Office_Scope_Custom")));
-    const range = custom || { from: scopeBounds("current_month", store.todayIso)[0], through: store.todayIso };
-    const row = el("div", "pw-scope-range");
+    const now = scopeBounds(scope, store.todayIso, custom);
+    if (now) range = { from: now[0], through: now[1] };
     const mk = (key, labelKey) => {
-      const d = el("button", "pw-date-btn num", fmtDate(range[key]));
+      const d = el("button", "pw-date-btn num");
       d.type = "button";
-      d.setAttribute("aria-label", t(labelKey));
+      const text = el("span", null, fmtDate(range[key]));
+      d.appendChild(text);
+      d.appendChild(ico("calendar", 13));
+      const name = () => d.setAttribute("aria-label", t(labelKey) + ": " + fmtDate(range[key]));
+      name();
       d.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        openCalendar(d, range[key], (iso) => { if (iso) { range[key] = iso; d.textContent = fmtDate(iso); } }, { todayIso: store.todayIso, focus: true });
+        openCalendar(d, range[key], (iso) => { if (iso) { range[key] = iso; text.textContent = fmtDate(iso); name(); } }, { todayIso: store.todayIso, focus: true });
       });
       return d;
     };
-    row.appendChild(mk("from", "Statistics_FromDate"));
-    row.appendChild(el("span", "cell-muted", "\u2013"));
-    row.appendChild(mk("through", "Statistics_ThroughDate"));
+    const form = el("div", "pw-scope-range");
+    form.appendChild(mk("from", "Statistics_FromDate"));
+    form.appendChild(mk("through", "Statistics_ThroughDate"));
     const apply = el("button", "btn btn-primary", t("Filter_Apply"));
     apply.type = "button";
     apply.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      if (range.from > range.through) { showToast(t("Office_RangeInvalid")); return; }
       closePopover();
-      setScope({ scope: "custom", custom: { from: range.from, through: range.through } });
+      const [from, through] = [range.from, range.through].sort();
+      setScope({ scope: "custom", custom: { from, through } });
       reload();
     });
-    row.appendChild(apply);
-    items.push(row);
-    openMenu(btn, items, { minWidth: 280, alignRight: true, role: "dialog", arrows: true, label: t("Office_Scope"), focus: ".pop-item.active" });
+    form.appendChild(apply);
+    items.push(popSep(), form);
+    openMenu(btn, items, { minWidth: 276, alignRight: true, role: "dialog", arrows: true, label: t("Office_Scope"), focus: ".pop-item.active" });
   });
 
   // ---------- Export ----------
@@ -289,7 +308,7 @@ export function initOrders(app) {
       columns: cols.filter((c) => c.visible).map((c) => c.key)
     });
     if (!res.ok) showToast(errorText(res));
-    else if (res.data.saved) showToast(t("Office_ExportSaved"));
+    else if (res.data.saved) showToast(sel.size ? t("Office_ExportedPicked", sel.size) : t("Office_ExportedRows", view.length));
     if (res.status === 409) reload(); // stale_view: the table is behind Core
   });
 
@@ -328,11 +347,37 @@ export function initOrders(app) {
     };
     requestIdleCallback(slice);
   }
+  // The first list opens with its first order in the detail panel; new drafts are picked once their rows are here.
+  let opened = false;
+  let fresh = null;
+  function pickFirst() {
+    const at = new Set(fresh || []);
+    const ids = table.view.filter((r) => at.has(r.id)).map((r) => r.id);
+    if (fresh && store.rows.some((r) => at.has(r.id))) fresh = null;
+    if (ids.length) table.select(ids, ids[0]);
+    else if (!opened && table.view.length && !selected.length) table.select([table.view[0].id], table.view[0].id);
+    opened = opened || table.view.length > 0;
+  }
+  // Ctrl+A and Esc work from anywhere on the tab (mockup), except where they already mean something: text fields, menus, dialogs.
+  document.addEventListener("keydown", (e) => {
+    const all = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a";
+    if (app.layout.tab !== "orders" || (!all && e.key !== "Escape") || (e.defaultPrevented && e.target !== wrap)) return;
+    if (e.target.closest("input, textarea, select") || popoverOpen() || document.querySelector("#pwWin11Cal.open, .pw-modal-backdrop:not(.hidden)")) return;
+    if (all && !e.defaultPrevented) {
+      e.preventDefault();
+      table.select(table.view.map((r) => r.id));
+    } else if (!all) {
+      table.clearCols();
+      if (selected.length) table.select([], null);
+      app.views.dropzone.clear();
+    }
+  });
   store.on("rows", () => {
     loadError = "";
     partialNotice("orders", store, reload);
     filter.apply(true);
-    batch.render(selected);
+    syncBatch();
+    pickFirst();
     warmFilter();
     fitOnce();
   });
@@ -350,6 +395,7 @@ export function initOrders(app) {
     unsaved: editor.unsaved,
     duplicateOne: batch.duplicateOne,
     duplicatesReplayed: batch.replayed,
+    showNew: (ids) => { fresh = ids; reload(); },
     selectedIds: () => selected.slice(),
     table
   };

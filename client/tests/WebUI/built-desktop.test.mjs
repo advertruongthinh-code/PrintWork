@@ -110,8 +110,7 @@ test("a batch publishes the selected drafts and clears the selection", async () 
   await page.key("ArrowDown");
   await page.key("a", true);
   await page.until("document.getElementById('exportOrdersBadge').textContent === '" + c.expected_ids.length + "'");
-  await page.click("#ordBatchPublishBtn");
-  await page.click("#pwConfirmCard .btn-primary");
+  await page.click("#ordBatchPublishBtn"); // no question
   await page.until("document.getElementById('exportOrdersBadge').textContent === '0'");
   const { rows } = (await api("GET", "orders")).data;
   assert.deepEqual(c.expected_ids.map((id) => rows.find((r) => r.id === id).version_sort), c.expected_ids.map(() => 1));

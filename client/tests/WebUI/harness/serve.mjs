@@ -120,6 +120,13 @@ function resetOffice(dataset, actorId, theme, url) {
   settings = { workshop_unc_root: "\\\\192.168.1.10\\SanXuat", office_dropzone_unc_root: "\\\\10.0.0.10\\XuatFile", office_sanxuat_unc_root: "\\\\10.0.0.10\\SanXuat", theme_mode: theme === "dark" ? "dark" : "light" };
 }
 
+function newDraft(fields) {
+  const id = Math.max(...office.orders.map((o) => o.id)) + 1;
+  const o = { id, order_code: "PW-2026-" + String(id).padStart(6, "0"), status: "pending", published_at: null, file_version: 0, revision: 1, assignee_username: office.actor.username, assignee_display_name: office.actor.display_name, ds923_status: "in_dropzone", ds918_status: "probe_unavailable", created_at: Date.parse(office.today + "T09:00:00+07:00"), ...fields };
+  office.orders.unshift(o);
+  return o;
+}
+
 // WebOrderListResponse for a set of source orders (Core caps at 2,000 unique IDs; load_id only when complete).
 function listResponse(orders, all) {
   const truncated = orders.length > 2000;
@@ -280,15 +287,21 @@ async function officeApi(req, res, path, url) {
     office.writes.push({ method: req.method, path, body: await readBody(req) });
     return send(res, 200, { saved: false });
   }
+  if (path === "/local/api/orders" && req.method === "POST") {
+    const body = await readBody(req);
+    office.writes.push({ method: req.method, path, body });
+    if (office.faults.draft) await new Promise((r) => setTimeout(r, office.faults.draft.delay_ms));
+    const o = newDraft({ received_date: body.received_date || null, path_source_type: null });
+    announce([o.id], "draft", true);
+    return send(res, 201, detailFor(o));
+  }
   if (path === "/local/api/orders/batch-draft") {
     const body = await readBody(req);
     office.writes.push({ method: req.method, path, body });
     if (office.faults.draft) await new Promise((r) => setTimeout(r, office.faults.draft.delay_ms));
     if (!Array.isArray(body.dropzone_rel_paths) || !body.common) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
     const items = body.dropzone_rel_paths.map((rel) => {
-      const id = Math.max(...office.orders.map((o) => o.id)) + 1;
-      const o = { id, order_code: "PW-2026-" + String(id).padStart(6, "0"), status: "pending", published_at: null, file_version: 0, revision: 1, received_date: body.common.received_date || null, assignee_username: office.actor.username, assignee_display_name: office.actor.display_name, dropzone_rel_path: rel, ds923_status: "in_dropzone", ds918_status: "probe_unavailable", created_at: Date.parse(office.today + "T09:00:00+07:00") };
-      office.orders.unshift(o);
+      const o = newDraft({ received_date: body.common.received_date || null, dropzone_rel_path: rel });
       Object.assign(office.dropzone.find((f) => f.rel_path === rel) || {}, { state: "attached", attached_order_code: o.order_code });
       return detailFor(o);
     });

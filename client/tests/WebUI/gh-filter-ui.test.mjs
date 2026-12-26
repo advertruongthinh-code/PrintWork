@@ -147,16 +147,27 @@ test("edit-chip-by-double-click", async () => {
   await commit("trang_thai:draft");
   await expectRows(expectedIds("status-draft"), "draft");
   await page.eval("(document.querySelector('#ordersFilterChips [data-chip-idx]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true)");
-  let s = await state();
-  assert.equal(s.input, "trang_thai:draft");
-  assert.equal(s.chips, 0);
-  // Replace the value in place, then commit the edited chip.
-  await page.eval("(() => { const i = document.getElementById('ordersSearch'); i.focus(); i.setSelectionRange(11, i.value.length); return true; })()");
+  const inline = () => page.eval("(() => { const i = document.querySelector('#ordersFilterChips .gh-fchip-inline-edit'); return i && [i.value, document.activeElement === i]; })()");
+  const edit = () => page.eval("(document.querySelector('#ordersFilterChips [data-chip-idx]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true)");
+  assert.deepEqual(await inline(), ["trang_thai:draft", true]);
+  assert.equal((await state()).input, "");
+  // The formula is selected, so typing replaces it; a mistake stays open and says why.
+  await typeText(page, "trang_thai:");
+  await press(page, "Enter");
+  assert.deepEqual([await inline(), (await state()).code], [["trang_thai:", true], "missing_value"]);
   await typeText(page, "done");
-  s = await state();
-  assert.equal(s.input, "trang_thai:done");
   await press(page, "Enter");
   await expectRows(expectedIds("status-done"), "edited to done");
+  assert.deepEqual([await inline(), (await state()).code], [null, null]);
+  await edit();
+  await typeText(page, "trang_thai:ready");
+  await press(page, "Escape");
+  await expectRows(expectedIds("status-done"), "Esc keeps the chip");
+  assert.equal(await page.eval("document.activeElement.id"), "ordersSearch");
+  await edit();
+  await page.eval("(document.querySelector('.gh-fchip-inline-edit').value = '', true)");
+  await press(page, "Enter");
+  await waitFor("document.querySelectorAll('#ordersFilterChips [data-chip-idx]').length === 0", "an empty formula drops the chip");
   passed.add("edit-chip-by-double-click");
 });
 
