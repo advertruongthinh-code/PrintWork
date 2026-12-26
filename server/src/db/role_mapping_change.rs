@@ -360,6 +360,13 @@ fn recover_intent_inner(
         .and_then(|bytes| RoleMapping::from_json_bytes(&bytes).map(|(_, rev)| (bytes, rev)))
     {
         Ok((bytes, rev)) if rev == target_revision => bytes,
+        // The staged copy is gone, so the save was in place: this valid file is a later edit by hand.
+        Ok((bytes, _))
+            if intent.phase == RoleMappingChangePhase::Committed
+                && matches!(new_path.try_exists(), Ok(false)) =>
+        {
+            bytes
+        }
         _ => {
             let backup_bytes = fs_ops.read(backup_path).map_err(|e| {
                 AppError::internal(format!("cannot read role mapping recovery backup: {e}"))

@@ -390,6 +390,11 @@ impl Db {
             "DELETE FROM sessions WHERE expires_at < ?1 OR (revoked_at IS NOT NULL AND revoked_at < ?1)",
             params![cutoff_ms],
         )?;
+        // Database backups must not carry the SIDs of people who are no longer signed in.
+        conn.execute(
+            "UPDATE sessions SET ad_sids_json = NULL WHERE expires_at <= ?1 AND ad_sids_json IS NOT NULL",
+            params![now_ms()],
+        )?;
         Ok(changed)
     }
 

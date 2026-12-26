@@ -205,6 +205,16 @@ impl Rig {
         self.start_save(&self.boss, pairs, must_some(ram.revision(), "revision"))
     }
 
+    /// Starts again from what is in the database and on disk.
+    fn restart(&mut self) -> Result<RoleMappingRecoveryOutcome, printwork_server::error::AppError> {
+        let store = SharedRoleMappingStore::new(RoleMappingStore::empty());
+        let path = &self.h.role_mapping_path;
+        let outcome = recover_role_mapping_change(&self.h.db, path, &StdRoleMappingFs, &store);
+        self.h.state.role_mapping = store;
+        self.workshop = build_router(self.h.state.clone(), NetworkZone::WorkshopLan, None);
+        outcome
+    }
+
     async fn save(&self, pairs: Pairs<'_>) -> Value {
         let (status, body) = joined("save", self.start_boss_save(pairs)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -532,20 +542,21 @@ async fn a_stop_at_any_point_leaves_database_and_file_on_the_same_hash() {
                 HookFaultKind::Crash => rig.hooks.crash_at(point),
                 HookFaultKind::Fail => rig.hooks.fail_at(point),
             }
+            let mut events = rig.h.events.subscribe();
             let (status, _) = joined(&at, rig.start_boss_save(NEW)).await;
             assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{at}");
 
-            // A crash needs a restart, twice to see that recovery is stable; a failure recovers in place.
-            let restarts = if kind == HookFaultKind::Crash { 2 } else { 0 };
-            for _ in 0..restarts {
-                let store = SharedRoleMappingStore::new(RoleMappingStore::empty());
-                let path = &rig.h.role_mapping_path;
-                let recovered =
-                    recover_role_mapping_change(&rig.h.db, path, &StdRoleMappingFs, &store);
-                must(recovered, &at);
-                rig.h.state.role_mapping = store;
+            // A crash needs a restart, twice to see that recovery is stable. A failure recovers in place
+            // and still tells the revoked sessions, some of them twice.
+            if kind == HookFaultKind::Crash {
+                must(rig.restart(), &at);
+                must(rig.restart(), &at);
+            } else {
+                let mut told = revoked_events(&mut events);
+                told.dedup();
+                let revoked = if committed { vec![demoted.id] } else { vec![] };
+                assert_eq!(told, revoked, "{at}");
             }
-            rig.workshop = build_router(rig.h.state.clone(), NetworkZone::WorkshopLan, None);
 
             let expected = hash_of(if committed { NEW } else { OLD });
             assert_eq!(rig.ram_hash(), expected, "{at}");
@@ -570,12 +581,7 @@ async fn a_file_changed_by_hand_or_by_an_upgrade_still_revokes_everyone() {
     let kept = rig.seed_kept();
     rig.save(NEW).await;
 
-    let restart = |rig: &mut Rig| {
-        rig.h.state.role_mapping =
-            SharedRoleMappingStore::new(RoleMappingStore::load(&rig.h.role_mapping_path));
-        rig.workshop = build_router(rig.h.state.clone(), NetworkZone::WorkshopLan, None);
-    };
-    restart(&mut rig);
+    must(rig.restart(), "restart");
     rig.assert_kept(&kept, "same file").await;
 
     let mut pairs = NEW.to_vec();
@@ -584,10 +590,75 @@ async fn a_file_changed_by_hand_or_by_an_upgrade_still_revokes_everyone() {
         std::fs::write(&rig.h.role_mapping_path, mapping_json_from_pairs(&pairs)),
         "edit file",
     );
-    restart(&mut rig);
+    must(rig.restart(), "restart");
     rig.assert_revoked(&kept, "edited file").await;
     let (status, body) = rig.me(&rig.boss).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+}
+
+#[tokio::test]
+async fn a_hand_edit_over_a_leftover_committed_save_loads_only_when_valid() {
+    let mut edited = NEW.to_vec();
+    edited.remove(1);
+    for point in [HookPoint::AfterCommit, HookPoint::BeforeCleanup] {
+        for (name, file, loads) in [
+            (
+                "edited",
+                mapping_json_from_pairs(&edited),
+                Some(hash_of(&edited)),
+            ),
+            ("put back", mapping_json_from_pairs(OLD), Some(hash_of(OLD))),
+            ("broken", "{\"schema_version\": 1".to_string(), None),
+        ] {
+            let at = format!("{name} {point:?}");
+            let mut rig = Rig::new().await;
+            let kept = rig.seed_kept();
+            rig.hooks.crash_at(point);
+            joined(&at, rig.start_boss_save(NEW)).await;
+            must(std::fs::write(&rig.h.role_mapping_path, &file), &at);
+
+            for _ in 0..2 {
+                assert_eq!(rig.restart().is_ok(), loads.is_some(), "{at}");
+                assert_eq!(rig.ram().hash(), loads.as_deref(), "{at}");
+            }
+            let intent = must(rig.h.db.get_role_mapping_change(), &at);
+            assert_eq!(intent.is_some(), loads.is_none(), "{at}");
+            let on_disk = must(std::fs::read_to_string(&rig.h.role_mapping_path), &at);
+            assert_eq!(on_disk, file, "{at}");
+            rig.assert_revoked(&kept, &at).await;
+            assert_eq!(rig.me(&rig.boss).await.0, StatusCode::UNAUTHORIZED, "{at}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_committed_save_whose_rename_was_lost_still_rolls_forward() {
+    let mut rig = Rig::new().await;
+    let kept = rig.seed_kept();
+    rig.hooks.crash_at(HookPoint::AfterCommit);
+    joined("save", rig.start_boss_save(NEW)).await;
+    let intent = must(rig.h.db.get_role_mapping_change(), "read intent");
+    let intent = must_some(intent, "intent");
+    let main = rig.h.role_mapping_path.clone();
+    let staged = printwork_server::role_mapping::temp_new_path(&main, &intent.operation_id);
+    must(std::fs::rename(&main, must(staged, "staged path")), "undo");
+    must(std::fs::write(&main, mapping_json_from_pairs(OLD)), "old");
+
+    must(rig.restart(), "restart");
+    assert_eq!(rig.ram_hash(), hash_of(NEW));
+    rig.assert_kept(&kept, "rolled forward").await;
+}
+
+#[tokio::test]
+async fn the_hourly_purge_forgets_the_sids_of_expired_sessions() {
+    let rig = Rig::new().await;
+    let kept = rig.seed_kept();
+    let expired = rig.seed_demoted();
+    rig.sql("UPDATE sessions SET expires_at = 1 WHERE username = 'demoted'");
+    assert_eq!(must(rig.h.db.purge_expired_sessions(0), "purge"), 0);
+    let row = rig.row(expired.id);
+    assert_eq!((row.ad_sids_json, row.revoked_at), (None, None));
+    rig.assert_kept(&kept, "after the purge").await;
 }
 
 #[tokio::test]
@@ -672,6 +743,80 @@ async fn event_streams_end_only_for_revoked_sessions() {
             assert_eq!(next_event(body).await.as_deref(), Some("catalog.updated"));
         }
     }
+}
+
+#[tokio::test]
+async fn web_sockets_end_only_for_revoked_sessions() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    /// The type of the next event; `None` when the server closes the socket.
+    async fn next_event(socket: &mut TcpStream) -> Option<String> {
+        let mut head = [0; 2];
+        must(within("frame", socket.read_exact(&mut head)).await, "frame");
+        if head[0] == 0x88 {
+            return None;
+        }
+        assert_eq!(head[0], 0x81, "a whole text frame");
+        let size = match head[1] {
+            126 => usize::from(must(socket.read_u16().await, "frame size")),
+            size => usize::from(size),
+        };
+        let mut text = vec![0; size];
+        must(
+            within("frame", socket.read_exact(&mut text)).await,
+            "frame text",
+        );
+        let event: Value = must(serde_json::from_slice(&text), "event JSON");
+        Some(must_some(event["type"].as_str(), "event type").to_string())
+    }
+
+    let rig = Rig::new().await;
+    let kept = rig.seed_kept();
+    let demoted = rig.seed_demoted();
+    let listener = must(TcpListener::bind("127.0.0.1:0").await, "bind");
+    let address = must(listener.local_addr(), "address");
+    let service = rig
+        .workshop
+        .clone()
+        .into_make_service_with_connect_info::<SocketAddr>();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await });
+    let open = async |token: &str| {
+        let mut socket = must(TcpStream::connect(address).await, "connect");
+        let request = format!(
+            "GET /api/events HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n\
+             X-PrintWork-Client-Version: 1.0.0\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+             Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {}\r\n\r\n",
+            websocket_key()
+        );
+        must(socket.write_all(request.as_bytes()).await, "handshake");
+        let mut reply = Vec::new();
+        while !reply.ends_with(b"\r\n\r\n") {
+            reply.push(must(within("reply", socket.read_u8()).await, "reply"));
+        }
+        let reply = String::from_utf8_lossy(&reply).to_string();
+        assert!(reply.starts_with("HTTP/1.1 101"), "{reply}");
+        assert_eq!(
+            next_event(&mut socket).await.as_deref(),
+            Some("stream_ready")
+        );
+        socket
+    };
+    let mut kept_socket = open(&kept.token).await;
+    let mut demoted_socket = open(&demoted.token).await;
+
+    rig.save(NEW).await;
+    let item = json!({ "name": "Can bong" });
+    let uri = "/api/catalogs/post-processes";
+    let (status, body) = send(&rig.workshop, "POST", uri, Some(&kept.token), Some(item)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let told = next_event(&mut demoted_socket).await;
+    assert_eq!(told.as_deref(), Some("session_revoked"));
+    assert_eq!(next_event(&mut demoted_socket).await, None);
+    let told = next_event(&mut kept_socket).await;
+    assert_eq!(told.as_deref(), Some("catalog.updated"));
+    server.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
