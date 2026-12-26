@@ -1,4 +1,4 @@
-// "Lenh san xuat" view: 20-column windowed table, GitHub-style filter bar (gh-filter-engine.js), scope, columns, batch bar, export.
+// "Lenh san xuat" view: 21-column windowed table, GitHub-style filter bar (gh-filter-engine.js), scope, columns, batch bar, export.
 import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, loadOrders, scopeBounds, dueIso, isoFromMs, time12, fmtDate, fmtShort, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, STATUS_META, nasLabel, zoneLabel } from "../core/store.js";
 import { createTable } from "../core/table-controller.js";
 import { openPopover, closePopover, popoverOpen, popItem, popSep, showToast } from "../core/confirm-modal.js";
@@ -9,19 +9,20 @@ import { openCalendar } from "../core/pw-calendar-widget.js";
 import { createBatchBar } from "./orders-batch.js";
 import { createRowEditor } from "./orders-edit.js";
 import { createFilterBar } from "./filter-bar.js";
+import { DELIVERY_ORDER, summaryPills } from "./delivery.js";
 import { openColumnMenu, openGroupMenu, openColumnPicker } from "./orders-menus.js";
 
 // Mockup DEFAULT_ORDERS_COLS (order, widths, default visibility).
 const COLS = [
   ["code", "Col_Code", 122, true, true], ["version", "Col_FileVersion", 84, true], ["customer", "Col_Customer", 164, true],
-  ["status", "Col_Status", 122, true], ["printer", "Col_Printer", 128, true], ["material", "Col_Material", 154, true],
+  ["status", "Col_Status", 122, true], ["delivery", "Col_Delivery", 168, false], ["printer", "Col_Printer", 128, true], ["material", "Col_Material", 154, true],
   ["performer", "Col_Performer", 118, true], ["area", "Kpi_TotalAreaShort", 120, true, false, true], ["due", "Office_Col_Due", 128, true],
   ["seenAt", "Office_Col_SeenAt", 144, true], ["zone", "Col_LastNetworkZone", 148, true], ["received", "Col_ReceivedDate", 102, false],
   ["doneAt", "Col_DoneAt", 152, false], ["dims", "Col_Dimensions", 128, false], ["qty", "Detail_Quantity", 86, false, false, true],
   ["finishes", "Col_PostProcesses", 156, false], ["assignee", "Kanban_Assignee", 118, false], ["ds923", "Office_Col_Ds923", 118, false],
   ["ds918", "Office_Col_Ds918", 128, false], ["note", "Detail_Notes", 180, false]
 ];
-const READ_ONLY = new Set(["code", "version", "area", "doneAt", "assignee", "ds923", "ds918", "seenAt", "zone"]);
+const READ_ONLY = new Set(["code", "version", "area", "doneAt", "assignee", "ds923", "ds918", "seenAt", "delivery", "zone"]);
 const LABEL_KEY = Object.fromEntries(COLS.map((c) => [c[0], c[1]]));
 const colLabel = (key) => t(LABEL_KEY[key] || key);
 // The header names the area unit; the filter bar and the menus use the plain column name.
@@ -59,6 +60,7 @@ export function initOrders(app) {
       if (key === "qty") return r.qty;
       if (key === "finishes") return (r.finishes || []).join(", ");
       if (key === "status") return statusKeys.indexOf(r.status);
+      if (key === "delivery") return r.delivery ? DELIVERY_ORDER.indexOf(r.delivery) : null;
       if (key === "dims") return dimsMm(r) ? dimsMm(r)[0] * dimsMm(r)[1] : null;
       return r[key] === undefined ? null : r[key];
     },
@@ -139,6 +141,18 @@ export function initOrders(app) {
     filter.refresh(); // free text searches the visible columns only
     fitOnce();
   }
+  // An older server tells nothing about deliveries: the column is then not offered at all.
+  let away = null; // {col, at}: the column while it is out of the list
+  function offerDelivery() {
+    if (!store.rows.length) return;
+    const at = cols.findIndex((c) => c.key === "delivery");
+    const known = store.rows.some((r) => typeof r.delivery_seq === "number");
+    if (known === (at >= 0)) return;
+    if (known) cols.splice(away.at, 0, away.col);
+    else away = { col: cols.splice(at, 1)[0], at };
+    table.render();
+  }
+  store.on("rows", offerDelivery);
   let fitted = false;
   function fitOnce() {
     if (fitted || !store.rows.length || wrap.offsetParent === null) return;
@@ -164,11 +178,12 @@ export function initOrders(app) {
   const CELL_CLASS = {
     code: "cell-code num", customer: "cell-primary", printer: "cell-secondary", material: "cell-secondary", performer: "cell-secondary", assignee: "cell-secondary",
     area: "num cell-primary", received: "num cell-muted", doneAt: "num cell-muted", seenAt: "num cell-muted", dims: "num cell-secondary", qty: "num cell-primary",
-    ds923: "cell-secondary", ds918: "cell-secondary", zone: "cell-secondary", note: "cell-muted"
+    ds923: "cell-secondary", ds918: "cell-secondary", zone: "cell-secondary", note: "cell-muted", delivery: "cell-muted"
   };
-  const DASHED = new Set(["printer", "material", "performer", "assignee", "received", "doneAt", "seenAt", "dims", "note"]);
+  const DASHED = new Set(["printer", "material", "performer", "assignee", "received", "doneAt", "seenAt", "delivery", "dims", "note"]);
   function cellOf(r, c) {
     if (c.key === "status") return { k: "s" + r.status, make: (td) => td.appendChild(badge(r.status)) };
+    if (c.key === "delivery" && r.delivery) return { k: "d" + JSON.stringify(r.delivery_summary), make: (td) => td.appendChild(summaryPills(r.delivery_summary)) };
     if (c.key === "finishes" && r.finishes && r.finishes.length) {
       return {
         k: "f" + r.finishes.join("\n"),

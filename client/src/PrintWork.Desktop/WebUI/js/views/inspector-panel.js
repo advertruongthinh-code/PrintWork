@@ -6,6 +6,7 @@ import { requestConfirm, askText, showToast, openPopover, closePopover, popItem,
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import * as fields from "../core/order-fields.js";
 import { printerLabel } from "./orders-menus.js";
+import { deliveryBlock } from "./delivery.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 function svgEl(tag, attrs) {
@@ -527,6 +528,11 @@ export function initInspector(app) {
     hero.appendChild(area);
     b.appendChild(hero);
     b.appendChild(errorRow("rpCustErr", "pw-err-flush"));
+    const delivery = isOffice() && !source.load ? deliveryBlock(detail) : null;
+    if (delivery) {
+      b.appendChild(delivery);
+      b.appendChild(el("div", "rp-section-sep"));
+    }
 
     const late = isOverdue({ status: draft.status, due_sort: draft.due }, store.todayIso) ? " pw-danger" : "";
     const dueText = draft.due === null ? t("DeliveryPicker_Unscheduled") : fmtDateTime(draft.due * 1000);

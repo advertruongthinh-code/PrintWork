@@ -309,6 +309,38 @@ namespace PrintWork.Core.Tests
             Assert.Empty(f.Http.Paths("POST /api/orders/2/seen"));
         }
 
+        // ---- Office --------------------------------------------------------------------------------------------------
+
+        [Theory]
+        [InlineData("waiting_device", false, "loc:Delivery_StateWaitingDevice")]
+        [InlineData("sent", false, "loc:Delivery_StateSent")]
+        [InlineData("received", false, "loc:Delivery_StateReceivedMachineCount:1|2")]
+        [InlineData("seen", false, "loc:Delivery_StateSeen")]
+        [InlineData("seen", true, "loc:Delivery_StateSeen, loc:Delivery_SeenQueuedOffline")]
+        public void The_exported_delivery_reads_as_on_screen(string state, bool offline, string expected)
+        {
+            var summary = new DeliverySummary { AggregateState = state, TargetDeviceCount = 2, ReceivedDeviceCount = 1, SeenQueuedOffline = offline };
+            Assert.Equal(expected, ClientXlsxExporter.DeliveryText(summary, new TestLocalizationProvider()));
+        }
+
+        [Fact]
+        public async Task An_ack_reaches_the_office_table_although_the_revision_stays()
+        {
+            using var f = new BridgeFixture(d => d.Orders.Single(o => o.Id == 2).DeliverySummary = new DeliverySummary { AggregateState = "sent", TargetDeviceCount = 2 });
+            f.SignIn("mgr-1");
+            async Task<JsonElement> RowAsync() => (await f.SendAsync("GET", "orders", null, 200)).GetProperty("rows").EnumerateArray().Single(r => r.GetProperty("id").GetInt64() == 2);
+            JsonElement before = await RowAsync();
+            Assert.Equal("sent", before.GetProperty("delivery").GetString());
+            Assert.Equal(JsonValueKind.Null, before.GetProperty("delivery_seq").ValueKind);
+
+            f.Data.Orders.Single(o => o.Id == 2).DeliverySummary = new DeliverySummary { AggregateState = "received", TargetDeviceCount = 2, ReceivedDeviceCount = 1 };
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed", OrderIds = new List<long> { 2 } });
+            JsonElement after = await RowAsync();
+            Assert.Equal("received", after.GetProperty("delivery").GetString());
+            Assert.Equal(1, after.GetProperty("delivery_summary").GetProperty("received_device_count").GetInt32());
+            Assert.Equal(before.GetProperty("revision").GetInt64(), after.GetProperty("revision").GetInt64());
+        }
+
         private static void Give(OfficeQaDatasetResult data, long id)
         {
             OrderListItemResponse order = data.Orders.Single(o => o.Id == id);

@@ -1653,4 +1653,30 @@
   <data name="Admin_AddMaterial" xml:space="preserve"><value>Thêm</value></data>
   <data name="Arch_ListTabTip" xml:space="preserve"><value>Danh sách gói lưu trữ</value></data>
   <data name="Arch_FilterNotApplied" xml:space="preserve"><value>Bộ lọc này chưa áp dụng, bảng vẫn theo điều kiện trước.</value></data>
+  <data name="Col_Delivery" xml:space="preserve"><value>Lệnh tới xưởng</value></data>
+  <data name="Delivery_DevicesAriaLabel" xml:space="preserve"><value>Trạng thái từng máy xưởng</value></data>
+  <data name="Delivery_StateWaitingDevice" xml:space="preserve"><value>Chờ máy xưởng</value></data>
+  <data name="Delivery_StateSent" xml:space="preserve"><value>Đã gửi</value></data>
+  <data name="Delivery_StateReceivedMachine" xml:space="preserve"><value>Đã nhận (máy)</value></data>
+  <data name="Delivery_StateReceivedMachineCount" xml:space="preserve"><value>Đã nhận (máy) {0}/{1}</value></data>
+  <data name="Delivery_StateSeen" xml:space="preserve"><value>Đã xem</value></data>
+  <data name="Delivery_SeenQueuedOffline" xml:space="preserve"><value>gửi bù</value></data>
+  <data name="Delivery_WaitingSinceLabel" xml:space="preserve"><value>Chờ từ</value></data>
+  <data name="Delivery_SentAtLabel" xml:space="preserve"><value>Gửi lúc</value></data>
+  <data name="Delivery_SentAtWave" xml:space="preserve"><value>{0} · Đợt {1}</value></data>
+  <data name="Delivery_WaitingNote" xml:space="preserve"><value>Thợ {0} chưa đăng nhập trên máy xưởng nào. Máy nào đăng nhập sau sẽ tự nhận lệnh.</value></data>
+  <data name="Delivery_ReceivedMachineNote" xml:space="preserve"><value>Máy xưởng đã có lệnh, chưa chắc thợ đã đọc.</value></data>
+  <data name="Delivery_SeenOfflineNote" xml:space="preserve"><value>Thợ mở lệnh lúc mất mạng, giờ xem tính lúc máy chủ nhận.</value></data>
+  <data name="Delivery_DeviceNotReceived" xml:space="preserve"><value>Máy chưa báo nhận.</value></data>
+  <data name="Delivery_DeviceReceivedAt" xml:space="preserve"><value>Máy nhận lúc {0}</value></data>
+  <data name="Delivery_DeviceSeenAt" xml:space="preserve"><value>{0} xem lúc {1}</value></data>
+  <data name="Delivery_DeviceDoneNoNeed" xml:space="preserve"><value>Lệnh đã hoàn thành, máy này không cần nhận nữa.</value></data>
+  <data name="Delivery_WaveReasonFileReplaced" xml:space="preserve"><value>Gửi lại do thay tệp. Dấu của đợt trước không còn tính.</value></data>
+  <data name="Delivery_WaveReasonPrinterChanged" xml:space="preserve"><value>Gửi lại do đổi máy in. Dấu của đợt trước không còn tính.</value></data>
+  <data name="Delivery_WaveReasonReopened" xml:space="preserve"><value>Gửi lại do mở lại lệnh. Dấu của đợt trước không còn tính.</value></data>
+  <data name="Delivery_WaveReasonSpecChanged" xml:space="preserve"><value>Gửi lại do sửa thông số in. Dấu của đợt trước không còn tính.</value></data>
+  <data name="Delivery_WaveReasonReassigned" xml:space="preserve"><value>Gửi lại do đổi thợ in. Dấu của đợt trước không còn tính.</value></data>
+  <data name="Delivery_WaveReasonGeneric" xml:space="preserve"><value>Đợt giao mới. Dấu của đợt trước không còn tính.</value></data>
+  <data name="Delivery_LegacySeenAt" xml:space="preserve"><value>Đã xem lúc {0}</value></data>
+  <data name="Delivery_SeenDeviceUnknown" xml:space="preserve"><value>Không rõ máy nào đã xem lệnh này.</value></data>
 </root>

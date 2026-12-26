@@ -199,3 +199,44 @@ test("fitting a column to its content measures each cell in its own font", async
   await app.dblclick("#" + await app.eval("document.querySelector('" + cell + "').closest('table').id") + " [data-col-resize]");
   assert.deepEqual(await app.eval("(() => { const n = document.querySelector('" + cell + "'); return [n.scrollWidth <= n.clientWidth, n.offsetWidth < 400]; })()"), [true, true]);
 });
+
+test("the delivery column is offered, hidden at first, once the server knows deliveries; an older one shows nothing new", async () => {
+  const picker = async () => {
+    await app.click("#ordersColsBtn");
+    const list = await app.eval("Array.from(document.querySelectorAll('#sharedPopover [data-pcol]')).map((b) => [b.dataset.pcol, b.getAttribute('aria-pressed')])");
+    await app.key("Escape");
+    return list;
+  };
+  await app.open({ rows: 60 });
+  assert.equal((await picker()).some((c) => c[0] === "delivery"), false);
+
+  const rows = (await app.orders()).rows;
+  const [a, b, c] = rows.filter((r) => r.status === "ready").map((r) => r.id);
+  const sum = (aggregate_state, more) => Object.assign({ delivery_seq: 1, sent_at: 1, target_device_count: 2, received_device_count: 1, seen_device_count: 0, first_received_at: 2, first_seen_at: null, seen_queued_offline: false, aggregate_state, wave_reason: null }, more);
+  await app.control({ order: { id: a, delivery_seq: 1, delivery_summary: sum("received") } });
+  await app.control({ order: { id: b, delivery_seq: 1, delivery_summary: sum("seen", { seen_queued_offline: true, seen_device_count: 1 }) } });
+  await app.control({ order: { id: c, delivery_seq: 0 }, event: "local.refresh", data: { scope: "orders", generation: 50 } });
+  await app.until(async () => (await picker()).some((x) => x[0] === "delivery"), "column offered");
+  const list = await picker();
+  assert.deepEqual(list[list.findIndex((x) => x[0] === "status") + 1], ["delivery", "false"]);
+  assert.equal((await keys()).includes("delivery"), false);
+
+  await app.click("#ordersColsBtn");
+  await app.eval("(document.querySelector('#sharedPopover [data-pcol=\"delivery\"]').click(), true)");
+  await app.key("Escape");
+  const cell = (id) => app.until(() => app.eval("(() => { const n = document.querySelector('#ordersTbody tr[data-id=\"" + id + "\"] [data-col-key=\"delivery\"]'); return n && [n.textContent, Array.from(n.querySelectorAll('.badge')).map((x) => x.className)]; })()"), "cell " + id);
+  const tr = (key, ...args) => app.eval("import('/js/core/store.js').then((m) => m.t(..." + JSON.stringify([key, ...args]) + "))");
+  assert.deepEqual(await cell(a), [await tr("Delivery_StateReceivedMachineCount", 1, 2), ["badge badge-ready"]]);
+  assert.deepEqual(await cell(b), [(await tr("Delivery_StateSeen")) + (await tr("Delivery_SeenQueuedOffline")), ["badge badge-done", "badge badge-draft"]]);
+  assert.deepEqual(await cell(c), ["\u2014", []]);
+
+  // The advanced filter knows no such field, so the column menu does not offer it.
+  await app.eval("(document.querySelector('th[data-col-key=\"delivery\"]').scrollIntoView({ inline: 'center' }), true)");
+  await app.click('[data-cf-col="delivery"]');
+  const filterLabel = await tr("Office_FilterByValue");
+  assert.equal(await app.eval("document.getElementById('sharedPopover').textContent.includes(" + JSON.stringify(filterLabel) + ")"), false);
+  await app.key("Escape");
+  await app.menu("delivery", 1);
+  await app.until(async () => (await app.eval("document.querySelector('#ordersTbody tr[data-row-idx]').dataset.id")) === String(b), "seen first");
+  assert.deepEqual(app.errors, []);
+});

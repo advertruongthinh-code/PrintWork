@@ -60,6 +60,9 @@ export function projectOrder(o, includeZone) {
     ds923: o.status === "pending" && !o.published_at && o.path_source_type === null ? "awaiting_file" : o.ds923_status || "",
     ds918: o.ds918_status || "",
     note: blank(o.note),
+    delivery: o.delivery_summary ? o.delivery_summary.aggregate_state : null,
+    delivery_summary: o.delivery_summary || null,
+    delivery_seq: o.delivery_seq === undefined ? null : o.delivery_seq,
     performer_username: o.performer_username || null,
     assignee_username: o.assignee_username || ""
   };

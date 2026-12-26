@@ -235,8 +235,8 @@ namespace PrintWork.Desktop.Services
                 mine.State = result.Milestone;
                 if (seen)
                 {
-                    mine.SeenAt = Tick();
                     mine.SeenQueuedOffline = (bool?)item["queued_offline"] == true;
+                    mine.SeenAt = Tick();
                     order.SeenAt ??= mine.SeenAt;
                 }
             }

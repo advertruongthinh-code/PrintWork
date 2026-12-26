@@ -64,6 +64,17 @@ namespace PrintWork.Core.Contracts
         [JsonPropertyName("seenAt_sort")]
         public long? SeenAtSort { get; set; }
 
+        /// <summary>State of the current delivery over all workshop PCs; null when the server has none to tell.</summary>
+        [JsonPropertyName("delivery")]
+        public string? Delivery { get; set; }
+
+        [JsonPropertyName("delivery_summary")]
+        public DeliverySummary? DeliverySummary { get; set; }
+
+        /// <summary>Null from a server without delivery milestones: the page then offers no delivery column.</summary>
+        [JsonPropertyName("delivery_seq")]
+        public int? DeliverySeq { get; set; }
+
         // Manager only; never written for other roles.
         [JsonPropertyName("zone")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

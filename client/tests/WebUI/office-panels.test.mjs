@@ -495,3 +495,62 @@ test("Every control in the panels has a name", async () => {
   await press(page, "Enter");
   await waitFor("document.activeElement.classList.contains('week-item') && document.activeElement.getAttribute('aria-pressed') === 'true'", "card opened by keyboard");
 });
+
+test("the detail tells how far an order came at the workshop, PC by PC, and nothing with an older server", async () => {
+  await boot("coord-1");
+  const row = await openRow("ready");
+  assert.equal(await page.eval("Boolean(" + q(".rp-delivery") + ")"), false);
+
+  const tr = (key, ...args) => page.eval("import('/js/core/store.js').then((m) => m.t(..." + JSON.stringify([key, ...args]) + "))");
+  const when = (ms) => page.eval("import('/js/core/store.js').then((m) => m.fmtDateTime(" + ms + "))");
+  const T = Date.parse("2026-12-02T08:10:00+07:00");
+  const pc = (device_id, state, more) => Object.assign({ device_id, state, sent_at: T, received_at: state === "sent" ? null : T, seen_at: state === "seen" ? T + 60000 : null, seen_queued_offline: false, performer_username: "an.nv" }, more);
+  const order = { id: row.id, performer_username: "an.nv", performer_display_name: "An" };
+  // Texts of the block, line by line; the badges by class.
+  const block = () => page.eval("(() => { const n = " + q(".rp-delivery") + "; if (!n) return null; const l = Array.from(n.querySelectorAll('.prop-label, .prop-val-static, .dv-note, .dv-pc, .dv-sub, .rp-hist-item:not(:has(.dv-line))')); return { lines: l.map((x) => x.textContent), badges: Array.from(n.querySelectorAll('.badge')).map((x) => x.className.replace('badge badge-', '')), items: n.querySelectorAll('[role=\"list\"] > [role=\"listitem\"]').length }; })()");
+  let was = null;
+  async function show(state, summary, deliveries, more) {
+    await control({ order: Object.assign({}, order, { seen_at: null, delivery_seq: 1 }, more, { deliveries, delivery_summary: summary && Object.assign({ delivery_seq: 1, sent_at: T, target_device_count: deliveries.length, received_device_count: 0, seen_device_count: 0, first_received_at: null, first_seen_at: null, seen_queued_offline: false, aggregate_state: state, wave_reason: null }, summary) }), event: "orders_changed", data: { order_ids: [row.id] } });
+    const before = JSON.stringify(was);
+    for (let i = 0; i < 240; i++) {
+      const now = await block();
+      if (JSON.stringify(now) !== before) return (was = now);
+      await sleep(25);
+    }
+    throw new Error("The block did not change for " + state);
+  }
+  const head = await tr("Col_Delivery");
+  const sent = await tr("Delivery_StateSent");
+  const received = await tr("Delivery_StateReceivedMachine");
+  const seen = await tr("Delivery_StateSeen");
+  const late = await tr("Delivery_SeenQueuedOffline");
+
+  let b = await show("waiting_device", {}, []);
+  assert.deepEqual(b, { lines: [head, await tr("Delivery_StateWaitingDevice"), await tr("Delivery_WaitingNote", "An"), await tr("Delivery_WaitingSinceLabel"), await when(T)], badges: ["sync"], items: 0 });
+
+  b = await show("sent", {}, [pc("PC-1", "sent")]);
+  assert.deepEqual(b.lines, [head, sent, await tr("Delivery_SentAtLabel"), await when(T), "PC-1", await tr("Delivery_DeviceNotReceived")]);
+
+  b = await show("received", { received_device_count: 1, delivery_seq: 2, wave_reason: "file_replaced" }, [pc("PC-1", "received"), pc("PC-2", "sent")], { delivery_seq: 2 });
+  assert.deepEqual(b.lines, [head, await tr("Delivery_StateReceivedMachineCount", 1, 2), await tr("Delivery_ReceivedMachineNote"), await tr("Delivery_SentAtLabel"),
+    await tr("Delivery_SentAtWave", await when(T), 2), await tr("Delivery_WaveReasonFileReplaced"),
+    "PC-1", await tr("Delivery_DeviceReceivedAt", await when(T)), "PC-2", await tr("Delivery_DeviceNotReceived")]);
+  assert.deepEqual([b.badges, b.items], [["ready", "ready", "draft"], 2]);
+
+  b = await show("seen", { seen_device_count: 1, received_device_count: 1, seen_queued_offline: true, delivery_seq: 3, wave_reason: null }, [pc("PC-1", "seen", { seen_queued_offline: true })], { seen_at: T + 60000 });
+  assert.deepEqual(b.lines, [head, seen + late, await tr("Delivery_SeenOfflineNote"), await tr("Delivery_SentAtLabel"), await tr("Delivery_SentAtWave", await when(T), 3), await tr("Delivery_WaveReasonGeneric"),
+    "PC-1", await tr("Delivery_DeviceSeenAt", "An", await when(T + 60000))]);
+  assert.deepEqual(b.badges, ["done", "draft", "done", "draft"]);
+
+  // Seen before the upgrade, or from a PC without a usable name: the PCs keep their own state.
+  const unknown = await tr("Delivery_SeenDeviceUnknown");
+  b = await show("seen", {}, [pc("PC-1", "received")], { seen_at: T });
+  assert.deepEqual(b.lines.slice(-4), ["PC-1", await tr("Delivery_DeviceReceivedAt", await when(T)), (await tr("Delivery_LegacySeenAt", await when(T))) + unknown, unknown]);
+  b = await show("seen", {}, [], { seen_at: T });
+  assert.equal(b.items, 1);
+
+  b = await show("received", { received_device_count: 1 }, [pc("PC-1", "received"), pc("PC-2", "sent")], { status: "done", done_at: T });
+  assert.equal(b.lines[b.lines.length - 1], await tr("Delivery_DeviceDoneNoNeed"));
+
+  assert.equal(await show("", null, [], { status: "pending", done_at: null }), null); // the server has nothing to tell, as for a cancelled order
+});

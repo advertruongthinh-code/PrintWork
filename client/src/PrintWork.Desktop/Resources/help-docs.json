@@ -105,6 +105,15 @@
           ]
         },
         {
+          "heading": "Lệnh tới xưởng",
+          "body": "Ngăn chi tiết của lệnh đã phát hành cho biết lệnh đang ở bước nào: 'Chờ máy xưởng', 'Đã gửi', 'Đã nhận (máy)' hoặc 'Đã xem', kèm trạng thái từng máy xưởng.",
+          "bullets": [
+            "'Đã nhận (máy)' là máy xưởng tự báo đã có lệnh, chưa chắc thợ đã đọc. 'Đã xem' là thợ đã mở lệnh trên máy đó.",
+            "Thay tệp, đổi máy in, đổi thợ in, sửa thông số in hoặc mở lại lệnh thì lệnh được gửi lại, dấu của lần trước không còn tính.",
+            "Muốn xem ngay trên bảng: bấm 'Cột hiển thị' rồi bật cột 'Lệnh tới xưởng'."
+          ]
+        },
+        {
           "heading": "Lọc & Thao tác hàng loạt",
           "body": "Bấm biểu tượng phễu trên tiêu đề cột để lọc theo nhiều giá trị, hoặc gõ điều kiện vào ô lọc phía trên bảng.",
           "bullets": [
