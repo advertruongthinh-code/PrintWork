@@ -137,8 +137,10 @@ export function createUpdateView(root, { t, onStart, onExit, onCheck }) {
     primaryBtn.textContent = t(failed ? "Update_Retry" : "Login_UpdateNow");
     primaryBtn.disabled = BUSY_STATES.includes(state) || (failed && status.can_retry !== true);
     exitBtn.disabled = status.can_exit !== true;
-    // A focused button that turns disabled would drop focus to the page body.
-    if (focused && (focused === title || focused.disabled)) focus();
+    // A focused button that turns disabled would drop focus to the page body. The title keeps it while the update runs: on Exit a second Enter would close the program.
+    if (focused && (focused === title || focused.disabled)) {
+      if (BUSY_STATES.includes(state)) title.focus(); else focus();
+    }
   }
 
   return { render, focus };

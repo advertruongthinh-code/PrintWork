@@ -263,6 +263,18 @@ test("a required update whose manifest cannot be read says so and can be tried a
   await page.close();
 });
 
+test("Enter tries a failed required update again and never reaches Exit", async () => {
+  const page = await browser.open("required-down", { ready: "document.activeElement.classList.contains('btn-primary')" });
+  await page.run(() => { window.took = []; document.addEventListener("focusin", (e) => window.took.push(e.target.id || (e.target.classList.contains("btn-primary") ? "primary" : "exit"))); });
+  for (let i = 1; i <= 2; i++) {
+    await page.key("Enter");
+    await page.until(`window.took.filter((x) => x !== "updTitle").length === ${i}`);
+    await page.until("document.querySelector('#updateView .form-err').textContent");
+  }
+  assert.deepEqual(await page.run(() => window.took), ["updTitle", "primary", "updTitle", "primary"]);
+  await page.close();
+});
+
 test("a message in the footer of Settings takes the place of the version text only", async () => {
   for (const size of [undefined, { width: 220, height: 227 }]) {
     const page = await browser.open("bad-folder", size);
