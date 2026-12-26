@@ -1904,6 +1904,7 @@
           </button>
           <button type="button" class="date-nav-step" id="calNextBtn" data-tip="Tháng sau" aria-label="Tháng sau"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></button>
         </div>
+        <button type="button" class="gh-fchip hidden" id="calPrinterChip"><span class="gh-fchip-vals" id="calPrinterChipText"></span><span class="gh-fchip-x"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span></button>
       </div>
       <div class="search-box hidden" id="calSearchWrap" style="flex:1 1 0;min-width:96px;width:auto;">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--ink-muted)" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
@@ -6967,6 +6968,7 @@
       const items = [
         hasPendingPub ? `<button class="pop-item" data-obs="done"><span>Hoàn thành</span></button>` : "",
         hasDone ? `<button class="pop-item" data-obs="reopen"><span>Mở lại</span></button>` : "",
+        `<button class="pop-item" data-obs="duplicate"><span>Nhân bản thành Nháp</span></button><div class="pop-sep"></div>`,
         hasNonCancel ? `<button class="pop-item" data-obs="cancelled" style="color:var(--danger);"><span>Hủy lệnh</span></button>` : "",
         hasDraft ? `<button class="pop-item" data-obs="del_draft" style="color:var(--danger);"><span>Xóa nháp</span></button>` : "",
         hasPubOrCancel ? `<button class="pop-item" data-obs="soft_del" style="color:var(--danger);"><span>Xóa mềm</span></button>` : ""
@@ -6986,6 +6988,13 @@
             const actor = state.role === "manager" ? "Quản lý sản xuất - Phạm Minh" : "Lê Thu Hà";
             targets.forEach((o) => { o.status = "ready"; o.events.unshift(`Mở lại · ${actor} (${state.role === "manager" ? "manager_override" : r})`); });
             showToast(`Đã mở lại ${targets.length} lệnh`); renderAll();
+          }});
+          return;
+        }
+        if (act === "duplicate") {
+          requestConfirm({ host: hostKey, actionKey: "batch_duplicate", message: `Nhân bản ${list.length} lệnh thành nháp?`, danger: false, requireReason: false, allowSuppress: false, onConfirm: () => {
+            list.forEach((o) => { duplicateAsDraft(o); state.selectedTableIds.delete(o.id); state.calSelectedIds.delete(o.id); });
+            showToast(`Nhân bản thành Nháp. Thành công ${list.length} mục, lỗi 0 mục.`); renderAll();
           }});
           return;
         }
@@ -7251,6 +7260,11 @@
     ORDERS.unshift(o);
     return o;
   }
+  // The copy keeps the values and waits for its own file; it has no delivery date.
+  function duplicateAsDraft(o) {
+    const { customer, printer, material, widthMm, heightMm, qty, finishes, performer, received, note } = o;
+    addDraft({ customer, printer, material, widthMm, heightMm, qty, finishes: [...finishes], performer, received, note, events: [`Nhân bản nháp · ${getUserProfile().name}`] });
+  }
   $("newOrderBtn").onclick = () => {
     const picked = DROPZONE_FILES.filter((f) => state.dzSelectedIds.has(f.id));
     if (picked.length > 0) {
@@ -7292,8 +7306,15 @@
 
   /* ---------- Tab 2: Calendar ---------- */
   const WEEKDAY_NAMES = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"];
+  const ofCalPrinter = (o) => !state.calFilterPrinter || o.printer === state.calFilterPrinter;
+  // The sample totals cover every printer; with one chosen, the day counts its own orders.
+  function dayMetrics(iso) {
+    if (!state.calFilterPrinter) return DAY_METRICS[iso];
+    const list = ORDERS.filter((o) => o.dueDate === iso && ofCalPrinter(o));
+    return list.length ? { orders: list.length, unprintedM2: list.filter((o) => o.status === "ready" || o.status === "sync").reduce((n, o) => n + computeAreaMm2(o.widthMm, o.heightMm, o.qty) / 1_000_000, 0) } : null;
+  }
   function getHeatClass(iso) {
-    const m = DAY_METRICS[iso];
+    const m = dayMetrics(iso);
     if (!m || m.unprintedM2 <= 0) return "";
     if (m.unprintedM2 >= 90) return "heat-4";
     if (m.unprintedM2 >= 30) return "heat-3";
@@ -7394,6 +7415,9 @@
   function renderCalendar() {
     $("calMonthLabel").textContent = `Tháng ${state.calMonth + 1}/${state.calYear}`;
     const isWeek = state.calMode === "week";
+    $("calPrinterChip").classList.toggle("hidden", !state.calFilterPrinter);
+    $("calPrinterChipText").textContent = `Đang lọc: ${state.calFilterPrinter}`;
+    $("calPrinterChip").setAttribute("aria-label", `Bỏ lọc máy in ${state.calFilterPrinter}`);
     if ($("calSearchWrap")) $("calSearchWrap").classList.toggle("hidden", !isWeek);
     if ($("calStatusFilters")) $("calStatusFilters").classList.toggle("hidden", !isWeek);
     $("calMonthView").classList.toggle("hidden", isWeek);
@@ -7411,7 +7435,7 @@
     for (let i = 0; i < startOffset; i++) cells += `<button class="cal-day empty" tabindex="-1"></button>`;
     for (let d = 1; d <= daysInMonth; d++) {
       const iso = `${state.calYear}-${String(state.calMonth + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-      const m = DAY_METRICS[iso];
+      const m = dayMetrics(iso);
       const tip = m ? `${formatDateVN(iso)}: ${m.orders} đơn · ${m.unprintedM2.toFixed(1)} m² chưa in` : `${formatDateVN(iso)}: Không có đơn`;
       const isSel = selDateSet.has(iso);
       cells += `<button class="cal-day ${getHeatClass(iso)} ${iso === TODAY ? "today" : ""} ${isSel ? "selected" : ""}" data-iso="${iso}" data-tip="${tip}" aria-selected="${isSel ? "true" : "false"}">${d}</button>`;
@@ -7423,19 +7447,20 @@
     let totalOrders = 0;
     let unprintedM2 = 0;
     selDates.forEach((iso) => {
-      const m = DAY_METRICS[iso];
+      const m = dayMetrics(iso);
       if (m) {
         totalOrders += m.orders;
         unprintedM2 += m.unprintedM2;
       } else {
-        const list = ORDERS.filter((o) => o.dueDate === iso);
+        const list = ORDERS.filter((o) => o.dueDate === iso && ofCalPrinter(o));
         totalOrders += list.length;
         unprintedM2 += list.filter((o) => o.status === "ready" || o.status === "sync")
           .reduce((s, o) => s + computeAreaMm2(o.widthMm, o.heightMm, o.qty) / 1_000_000, 0);
       }
     });
-    const doneCount = dayOrders.filter((o) => o.status === "done").length;
-    const pct = dayOrders.length ? Math.round((doneCount / dayOrders.length) * 100) : 0;
+    const counted = dayOrders.filter(ofCalPrinter);
+    const doneCount = counted.filter((o) => o.status === "done").length;
+    const pct = counted.length ? Math.round((doneCount / counted.length) * 100) : 0;
 
     const printerM2 = {};
     dayOrders.forEach((o) => {
@@ -7476,7 +7501,7 @@
       if (k === "area") return formatAreaNum(computeAreaMm2(o.widthMm, o.heightMm, o.qty));
       return "";
     };
-    const baseAgendaRows = dayOrders.filter((o) => !state.calFilterPrinter || o.printer === state.calFilterPrinter);
+    const baseAgendaRows = dayOrders.filter(ofCalPrinter);
     const agendaRows = applyColFiltersAndSort(baseAgendaRows, state.calAgendaColFilters, calAgendaVal);
 
     const aCols = state.calAgendaCols;
@@ -7523,14 +7548,14 @@
       weekDates.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
     }
     const weekDateSet = new Set(weekDates);
-    renderCalStatusFilters(ORDERS.filter((o) => weekDateSet.has(o.dueDate)));
+    renderCalStatusFilters(ORDERS.filter((o) => weekDateSet.has(o.dueDate) && ofCalPrinter(o)));
     let html = "";
     for (let i = 0; i < 7; i++) {
       const iso = weekDates[i];
       const items = ORDERS.filter((o) => {
         if (o.dueDate !== iso) return false;
         if (state.calFilterStatus && o.status !== state.calFilterStatus) return false;
-        if (state.calFilterPrinter && o.printer !== state.calFilterPrinter) return false;
+        if (!ofCalPrinter(o)) return false;
         if (q && !stripAccents(`${o.code} ${o.customer} ${o.material} ${o.printer} ${o.performer} ${STATUS_META[o.status].label}`).includes(q)) return false;
         return true;
       });
@@ -7738,6 +7763,13 @@
     state.calFilterStatus = state.calFilterStatus === st.dataset.calSt ? null : st.dataset.calSt;
     renderCalendar();
   });
+  function clearCalPrinter() {
+    state.calFilterPrinter = null;
+    renderCalendar();
+    $("calMonthBtn").focus(); // the chip is gone
+  }
+  $("calPrinterChip").onclick = clearCalPrinter;
+  $("calPrinterChip").onkeydown = (e) => { if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); clearCalPrinter(); } };
   $("calDaySummary").addEventListener("click", (e) => {
     const pr = e.target.closest("[data-cal-pr]");
     if (pr) { state.calFilterPrinter = state.calFilterPrinter === pr.dataset.calPr ? null : pr.dataset.calPr; renderCalendar(); }
@@ -9758,10 +9790,8 @@
     if ($("rpCancelBtn")) $("rpCancelBtn").onclick = () => requestConfirm({ host: "panel", actionKey: "cancel_order", reasonGroup: "cancel_delete", message: `Hủy lệnh ${o.code}?`, danger: true, requireReason: perms.cancelReason, allowSuppress: false, onConfirm: (r) => { const t = ORDERS.find((x) => x.id === state.selectedOrderId); if (t) { const hadPub = t.version > 0; t.status = "cancelled"; if (hadPub) t.events.unshift(`Đã hủy · ${state.role === "manager" ? "Quản lý sản xuất - Phạm Minh (manager_override)" : `Lê Thu Hà (${r})`}`); } selectOrderForInspector(t.id, true); renderAll(); showToast(`Đã hủy ${o.code}`); } });
     if ($("rpReopenBtn")) $("rpReopenBtn").onclick = () => requestConfirm({ host: "panel", actionKey: "reopen_order", reasonGroup: "reopen", message: `Mở lại lệnh ${o.code}?`, danger: false, requireReason: perms.reopenReason, allowSuppress: false, onConfirm: (r) => { const t = ORDERS.find((x) => x.id === state.selectedOrderId); if (t) { t.status = "ready"; t.events.unshift(`Mở lại · ${state.role === "manager" ? "Quản lý sản xuất - Phạm Minh (manager_override)" : `Lê Thu Hà (${r})`}`); } selectOrderForInspector(t.id, true); renderAll(); showToast(`Đã mở lại ${o.code}`); } });
     if ($("rpSoftDelBtn")) $("rpSoftDelBtn").onclick = () => requestConfirm({ host: "panel", actionKey: "soft_del", reasonGroup: "cancel_delete", message: askSoftDelete([o]), danger: true, requireReason: perms.delReason, allowSuppress: false, onConfirm: () => { ORDERS.splice(ORDERS.findIndex((x) => x.id === state.selectedOrderId), 1); state.selectedOrderId = null; state.selectedTableIds.clear(); selectOrderForInspector(null, true); renderAll(); showToast("Đã xóa lệnh"); } });
-    // The copy keeps the values and waits for its own file; it has no delivery date.
     $("rpDupBtn").onclick = () => requestConfirm({ host: "panel", actionKey: "duplicate_order", message: `Nhân bản lệnh ${o.code} thành nháp?`, danger: false, requireReason: false, allowSuppress: false, onConfirm: () => {
-      const { customer, printer, material, widthMm, heightMm, qty, finishes, performer, received, note } = o;
-      addDraft({ customer, printer, material, widthMm, heightMm, qty, finishes: [...finishes], performer, received, note, events: [`Nhân bản nháp · ${getUserProfile().name}`] });
+      duplicateAsDraft(o);
       renderAll();
       showToast(`Đã thực hiện "Nhân bản thành Nháp" cho ${o.code}`);
     } });
