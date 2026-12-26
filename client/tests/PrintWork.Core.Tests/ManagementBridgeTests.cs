@@ -609,6 +609,11 @@ namespace PrintWork.Core.Tests
             Assert.Equal("reports-area", Text(await f.SendAsync("GET", "help?screen=office-reports", null, 200), "initial_chapter_id"));
             Assert.Equal("login-connect", Text(await f.SendAsync("GET", "help?screen=workshop", null, 200), "initial_chapter_id"));
             Assert.Empty(f.Http.All());
+
+            // The Web never gets the chapters on WPF screens, and each subject comes once.
+            List<JsonElement> office = Items(await f.SendAsync("GET", "help?screen=office-orders", null, 200), "chapters");
+            Assert.Equal(new[] { "login-connect", "office-orders", "reports-area", "shortcuts-troubleshoot", "catalog-admin" }, office.Select(ch => Text(ch, "id")));
+            Assert.Contains("'T\u1EA1o nh\u00E1p'", Text(office[1].GetProperty("sections")[0], "body"));
         }
 
         // ---- --qa --mock ---------------------------------------------------------------------------------------------

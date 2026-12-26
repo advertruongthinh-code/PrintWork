@@ -210,7 +210,7 @@ namespace PrintWork.Desktop.Services
             {
                 throw new BridgeException(403, "forbidden_role");
             }
-            HelpContentService help = EmbeddedHelpLoader.Load();
+            HelpContentService help = EmbeddedHelpLoader.Load().WithoutWpfOnly();
             List<HelpChapter> chapters = help.Chapters.Where(ch => actor is null ? ch.Screens.Contains(screen) : ch.Roles.Contains(actor.RoleCode)).ToList();
             string initial = help.ResolveInitialChapterId(screen, actor?.RoleCode);
             return LocalResponse.Json(200, new

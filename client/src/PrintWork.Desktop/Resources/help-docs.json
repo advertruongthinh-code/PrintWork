@@ -5,6 +5,7 @@
       "id": "login-connect",
       "title": "1. Đăng nhập & Kết nối máy chủ",
       "screens": ["login", "settings"],
+      "wpf_only": true,
       "roles": ["manager", "coordinator", "operator"],
       "sections": [
         {
@@ -27,9 +28,36 @@
       ]
     },
     {
+      "id": "login-connect",
+      "title": "1. Đăng nhập & Kết nối máy chủ",
+      "screens": ["login", "settings"],
+      "web_only": true,
+      "roles": ["manager", "coordinator", "operator"],
+      "sections": [
+        {
+          "heading": "Đăng nhập tài khoản Active Directory",
+          "body": "Nhập tên đăng nhập miền ADVER-TT (ví dụ: dieuphoi01 hoặc tho01) và mật khẩu Windows của bạn. Chọn 'Ghi nhớ đăng nhập' nếu dùng máy cố định tại văn phòng hoặc xưởng.",
+          "bullets": [
+            "Nhấn Enter tại ô mật khẩu để đăng nhập nhanh.",
+            "Chọn chế độ giao diện Sáng / Tối / Theo hệ thống ngay ở góc trên phải màn hình đăng nhập."
+          ]
+        },
+        {
+          "heading": "Chọn tuyến kết nối & Dò máy chủ",
+          "body": "PrintWork tự động ưu tiên máy chủ NAS nội bộ (10.0.0.10:8443 hoặc 192.168.1.10:8443) trước khi chuyển sang đường truyền từ xa pw.truongthinhads.vn.",
+          "bullets": [
+            "Bấm 'Dò lại máy chủ' cạnh danh sách 'Máy chủ' để kiểm tra lại kết nối và độ trễ tới từng tuyến.",
+            "Bấm 'Cài đặt máy chủ' ở góc trên màn hình đăng nhập để thêm, sửa hoặc xóa địa chỉ. Bấm 'Lưu cài đặt' để dùng danh sách mới, hoặc 'Đóng cài đặt máy chủ' để bỏ thay đổi.",
+            "Đổi chế độ màu có hiệu lực ngay."
+          ]
+        }
+      ]
+    },
+    {
       "id": "office-orders",
       "title": "2. Tiếp nhận & Điều phối lệnh sản xuất",
       "screens": ["office-orders"],
+      "wpf_only": true,
       "roles": ["manager", "coordinator"],
       "sections": [
         {
@@ -44,8 +72,45 @@
           "heading": "Lọc kiểu Access & Thao tác hàng loạt",
           "body": "Bấm biểu tượng phễu trên tiêu đề cột để lọc nhanh theo nhiều giá trị hoặc biểu thức (ví dụ: tháng hiện tại, máy in, thợ in).",
           "bullets": [
-            "Đánh dấu nhiều dòng để Phát hành, Đổi máy in, Phân công thợ in hoặc Xuất Excel hàng loạt.",
+            "Đánh dấu nhiều dòng để Phát hành, Đổi máy in, Gán nhân viên in hoặc Xuất Excel hàng loạt.",
             "Kéo thanh chia giữa các ngăn để thay đổi độ rộng; nhấp đúp vào thanh chia để trả về kích thước mặc định."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "office-orders",
+      "title": "2. Tiếp nhận & Điều phối lệnh sản xuất",
+      "screens": ["office-orders"],
+      "web_only": true,
+      "roles": ["manager", "coordinator"],
+      "sections": [
+        {
+          "heading": "Tạo lệnh nháp",
+          "body": "Bấm 'Nhập file in' ở thanh dưới bảng để mở 'Khay nhập file in' ở cuối màn hình. Kéo tệp từ XuatFile vào khay hoặc nhấp đúp vào chỗ trống của khay để chọn tệp. Chọn các tệp cần in trong khay rồi bấm 'Tạo nháp', mỗi tệp thành một lệnh.",
+          "bullets": [
+            "Không chọn tệp nào mà bấm 'Tạo nháp' thì có một lệnh nháp trống để điền sau.",
+            "Chỉ bấm 'Phát hành' được khi lệnh có tệp in và đủ Khách hàng, Thợ in, Ngày nhận, Máy in, Vật liệu, Kích thước, Số lượng. Thiếu mục nào PrintWork chỉ rõ mục đó.",
+            "Thay tệp của lệnh đã phát hành thì phiên bản tăng (V1, V2...)."
+          ]
+        },
+        {
+          "heading": "Sửa, mở lại & xóa lệnh",
+          "body": "Sửa ngay trong ô của bảng hoặc trong ngăn chi tiết. Lệnh đã phát hành vẫn sửa được; Điều phối viên phải chọn lý do.",
+          "bullets": [
+            "Lệnh đã hoàn thành: bấm 'Mở lại' trước rồi mới sửa, đổi máy in hoặc giao thợ khác. Khi chưa mở lại chỉ sửa được 'Thời điểm hoàn thành'.",
+            "Xóa lệnh đã phát hành: bấm 'Xóa mềm'. Lệnh chưa hủy được hủy trước rồi xóa trong cùng một bước, và thẻ biến khỏi màn hình xưởng. Điều phối viên phải chọn lý do. Lệnh đã xóa không khôi phục được.",
+            "Lệnh nháp: bấm 'Xóa lệnh nháp', không cần lý do. Lệnh đã hủy không sửa và không mở lại được, chỉ nhân bản hoặc xóa."
+          ]
+        },
+        {
+          "heading": "Lọc & Thao tác hàng loạt",
+          "body": "Bấm biểu tượng phễu trên tiêu đề cột để lọc theo nhiều giá trị, hoặc gõ điều kiện vào ô lọc phía trên bảng.",
+          "bullets": [
+            "Giữ Ctrl hoặc Shift khi bấm để chọn từ hai lệnh trở lên. Thanh dưới bảng hiện 'Phát hành', 'Giao thợ in', 'Đổi máy in' và 'Trạng thái'.",
+            "Bấm 'Trạng thái' để chọn 'Hoàn thành', 'Mở lại', 'Nhân bản thành Nháp', 'Hủy lệnh', 'Xóa nháp' hoặc 'Xóa mềm'. Lệnh nào không thực hiện được thì vẫn được đánh dấu và có lý do riêng.",
+            "Bấm 'Xuất Excel' để xuất các lệnh đang chọn, hoặc cả bảng khi không chọn lệnh nào.",
+            "Kéo thanh chia giữa các khung để đổi cỡ; nhấp đúp vào thanh chia để trả về kích thước mặc định."
           ]
         }
       ]
@@ -54,6 +119,7 @@
       "id": "workshop-print",
       "title": "3. Vận hành in tại xưởng",
       "screens": ["workshop"],
+      "wpf_only": true,
       "roles": ["operator"],
       "sections": [
         {
@@ -75,9 +141,35 @@
       ]
     },
     {
+      "id": "workshop-print",
+      "title": "3. Vận hành in tại xưởng",
+      "screens": ["workshop"],
+      "web_only": true,
+      "roles": ["operator"],
+      "sections": [
+        {
+          "heading": "Xem thẻ lệnh & Mở tệp in trên NAS xưởng",
+          "body": "Chọn lệnh cần in trên màn hình xưởng để xem ảnh xem trước và kiểm tra tệp đã đồng bộ về DS918+ chưa.",
+          "bullets": [
+            "Bấm 'Mở tệp' để mở trực tiếp tệp in từ thư mục chia sẻ tại xưởng (192.168.1.10).",
+            "Các lệnh mới phát hành hoặc vừa cập nhật phiên bản sẽ hiển thị thẻ cảnh báo để tránh in nhầm bản cũ."
+          ]
+        },
+        {
+          "heading": "Xác nhận Hoàn thành & Chế độ ngoại tuyến",
+          "body": "Sau khi in xong, bấm 'Hoàn thành' (hoặc chọn nhiều lệnh để Hoàn thành hàng loạt). Nếu mạng Internet tới văn phòng tạm gián đoạn, thao tác sẽ được xếp hàng đồng bộ tự động ngay khi có kết nối lại.",
+          "bullets": [
+            "Lệnh báo 'Chờ gửi Hoàn thành' đã được lưu trên máy này và chưa tới máy chủ. Giữ PrintWork mở để gửi khi có mạng.",
+            "Kiểm tra kỹ ghi chú gia công sau in (cán màng, đóng khoen...) trước khi bấm Hoàn thành."
+          ]
+        }
+      ]
+    },
+    {
       "id": "reports-area",
       "title": "4. Tra cứu & Thống kê diện tích m²",
       "screens": ["office-reports"],
+      "wpf_only": true,
       "roles": ["manager", "coordinator"],
       "sections": [
         {
@@ -98,6 +190,32 @@
       ]
     },
     {
+      "id": "reports-area",
+      "title": "4. Tra cứu & Thống kê diện tích m²",
+      "screens": ["office-reports"],
+      "web_only": true,
+      "roles": ["manager", "coordinator"],
+      "sections": [
+        {
+          "heading": "Theo dõi sản lượng trực tiếp & Chốt tháng",
+          "body": "Bảng chính liệt kê các lệnh đã hoàn thành trong tháng đang chọn. Bốn thẻ phía trên cho biết 'Đơn hoàn thành', 'Tổng sản lượng' (m² lý thuyết), 'Bản chốt mới nhất' và 'Đối soát'.",
+          "bullets": [
+            "Bấm 'Biểu đồ' ở thanh dưới để mở hoặc gập biểu đồ diện tích theo nhân viên in và theo máy in.",
+            "Bấm 'Chốt tháng' để đóng băng số liệu của tháng thành một bản chốt. Chốt lại thì có thêm bản mới, bản cũ vẫn còn.",
+            "'Lịch sử chốt tháng' nằm dưới bảng. Bấm một bản chốt để xem số đơn, diện tích và xuất Excel của bản đó; bảng phía trên vẫn là số liệu hiện hành.",
+            "Thẻ 'Đối soát' báo 'Có sai lệch' khi số liệu của tháng đã đổi sau lần chốt mới nhất."
+          ]
+        },
+        {
+          "heading": "Xuất báo cáo",
+          "body": "Bấm 'Xuất báo cáo' để lưu các dòng đang lọc thành tệp Excel (.xlsx) hoặc CSV.",
+          "bullets": [
+            "Chọn vài dòng trước khi bấm thì chỉ xuất các dòng đang chọn."
+          ]
+        }
+      ]
+    },
+    {
       "id": "shortcuts-troubleshoot",
       "title": "5. Phím tắt & Xử lý sự cố thường gặp",
       "screens": ["help"],
@@ -109,14 +227,14 @@
           "bullets": [
             "F1: Mở hướng dẫn theo đúng màn hình và vai trò đang làm việc.",
             "Esc: Đóng cửa sổ trợ giúp hoặc hộp thoại cài đặt hiện tại.",
-            "Nhấp đúp thanh chia (GridSplitter): Trả độ rộng/cao panel về kích thước mặc định."
+            "Nhấp đúp thanh chia: Trả độ rộng/cao của khung về kích thước mặc định."
           ]
         },
         {
           "heading": "Khắc phục sự cố kết nối & hiển thị",
           "body": "Khi gặp cảnh báo mất kết nối hoặc không mở được tệp in, kiểm tra theo thứ tự sau trước khi báo IT:",
           "bullets": [
-            "Kiểm tra dây mạng LAN hoặc kết nối Internet, sau đó bấm nút Làm mới / Dò máy chủ.",
+            "Kiểm tra dây mạng LAN hoặc kết nối Internet, sau đó dò lại máy chủ ở màn hình đăng nhập.",
             "Trên Windows 7, chế độ 'Theo hệ thống' tự động dùng giao diện Sáng 2026 để đảm bảo tương thích."
           ]
         }
@@ -143,7 +261,7 @@
           "body": "Bấm mũi tên ở cột 'Vật liệu tương thích' của máy in, đánh dấu các vật liệu máy đó in được rồi bấm 'Lưu'.",
           "bullets": [
             "Gõ tên vào ô 'Thêm vật liệu mới...' để tạo vật liệu. Vật liệu vừa tạo được đánh dấu sẵn, vẫn phải bấm 'Lưu' để gắn với máy in.",
-            "Hai nút cạnh tên vật liệu dùng để đổi tên và để xóa hoặc ngừng dùng. Đánh dấu 'Hiện mục ngừng dùng' để thấy và khôi phục vật liệu đã ngừng.",
+            "Hai nút cạnh tên vật liệu dùng để đổi tên và để ngừng dùng. Đánh dấu 'Hiện mục ngừng dùng' để thấy và khôi phục vật liệu đã ngừng.",
             "Đóng bảng chọn khi chưa lưu thì PrintWork hỏi trước khi bỏ thay đổi."
           ]
         },
