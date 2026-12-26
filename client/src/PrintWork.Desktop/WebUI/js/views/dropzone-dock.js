@@ -136,7 +136,7 @@ export function initDropzone(app) {
     for (let i = 0; i < paths.length; i += MAX_FILES) {
       const part = paths.slice(i, i + MAX_FILES);
       const res = await call("POST", API.dropzoneRemove, { rel_paths: part });
-      if (!res.ok) { showToast(errorText(res)); return; }
+      if (!res.ok) { showToast((removed ? t("Office_FilesRemoved", removed) + ". " : "") + errorText(res)); return; }
       part.forEach((p) => sel.delete(p));
       if (Array.isArray(res.data.items)) setTray(res.data.items); else await loadDropzone();
       // Files attached to a draft stay in the tray (skipped_attached).
@@ -170,9 +170,16 @@ export function initDropzone(app) {
   draftBtn.addEventListener("click", async () => {
     if (drafting) return;
     if (!sel.size) { showToast(t("Office_SelectTrayFiles")); return; }
-    const paths = Array.from(sel);
+    // The server refuses the whole batch for one file that cannot become a draft.
+    const usable = () => store.dropzone.filter((f) => sel.has(f.rel_path) && (f.state === "ready" || f.state === "stale_gt_7d")).map((f) => f.rel_path);
+    let paths = usable();
     if (paths.length > MAX_FILES) { showToast(t("Dropzone_BatchLimitExceeded", paths.length)); return; }
-    if (paths.length > 5 && !(await requestConfirm({ message: t("Dropzone_ConfirmBulkCreateFormat", paths.length) }))) return;
+    if (paths.length > 5) {
+      if (!(await requestConfirm({ message: t("Dropzone_ConfirmBulkCreateFormat", paths.length) }))) return;
+      const now = usable(); // the tray may have changed while the question was open
+      paths = paths.filter((p) => now.includes(p));
+    }
+    if (!paths.length) { showToast(t("Msg_DropzoneNoSelectableFiles")); return; }
     drafting = true;
     draftBtn.setAttribute("aria-busy", "true");
     // Without a received date the draft is in no period, so the default week would not show it.
