@@ -67,6 +67,42 @@ namespace PrintWork.Core.Tests
         }
 
         [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task A_check_leaves_an_active_route_that_no_longer_answers_for_a_live_one_of_the_same_deployment(bool silent)
+        {
+            bool goodIsDown = false;
+            var asked = new List<string>();
+            using var handler = new RouteHandler(request =>
+            {
+                string id = request.RequestUri!.Host.Split('.')[0], path = request.RequestUri.AbsolutePath;
+                lock (asked)
+                {
+                    asked.Add(id + " " + path);
+                }
+                if (id == "fast" || (id == "good" && goodIsDown))
+                {
+                    return silent ? new TaskCompletionSource<HttpResponseMessage>().Task : throw new HttpRequestException("down");
+                }
+                return Task.FromResult(StubHttpHandler.JsonResponse(HttpStatusCode.OK, path == "/api/health" ? "{\"deployment_id\":\"" + Deployment + "\"}" : Manifest("good")));
+            });
+            using var api = new ApiClient(_store, "1.0.0", handler, Catalog()) { VersionTimeLimit = TimeSpan.FromSeconds(9) };
+            var updates = new UpdateService(api, _store);
+            await api.RefreshRoutesAsync();
+            api.Routes.PinDataEndpoint(Route(api, "good"));
+            asked.Clear();
+
+            await updates.CheckForUpdatesAsync();
+            Assert.Equal(new[] { "good /api/version" }, asked); // a healthy route is not probed again
+            goodIsDown = true;
+
+            UpdateEvaluationResult result = await updates.CheckForUpdatesAsync();
+
+            Assert.Equal("SoftUpdateAvailable stale", result.Status + " " + result.Manifest?.Endpoint?.Id);
+            Assert.Equal("stale", api.Routes.State.ActiveDataEndpoint?.Id);
+        }
+
+        [Theory]
         [InlineData(true, "failed", "fast /api/version, good /api/version, good /api/updates/PrintWork.zip")]
         [InlineData(false, "optional_available", "fast /api/version, good /api/version")]
         public async Task A_route_chosen_during_a_check_of_another_one_is_asked_afterwards(bool start, string end, string asked)
@@ -288,6 +324,15 @@ namespace PrintWork.Core.Tests
             return answer(id + " " + path) ?? (path == "/api/version" ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, Manifest(id))
                 : StubHttpHandler.JsonResponse(HttpStatusCode.NotFound, "{}"));
         }), Catalog());
+
+        private sealed class RouteHandler : HttpMessageHandler
+        {
+            private readonly Func<HttpRequestMessage, Task<HttpResponseMessage>> _answer;
+
+            public RouteHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> answer) => _answer = answer;
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => _answer(request);
+        }
 
         /// <summary>The real network stack of net48 against a loopback server that keeps the connection open and says nothing more.</summary>
         private sealed class SilentServer : DelegatingHandler
