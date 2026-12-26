@@ -58,7 +58,7 @@ Như Lát 2 (chi tiết máy chủ kèm `row`), thêm `offline: true` khi lấy 
 
 ### `POST /local/api/orders/{id}/seen`
 
-Thân `{expected_file_version}`. Chỉ gửi khi người dùng chủ động mở chi tiết. Trả `{order_id, file_version, seen_at, revision, ignored_stale}`; `ignored_stale = true` thì tải lại. Xóa dấu cảnh báo của lệnh. Lệnh đã hoàn thành hoặc đã hủy mà còn `urgent` cũng gửi: host chỉ bỏ dấu trên máy này, không gọi máy chủ, trả `200`; cùng sự kiện đó không báo lại, sự kiện mới thì báo.
+Thân `{expected_file_version}`. Chỉ gửi khi người dùng chủ động mở chi tiết. Trả `{order_id, file_version, seen_at, revision, ignored_stale}`; `ignored_stale = true` thì tải lại. Lệnh có `my_delivery` thì host ghi dấu xuống đĩa rồi gửi `POST /api/deliveries/ack`; chưa gửi được (kể cả khi mất mạng) vẫn trả `200` với `seen_at = null` và gửi bù sau. Lệnh không có `my_delivery` thì mất mạng trả `502 server_unreachable`. Xóa dấu cảnh báo của lệnh. Lệnh đã hoàn thành hoặc đã hủy mà còn `urgent` cũng gửi: host chỉ bỏ dấu trên máy này, không gọi máy chủ, trả `200`; cùng sự kiện đó không báo lại, sự kiện mới thì báo.
 
 ### `POST /local/api/orders/{id}/complete` và `POST /local/api/orders/batch/complete`
 

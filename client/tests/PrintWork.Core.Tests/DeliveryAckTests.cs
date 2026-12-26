@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -163,6 +164,149 @@ namespace PrintWork.Core.Tests
             f.Bridge.OnFallbackPoll();
             await BridgeFixture.WaitAsync(() => f.Data.Orders.Single(o => o.Id == 8).MyDelivery!.State == "received", "ack of the poll");
             Assert.All(f.Http.Bodies("POST /api/deliveries/ack"), b => Assert.DoesNotContain("seen", b));
+        }
+
+        // ---- seen ----------------------------------------------------------------------------------------------------
+
+        private static OrderDetailResponse Opened(long id, int version = 1, long? seenHere = null, long? seenAnywhere = null)
+        {
+            OrderListItemResponse row = Row(id);
+            row.FileVersion = row.MyDelivery!.FileVersion = version;
+            row.SeenAt = seenAnywhere;
+            row.MyDelivery.SeenAt = seenHere;
+            return new OrderDetailResponse { Order = row, MyDelivery = row.MyDelivery };
+        }
+
+        [Fact]
+        public async Task Seen_is_on_disk_before_it_is_sent_and_only_the_first_send_counts_as_online()
+        {
+            using var f = new Server();
+            string path = f.Store.GetSeenAckOutboxPath(DeploymentId, "in01", f.Store.LoadConfig().DeviceId);
+            string onDisk = string.Empty;
+            f.Fail = _ =>
+            {
+                onDisk = File.ReadAllText(path);
+                return StubHttpHandler.JsonResponse(HttpStatusCode.NotFound, "{}");
+            };
+            // Another PC has shown the order already; this one still sends its own mark.
+            SeenResult? kept = await f.Service.MarkSeenAsync(Opened(1, seenAnywhere: 5), "in01", 1);
+            Assert.Contains("d-1", onDisk);
+            Assert.Null(kept!.SeenAt);
+            Assert.False(kept.IgnoredStale);
+            Assert.True(f.Service.HasWaitingAcks);
+
+            // A new start of the program with the same person on the same PC.
+            f.Fail = null;
+            f.Attach();
+            await f.Service.FlushSeenAcksAsync();
+            Assert.Equal(new[] { false, true }, f.Acks.Select(a => a.Single().QueuedOffline));
+            Assert.Equal("seen", f.Acks[1][0].Milestone);
+            Assert.False(f.Service.HasWaitingAcks);
+            f.Attach();
+            await f.Service.FlushSeenAcksAsync();
+            Assert.Equal(2, f.Acks.Count);
+            Assert.DoesNotContain("/api/orders/1/seen", f.Calls);
+        }
+
+        [Theory]
+        [InlineData("applied", true, false)]
+        [InlineData("already_applied", true, false)]
+        [InlineData("ignored_stale", false, true)]
+        [InlineData("rejected", false, false)]
+        public async Task Every_answered_mark_leaves_the_queue_and_only_a_recorded_one_is_told_as_seen(string status, bool seen, bool stale)
+        {
+            using var f = new Server { Status = status };
+            f.Service.TryAcceptLiveAlert("in01", null, null, 1);
+            SeenResult? result = await f.Service.MarkSeenAsync(Opened(1), "in01", 1);
+            Assert.Equal((seen, stale), (result!.SeenAt is not null, result.IgnoredStale));
+            Assert.False(f.Service.HasWaitingAcks);
+            Assert.Equal(stale, f.Service.UrgentAlertOrderIds.Contains(1));
+        }
+
+        [Fact]
+        public async Task Seen_is_sent_for_the_version_and_the_person_shown_only_and_an_older_server_gets_its_own_call()
+        {
+            using var f = new Server();
+            Assert.Null(await f.Service.MarkSeenAsync(Opened(1, version: 2), "in01", 1));
+            Assert.Null(await f.Service.MarkSeenAsync(Opened(1), "in02", 1));
+            Assert.Null(await f.Service.MarkSeenAsync(Opened(1, seenHere: 9), "in01", 1));
+            Assert.Empty(f.Acks);
+
+            OrderDetailResponse old = Opened(1);
+            old.MyDelivery = null;
+            Assert.NotNull(await f.Service.MarkSeenAsync(old, "in01", 1));
+            Assert.Empty(f.Acks);
+            Assert.Equal(new[] { "/api/orders/1/seen" }, f.Calls);
+        }
+
+        [Fact]
+        public async Task Waiting_marks_belong_to_one_person_and_one_PC()
+        {
+            using var f = new Server();
+            Assert.Null((await f.Service.MarkSeenAsync(Opened(1), "in01", 1, offline: true))!.SeenAt);
+            Assert.Empty(f.Acks);
+
+            f.Service.AttachScope(DeploymentId, 1, "in02");
+            Assert.False(f.Service.HasWaitingAcks);
+            ClientConfig config = f.Store.LoadConfig();
+            string device = config.DeviceId;
+            config.DeviceId = "OTHER-PC";
+            f.Store.SaveConfig(config);
+            f.Attach();
+            Assert.False(f.Service.HasWaitingAcks);
+
+            config.DeviceId = device;
+            f.Store.SaveConfig(config);
+            f.Attach();
+            Assert.True(f.Service.HasWaitingAcks);
+        }
+
+        [Fact]
+        public async Task Reconnecting_sends_seen_then_received()
+        {
+            using var f = new Server();
+            f.Rows.Add(Row(2));
+            await f.Service.MarkSeenAsync(Opened(1), "in01", 1, offline: true);
+            await f.Service.OnStreamReadyAsync("in01", 10);
+            Assert.Equal(new[] { "me", "ack seen", "list", "ack received" }, f.Calls);
+            Assert.True(f.Acks[0].Single().QueuedOffline);
+        }
+
+        [Fact]
+        public async Task Opening_an_order_without_a_connection_is_told_later_by_the_poll()
+        {
+            using var f = new BridgeFixture(d => Give(d, 2));
+            f.SignIn("op-1");
+            await f.SendAsync("GET", "workshop/board", null, 200);
+            f.Data.Orders.Single(o => o.Id == 2).SeenAt = null;
+            f.Away = true;
+            JsonElement kept = await f.SendAsync("POST", "orders/2/seen", new { expected_file_version = 1 }, 200);
+            Assert.Equal(JsonValueKind.Null, kept.GetProperty("seen_at").ValueKind);
+
+            f.Away = false;
+            f.Bridge.OnFallbackPoll();
+            await BridgeFixture.WaitAsync(() => f.Data.Orders.Single(o => o.Id == 2).MyDelivery!.SeenAt is not null, "seen of the poll");
+            Assert.True(f.Data.Orders.Single(o => o.Id == 2).MyDelivery!.SeenQueuedOffline);
+            Assert.Empty(f.Http.Paths("POST /api/orders/2/seen"));
+        }
+
+        [Fact]
+        public async Task Opening_an_order_online_sends_one_seen_ack_and_clears_its_alert()
+        {
+            using var f = new BridgeFixture(d => Give(d, 2));
+            f.SignIn("op-1");
+            await f.SendAsync("GET", "workshop/board", null, 200);
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "order_urgent_alert", OrderId = 2, EventId = 40, AlertKind = "file_replaced" });
+            Assert.Contains(2, f.Workshop.UrgentAlertOrderIds);
+
+            JsonElement reply = await f.SendAsync("POST", "orders/2/seen", new { expected_file_version = 1 }, 200);
+            Assert.NotEqual(JsonValueKind.Null, reply.GetProperty("seen_at").ValueKind);
+            await f.SendAsync("POST", "orders/2/seen", new { expected_file_version = 1 }, 200);
+
+            Assert.Single(f.Http.Bodies("POST /api/deliveries/ack"), b => b.Contains("\"seen\""));
+            Assert.False(f.Data.Orders.Single(o => o.Id == 2).MyDelivery!.SeenQueuedOffline);
+            Assert.DoesNotContain(2, f.Workshop.UrgentAlertOrderIds);
+            Assert.Empty(f.Http.Paths("POST /api/orders/2/seen"));
         }
 
         private static void Give(OfficeQaDatasetResult data, long id)

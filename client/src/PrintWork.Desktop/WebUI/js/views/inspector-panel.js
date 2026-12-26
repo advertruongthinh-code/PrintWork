@@ -233,7 +233,8 @@ export function initInspector(app) {
     if (!store.user || !onScreen() || passive || source.load) return;
     store.emit("opened", ord); // whatever waited for the user to open this order is dealt with
     if (marking === ord || !ord.published_at) return;
-    if ((ord.status !== "pending" || ord.seen_at) && !(boardRow(ord.id) || {}).urgent) return; // over or seen before; with an alert Core still wants to know that it was opened
+    const seen = detail.my_delivery ? detail.my_delivery.seen_at : ord.seen_at; // each workshop PC has its own mark
+    if ((ord.status !== "pending" || seen) && !(boardRow(ord.id) || {}).urgent) return; // over or seen before; with an alert Core still wants to know that it was opened
     if (role() !== "operator" || ord.performer_username !== store.user.username) return;
     marking = ord;
     const res = await call("POST", API.orderAction(ord.id, "seen"), { expected_file_version: ord.file_version });

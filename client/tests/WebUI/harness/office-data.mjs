@@ -190,12 +190,16 @@ export function detailFor(o) {
       file_rel_path: versions.length ? versions[versions.length - 1].file_rel_path : o.file_rel_path || null,
       dropzone_rel_path: versions.length || o.file_rel_path || o.path_source_type === null ? null : o.dropzone_rel_path || "2026-12/" + (o.order_code || o.code) + ".tif",
       path_source_type: o.path_source_type === undefined ? "dropzone" : o.path_source_type, thumb_key: o.thumb_key || null, published_at: o.published_at || null,
+      delivery_seq: o.delivery_seq === undefined ? null : o.delivery_seq, last_dispatched_at: o.last_dispatched_at || null,
       done_at: o.done_at || null, seen_at: o.seen_at || null, last_network_zone: o.last_network_zone || null,
       post_process_ids: postIds
     },
     post_process_ids: postIds,
     file_versions: versions,
     events,
-    nas_status: { ds923: o.ds923_status || "", ds918: o.ds918_status || "" }
+    nas_status: { ds923: o.ds923_status || "", ds918: o.ds918_status || "" },
+    delivery_summary: o.delivery_summary || null,
+    my_delivery: o.my_delivery || null,
+    deliveries: o.deliveries || []
   };
 }

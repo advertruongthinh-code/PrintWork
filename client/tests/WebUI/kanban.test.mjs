@@ -245,6 +245,19 @@ test("opening a card marks it seen; pointing, picking a day, a hidden panel and 
   await gone("alerts"); // opened, so nothing is left to say
 });
 
+test("a workshop PC marks an order it has not shown yet, also when another one has, and never twice", async () => {
+  await app.openBoard({ rows: 400 });
+  const [here, other] = await board("ready");
+  const mine = (seen_at) => ({ delivery_id: "d", delivery_seq: 1, file_version: 1, state: seen_at ? "seen" : "received", sent_at: 1, received_at: 1, seen_at, seen_queued_offline: false });
+  await app.control({ order: { id: here.id, seen_at: null, my_delivery: mine(5) } });
+  await app.control({ order: { id: other.id, seen_at: 5, my_delivery: mine(null) }, workshop: true });
+  await tap(card(here.id) + " .k-card-material");
+  await app.until(() => app.eval("document.getElementById('rpHeaderTitle').textContent.includes(" + JSON.stringify(here.code) + ")"), "first detail");
+  await tap(card(other.id) + " .k-card-material");
+  await app.until(async () => (await writes("/seen")).length > 0, "seen");
+  assert.deepEqual((await writes("/seen")).map((w) => Number(w.path.split("/")[4])), [other.id]);
+});
+
 test("opening a finished order tells Core only while its alert is up", async () => {
   await app.openBoard({ rows: 60 });
   const [raised, quiet] = (await board("done")).map((r) => r.id);

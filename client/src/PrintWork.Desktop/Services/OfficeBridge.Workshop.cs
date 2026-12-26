@@ -664,6 +664,7 @@ namespace PrintWork.Desktop.Services
                 {
                     await _api.GetMeAsync().ConfigureAwait(false);
                     _workshop.ResumeAcks();
+                    await _workshop.FlushSeenAcksAsync().ConfigureAwait(false);
                     await _workshop.FlushOutboxAsync().ConfigureAwait(false);
                     PushOutbox();
                 }

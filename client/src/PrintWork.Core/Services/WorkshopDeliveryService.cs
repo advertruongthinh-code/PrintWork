@@ -61,6 +61,9 @@ namespace PrintWork.Core.Services
         private readonly SemaphoreSlim _ackGate = new(1, 1);
         /// <summary>Deliveries whose "received" the server answered over this connection: the rows on screen still say "sent".</summary>
         private readonly HashSet<string> _receivedAnswered = new(StringComparer.Ordinal);
+        /// <summary>Marks made with the server in reach and not sent yet: only their first send says so.</summary>
+        private readonly HashSet<string> _freshSeen = new(StringComparer.Ordinal);
+        private SeenAckOutboxService? _seenAcks;
         private bool _acksPaused;
 
         private Guid? _deploymentId;
@@ -138,6 +141,7 @@ namespace PrintWork.Core.Services
 
             string trimmedUsername = username.Trim();
             var outbox = new OfflineOutboxService(_configStore, deploymentId, trimmedUsername);
+            string deviceId = _configStore.LoadConfig().DeviceId;
 
             lock (_stateLock)
             {
@@ -150,6 +154,8 @@ namespace PrintWork.Core.Services
                 _isWaitingWorkshopRoute = false;
                 _urgentAlertOrderIds.Clear();
                 _receivedAnswered.Clear();
+                _freshSeen.Clear();
+                _seenAcks = new SeenAckOutboxService(_configStore, deploymentId, trimmedUsername, deviceId);
                 _acksPaused = false;
             }
 
@@ -198,7 +204,7 @@ namespace PrintWork.Core.Services
 
         public bool HasWaitingAcks
         {
-            get { lock (_stateLock) { return _acksPaused; } }
+            get { lock (_stateLock) { return _acksPaused || _seenAcks?.Items.Count > 0; } }
         }
 
         public void UpdateObservedOrders(IEnumerable<ObservedWorkshopOrder> orders, bool probeImmediately = true)
@@ -221,6 +227,7 @@ namespace PrintWork.Core.Services
                 _isWaitingWorkshopRoute = false;
                 _urgentAlertOrderIds.Clear();
                 _receivedAnswered.Clear();
+                _seenAcks = null;
             }
 
             outbox?.Suspend();
@@ -296,6 +303,7 @@ namespace PrintWork.Core.Services
 
             if (outbox is not null)
             {
+                await FlushSeenAcksAsync(ct).ConfigureAwait(false);
                 await AckPendingOrdersAsync(ct).ConfigureAwait(false);
             }
 
@@ -580,10 +588,15 @@ namespace PrintWork.Core.Services
             return true;
         }
 
+        /// <summary>
+        /// Null when nothing may be marked. A mark that waits for the server comes back without a time, as does a refused one.
+        /// An order without <c>my_delivery</c> takes the call every server knows; <paramref name="offline"/> says the detail is a saved one.
+        /// </summary>
         public async Task<SeenResult?> MarkSeenAsync(
             OrderDetailResponse? verifiedDetail,
             string currentUsername,
             int expectedFileVersion,
+            bool offline = false,
             CancellationToken ct = default)
         {
             if (verifiedDetail?.Order is null || string.IsNullOrWhiteSpace(currentUsername))
@@ -613,13 +626,17 @@ namespace PrintWork.Core.Services
                 !order.PublishedAt.HasValue ||
                 order.FileVersion < 1 ||
                 order.FileVersion != expectedFileVersion ||
-                order.SeenAt.HasValue ||
+                (verifiedDetail.MyDelivery is MyDelivery to
+                    ? to.SeenAt.HasValue || to.FileVersion != expectedFileVersion || to.State == "superseded"
+                    : order.SeenAt.HasValue) ||
                 !string.Equals(order.PerformerUsername?.Trim(), trimmedUser, StringComparison.OrdinalIgnoreCase))
             {
                 return null;
             }
 
-            SeenResult seen = await _api.MarkSeenAsync(order.Id, expectedFileVersion, ct).ConfigureAwait(false);
+            SeenResult seen = verifiedDetail.MyDelivery is MyDelivery mine
+                ? await AckSeenAsync(order, mine, sessionId, offline, ct).ConfigureAwait(false)
+                : await _api.MarkSeenAsync(order.Id, expectedFileVersion, ct).ConfigureAwait(false);
             if (!seen.IgnoredStale)
             {
                 lock (_stateLock)
@@ -634,6 +651,71 @@ namespace PrintWork.Core.Services
         }
 
         // ---- delivery milestones (ADR #211) ----------------------------------------------------------------------------
+
+        private async Task<SeenResult> AckSeenAsync(OrderRecord order, MyDelivery mine, long? sessionId, bool offline, CancellationToken ct)
+        {
+            lock (_stateLock)
+            {
+                // On disk before the first send: a lost answer never loses the mark.
+                if (_sessionId == sessionId && _seenAcks?.Add(AckItem(order.Id, mine, DeliveryAckItem.Seen)) == true && !offline)
+                {
+                    _freshSeen.Add(mine.DeliveryId);
+                }
+            }
+            DeliveryAckResult? answer = offline
+                ? null
+                : (await FlushSeenAcksAsync(ct).ConfigureAwait(false)).FirstOrDefault(r => r.DeliveryId == mine.DeliveryId);
+            return new SeenResult
+            {
+                OrderId = order.Id,
+                FileVersion = answer?.CurrentFileVersion ?? order.FileVersion,
+                // The answer carries no time; the server's own one comes with the next read of the order.
+                SeenAt = answer?.Status is "applied" or "already_applied" ? _clock().ToUnixTimeMilliseconds() : null,
+                Revision = answer?.Revision ?? order.Revision,
+                IgnoredStale = answer?.Status == "ignored_stale",
+            };
+        }
+
+        /// <summary>Sends the waiting "seen" marks. Every answered one leaves the queue, whatever the answer; the rest waits for the next try.</summary>
+        public async Task<IReadOnlyList<DeliveryAckResult>> FlushSeenAcksAsync(CancellationToken ct = default)
+        {
+            var answers = new List<DeliveryAckResult>();
+            await _ackGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                SeenAckOutboxService? queue;
+                long? sessionId;
+                List<DeliveryAckItem> waiting;
+                lock (_stateLock)
+                {
+                    queue = _seenAcks;
+                    sessionId = _sessionId;
+                    waiting = queue?.Items.ToList() ?? new List<DeliveryAckItem>();
+                }
+                for (int offset = 0; offset < waiting.Count; offset += OfflineOutboxService.BatchSize)
+                {
+                    List<DeliveryAckItem> chunk = waiting.GetRange(offset, Math.Min(OfflineOutboxService.BatchSize, waiting.Count - offset));
+                    lock (_stateLock) { chunk.ForEach(i => i.QueuedOffline = !_freshSeen.Remove(i.DeliveryId)); }
+                    if (await SendAcksAsync(sessionId, chunk, ct).ConfigureAwait(false) is not List<DeliveryAckResult> results)
+                    {
+                        break;
+                    }
+                    answers.AddRange(results);
+                    lock (_stateLock)
+                    {
+                        if (ReferenceEquals(_seenAcks, queue))
+                        {
+                            queue!.Remove(results.Select(r => r.DeliveryId));
+                        }
+                    }
+                }
+                return answers;
+            }
+            finally
+            {
+                _ackGate.Release();
+            }
+        }
 
         /// <summary>
         /// Tells the server that this PC holds these orders. Not kept on disk: the server says "sent" again until it was told.

@@ -798,10 +798,18 @@ namespace PrintWork.Desktop.Services
             {
                 return AlertOpened(c, over);
             }
-            OrderRecord order;
+            OrderDetailResponse detail;
+            bool offline = false;
             try
             {
-                order = (await _api.GetOrderDetailAsync(c.Id, c.Ct).ConfigureAwait(false)).Order;
+                if (IsOffice(c.Actor.RoleCode))
+                {
+                    detail = await _api.GetOrderDetailAsync(c.Id, c.Ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    (detail, offline) = await ReadWorkshopDetailAsync(c.Id, c.Ct).ConfigureAwait(false);
+                }
             }
             catch (ApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden)
             {
@@ -809,6 +817,12 @@ namespace PrintWork.Desktop.Services
                 _workshop?.ClearUrgentAlert(c.Id);
                 throw;
             }
+            if (offline && detail.MyDelivery is null)
+            {
+                throw new BridgeException(502, "server_unreachable"); // only a delivery ack can wait for the connection
+            }
+            OrderRecord order = detail.Order;
+            long? seenAt = detail.MyDelivery is null ? order.SeenAt : detail.MyDelivery.SeenAt; // another PC's mark does not count for this one
             if (!string.Equals(order.PerformerUsername, c.Actor.Username, StringComparison.OrdinalIgnoreCase))
             {
                 throw new BridgeException(403, "forbidden_role");
@@ -825,20 +839,26 @@ namespace PrintWork.Desktop.Services
             {
                 _workshop?.ClearUrgentAlert(order.Id);
             }
-            if (order.SeenAt is not null || order.FileVersion != version)
+            if (seenAt is not null || order.FileVersion != version)
             {
                 return LocalResponse.Json(200, new SeenResult
                 {
                     OrderId = order.Id,
                     FileVersion = order.FileVersion,
-                    SeenAt = order.SeenAt,
+                    SeenAt = seenAt,
                     Revision = order.Revision,
                     IgnoredStale = order.FileVersion != version,
                 });
             }
             RequireCurrent(c);
-            SeenResult seen = await _api.MarkSeenAsync(c.Id, version, c.Ct).ConfigureAwait(false);
-            AfterWrite(new[] { c.Id }, dropzone: false);
+            SeenResult seen = detail.MyDelivery is null
+                ? await _api.MarkSeenAsync(c.Id, version, c.Ct).ConfigureAwait(false)
+                : await _workshop!.MarkSeenAsync(detail, c.Actor.Username, version, offline, c.Ct).ConfigureAwait(false) ??
+                    throw new BridgeException(409, "order_immutable_in_status");
+            if (!offline)
+            {
+                AfterWrite(new[] { c.Id }, dropzone: false);
+            }
             return LocalResponse.Json(200, seen);
         }
 
