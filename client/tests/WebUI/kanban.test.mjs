@@ -1224,6 +1224,38 @@ test("a retired material, printer or finish that this page does not know keeps i
   await app.until(async () => (await valuesOf()).finishes[0] === none, "really none");
 });
 
+// Without the event stream Core only says that there are new rows.
+test("while Core only polls, an open panel follows every change of the order and none counts as seen", async () => {
+  await app.openBoard({ rows: 60 });
+  const r = await withFinishes();
+  await app.control({ order: { id: r.id, seen_at: null } });
+  await openCard(r.id, r.code);
+  await app.until(async () => (await writes("/seen")).length === 1, "seen");
+  const panel = () => app.eval("Array.from(document.querySelectorAll('#rpTabPanel input, #rpTabPanel textarea')).map((n) => n.value).join('|') + document.getElementById('rpTabPanel').textContent");
+  const wave = { delivery_id: "d9", delivery_seq: 9, file_version: r.file_version, state: "received", sent_at: 1, received_at: 1, seen_at: null, seen_queued_offline: false };
+  for (const [change, shown] of [[{ printer_name: "May khac" }, "May khac"], [{ material_name: "Vat lieu khac" }, "Vat lieu khac"], [{ quantity: 7531 }, "7531"],
+    [{ post_process_ids: [98], post_process_names: ["Can mo"] }, "Can mo"], [{ my_delivery: wave, note: "dot giao moi" }, "dot giao moi"]]) {
+    await app.control({ order: Object.assign({ id: r.id }, change), workshop: true });
+    await app.until(async () => (await panel()).includes(shown), shown);
+  }
+  await app.click('[data-tab="calendar"]'); // another view is not another opening, the card is
+  await app.until(() => app.eval("Boolean(document.querySelector('.cal-day.today'))"), "calendar");
+  await app.click('[data-tab="kanban"]');
+  assert.equal((await writes("/seen")).length, 1);
+  await tap(card(r.id) + " .k-card-lead");
+  await app.until(async () => (await writes("/seen")).length === 2, "opened again");
+  assert.equal((await writes("/seen"))[1].body.delivery_id, "d9");
+  // The calendar reads rows of its own.
+  await app.click('[data-tab="calendar"]');
+  await app.until(() => app.eval("Boolean(document.querySelector('.cal-day.today'))"), "calendar");
+  const open = await app.eval("import('/js/core/store.js').then(async ({ call, API }) => { const rows = (await call('GET', API.orders)).data.rows; return rows.find((x) => document.getElementById('rpHeaderTitle').textContent.includes(x.code)).id; })");
+  await app.eval("import('/js/core/store.js').then(({ store }) => { store.rows = []; return true; })"); // an order the board does not hold
+  const before = (await writes("/seen")).length;
+  await app.control({ order: { id: open, note: "tu lich" }, event: "local.refresh", data: { scope: "orders", generation: 987654 } });
+  await app.until(async () => (await panel()).includes("tu lich"), "calendar follows");
+  assert.equal((await writes("/seen")).length, before);
+});
+
 test("the catalogs are read again after a reconnect, and the open panel shows what they brought", async () => {
   await app.openBoard({ rows: 60 });
   const r = await withFinishes();

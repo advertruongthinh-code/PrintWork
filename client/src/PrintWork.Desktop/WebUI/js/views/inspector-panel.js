@@ -207,6 +207,7 @@ export function initInspector(app) {
     if (!detail) { if (ids.length === 1) load(ids[0]); return; }
     const d = await fetchDetail(ids[0]);
     if (!d || d.order.revision < (conflict || detail).order.revision) return;
+    if (d.order.revision !== detail.order.revision) passive = true; // it came by itself: seen only once the user opens the order again
     const theirs = toDraft(d);
     const changedThere = KEYS.some((k) => differs(k, theirs, base));
     const mineLeft = dirtyKeys().filter((k) => !same(draft[k], theirs[k]));
@@ -219,6 +220,12 @@ export function initInspector(app) {
     }
     adopt(d);
     render();
+  }
+  // Without the event stream only the rows tell that the open order changed. Every write raises its revision, a new delivery too.
+  function rowsRead(rows) {
+    if (ids.length !== 1 || !detail || source.load) return;
+    const r = rows.find((x) => x.id === ids[0]);
+    if (r && r.revision > (conflict || detail).order.revision) refresh();
   }
   function gone(message) {
     discard();
@@ -983,7 +990,7 @@ export function initInspector(app) {
 
   // Double-click pins the inspector (spec item 13).
   $("rightPanel").addEventListener("dblclick", (e) => { if (!e.target.closest("button, input, textarea")) app.pinInspector(); });
-  store.on("rows", () => { if (ids.length > 1) render(); });
+  store.on("rows", () => { if (ids.length > 1) render(); else rowsRead(store.rows); });
   ["units", "today"].forEach((evt) => store.on(evt, () => { if (ids.length) render(); }));
   let drawnFrom = store.catalogs;
   store.on("catalogs", () => { // also told with every load of the rows
@@ -1003,6 +1010,7 @@ export function initInspector(app) {
       render(); // what can be done with the order depends on the view
       markSeen();
     },
+    rowsRead, // the calendar loads rows of its own
     dirty: () => dirtyKeys().length > 0,
     currentIds: () => ids.slice(),
     // Event touched these IDs (null = reconnect); refresh or drop the open detail.

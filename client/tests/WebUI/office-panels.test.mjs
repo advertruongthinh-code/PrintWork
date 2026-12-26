@@ -228,6 +228,21 @@ test("A server change while editing is compared and never overwritten", async ()
   assert.equal("customer_name" in w[0].body, false);
 });
 
+test("A change that only the poll brings is compared with unsaved input as well", async () => {
+  await boot();
+  const { id } = await openRow("sync");
+  await setInput("rpNoteInput", "sua cua toi");
+  const poll = { event: "local.refresh", data: { scope: "order-statistics", generation: 987654 } };
+  await control({ order: { id, ds918_status: "syncing" }, ...poll }); // nothing the form shows: no question
+  await sleep(300);
+  assert.equal(await page.eval("Boolean(" + q("#rpConflict") + ")"), false);
+  assert.equal(await page.eval(q("#rpNoteInput") + ".value"), "sua cua toi");
+  await control({ order: { id, customer_name: "Khach tu may khac" }, ...poll });
+  await waitFor("Boolean(" + q("#rpConflict") + ")", "comparison");
+  await clickSelector(page, "#rpKeepMine");
+  assert.deepEqual(await page.eval("[" + q("#rpCustInput") + ".value, " + q("#rpNoteInput") + ".value]"), ["Khach tu may khac", "sua cua toi"]);
+});
+
 test("A 409 on save shows the comparison; taking the server version drops the edit", async () => {
   await boot("mgr-1");
   const { id } = await openRow("ready");
