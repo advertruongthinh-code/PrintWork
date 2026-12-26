@@ -5,6 +5,8 @@ import { closePopover } from "../core/confirm-modal.js";
 
 const OFFICE_SCREEN = { orders: "office-orders", calendar: "office-orders", reports: "office-reports", archives: "office-reports", catalog: "office-admin" };
 
+const screenKey = (role, { tab, sub }) => (role === "operator" ? "workshop" : tab === "catalog" && (sub === "sessions" || sub === "ad_mapping") ? "office-system" : OFFICE_SCREEN[tab]);
+
 export function initHelp(app) {
   const modal = $("pwHelp");
   const card = $("pwHelpCard");
@@ -103,7 +105,7 @@ export function initHelp(app) {
     clear(list);
     clear(page).appendChild(el("div", "pw-empty-state", t("Office_Loading")));
     const role = store.user.role;
-    const res = await call("GET", API.help + "?screen=" + (role === "operator" ? "workshop" : OFFICE_SCREEN[app.layout.tab]) + "&role=" + role);
+    const res = await call("GET", API.help + "?screen=" + screenKey(role, app.layout) + "&role=" + role);
     if (res.ok) {
       chapters = res.data.chapters;
       current = res.data.initial_chapter_id;
