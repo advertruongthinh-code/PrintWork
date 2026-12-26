@@ -79,7 +79,8 @@ pub struct OrderPatchInput {
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub expected_delivery_at: Option<Option<i64>>,
     pub printer_id: Option<i64>,
-    pub material_id: Option<i64>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub material_id: Option<Option<i64>>,
     pub width_mm: Option<i64>,
     pub height_mm: Option<i64>,
     pub quantity: Option<i64>,
@@ -96,6 +97,7 @@ pub struct OrderPatchInput {
 pub struct ChangePrinterInput {
     pub expected_revision: i64,
     pub printer_id: i64,
+    pub material_id: Option<i64>,
     pub reason_code: Option<ReasonCode>,
     pub reason_text: Option<String>,
 }
@@ -923,7 +925,7 @@ impl Db {
             let _ = crate::domain::vn_date_from_epoch_secs(ts)?;
         }
         let next_printer_id = patch.printer_id.or(cur.printer_id);
-        let next_material_id = patch.material_id.or(cur.material_id);
+        let next_material_id = patch.material_id.unwrap_or(cur.material_id);
         let next_width = patch.width_mm.or(cur.width_mm);
         let next_height = patch.height_mm.or(cur.height_mm);
         let next_quantity = patch.quantity.or(cur.quantity);
@@ -972,9 +974,9 @@ impl Db {
             notes: next_notes.clone(),
             post_process_ids: None,
         };
-        let check_current_pair = !is_published
-            || next_printer_id != cur.printer_id
-            || next_material_id != cur.material_id;
+        // An unchanged pair stays valid when the catalog has moved on; publishing checks it again.
+        let check_current_pair =
+            next_printer_id != cur.printer_id || next_material_id != cur.material_id;
         let next_area_mm2 = validate_draft_specs(&tx, &spec_check, check_current_pair)?;
 
         if is_published && !has_required_order_fields(&spec_check) {
@@ -1484,6 +1486,7 @@ impl Db {
             ));
         }
 
+        let next_material_id = input.material_id.or(cur.material_id);
         let spec = DraftInput {
             customer_name: cur.customer_name.clone(),
             performer_username: cur.performer_username.clone(),
@@ -1491,7 +1494,7 @@ impl Db {
             received_date: cur.received_date.clone(),
             expected_delivery_at: cur.expected_delivery_at,
             printer_id: Some(input.printer_id),
-            material_id: cur.material_id,
+            material_id: next_material_id,
             width_mm: cur.width_mm,
             height_mm: cur.height_mm,
             quantity: cur.quantity,
@@ -1503,17 +1506,28 @@ impl Db {
         validate_draft_specs(&tx, &spec, true)?;
 
         let now = now_ms();
-        let before_json = serde_json::json!({ "printer_id": cur.printer_id }).to_string();
-        let after_json = serde_json::json!({ "printer_id": input.printer_id }).to_string();
+        let mut before = serde_json::json!({ "printer_id": cur.printer_id });
+        let mut after = serde_json::json!({ "printer_id": input.printer_id });
+        if next_material_id != cur.material_id {
+            before["material_id"] = cur.material_id.into();
+            after["material_id"] = next_material_id.into();
+        }
         tx.execute(
             "UPDATE orders SET
                 printer_id = ?1,
+                material_id = ?2,
                 seen_at = NULL,
-                last_network_zone = ?2,
+                last_network_zone = ?3,
                 revision = revision + 1,
-                updated_at = ?3
-             WHERE id = ?4",
-            params![input.printer_id, origin.zone.as_str(), now, order_id],
+                updated_at = ?4
+             WHERE id = ?5",
+            params![
+                input.printer_id,
+                next_material_id,
+                origin.zone.as_str(),
+                now,
+                order_id
+            ],
         )?;
         start_delivery_wave_tx(&tx, order_id, Some("printer_changed"), now)?;
         insert_event(
@@ -1524,8 +1538,8 @@ impl Db {
             actor_display_name,
             rc,
             rt.as_deref(),
-            Some(&before_json),
-            Some(&after_json),
+            Some(&before.to_string()),
+            Some(&after.to_string()),
             Some(origin.zone),
             now,
         )?;
@@ -3774,9 +3788,8 @@ impl Db {
                     notes: cur.notes.clone(),
                     post_process_ids: None,
                 };
-                let check_current_pair = !is_published
-                    || next_printer_id != cur.printer_id
-                    || next_material_id != cur.material_id;
+                let check_current_pair =
+                    next_printer_id != cur.printer_id || next_material_id != cur.material_id;
                 validate_draft_specs(tx, &spec, check_current_pair)?;
                 if is_published && !has_required_order_fields(&spec) {
                     return Err(AppError::validation(

@@ -38,6 +38,7 @@ use printwork_server::role_mapping::{
 use printwork_server::routes::{AppState, build_router};
 
 mod api_contract;
+mod printer_material;
 
 fn must<T, E: std::fmt::Display>(res: Result<T, E>, ctx: &str) -> T {
     match res {
