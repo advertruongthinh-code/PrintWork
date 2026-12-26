@@ -6,6 +6,8 @@ import { openMenu, announce } from "../core/popover-menu.js";
 import { setNotice, partialNotice } from "../core/notice-bar.js";
 import { saveLayout } from "../core/ui-layout.js";
 import { dragGhost } from "../core/table-header.js";
+import { animateFlip } from "../core/flip.js";
+import { onEscape } from "../core/clear-key.js";
 import { showOutcome } from "./orders-batch.js";
 
 const LANES = ["sync", "ready", "done", "cancelled"];
@@ -49,6 +51,7 @@ export function initKanban(app) {
   let failed = "";
   let queue = { pending: 0, conflicts: 0, locked: false, legacy: false };
   let selected = new Set();
+  let preset = false;
   let anchor = null;
   let before = null; // Map(id -> {status, queued}) of the load before
   const busy = new Set(); // being completed
@@ -88,7 +91,7 @@ export function initKanban(app) {
   function toggle(key, value) {
     const list = prefs[key];
     prefs[key] = list.indexOf(value) >= 0 ? list.filter((x) => x !== value) : list.concat(value).slice(-MAX_SAVED);
-    render();
+    if (key === "pinned_order_ids") animateFlip(board, render); else render();
     save();
   }
   function syncToolbar() {
@@ -158,7 +161,7 @@ export function initKanban(app) {
     const mm = dimsMm(r);
     const dims = (mm ? mm.map(fmtDim).join("\u00d7") + " " + units.dim : r.dims || "\u2014") + " \u00d7 " + (r.qty || 0);
     const card = el("div", "k-card" + (urgent ? " is-urgent" : ""));
-    card.dataset.oid = String(r.id);
+    card.dataset.oid = card.dataset.flipKey = String(r.id);
     card.tabIndex = -1;
     card.setAttribute("role", "group");
     if (canComplete(r) || pinned) card.dataset.drag = "1";
@@ -333,6 +336,11 @@ export function initKanban(app) {
       setStop(key, drawn.some((r) => r.id === stop[key]) ? stop[key] : drawn.length ? drawn[0].id : null);
     });
     renderHidden(shown);
+    const first = laneRows[LANES.find((key) => laneRows[key].length)];
+    if (first && !preset) { // the board opens with its first card shown; the order does not count as seen for that
+      preset = true;
+      if (!app.views.inspector.currentIds().length) select([first[0].id], first[0].id, { passive: true });
+    }
     if (focus && !(at.isConnected && document.activeElement === at)) restoreFocus(focus);
   }
   function restoreFocus(f) {
@@ -411,10 +419,10 @@ export function initKanban(app) {
   }
 
   // ---------- Selection and detail ----------
-  function select(ids, from) {
+  function select(ids, from, opts) {
     selected = new Set(ids);
     anchor = from;
-    app.views.inspector.showFor(ids).then(renderSelection); // the operator may be asked about unsaved input first
+    app.views.inspector.showFor(ids, opts).then(renderSelection); // the operator may be asked about unsaved input first
     renderSelection();
   }
   function pick(id, e) {
@@ -700,17 +708,17 @@ export function initKanban(app) {
       let i = LANES.indexOf(r.status) + step;
       while (LANES[i] && !laneRows[LANES[i]].length) i += step;
       if (LANES[i]) go(byId(stop[LANES[i]]));
-    } else if (e.key === "Escape" && selected.size) select([], null);
-    else return;
+    } else return;
     e.preventDefault();
   });
+  onEscape(() => { if (app.layout.tab === "kanban" && app.views.inspector.currentIds().length) select([], null); });
   // Two pinned cards of one column change places.
   function movePin(r, target, after) {
     if (!target || !isPinned(r.id) || !isPinned(target.id) || r.status !== target.status) return;
     const rest = prefs.pinned_order_ids.filter((x) => x !== r.id);
     rest.splice(rest.indexOf(target.id) + (after ? 1 : 0), 0, r.id);
     prefs.pinned_order_ids = rest;
-    render();
+    animateFlip(board, render);
     save();
     announce(t("Kanban_PinMoved"));
   }

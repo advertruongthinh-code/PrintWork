@@ -828,6 +828,7 @@ html[data-theme="dark"] .gh-fchip-op { border-color: rgba(171, 125, 248, 0.32); 
   display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
   transition: background-color var(--dur-fast) ease;
 }
+.pw-contents { display: contents; }
 .pw-restore-chip:hover { background: var(--fill-ghost-hover); }
 [data-panel-drag] { cursor: grab; user-select: none; }
 [data-panel-drag]:active { cursor: grabbing; }
@@ -1141,11 +1142,16 @@ html[data-theme="dark"] .gh-group-row td { box-shadow: 0 1px 3px rgba(0, 0, 0, 0
 
 /* Tab 2: Calendar */
 .cal-layout { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.cal-layout.is-reversed { flex-direction: column-reverse; }
+.cal-layout.is-horizontal { flex-direction: row; }
+.cal-layout.is-horizontal.is-reversed { flex-direction: row-reverse; }
 .cal-left {
   width: 100%; height: 236px; min-height: 180px; flex-shrink: 0;
   display: flex; flex-direction: row; background: var(--bg-sidebar); overflow: hidden;
 }
-.cal-grid-wrap { width: 268px; padding: 10px 12px; flex-shrink: 0; overflow-y: auto; user-select: none; }
+.cal-layout.is-horizontal .cal-left { width: 316px; min-width: 260px; height: auto; min-height: 0; flex-direction: column; }
+.cal-grid-wrap { width: 268px; padding: 10px 12px; flex-shrink: 0; overflow-y: auto; user-select: none; cursor: default; }
+.cal-layout.is-horizontal .cal-grid-wrap { width: auto; padding: 10px 12px 12px 12px; overflow-y: visible; }
 .cal-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-bottom: 4px; }
 .cal-weekday { text-align: center; font-size: 11px; font-weight: 600; color: var(--ink-secondary); padding: 2px 0; }
 .cal-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
@@ -1154,6 +1160,7 @@ html[data-theme="dark"] .gh-group-row td { box-shadow: 0 1px 3px rgba(0, 0, 0, 0
   color: var(--ink-primary); font-family: inherit; font-size: 12.5px; font-weight: 500;
   display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; font-variant-numeric: tabular-nums;
 }
+.cal-layout.is-horizontal .cal-day { height: 36px; font-size: 13px; }
 .cal-day:hover { border-color: var(--border-control); }
 .cal-day.empty { background: transparent; cursor: default; pointer-events: none; }
 .cal-day.heat-1 { background: var(--heat-1); color: var(--heat-1-ink); }
@@ -1168,6 +1175,9 @@ html[data-theme="dark"] .gh-group-row td { box-shadow: 0 1px 3px rgba(0, 0, 0, 0
   flex: 1; min-width: 0; min-height: 0; border-left: 1px solid var(--border-hairline);
   padding: 10px 14px; display: grid; grid-template-columns: repeat(auto-fit, minmax(156px, 1fr));
   gap: 12px 16px; align-content: start; overflow: auto;
+}
+.cal-layout.is-horizontal .day-summary {
+  border-left: none; border-top: 1px solid var(--border-hairline); padding: 12px; display: flex; flex-direction: column; gap: 12px;
 }
 .day-sum-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .day-sum-title { font-size: 13px; font-weight: 650; color: var(--ink-primary); }

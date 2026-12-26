@@ -40,9 +40,11 @@ export function showOutcome(label, summary, lines, o) {
     { role: "dialog", label: title, alignRight: true, minWidth: 340, markAnchor: false, returnTo: o.returnTo });
 }
 
-// ctx: {bar, table, wrap, reload(), isManager(), locked()}
+// ctx: {bar, table, wrap, reload(), isManager(), locked()}, and for a view with its own rows: rows() (default store.rows),
+// anchor (node the result list opens at, default the Orders bottom bar), left (node that turns compact beside the bar, default none)
 export function createBatchBar(ctx) {
   const { bar, table } = ctx;
+  const allRows = () => (ctx.rows ? ctx.rows() : store.rows);
   let busy = false;
   let rows = [];
 
@@ -71,7 +73,7 @@ export function createBatchBar(ctx) {
   async function run(action, label, picked, o) {
     if (busy || !picked.length) return;
     // A menu opened before a reload still holds the old rows: send the revisions now on screen.
-    const now = new Map(store.rows.map((r) => [r.id, r]));
+    const now = new Map(allRows().map((r) => [r.id, r]));
     const all = picked.map((r) => now.get(r.id) || r);
     // The server refuses a draft with an empty required field without naming it, so those are named here and stay behind.
     const outcome = new Map();
@@ -122,7 +124,7 @@ export function createBatchBar(ctx) {
       line(r, "pw-muted", t("Office_BatchResultPending") + (why ? " (" + why + ")" : ""));
     });
     ok.forEach((r) => line(r, "pw-muted", t("Office_BatchResultOk")));
-    showOutcome(label, summary, lines, { anchor: $("ordersBottomBar"), returnTo: ctx.wrap });
+    showOutcome(label, summary, lines, { anchor: ctx.anchor || $("ordersBottomBar"), returnTo: ctx.wrap });
   }
 
   function statusMenu(btn) {
@@ -149,14 +151,14 @@ export function createBatchBar(ctx) {
   let drawn = "";
   function render(ids) {
     const picked = new Set(ids);
-    rows = picked.size >= 2 ? store.rows.filter((r) => picked.has(r.id)) : [];
+    rows = picked.size >= 2 ? allRows().filter((r) => picked.has(r.id)) : [];
     const show = rows.length >= 2;
     // A reload that changes nothing here must not replace a button under the pointer; run() looks the revisions up again.
     const now = JSON.stringify([rows.map((r) => [r.id, r.status]), busy, ctx.locked()]);
     if (show && now === drawn) return;
     drawn = show ? now : "";
     bar.classList.toggle("hidden", !show);
-    $("ordersLeftActions").classList.toggle("is-compact-for-batch", show);
+    if (ctx.left) ctx.left.classList.toggle("is-compact-for-batch", show);
     const focused = bar.contains(document.activeElement) ? document.activeElement.id : "";
     clear(bar);
     if (!show) return;
@@ -207,7 +209,7 @@ export function createBatchBar(ctx) {
     x.appendChild(ico("x", 14, 2));
     x.addEventListener("click", () => { table.select([], null); ctx.wrap.focus({ preventScroll: true }); });
     bar.appendChild(x);
-    if (focused) $(focused).focus();
+    if (focused) bar.querySelector("#" + focused).focus(); // another view may show the same bar
   }
 
   // Duplicate batches without a known result (spec item 13). pending: Core sends the same bytes again after the next reconnect.
@@ -236,7 +238,7 @@ export function createBatchBar(ctx) {
     } else if (ok.length) showToast(t("Office_DupReplayed", ok.length, 0));
   }
   function codesOf(ids) {
-    const codes = new Map(store.rows.map((r) => [r.id, r.code]));
+    const codes = new Map(allRows().map((r) => [r.id, r.code]));
     return ids.slice(0, 5).map((id) => codes.get(id) || "#" + id).join(", ") + (ids.length > 5 ? " +" + (ids.length - 5) : "");
   }
   let waiting = 0; // batches in the list, pending and uncertain

@@ -2,7 +2,7 @@
 // Each selection loads GET /local/api/orders/{id}; a response is applied only while id, session and request generation still
 // match. Edits live in a draft over the loaded revision: a newer server revision is compared with it, never overwritten.
 import { API, $, t, el, ico, clear, call, isStale, errorText, store, badge, fmtDate, fmtDateTime, fmtShort, fmtAreaUnit, units, dimFromMm, dimToMm, orderImageUrl, time12, isoFromMs, addDays, loadCatalogs, isOverdue, nasLabel, zoneLabel } from "../core/store.js";
-import { requestConfirm, showToast, openPopover, closePopover, popItem, popTitle, popSep, REASON_LABEL } from "../core/confirm-modal.js";
+import { requestConfirm, askText, showToast, openPopover, closePopover, popItem, popTitle, popSep, REASON_LABEL } from "../core/confirm-modal.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import * as fields from "../core/order-fields.js";
 
@@ -44,6 +44,16 @@ export function eventText(ev) {
   const reason = ev.reason_code ? " (" + (ev.reason_code === "custom" ? ev.reason_text || "" : REASON_LABEL[ev.reason_code] ? REASON_LABEL[ev.reason_code]() : ev.reason_code) + ")" : "";
   return (label === "Event_" + ev.event_type ? ev.event_type : label) + reason + " \u00b7 " + (ev.actor_display_name || ev.actor_username || "") + " \u00b7 " + fmtDateTime(ev.created_at);
 }
+
+// What the toast says after each action of the footer.
+const DONE_TEXT = {
+  publish: (code) => t("Office_DonePublish", code),
+  complete: () => t("Kanban_CompletedToast", 1),
+  reopen: (code) => t("Office_DoneReopen", code),
+  cancel: (code) => t("Office_DoneCancel", code),
+  delete: () => t("Office_DoneDelete"),
+  "soft-delete": () => t("Office_DoneSoftDelete")
+};
 
 // ---------- Editable model ----------
 const { same, catalog, nameOf, positive } = fields;
@@ -319,12 +329,12 @@ export function initInspector(app) {
     const block = el("div", "rp-file-block");
     block.appendChild(preview((ord.file_rel_path || ord.dropzone_rel_path || "x.tif").split(".").pop().toUpperCase()));
     const sync = el("div", "rp-sync-row");
-    const atWorkshop = role() === "operator" && (draft.status === "ready" || draft.status === "sync"); // the board's words and its own check
+    const atWorkshop = role() === "operator" && (draft.status === "ready" || draft.status === "sync"); // the board's own check
     const ds918 = atWorkshop ? (draft.status === "ready" ? "ready" : "syncing") : nas.ds918;
-    [["DS923+", nas.ds923, nasLabel(nas.ds923)], ["DS918+", ds918, atWorkshop ? t(ds918 === "ready" ? "Kanban_FileReady" : "Kanban_FileWaiting") : nasLabel(ds918)]].forEach(([name, v, label]) => {
+    [["DS923+", nas.ds923, t("Kanban_Ds923Ready")], ["DS918+", ds918, t("Kanban_Ds918Ready")]].forEach(([name, v, there]) => {
       const b = el("span", "badge " + (v === "ready" ? "badge-done" : v === "syncing" ? "badge-sync" : "badge-draft"));
       b.appendChild(el("span", "badge-dot"));
-      b.appendChild(el("span", null, name + ": " + label));
+      b.appendChild(el("span", null, v === "ready" ? there : name + ": " + nasLabel(v)));
       sync.appendChild(b);
     });
     block.appendChild(sync);
@@ -431,26 +441,27 @@ export function initInspector(app) {
     const items = fields.materialsFor(draft.printer).map((m) => popItem(m.name, { active: m.id === draft.material, onClick: () => choose("rpMaterialBtn", { material: m.id }) }));
     openPopover(btn, scroller(items.length ? items : [popTitle(t("Office_None"))]), { focus: true, minWidth: btn.offsetWidth });
   }
-  // shortcut: operators known from the loaded orders plus free entry, until a bridge route lists AD operators.
+  // shortcut: operators known from the loaded orders, any AD account typed in only while none is known; until a bridge route lists AD operators.
   function openPerformers(btn) {
     const known = new Map();
-    store.rows.forEach((r) => { if (r.performer_username) known.set(r.performer_username, r.performer || r.performer_username); });
+    (source.rows || store.rows).forEach((r) => { if (r.performer_username) known.set(r.performer_username, r.performer || r.performer_username); });
     if (base.performer) known.set(base.performer, base.performerName || base.performer);
     const items = Array.from(known).sort((a, b) => a[1].localeCompare(b[1], "vi")).map(([user, name]) => popItem(name, { active: user === draft.performer, onClick: () => choose("rpPerformerBtn", { performer: user, performerName: name }) }));
+    if (items.length) { openPopover(btn, scroller(items), { focus: true, minWidth: btn.offsetWidth }); return; }
     const input = el("input", "confirm-reason-input");
     input.type = "text";
     input.id = "rpPerformerUser";
     input.autocomplete = "off";
     input.addEventListener("keydown", (e) => {
       const user = input.value.trim();
-      if (e.key === "Enter" && user) { e.preventDefault(); choose("rpPerformerBtn", { performer: user, performerName: known.get(user) || user }); }
+      if (e.key === "Enter" && user) { e.preventDefault(); choose("rpPerformerBtn", { performer: user, performerName: user }); }
     });
     const label = el("label", "pop-title pw-block", t("Detail_PerformerUsername"));
     label.htmlFor = input.id;
     const form = el("div", "pw-pop-form");
     form.appendChild(label);
     form.appendChild(input);
-    openPopover(btn, items.length ? [scroller(items), popSep(), form] : form, { focus: true, minWidth: btn.offsetWidth });
+    openPopover(btn, form, { focus: true, minWidth: btn.offsetWidth });
   }
 
   // Date and 12-hour time in one popover: the mockup's quick picks, any other day on the calendar, exact time below.
@@ -527,7 +538,7 @@ export function initInspector(app) {
     b.appendChild(errorRow("rpReceivedErr"));
     if (draft.status === "done") {
       const doneText = draft.doneAt ? fmtDateTime(draft.doneAt) : "";
-      b.appendChild(row(t("Col_DoneAt"), !isOffice() || conflict || locked() ? fixed(doneText, "num") : pick("rpDoneAtBtn", doneText, (btn) => openMoment(btn, draft.doneAt, (ms) => ({ doneAt: ms }), { from: addDays(store.todayIso, -4), fallback: store.todayIso }), "num")));
+      b.appendChild(row(t("Status_done"), !isOffice() || conflict || locked() ? fixed(doneText, "num") : pick("rpDoneAtBtn", doneText, (btn) => openMoment(btn, draft.doneAt, (ms) => ({ doneAt: ms }), { from: addDays(store.todayIso, -4), fallback: store.todayIso }), "num")));
       b.appendChild(errorRow("rpDoneErr"));
     }
     b.appendChild(el("div", "rp-section-sep"));
@@ -538,7 +549,7 @@ export function initInspector(app) {
     b.appendChild(errorRow("rpPrinterErr"));
     b.appendChild(row(t("Office_Material"), ro ? fixed(material) : pick("rpMaterialBtn", material, openMaterials)));
     b.appendChild(errorRow("rpMaterialErr"));
-    if (ro) b.appendChild(row(t("Office_DimsQty"), fixed(dimsText(), "num")));
+    if (ro) b.appendChild(row(t("Office_DimsQty"), fixed(dimsText(), "num"), "prop-row-stack"));
     else {
       const grid = el("div", "dim-grid");
       [["rpWInput", "width", "Detail_Width"], ["rpHInput", "height", "Detail_Height"], null, ["rpQtyInput", "qty", "Detail_Quantity"]].forEach((d) => {
@@ -758,27 +769,28 @@ export function initInspector(app) {
       const b = el("button", "btn adaptive-btn w-footer-act " + cls);
       b.type = "button";
       b.dataset.act = action;
-      b.dataset.tip = t(labelKey);
+      b.dataset.tip = t(opts.tip || labelKey);
       const bi = el("span", "btn-ico");
       bi.appendChild(ico(iconName, 13, 1.6));
       b.appendChild(bi);
       b.appendChild(el("span", "btn-txt", t(labelKey)));
-      b.addEventListener("click", opts.run || act(action, labelKey, opts));
+      b.addEventListener("click", opts.run || act(action, opts));
       acts.appendChild(b);
     };
     const mkIcon = (iconName, labelKey, action, opts) => {
       const b = el("button", "btn-icon pw-ring" + (opts.danger ? " pw-ico-danger" : ""));
       b.type = "button";
       b.dataset.act = action;
-      b.dataset.tip = t(labelKey);
-      b.setAttribute("aria-label", t(labelKey));
+      b.dataset.tip = t(opts.tip || labelKey);
+      b.setAttribute("aria-label", b.dataset.tip);
       b.appendChild(ico(iconName, 13, 1.6));
-      b.addEventListener("click", act(action, labelKey, opts));
+      b.addEventListener("click", act(action, opts));
       acts.appendChild(b);
     };
-    const act = (action, labelKey, opts) => async () => {
+    const act = (action, opts) => async () => {
       if (action === "publish" && !readyToPublish()) return;
-      const ok = await requestConfirm({ message: t("Office_ConfirmAction", t(labelKey), ord.code), danger: opts.danger, reasonGroup: opts.group, requireReason: Boolean(opts.reason) });
+      // Owner's rule: publishing never asks, completing asks only who owes a reason. The rest asks everyone.
+      const ok = action === "publish" || (action === "complete" && !opts.reason) ? {} : await requestConfirm({ message: askText(action, ord.code), danger: opts.danger, reasonGroup: opts.group, requireReason: Boolean(opts.reason) });
       if (!ok || !detail || detail.order.id !== ord.id) return;
       // The workshop and the copy get what is on screen, so unsaved edits go in first.
       if ((action === "publish" || action === "duplicate") && dirtyKeys().length && !(await save())) return;
@@ -794,20 +806,20 @@ export function initInspector(app) {
         if (one || isStale(res)) refresh();
         return;
       }
-      showToast(t("Office_ActionDone", t(labelKey), now.code));
+      showToast(DONE_TEXT[action](now.code));
       if (!detail || detail.order.id !== now.id) return;
       if (action === "delete" || action === "soft-delete") gone(); else refresh();
     };
-    if (p.publish) mk("btn-primary", "send-16", "Btn_Publish", "publish", {});
+    if (p.publish) mk("btn-primary", "send-16", "Btn_Publish", "publish", { tip: "Office_TipPublish" });
     if (role() === "operator") {
       acts.classList.add("is-wide");
-      if (!onCard() && app.views.kanban && app.views.kanban.canComplete(ord.id)) mk("btn-success-ghost sec", "check", "Btn_Complete", "complete", { run: () => app.views.kanban.complete([ord.id]) });
+      if (!onCard() && app.views.kanban && app.views.kanban.canComplete(ord.id)) mk("btn-success-ghost sec", "check", "Btn_Complete", "complete", { tip: "Office_TipComplete", run: () => app.views.kanban.complete([ord.id]) });
     } else if (p.complete) mk("btn-success-ghost sec", "check", "Btn_Complete", "complete", { group: "complete", reason: p.completeReason });
-    if (p.reopen) mk("sec", "reopen-16", "Btn_Reopen", "reopen", { group: "reopen", reason: p.reopenReason });
+    if (p.reopen) mk("sec", "reopen-16", "Btn_Reopen", "reopen", { tip: "Office_TipReopen", group: "reopen", reason: p.reopenReason });
     if (p.cancel) mk("btn-danger-ghost sec", "cancel-16", "Btn_CancelOrder", "cancel", { danger: true, group: "cancel_delete", reason: p.cancelReason });
     if (isOffice()) mkIcon("copy", "Batch_Duplicate", "duplicate", {});
     if (p.deleteDraft) mkIcon("trash-16", "Office_DeleteDraft", "delete", { danger: true });
-    if (p.softDelete) mkIcon("trash-16", "Btn_SoftDelete", "soft-delete", { danger: true, group: "cancel_delete", reason: p.delReason });
+    if (p.softDelete) mkIcon("trash-16", "Btn_SoftDelete", "soft-delete", { tip: "Office_TipSoftDelete", danger: true, group: "cancel_delete", reason: p.delReason });
     line.appendChild(acts);
     if (canEdit(detail) || (isOffice() && draft.status === "done")) {
       const s = el("button", "btn adaptive-btn w-footer-save");
@@ -855,7 +867,7 @@ export function initInspector(app) {
     const ro = !canEdit(detail) || Boolean(conflict);
     clear(head);
     head.appendChild(el("span", "rp-code num", detail.order.code));
-    head.appendChild(el("span", "cell-ver num", draft.version > 0 ? "v" + draft.version : "\u2014"));
+    head.appendChild(el("span", "cell-ver num", "v" + draft.version));
     head.appendChild(badge(draft.status));
     body.appendChild(fileBlock(ro));
     const bar = el("div", "rp-tabs-bar");

@@ -780,7 +780,7 @@
   <data name="Kanban_CollapseLane" xml:space="preserve"><value>Thu gọn cột</value></data>
   <data name="Kanban_ExpandLane" xml:space="preserve"><value>Mở rộng cột</value></data>
   <data name="Kanban_LastLane" xml:space="preserve"><value>Cần giữ ít nhất một cột đang mở.</value></data>
-  <data name="Kanban_InvalidDrop" xml:space="preserve"><value>Chỉ chuyển lệnh đang chờ sang Hoàn thành hoặc đổi chỗ hai thẻ ghim cùng cột.</value></data>
+  <data name="Kanban_InvalidDrop" xml:space="preserve"><value>Không thể chuyển sang cột này theo quy trình xưởng</value></data>
   <data name="Kanban_FileWarning" xml:space="preserve"><value>Chưa thấy tệp trên DS918+</value></data>
   <data name="Kanban_HasNote" xml:space="preserve"><value>Lệnh có ghi chú</value></data>
   <data name="Kanban_NoDue" xml:space="preserve"><value>Chưa đặt hạn</value></data>
@@ -969,7 +969,6 @@
   <data name="Office_Collapse" xml:space="preserve"><value>Thu gọn</value></data>
   <data name="Office_ColumnOptions" xml:space="preserve"><value>Tùy chọn cột</value></data>
   <data name="Office_CalendarTitleFormat" xml:space="preserve"><value>Tháng {0}, {1}</value></data>
-  <data name="Office_ConfirmAction" xml:space="preserve"><value>{0}: {1}?</value></data>
   <data name="Office_ConfirmEnter" xml:space="preserve"><value>Xác nhận (Enter)</value></data>
   <data name="Office_ConflictField" xml:space="preserve"><value>Mục</value></data>
   <data name="Office_ConflictMine" xml:space="preserve"><value>Đang sửa</value></data>
@@ -979,12 +978,19 @@
   <data name="Office_CustomerPlaceholder" xml:space="preserve"><value>Tên khách hàng...</value></data>
   <data name="Office_CustomerRequired" xml:space="preserve"><value>Vui lòng nhập tên khách hàng</value></data>
   <data name="Office_DateRangeDays" xml:space="preserve"><value>{0} – {1} ({2} ngày)</value></data>
+  <data name="Office_DatesFewFormat" xml:space="preserve"><value>{0} ngày ({1})</value></data>
+  <data name="Office_ThisWeek" xml:space="preserve"><value>Tuần này</value></data>
   <data name="Office_DatesSelected" xml:space="preserve"><value>{0} ngày đã chọn ({1} – {2})</value></data>
   <data name="Office_DayTip" xml:space="preserve"><value>{0}: {1} đơn · {2} m² chưa in</value></data>
   <data name="Office_DayTipEmpty" xml:space="preserve"><value>{0}: Không có đơn</value></data>
   <data name="Office_DeleteDraft" xml:space="preserve"><value>Xóa lệnh nháp</value></data>
   <data name="Office_DimsQty" xml:space="preserve"><value>Kích thước &amp; SL</value></data>
   <data name="Office_DiscardConfirm" xml:space="preserve"><value>Có thay đổi chưa lưu. Bỏ thay đổi để chuyển lệnh?</value></data>
+  <data name="Office_DoneCancel" xml:space="preserve"><value>Đã hủy {0}</value></data>
+  <data name="Office_DoneDelete" xml:space="preserve"><value>Đã xóa nháp</value></data>
+  <data name="Office_DonePublish" xml:space="preserve"><value>Đã phát hành {0}</value></data>
+  <data name="Office_DoneReopen" xml:space="preserve"><value>Đã mở lại {0}</value></data>
+  <data name="Office_DoneSoftDelete" xml:space="preserve"><value>Đã xóa lệnh</value></data>
   <data name="Office_Dow_Fri" xml:space="preserve"><value>T6</value></data>
   <data name="Office_Dow_Mon" xml:space="preserve"><value>T2</value></data>
   <data name="Office_Dow_Sat" xml:space="preserve"><value>T7</value></data>
@@ -1105,6 +1111,10 @@
   <data name="Office_TodayWithDate" xml:space="preserve"><value>Hôm nay ({0})</value></data>
   <data name="Office_ToggleAndOr" xml:space="preserve"><value>Bấm để chuyển AND / OR</value></data>
   <data name="Office_TotalArea" xml:space="preserve"><value>Tổng diện tích</value></data>
+  <data name="Office_TipComplete" xml:space="preserve"><value>Hoàn thành lệnh</value></data>
+  <data name="Office_TipPublish" xml:space="preserve"><value>Phát hành xuống xưởng</value></data>
+  <data name="Office_TipReopen" xml:space="preserve"><value>Mở lại lệnh</value></data>
+  <data name="Office_TipSoftDelete" xml:space="preserve"><value>Xóa mềm lệnh</value></data>
   <data name="Office_Unfreeze" xml:space="preserve"><value>Bỏ đóng băng cột</value></data>
   <data name="Office_Units" xml:space="preserve"><value>Đơn vị hiển thị (mm · m²)</value></data>
   <data name="Office_UnpinDropzone" xml:space="preserve"><value>Bỏ ghim khay nhập file</value></data>
@@ -1233,7 +1243,6 @@
   <data name="Office_PickWhy_not_found" xml:space="preserve"><value>không còn trong XuatFile</value></data>
   <data name="Office_PickWhy_outside_xuat_file" xml:space="preserve"><value>nằm ngoài XuatFile</value></data>
   <data name="Office_PickWhy_unsupported_extension" xml:space="preserve"><value>không phải tệp in được hỗ trợ</value></data>
-  <data name="Office_AgendaSort" xml:space="preserve"><value>Sắp xếp theo {0}</value></data>
   <data name="Office_SuggestCount" xml:space="preserve"><value>{0} gợi ý. Dùng phím mũi tên để chọn.</value></data>
   <data name="Office_CalendarFilter" xml:space="preserve"><value>Đang lọc: {0}</value></data>
   <data name="Office_CalendarFilterClear" xml:space="preserve"><value>Bỏ lọc máy in {0}</value></data>
