@@ -1,0 +1,7 @@
+{
+  "endpoint": "error",
+  "response": {
+    "error_code": "string",
+    "message": "string"
+  }
+}

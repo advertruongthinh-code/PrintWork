@@ -1,0 +1,7 @@
+{
+  "endpoint": "PUT /api/admin/settings",
+  "response": {
+    "file_retention_days": "integer",
+    "network_zone?": "string"
+  }
+}

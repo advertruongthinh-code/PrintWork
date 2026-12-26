@@ -1,0 +1,38 @@
+{
+  "endpoint": "POST /api/reports/monthly/{year_month}/finalize",
+  "response": {
+    "items": [
+      {
+        "area_mm2": "integer",
+        "assignee_display_name": "string",
+        "assignee_username": "string",
+        "customer_name": "string",
+        "done_at": "integer",
+        "height_mm": "integer",
+        "last_network_zone?": "string",
+        "material_name": "string",
+        "order_code": "string",
+        "order_id": "integer",
+        "performer_display_name": "string",
+        "performer_username": "string",
+        "post_process_names": "string",
+        "printer_code": "string",
+        "printer_name": "string",
+        "quantity": "integer",
+        "width_mm": "integer"
+      }
+    ],
+    "report": {
+      "created_at": "integer",
+      "created_by_display_name": "string",
+      "created_by_username": "string",
+      "has_post_finalize_changes": "boolean",
+      "id": "integer",
+      "network_zone?": "string",
+      "revision_no": "integer",
+      "total_area_mm2": "integer",
+      "total_orders": "integer",
+      "year_month": "string"
+    }
+  }
+}

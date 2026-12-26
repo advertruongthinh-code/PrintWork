@@ -1,0 +1,17 @@
+{
+  "endpoint": "GET /api/dropzone/files",
+  "response": {
+    "items": [
+      {
+        "added_at": "integer",
+        "added_by_display_name": "string",
+        "attached_order_code|null": "string",
+        "modified_at": "integer",
+        "rel_path": "string",
+        "size_bytes": "integer",
+        "state": "string",
+        "thumb_key|null": "string"
+      }
+    ]
+  }
+}

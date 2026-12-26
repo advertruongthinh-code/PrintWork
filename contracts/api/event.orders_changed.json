@@ -1,0 +1,17 @@
+{
+  "event": "orders_changed",
+  "response": {
+    "alert_kind|null": "null",
+    "event_id?": "integer",
+    "file_version|null": "integer",
+    "network_zone?": "string",
+    "old_performer_username|null": "string",
+    "order_ids?": [
+      "integer"
+    ],
+    "order_id|null": "integer",
+    "session_id|null": "null",
+    "target_username|null": "string",
+    "type": "string"
+  }
+}

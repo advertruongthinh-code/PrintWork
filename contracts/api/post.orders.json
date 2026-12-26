@@ -1,0 +1,71 @@
+{
+  "endpoint": "POST /api/orders",
+  "response": {
+    "events": [
+      {
+        "actor_display_name": "string",
+        "actor_username": "string",
+        "after_json": "string",
+        "before_json|null": "null",
+        "created_at": "integer",
+        "event_type": "string",
+        "id": "integer",
+        "network_zone?": "string",
+        "order_id": "integer",
+        "reason_code|null": "null",
+        "reason_text|null": "null"
+      }
+    ],
+    "file_versions": [],
+    "nas_status": {
+      "ds918": "string",
+      "ds918_checked_at|null": "null",
+      "ds923": "string"
+    },
+    "order": {
+      "area_mm2|null": "integer",
+      "area_unit": "string",
+      "assignee_display_name": "string",
+      "assignee_username": "string",
+      "code": "string",
+      "created_at": "integer",
+      "customer_name|null": "string",
+      "deleted_at|null": "null",
+      "dim_unit": "string",
+      "done_at|null": "null",
+      "dropzone_rel_path|null": "null",
+      "expected_delivery_at|null": "integer",
+      "file_published_at|null": "null",
+      "file_rel_path|null": "string",
+      "file_version": "integer",
+      "height_mm|null": "integer",
+      "id": "integer",
+      "last_network_zone?": "string",
+      "material_id|null": "integer",
+      "material_name|null": "string",
+      "notes|null": "string",
+      "path_source_type|null": "string",
+      "pending_dropzone_cleanup_path|null": "null",
+      "performer_display_name|null": "string",
+      "performer_username|null": "string",
+      "post_process_ids": [
+        "integer"
+      ],
+      "printer_code|null": "string",
+      "printer_id|null": "integer",
+      "printer_name|null": "string",
+      "published_at|null": "null",
+      "quantity|null": "integer",
+      "received_date|null": "string",
+      "revision": "integer",
+      "seen_at|null": "null",
+      "status": "string",
+      "thumb_key|null": "string",
+      "updated_at": "integer",
+      "width_mm|null": "integer"
+    },
+    "post_process_ids": [
+      "integer"
+    ]
+  }
+}
