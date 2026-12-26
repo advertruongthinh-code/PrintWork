@@ -6468,7 +6468,7 @@
       return;
     }
     if (!draft.material && (o.version > 0 || o.material)) {
-      showToast(MATERIAL_UNFIT);
+      showToast(whyEmptied(o.material));
       const matPick = edTr.querySelector('[data-edit-field="material"]');
       if (matPick) matPick.focus();
       return;
@@ -6821,11 +6821,11 @@
               if (f === "printer") {
                 const matPick = edTr.querySelector('[data-edit-field="material"]');
                 if (matPick) {
-                  if (matPick.dataset.val && !takesMaterial(nextVal, matPick.dataset.val)) {
+                  if (nextVal !== curPrinter && matPick.dataset.val && !takesMaterial(nextVal, matPick.dataset.val)) {
+                    showToast(whyEmptied(matPick.dataset.val));
                     matPick.dataset.val = "";
                     const mSpan = matPick.querySelector(".pw-cell-pick-val span");
                     if (mSpan) mSpan.textContent = "";
-                    showToast(MATERIAL_UNFIT);
                   }
                 }
               }
@@ -6862,7 +6862,9 @@
   // A material the new printer cannot take is emptied, never replaced: the user chooses again.
   const MATERIAL_UNFIT = "Vật liệu này không tương thích với máy in đã chọn.";
   const takesMaterial = (printer, material) => MATERIALS.some((m) => m.active && m.name === material && m.printers.includes(printer));
-  const materialEmptied = (o) => { const saved = ORDERS.find((x) => x.id === o.id); return !o.material && (o.version > 0 || Boolean(saved && saved.material)); };
+  const whyEmptied = (material) => MATERIALS.some((m) => m.name === material && !m.active) ? "Vật liệu này đã ngừng dùng. Hãy chọn vật liệu khác." : MATERIAL_UNFIT;
+  const savedMaterial = (o) => (ORDERS.find((x) => x.id === o.id) || {}).material;
+  const materialEmptied = (o) => !o.material && (o.version > 0 || Boolean(savedMaterial(o)));
   // What the server wants before it publishes: every one of these filled in, and a file.
   function missingToPublish(o) {
     return [[o.customer, "Khách hàng"], [o.performer, "Thợ in"], [o.received, "Ngày nhận"], [o.printer, "Máy in"], [o.material, "Vật liệu in"], [o.widthMm && o.heightMm, "Kích thước"], [o.qty, "Số lượng"], [o.relPath, "Tệp in"]]
@@ -9600,7 +9602,7 @@
             <span class="prop-label">Vật liệu in</span>
             ${ro ? `<span class="prop-val-static">${esc(o.material)}</span>` : `<button class="prop-val-btn" id="rpMaterialBtn" data-pop-trigger="1"><span>${esc(o.material)}</span>${ICON_CHEVRON}</button>`}
           </div>
-          ${need("Vật liệu in") || (!ro && materialEmptied(o) ? `<div class="prop-error">${MATERIAL_UNFIT}</div>` : "")}
+          ${need("Vật liệu in") || (!ro && materialEmptied(o) ? `<div class="prop-error">${whyEmptied(savedMaterial(o))}</div>` : "")}
           <div class="prop-row prop-row-stack">
             <span class="prop-label">Kích thước &amp; SL</span>
             ${ro ? `<span class="prop-val-static num">${dispW} × ${dispH} ${state.displayDimUnit} · SL ${o.qty}</span>` : `
@@ -9710,8 +9712,9 @@
       if ($("rpPrinterBtn")) $("rpPrinterBtn").onclick = () => {
         openPopover($("rpPrinterBtn"), PRINTERS.filter((p) => p.active).map((p) => `<button class="pop-item ${o.printer === p.name ? "active" : ""}" data-val="${esc(p.name)}"><span>${esc(p.name)} (${p.width})</span></button>`).join(""));
         pop.querySelectorAll("[data-val]").forEach((b) => b.onclick = () => {
+          if (b.dataset.val === o.printer) { closePopover(); return; } // the server accepts an unchanged old pair
           o.printer = b.dataset.val;
-          if (o.material && !takesMaterial(o.printer, o.material)) { o.material = ""; showToast(MATERIAL_UNFIT); }
+          if (o.material && !takesMaterial(o.printer, o.material)) { showToast(whyEmptied(o.material)); o.material = ""; }
           state.panelDirty = true; closePopover(); renderInspector();
         });
       };
@@ -9808,7 +9811,7 @@
       const doneDay = parseDoneAtIso(o.doneAt);
       if (perms.canEditDoneAt && (!doneDay || doneDay < o.received || doneDay > TODAY)) { showToast("Thời điểm hoàn thành phải từ ngày nhận đến thời điểm hiện tại."); return; }
       if (o.version > 0 && !o.customer.trim()) { showToast("Vui lòng nhập tên khách hàng"); return; }
-      if (materialEmptied(o)) { showToast(MATERIAL_UNFIT); $("rpMaterialBtn").focus(); return; }
+      if (materialEmptied(o)) { showToast(whyEmptied(savedMaterial(o))); $("rpMaterialBtn").focus(); return; }
       const doSave = (r) => {
         const t = ORDERS.find((x) => x.id === state.selectedOrderId);
         if (t) {
