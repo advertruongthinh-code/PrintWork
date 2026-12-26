@@ -1,5 +1,5 @@
 // Server link, urgent alerts and updates on the Office page (spec items 9, 12). Each one stays until it is over or the user acts on it.
-import { API, $, t, call, errorText, store, loadCatalogs } from "../core/store.js";
+import { API, $, t, call, errorText, orderName, store, loadCatalogs } from "../core/store.js";
 import { setNotice } from "../core/notice-bar.js";
 import { showToast } from "../core/confirm-modal.js";
 import { createUpdateView, softUpdateFromHello } from "./update-view.js";
@@ -81,7 +81,7 @@ export function createStatusNotices(app) {
     const row = store.rows.find((r) => r.id === id);
     const next = () => { alerts.shift(); renderAlerts(); };
     setNotice("alerts", {
-      danger: true, text: (row ? row.code : "#" + id) + ": " + ALERT_TEXT[kind](),
+      danger: true, text: (row ? orderName(row) : "#" + id) + ": " + ALERT_TEXT[kind](),
       detail: alerts.length > 1 ? t("Office_AlertMore", alerts.length - 1) : "",
       actions: [[t("HiddenAlert_ViewNow"), () => { next(); app.pinInspector(); app.views.inspector.showFor([id]); }], [t("Btn_Close"), next]]
     });

@@ -2,7 +2,7 @@
 import { $, el, t } from "./store.js";
 
 // The host is only 30vh high: what cannot wait stands first.
-const FIRST = ["alerts", "kanban-hidden", "stream", "nas", "outbox-locked"];
+const FIRST = ["alerts", "kanban-hidden", "new-orders", "stream", "nas", "outbox-locked"];
 const rank = (key) => (FIRST.indexOf(key) < 0 ? FIRST.length : FIRST.indexOf(key));
 
 // One line per key; null takes it away. o: {text, detail, tab (route id of the only view that shows it, default all), danger, actions: [[label, onClick], ...]}

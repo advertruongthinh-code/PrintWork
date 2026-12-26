@@ -249,6 +249,15 @@ namespace PrintWork.Desktop
                         BalloonIcon.Warning)));
                 }
             };
+            // On screen, the page has a line of its own for them.
+            _officeBridge.NewOrders += orders => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_webWindows?.OnScreen != true)
+                {
+                    ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+                    ShowTrayBalloon(loc.Get(LocalizationKeys.TrayUrgentTitle), OfficeBridge.NewOrdersText(loc, orders));
+                }
+            }));
             backend.LogoutRequested += () => Dispatcher.BeginInvoke(new Action(() => _ = LogoutToLogin()));
             backend.ExitRequested += () => Dispatcher.BeginInvoke(new Action(() => _ = ExitCompletelyAsync()));
             StartWebHost(backend);

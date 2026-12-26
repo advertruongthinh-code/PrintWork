@@ -80,7 +80,7 @@ export function complete(office, items) {
     if (known) return answer(known.state === "conflict" ? "conflict" : "queued", known.last_error, known);
     const item = { order_id: id, order_code: o.order_code, state: "pending_sync", client_op_id: "op-" + id, queued_at_ms: Date.parse("2026-12-16T08:55:00+07:00"), last_error: null, revision: expected_revision, file_version: o.file_version };
     queueOf(office).push(item);
-    if (office.saved) return answer("queued", null, item);
+    if (office.saved) { item.last_error = "server_unreachable"; return answer("queued", null, item); } // as Core stores a failed send
     const code = settle(office, item);
     return code ? answer(/_conflict$/.test(code) ? "conflict" : "rejected", code, item) : answer("completed", null, item);
   }) };
