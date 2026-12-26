@@ -107,7 +107,6 @@ const pickOption = async (button, name) => {
   await page.eval("Array.from(document.querySelectorAll('#sharedPopover .pop-item')).find((n) => n.textContent.startsWith('" + name + "')).click()");
 };
 const material = () => page.eval("[" + q("#rpMaterialBtn .pw-ellipsis") + ".textContent, " + q("#rpMaterialBtn") + ".getAttribute('aria-invalid'), " + q("#rpMaterialErr") + ".textContent]");
-const KEPT = "M\u00e1y ch\u1ee7 ch\u01b0a l\u01b0u thay \u0111\u1ed5i v\u1eadt li\u1ec7u. L\u1ec7nh v\u1eabn gi\u1eef v\u1eadt li\u1ec7u c\u0169.";
 const UNFIT = "V\u1eadt li\u1ec7u n\u00e0y kh\u00f4ng t\u01b0\u01a1ng th\u00edch v\u1edbi m\u00e1y in \u0111\u00e3 ch\u1ecdn.";
 
 test("A material the new printer cannot take is emptied and marked, and nothing is saved until one is chosen", async () => {
@@ -140,16 +139,36 @@ test("A draft whose material was emptied is saved without it", async () => {
   assert.deepEqual(await material(), ["\u2014", "false", ""]);
 });
 
-test("An older server ignores the material of a printer change: the panel shows what it holds and says so", async () => {
+test("On an older server a printer and its material are saved one after the other, with the other fields", async () => {
+  const last = (x) => (x.path.split("/").pop() === "change-printer" ? "printer" : "patch");
+  for (const [printer, id, steps] of [
+    ["Roland VG3", 3, [["printer", 3, 4], ["patch", undefined, 4], ["patch", undefined, undefined]]], // it takes the saved material: the new one is ignored
+    ["Taimes T5", 1, [["printer", 1, 4], ["patch", undefined, 4], ["printer", 1, undefined], ["patch", undefined, undefined]]] // it does not: refused
+  ]) {
+    await boot("mgr-1");
+    await openRowWith("ready", { printer_name: "Mimaki JV100", material_name: "Backlit" });
+    await control({ faults: { old_server: true } });
+    await pickOption("rpPrinterBtn", printer);
+    await pickOption("rpMaterialBtn", "Canvas");
+    await setInput("rpNoteInput", "x");
+    await clickSelector(page, "#rpSaveBtn");
+    await saved();
+    const w = await writes();
+    assert.deepEqual(w.map((x) => [last(x), x.body.printer_id, x.body.material_id]), steps, String(id));
+    assert.equal(w[w.length - 1].body.notes, "x");
+    assert.deepEqual([await page.eval(q("#rpPrinterBtn .pw-ellipsis") + ".textContent.startsWith('" + printer + "')"), (await material())[0]], [true, "Canvas"]);
+  }
+});
+
+test("A pair that only the catalog on screen allows is refused as a whole, never saved by half", async () => {
   await boot("mgr-1");
-  await openRowWith("ready", { printer_name: "Mimaki JV100", material_name: "Backlit" });
-  await control({ faults: { old_server: true } });
-  await pickOption("rpPrinterBtn", "Roland VG3");
-  await pickOption("rpMaterialBtn", "Canvas");
+  await openRowWith("ready", { printer_name: "Mimaki JV100", material_name: "Canvas" });
+  await page.eval("import('/js/core/store.js').then(({ store }) => { store.catalogs.printer_materials.find((x) => x.printer_id === 1).material_ids = [5]; return true; })");
+  await pickOption("rpPrinterBtn", "Taimes T5");
+  await pickOption("rpMaterialBtn", "Backlit");
   await clickSelector(page, "#rpSaveBtn");
-  await waitFor(q("#toastMsg") + ".textContent === '" + KEPT + "'", "said");
-  assert.deepEqual([await page.eval(q("#rpPrinterBtn .pw-ellipsis") + ".textContent"), (await material())[0]], ["Roland VG3", "Backlit"]);
-  assert.equal((await writes()).length, 1);
+  await waitFor("!" + q("#rpSaveBtn") + ".disabled && " + q("#toastMsg") + ".textContent === '" + UNFIT + "'", "refused");
+  assert.deepEqual((await writes()).map((x) => [x.body.printer_id, x.body.material_id]), [[1, 5]]);
 });
 
 test("Publishing a draft whose material was emptied is refused until one is chosen", async () => {

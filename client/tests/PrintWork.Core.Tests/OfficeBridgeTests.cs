@@ -406,6 +406,20 @@ namespace PrintWork.Core.Tests
             Assert.DoesNotContain("material_id", sent[1]);
         }
 
+        [Theory]
+        [InlineData("\"2\"")]
+        [InlineData("true")]
+        [InlineData("1.5")]
+        [InlineData("[2]")]
+        [InlineData("{}")]
+        public async Task A_material_that_is_no_number_or_null_never_leaves_the_client(string value)
+        {
+            JsonElement draft = await FirstRowAsync("draft");
+            string path = "orders/" + Id(draft);
+            await SendJsonAsync("PATCH", path, "{\"expected_revision\":" + Revision(draft) + ",\"material_id\":" + value + "}", 400);
+            Assert.Empty(_http.Bodies("PATCH /api/" + path));
+        }
+
         [Fact]
         public async Task Create_duplicate_and_drafts_answer_201_and_deletes_answer_204()
         {

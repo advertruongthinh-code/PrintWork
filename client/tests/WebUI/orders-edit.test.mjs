@@ -227,18 +227,79 @@ test("printer and material change together, before or after the size as the serv
 });
 
 const KEPT = "M\u00e1y ch\u1ee7 ch\u01b0a l\u01b0u thay \u0111\u1ed5i v\u1eadt li\u1ec7u. L\u1ec7nh v\u1eabn gi\u1eef v\u1eadt li\u1ec7u c\u0169.";
+const text = (field) => app.eval("document.querySelector('tr.row-editing [data-edit-field=\"" + field + "\"]').textContent");
+const choose = async (field, id) => { await app.click('tr.row-editing [data-edit-field="' + field + '"]'); await app.click('#sharedPopover [data-pick="' + id + '"]'); };
+const enter = async () => { await app.click('tr.row-editing [data-edit-field="customer"]'); await app.key("Enter"); };
+const keepMine = async () => {
+  await app.until(() => app.eval("Boolean(document.getElementById('ordersConflict'))"), "conflict asked");
+  await app.click('#ordersConflict [data-conflict="mine"]');
+};
+const asked = () => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)");
+
+for (const actor of ["mgr-1", "coord-1"]) for (const other of [false, true]) {
+  test("a draft published meanwhile is not saved without a material: " + actor + (other ? ", on its old printer" : ", on the same new printer"), async () => {
+    await app.open({ rows: 60, actor });
+    const row = await draftOnScreen();
+    await app.control({ order: { id: row.id, printer_name: "Mimaki JV100", material_name: "Backlit", width_mm: 1000 } });
+    await edit(row.id, "printer");
+    await choose("printer", 1);
+    await app.control({ order: Object.assign({ id: row.id, published_at: Date.parse("2026-12-16T09:00:00+07:00"), file_version: 1 }, other ? {} : { printer_name: "Taimes T5", material_name: "Canvas" }) });
+    await enter();
+    await keepMine();
+    await app.until(() => app.eval("Boolean(document.activeElement) && document.activeElement.dataset.editField === 'material'"), "led to the material");
+    assert.equal((await writes()).length, 1); // the one that met the newer version
+    await choose("material", 2);
+    await enter();
+    if (actor === "coord-1") {
+      await app.until(asked, "reason, as the order is published now");
+      await app.click("#pwConfirmCard .btn-primary");
+    }
+    const sent = await app.until(async () => { const w = await writes(); return w.length === 2 ? w[1] : null; }, "saved");
+    assert.deepEqual([sent.method, sent.body.printer_id, sent.body.material_id, Boolean(sent.body.reason_code)], [...(other ? ["POST", 1] : ["PATCH", undefined]), 2, actor === "coord-1"]);
+  });
+}
+test("a reason that was given is not asked again after a conflict", async () => {
+  await app.open({ rows: 60 });
+  const ids = await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).slice(0, 17).map((tr) => Number(tr.dataset.id))");
+  const row = (await rowsBy("ready")).find((r) => ids.includes(r.id));
+  await app.control({ order: { id: row.id, printer_name: "Mimaki JV100", width_mm: 1000, received_date: "2026-12-16", expected_delivery_at: null } });
+  await edit(row.id, "customer");
+  await retype("Khach C");
+  await app.control({ order: { id: row.id, note: "x" } });
+  await app.key("Enter");
+  await app.until(asked, "reason");
+  await app.click("#pwConfirmCard .btn-primary");
+  await keepMine();
+  const sent = await app.until(async () => { const w = await writes(); return w.length === 2 ? w : null; }, "sent again");
+  assert.ok(sent[0].body.reason_code);
+  assert.equal(sent[1].body.reason_code, sent[0].body.reason_code);
+});
+test("a conflict whose newer version cannot be read keeps the typed text, unless the order is gone", async () => {
+  for (const [status, error_code, kept] of [[503, "server_unavailable", true], [404, "order_not_found", false]]) {
+    await app.open({ rows: 60 });
+    const row = await draftOnScreen();
+    await edit(row.id, "customer");
+    await retype("Da go");
+    await app.control({ order: { id: row.id, note: "x" }, faults: { [row.id]: { status, error_code } } });
+    await app.key("Enter");
+    await app.until(() => app.eval("document.getElementById('toastMsg').textContent !== ''"), "said");
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(await app.eval("(document.querySelector('tr.row-editing [data-edit-field=\"customer\"]') || {}).value || null"), kept ? "Da go" : null);
+  }
+});
 test("a new printer keeps a material it takes and empties one it does not, and a draft is saved with it empty", async () => {
   await app.open({ rows: 60 });
   const row = await draftOnScreen();
   await app.control({ order: { id: row.id, printer_name: "Mimaki JV100", material_name: "Backlit", width_mm: 1000 } });
-  const text = (field) => app.eval("document.querySelector('tr.row-editing [data-edit-field=\"" + field + "\"]').textContent");
-  const choose = async (field, id) => { await app.click('tr.row-editing [data-edit-field="' + field + '"]'); await app.click('#sharedPopover [data-pick="' + id + '"]'); };
   await edit(row.id, "printer");
   await choose("printer", 3);
   assert.equal(await text("material"), "Backlit");
   await choose("printer", 1); // Taimes T5 cannot take it
   assert.equal(await text("material"), "");
   assert.equal(await app.eval("document.getElementById('toastMsg').textContent"), MATERIAL_UNFIT);
+  await choose("printer", 2); // the saved printer brings the saved material back
+  assert.equal(await text("material"), "Backlit");
+  await choose("printer", 1);
   await app.click('tr.row-editing [data-edit-field="customer"]');
   await app.key("Enter");
   const sent = await app.until(async () => { const w = await writes(); return w.length ? w : null; }, "saved");
@@ -251,10 +312,9 @@ test("an older server keeps the material: the row shows it and says the change w
   const row = await draftOnScreen();
   await app.control({ faults: { old_server: true }, order: { id: row.id, printer_name: "Mimaki JV100", material_name: "Backlit", width_mm: 1000 } });
   await edit(row.id, "printer");
-  for (const id of [1, 2]) { // away and back: the material stays empty, and the old server has no reason to refuse
-    await app.click('tr.row-editing [data-edit-field="printer"]');
-    await app.click('#sharedPopover [data-pick="' + id + '"]');
-  }
+  // The catalog on screen is behind: the server takes the pair, so an old one has no reason to refuse it.
+  await app.eval("import('/js/core/store.js').then(({ store }) => { store.catalogs.printer_materials.find((x) => x.printer_id === 3).material_ids = [1, 2]; return true; })");
+  await choose("printer", 3);
   await app.click('tr.row-editing [data-edit-field="customer"]');
   await app.key("Enter");
   await app.until(async () => (await app.eval("document.getElementById('toastMsg').textContent")) === KEPT, "said");
