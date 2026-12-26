@@ -14,8 +14,8 @@ after(async () => { if (app) await app.close(); });
 const clipped = (table) => app.eval("Array.from(document.querySelectorAll('" + table + " th .th-label, " + table + " tbody td, " + table + " tbody input, " + table + " tbody .pw-cell-pick-val')).filter((n) => n.getClientRects().length && !n.classList.contains('gh-fill-spacer') && n.scrollWidth > n.clientWidth + 1).map((n) => n.textContent || n.value || n.placeholder)");
 const lowText = (root) => app.eval("(" + lowContrast + ")(" + JSON.stringify(root) + ")");
 
-async function openCatalog(actor, sub) {
-  await app.open({ actor, rows: 30 });
+async function openCatalog(actor, sub, q) {
+  await app.open(Object.assign({ actor, rows: 30 }, q));
   if (sub && sub !== "catalogs") {
     await app.click('#mainNav .sb-sub-btn[data-tab="catalog"][data-sub="' + sub + '"]');
   } else {
@@ -827,3 +827,95 @@ for (const theme of ["light", "dark"]) {
     }
   });
 }
+
+// ---------- Small tables: selection and saved columns ----------
+const picked = (tbody) => app.eval("Array.from(document.querySelectorAll('#" + tbody + " tr.selected')).map((tr) => Number(tr.dataset.prId || tr.dataset.ppId || tr.dataset.sesId))");
+// The status cell of a printer row: a place to press that is no input and no button.
+const cell = (id) => app.center('#prTbody tr[data-pr-id="' + id + '"] .badge');
+
+test("rows of a small table are picked as in the mockup: one, a range, all, by dragging, and none", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await app.clickAt(await cell(2));
+  await app.clickAt(await cell(2));
+  assert.deepEqual(await picked("prTbody"), [2]); // a second click keeps the row
+  await app.clickAt(await cell(4), { shift: true });
+  assert.deepEqual(await picked("prTbody"), [2, 3, 4]);
+  await app.clickAt(await cell(3), { ctrl: true });
+  assert.deepEqual(await picked("prTbody"), [2, 4]);
+  await app.clickAt(await cell(1));
+  assert.deepEqual(await picked("prTbody"), [1]);
+
+  await app.key("a", { ctrl: true });
+  assert.deepEqual(await picked("prTbody"), [1, 2, 3, 4]);
+  assert.equal(await app.eval("document.getElementById('prBatchCount').textContent"), await app.eval("import('/js/core/store.js').then((s) => s.t('Batch_SelectedCountFormat', 4))"));
+  await app.key("Escape");
+  assert.deepEqual(await picked("prTbody"), []);
+  assert.equal(await app.eval("document.getElementById('prBatchBar').classList.contains('hidden')"), true);
+
+  await app.clickAt(await app.center('#ppTbody tr[data-pp-id="1"] .badge')); // Ctrl+A belongs to the table that has the focus
+  await app.key("a", { ctrl: true });
+  assert.deepEqual(await picked("prTbody"), []);
+  assert.ok((await picked("ppTbody")).length > 1);
+  const empty = await app.eval("(() => { const r = document.getElementById('ppTableWrap').getBoundingClientRect(); return { x: r.right - 40, y: r.bottom - 12 }; })()");
+  await app.clickAt(empty);
+  assert.deepEqual(await picked("ppTbody"), []);
+
+  const from = await cell(1);
+  const to = await cell(3);
+  await app.drag(from, { x: to.x + 60, y: to.y });
+  assert.deepEqual(await picked("prTbody"), [1, 2, 3]);
+  assert.equal(await app.eval("getComputedStyle(document.getElementById('marqueeBox')).display"), "none");
+  assert.deepEqual(app.errors, []);
+});
+
+test("Escape and Ctrl+A leave the rows alone while something is typed or a popover is open", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await app.clickAt(await cell(2));
+  await app.click("#ppNewName");
+  await app.key("a", { ctrl: true });
+  await app.key("Escape");
+  assert.deepEqual(await picked("prTbody"), [2]);
+  await app.click('#prTbody [data-pr-compat="1"]');
+  await app.eval("(document.activeElement.blur(), true)");
+  await app.key("Escape"); // closes the popover only
+  assert.equal(await app.eval("document.getElementById('sharedPopover').classList.contains('open')"), false);
+  assert.deepEqual(await picked("prTbody"), [2]);
+});
+
+test("order and widths of the small tables are kept per table and go back with the layout reset", async () => {
+  await openCatalog("mgr-1", "sessions");
+  await app.until(() => app.eval("document.querySelectorAll('#catTbody tr[data-ses-id]').length > 0"), "sessions");
+  const heads = () => app.eval("Array.from(document.querySelectorAll('#catThead th[data-col-key]')).map((n) => [n.dataset.colKey, Math.round(n.getBoundingClientRect().width)])");
+  const was = await heads();
+  const grip = await app.eval("(() => { const r = document.querySelector('#catThead th[data-col-key=\"s2\"]').getBoundingClientRect(); return { x: r.right - 1, y: r.top + 20 }; })()");
+  await app.drag(grip, { x: grip.x + 70, y: grip.y });
+  const label = await app.center('#catThead th[data-col-key="s1"] .th-label');
+  await app.drag(await app.center('#catThead th[data-col-key="s3"] .th-label'), { x: label.x - 30, y: label.y });
+  const now = await heads();
+  assert.deepEqual(now.map((c) => c[0]), ["s0", "s3", "s1", "s2", "s4", "s5"]);
+  assert.equal(now.find((c) => c[0] === "s2")[1], was.find((c) => c[0] === "s2")[1] + 70);
+  await new Promise((r) => setTimeout(r, 300)); // past the 160 ms a save waits
+
+  await openCatalog("mgr-1", "sessions", { keepLayout: 1 });
+  await app.until(() => app.eval("document.querySelectorAll('#catTbody tr[data-ses-id]').length > 0"), "sessions");
+  assert.deepEqual(await heads(), now);
+  await app.click('#mainNav .sb-sub-btn[data-tab="catalog"][data-sub="ad_mapping"]'); // the same table element, another table
+  await app.until(() => app.eval("document.querySelectorAll('#catTbody tr[data-ad-key]').length > 0"), "mapping");
+  assert.deepEqual((await heads()).map((c) => c[0]), ["a0", "a1", "a2", "a3"]);
+
+  await app.click('#mainNav .sb-sub-btn[data-tab="catalog"][data-sub="sessions"]');
+  await app.click("#roleBtn");
+  await app.eval("(document.querySelectorAll('#sharedPopover .gh-menu-item')[0].click(), true)");
+  await app.until(async () => (await heads()).map((c) => c[0]).join() === "s0,s1,s2,s3,s4,s5", "default order");
+  assert.deepEqual(await heads(), was);
+});
+
+test("a printer with many materials keeps the funnel of that column on screen", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await app.control({ mutateCatalog: { kind: "printer_materials", id: 1, material_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] } });
+  await openCatalog("coord-1", "catalogs");
+  await app.until(() => app.eval("document.querySelectorAll('#prTbody tr[data-pr-id=\"1\"] .finish-chip').length > 3"), "chips");
+  const box = await app.eval("(() => { const f = document.querySelector('#prThead [data-cf-col=\"p_mats\"]').getBoundingClientRect(); return [f.right, document.getElementById('prTableWrap').getBoundingClientRect().right, document.querySelector('#prTbody tr[data-pr-id=\"1\"] .cell-chips-main').dataset.tip.split(', ').length]; })()");
+  assert.ok(box[0] <= box[1], box.join());
+  assert.ok(box[2] > 3);
+});

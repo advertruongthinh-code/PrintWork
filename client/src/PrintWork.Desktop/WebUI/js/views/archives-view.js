@@ -456,7 +456,10 @@ export function initArchives(app) {
   }
 
   // ---------- Archive List & Isolated Read-Only Detail ----------
-  const listTable = createSimpleTable({ wrap: $("archListTableWrap"), table: $("archListTable"), redraw: () => renderArchiveList() });
+  const listTable = createSimpleTable({
+    app, tableId: "archive-list", wrap: $("archListTableWrap"), table: $("archListTable"), redraw: () => renderArchiveList(),
+    select: { set: listSel, id: (a) => a.archive_id, changed: () => renderListBar(), open: (a) => openArchiveTab(a.archive_id, true), main: true }
+  });
   function renderArchiveList() {
     const colsDef = [
       { key: "file", label: t("Arch_ColFile"), width: 225, text: (a) => a.file },
@@ -477,11 +480,9 @@ export function initArchives(app) {
       tb.appendChild(tr);
     } else {
       list.forEach((a) => {
-        const isSel = listSel.has(a.archive_id);
-        const tr = el("tr", isSel ? "selected" : "");
+        const tr = el("tr");
         tr.dataset.archiveId = a.archive_id;
         tr.tabIndex = 0;
-        tr.setAttribute("aria-selected", String(isSel));
         tr.appendChild(el("td", "mono cell-primary", a.file));
         tr.appendChild(el("td", "num", a.range));
         tr.appendChild(el("td", "num cell-secondary", a.created_at ? fmtDateTime(a.created_at) : "\u2014"));
@@ -496,24 +497,13 @@ export function initArchives(app) {
         tr.appendChild(tdSha);
         tr.appendChild(el("td", "gh-fill-spacer"));
 
-        tr.addEventListener("click", (e) => {
-          if (e.ctrlKey || e.metaKey) {
-            if (listSel.has(a.archive_id)) listSel.delete(a.archive_id); else listSel.add(a.archive_id);
-          } else {
-            listSel.clear();
-            listSel.add(a.archive_id);
-          }
-          renderArchiveList();
-        });
-        tr.addEventListener("dblclick", () => openArchiveTab(a.archive_id, true));
-        tr.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") { e.preventDefault(); openArchiveTab(a.archive_id, true); }
-        });
         tb.appendChild(tr);
       });
     }
     listTable.done();
-
+    renderListBar();
+  }
+  function renderListBar() {
     const bar = $("archListBottomBar");
     const batch = $("archBatchActions");
     const showBatch = listSel.size > 0;
