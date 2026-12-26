@@ -33,9 +33,9 @@ Chủ dự án duyệt ngày 2026-12-05. Phụ lục này cập nhật phần S7
 ## Loại bản chốt, số lệnh lệch và tự chốt (#210)
 
 - `monthly_reports.kind` là `manual` (người chốt) hoặc `auto` (máy chủ chốt). Các bản có trước Migration `0010` đều là `manual`.
-- Chỗ nào bật `has_post_finalize_changes` thì ghi lệnh vào `monthly_report_changes` trong cùng giao dịch, mỗi lệnh một dòng cho mỗi bản chốt bị ảnh hưởng. Bảng không khóa ngoại tới `orders`, nên không chặn việc xóa lệnh và lệnh bị xóa vẫn tính.
+- Chỗ nào bật `has_post_finalize_changes` thì ghi lệnh vào `monthly_report_changes` trong cùng giao dịch, mỗi lệnh một dòng cho mỗi bản chốt bị ảnh hưởng. Bảng không khóa ngoại tới `orders`, nên không chặn việc xóa lệnh và lệnh bị xóa vẫn tính. Hủy một lệnh đang chờ chỉ ghi vào các bản chốt có lệnh đó, dù lệnh còn giữ `done_at` cũ sau khi mở lại.
 - `GET /api/reports/monthly` và phản hồi chốt tháng trả thêm `kind` và `changed_orders` (số nguyên). `changed_orders` vắng mặt ở bản chốt đã có thay đổi từ trước Migration `0010` (`changes_tracked = 0`); client khi đó chỉ báo có thay đổi. `has_post_finalize_changes` giữ nguyên.
-- Máy chủ kiểm mỗi 30 giây. Từ 23:59 ngày 1 giờ Việt Nam, tháng liền trước chưa có bản chốt và có lệnh Hoàn thành thì được chốt. Kiểm và ghi trong một giao dịch `IMMEDIATE`. Lỗi được ghi log và thử lại ở lượt sau. Tên người tạo là `system:auto`, tài khoản AD không thể có dấu hai chấm.
+- Máy chủ kiểm mỗi 30 giây. Từ 23:59 ngày 1 giờ Việt Nam, tháng liền trước chưa có bản chốt và có lệnh Hoàn thành thì được chốt. Kiểm và ghi trong một giao dịch `IMMEDIATE`. Lỗi được thử lại ở lượt sau; log chỉ ghi khi lỗi xuất hiện, đổi nội dung hoặc hết. Khi khởi động, log ghi việc tự chốt đang bật hay tắt. Tên người tạo là `system:auto`, tài khoản AD không thể có dấu hai chấm.
 - Tháng trước trống lúc 23:59 ngày 1 thì chưa chốt. Nếu sau đó có lệnh được sửa thời điểm hoàn thành vào tháng đó khi nó vẫn là tháng liền trước, lượt kiểm kế tiếp sẽ chốt.
 - Tháng do máy chủ chốt cũng là tháng đã chốt: từ lúc đó chỉ Quản lý sửa được thời điểm hoàn thành của lệnh trong tháng.
 

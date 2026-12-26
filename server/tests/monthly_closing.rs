@@ -193,6 +193,36 @@ async fn an_order_counts_once_per_version_and_stays_counted_when_deleted() {
 }
 
 #[tokio::test]
+async fn cancelling_a_reopened_order_leaves_versions_that_never_held_it_alone() {
+    let h = TestHarness::new(0);
+    h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let month = vn_year_month_from_ms(now_ms());
+    for cancel in ["cancel", "batch/cancel"] {
+        // Reopened before the closing: the order keeps its completion time, but the version does not hold it.
+        let id = seed_order(&h, None);
+        change(&boss, id, "complete", json!({})).await;
+        change(&boss, id, "reopen", json!({})).await;
+        let rev = close(&boss, &month).await["revision_no"].clone();
+        change(&boss, id, cancel, json!({})).await;
+        let newest = closings(&boss, &month).await[0].clone();
+        assert_eq!(newest, json!([rev, "manual", false, 0]), "{cancel}");
+
+        // Reopened between two closings: only the first version holds the order.
+        let id = seed_order(&h, None);
+        change(&boss, id, "complete", json!({})).await;
+        close(&boss, &month).await;
+        change(&boss, id, "reopen", json!({})).await;
+        close(&boss, &month).await;
+        change(&boss, id, cancel, json!({})).await;
+        let versions = closings(&boss, &month).await;
+        assert_eq!(versions[0][2], false, "{cancel}");
+        assert_eq!(versions[0][3], 0, "{cancel}");
+        assert_eq!(versions[1][3], 1, "{cancel}");
+    }
+}
+
+#[tokio::test]
 async fn versions_closed_before_the_upgrade_are_manual_and_never_show_a_guessed_number() {
     let mut h = TestHarness::new(0);
     let path = h._root.path().join("schema9.db");
@@ -263,6 +293,15 @@ async fn versions_closed_before_the_upgrade_are_manual_and_never_show_a_guessed_
     drop(must(Db::open(&fresh), "empty database"));
     let conn = must(rusqlite::Connection::open(&fresh), "fresh");
     assert_eq!(version(&conn), 10);
+    let plan: String = must(
+        conn.query_row(
+            "EXPLAIN QUERY PLAN SELECT report_id FROM monthly_report_items WHERE order_id = 1",
+            [],
+            |r| r.get("detail"),
+        ),
+        "plan",
+    );
+    assert!(plan.contains("idx_monthly_report_items_order"), "{plan}");
     must(conn.execute_batch("PRAGMA user_version = 11"), "newer");
     assert!(Db::open(&fresh).is_err());
 }
@@ -277,22 +316,22 @@ async fn the_server_closes_december_at_2359_on_january_1_exactly_once() {
     let total = |h: &TestHarness| count_rows(h, "SELECT COUNT(*) FROM monthly_reports");
     let due = at("2021-01", DUE);
 
-    h.db.run_monthly_auto_close_pass(true, due - MINUTE);
-    h.db.run_monthly_auto_close_pass(true, due - 1);
+    h.db.run_monthly_auto_close_pass(true, due - MINUTE, &mut None);
+    h.db.run_monthly_auto_close_pass(true, due - 1, &mut None);
     assert_eq!(total(&h), 0, "23:58");
-    h.db.run_monthly_auto_close_pass(false, due);
+    h.db.run_monthly_auto_close_pass(false, due, &mut None);
     assert_eq!(total(&h), 0, "switched off");
-    h.db.run_monthly_auto_close_pass(true, due);
+    h.db.run_monthly_auto_close_pass(true, due, &mut None);
     assert_eq!(total(&h), 1, "23:59");
     // Repeated passes, a clock that jumps back and forth, and a restart.
     let passes = [due, due + 30_000, due - DAY / 2, due, due + 29 * DAY];
     for now in passes {
-        h.db.run_monthly_auto_close_pass(true, now);
+        h.db.run_monthly_auto_close_pass(true, now, &mut None);
     }
     let path = h._root.path().join("printwork.db");
     h.db = must(Db::open_with_deployment(&path, h.deployment_id), "restart");
     for now in passes {
-        h.db.run_monthly_auto_close_pass(true, now);
+        h.db.run_monthly_auto_close_pass(true, now, &mut None);
     }
     assert_eq!(total(&h), 1);
 
@@ -320,7 +359,7 @@ async fn the_server_closes_december_at_2359_on_january_1_exactly_once() {
         json!([[1, "auto", true, 1]])
     );
     assert_eq!(close(&boss, "2020-12").await["kind"], "manual");
-    h.db.run_monthly_auto_close_pass(true, due + DAY);
+    h.db.run_monthly_auto_close_pass(true, due + DAY, &mut None);
     let versions = closings(&boss, "2020-12").await;
     assert_eq!(versions[0], json!([2, "manual", false, 0]));
     assert_eq!(versions[1][1], "auto");
@@ -348,7 +387,7 @@ async fn a_server_that_was_down_closes_only_the_month_before_the_current_one() {
         seed_order(&h, Some(at(month, DAY)));
     }
     let pass = |month: &str, offset: i64| {
-        h.db.run_monthly_auto_close_pass(true, at(month, offset));
+        h.db.run_monthly_auto_close_pass(true, at(month, offset), &mut None);
     };
     // First start on 5 March: February only.
     pass("2020-03", 4 * DAY);
@@ -377,21 +416,41 @@ async fn a_server_that_was_down_closes_only_the_month_before_the_current_one() {
 }
 
 #[tokio::test]
-async fn a_failed_automatic_closing_leaves_nothing_behind_and_the_next_pass_succeeds() {
+async fn a_failing_automatic_closing_leaves_nothing_behind_and_is_logged_once_until_it_recovers() {
     let h = TestHarness::new(0);
     h.seed_catalogs();
     seed_order(&h, Some(at("2020-02", DAY)));
-    sql(
-        &h,
-        "CREATE TRIGGER fail_items BEFORE INSERT ON monthly_report_items
-         BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
-    );
-    h.db.run_monthly_auto_close_pass(true, at("2020-03", DUE));
     let total = "SELECT COUNT(*) FROM monthly_reports";
-    assert_eq!(count_rows(&h, total), 0);
-    sql(&h, "DROP TRIGGER fail_items;");
-    h.db.run_monthly_auto_close_pass(true, at("2020-03", DUE + 30_000));
+    let log_path = h._root.path().join("closing.log");
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(must(std::fs::File::create(&log_path), "log"))
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        let mut last_error = None;
+        let mut pass = || {
+            let now = at("2020-03", DUE);
+            h.db.run_monthly_auto_close_pass(true, now, &mut last_error);
+        };
+        for failure in ["disk trouble", "other trouble"] {
+            sql(
+                &h,
+                &format!(
+                    "CREATE TRIGGER fail_items BEFORE INSERT ON monthly_report_items
+                     BEGIN SELECT RAISE(ABORT, '{failure}'); END;"
+                ),
+            );
+            (0..3).for_each(|_| pass());
+            assert_eq!(count_rows(&h, total), 0);
+            sql(&h, "DROP TRIGGER fail_items;");
+        }
+        (0..3).for_each(|_| pass());
+    });
     assert_eq!(count_rows(&h, total), 1);
+    let log = must(std::fs::read_to_string(&log_path), "read log");
+    for message in ["disk trouble", "other trouble", "no longer fails"] {
+        assert_eq!(log.matches(message).count(), 1, "{message}: {log}");
+    }
 }
 
 #[tokio::test]
@@ -411,7 +470,7 @@ async fn a_person_and_the_server_closing_together_never_make_two_first_versions(
         std::thread::scope(|threads| {
             threads.spawn(|| {
                 start.wait();
-                server.run_monthly_auto_close_pass(true, now);
+                server.run_monthly_auto_close_pass(true, now, &mut None);
             });
             start.wait();
             let zone = NetworkZone::OfficeLan;

@@ -166,22 +166,39 @@ impl Db {
         Ok(detail)
     }
 
-    /// One pass of the automatic closing (`MONTHLY_AUTO_CLOSE`). A failure is logged and the next pass tries again.
-    pub fn run_monthly_auto_close_pass(&self, enabled: bool, now: i64) {
+    /// One pass of the automatic closing (`MONTHLY_AUTO_CLOSE`). The next pass tries a failure again;
+    /// `last_error` keeps a repeating one from being logged every time.
+    pub fn run_monthly_auto_close_pass(
+        &self,
+        enabled: bool,
+        now: i64,
+        last_error: &mut Option<String>,
+    ) {
         if !enabled {
             return;
         }
-        match self.auto_finalize_monthly_report(now) {
-            Ok(Some(report)) => tracing::info!(
-                year_month = %report.year_month,
-                total_orders = report.total_orders,
-                "monthly report closed automatically"
-            ),
-            Ok(None) => {}
-            Err(err) => {
-                tracing::warn!(error = %err, "automatic monthly closing failed, will retry")
+        let error = match self.auto_finalize_monthly_report(now) {
+            Ok(Some(report)) => {
+                tracing::info!(
+                    year_month = %report.year_month,
+                    total_orders = report.total_orders,
+                    "monthly report closed automatically"
+                );
+                None
             }
+            Ok(None) => None,
+            Err(err) => Some(err.to_string()),
+        };
+        if error == *last_error {
+            return;
         }
+        match &error {
+            Some(error) => {
+                tracing::warn!(%error, "automatic monthly closing failed, will retry")
+            }
+            None => tracing::info!("automatic monthly closing no longer fails"),
+        }
+        *last_error = error;
     }
 
     fn auto_finalize_monthly_report(

@@ -106,9 +106,9 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 ## Báo cáo tháng
 
 - Báo cáo tháng là ảnh chụp các lệnh Hoàn thành theo `done_at`; không đổi trạng thái lệnh.
-- Máy chủ tự chốt tháng trước lúc 23:59 ngày 1 (giờ Việt Nam) nếu tháng đó chưa có bản chốt và có lệnh Hoàn thành; có thể tạo bản sửa, bản cũ giữ nguyên. Không có màn hình đặt lịch. Máy chủ tắt đúng lúc đó thì chốt khi chạy lại, chỉ cho tháng liền trước, không chốt lùi các tháng cũ hơn. Biến `MONTHLY_AUTO_CLOSE=false` trong cấu hình máy chủ tắt việc tự chốt.
-- Mọi báo cáo và xuất số liệu ghi ngày giờ tạo, người tạo và loại: `auto` hoặc `manual`. Bản `auto` do máy chủ tự chốt, người tạo ghi `Hệ thống` và không có vùng mạng. Mọi bản sửa đều do người chốt nên là `manual`.
-- Mỗi bản chốt đếm số lệnh đã thay đổi sau khi chốt: hoàn thành thêm vào tháng đó, mở lại, hủy, xóa mềm, hoặc sửa thời điểm hoàn thành vào, ra hay trong tháng đó. Một lệnh đổi nhiều lần tính một. Lệnh đổi rồi trả lại như cũ, hoặc bị xóa sau đó, vẫn tính. Bản chốt đã có thay đổi từ trước Migration `0010` không có số này, chỉ báo có thay đổi.
+- Máy chủ tự chốt tháng trước lúc 23:59 ngày 1 (giờ Việt Nam) nếu tháng đó chưa có bản chốt và có lệnh Hoàn thành; có thể tạo bản sửa, bản cũ giữ nguyên. Không có màn hình đặt lịch. Máy chủ tắt đúng lúc đó thì chốt khi chạy lại, chỉ cho tháng liền trước, không chốt lùi các tháng cũ hơn. Đồng hồ NAS chạy nhanh sang tháng sau có thể làm tháng đang chạy bị chốt sớm; khi đó văn phòng chốt thêm một bản bằng tay. Biến `MONTHLY_AUTO_CLOSE=false` trong cấu hình máy chủ tắt việc tự chốt.
+- Mỗi bản chốt ghi ngày giờ tạo, người tạo và loại: `auto` hoặc `manual`. Tệp xuất XLSX và CSV hiện chưa ghi các thông tin này. Bản `auto` do máy chủ tự chốt, người tạo ghi `Hệ thống` và không có vùng mạng. Mọi bản sửa đều do người chốt nên là `manual`.
+- Mỗi bản chốt đếm số lệnh đã thay đổi sau khi chốt: hoàn thành thêm vào tháng đó, mở lại, hủy, xóa mềm, hoặc sửa thời điểm hoàn thành vào, ra hay trong tháng đó. Một lệnh đổi nhiều lần tính một. Lệnh đổi rồi trả lại như cũ, hoặc bị xóa sau đó, vẫn tính. Lệnh đã mở lại từ trước khi chốt rồi mới bị hủy thì không tính, vì bản chốt không có lệnh đó. Bản chốt đã có thay đổi từ trước Migration `0010` không có số này, chỉ báo có thay đổi.
 - Có hai chế độ xem: lịch sử gồm mọi version của lệnh kèm lý do và người sửa; hiện tại chỉ dữ liệu mới nhất.
 - Xuất số liệu thủ công chọn khoảng ngày A đến B, không đổi trạng thái, cũng có hai chế độ xem.
 - Định dạng CSV UTF-8 có BOM và XLSX, mở được bằng LibreOffice.

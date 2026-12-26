@@ -2126,7 +2126,10 @@ impl Db {
             Some(origin.zone),
             now,
         )?;
-        if let Some(done_ms) = cur.done_at {
+        // A reopened order keeps its done_at but no longer counts in that month.
+        if cur.status == OrderStatus::Done
+            && let Some(done_ms) = cur.done_at
+        {
             flag_post_finalize_changes(&tx, &vn_year_month_from_ms(done_ms), order_id)?;
         } else {
             flag_post_finalize_changes_for_order(&tx, order_id)?;
@@ -2952,7 +2955,10 @@ impl Db {
                     now,
                 )?;
                 let ev_id = tx.last_insert_rowid();
-                if let Some(done_ms) = cur.done_at {
+                // A reopened order keeps its done_at but no longer counts in that month.
+                if cur.status == OrderStatus::Done
+                    && let Some(done_ms) = cur.done_at
+                {
                     flag_post_finalize_changes(tx, &vn_year_month_from_ms(done_ms), item.id)?;
                 } else {
                     flag_post_finalize_changes_for_order(tx, item.id)?;

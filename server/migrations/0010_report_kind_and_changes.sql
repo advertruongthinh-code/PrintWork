@@ -13,6 +13,10 @@ CREATE TABLE IF NOT EXISTS monthly_report_changes (
     PRIMARY KEY (report_id, order_id)
 ) WITHOUT ROWID;
 
+-- Every order change looks up the closed versions that hold the order.
+CREATE INDEX IF NOT EXISTS idx_monthly_report_items_order
+    ON monthly_report_items (order_id);
+
 PRAGMA user_version = 10;
 
 COMMIT;
