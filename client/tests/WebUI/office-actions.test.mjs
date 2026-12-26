@@ -100,9 +100,7 @@ test("a batch leaves incomplete drafts behind and names their gaps", async () =>
   await filter("trang_thai:draft");
   await selectAll();
   await app.until(() => app.eval("document.getElementById('exportOrdersBadge').textContent === '" + drafts.length + "'"), "selection");
-  await app.click("#ordBatchPublishBtn");
-  await dialog();
-  await app.click("#pwConfirmCard .btn-primary");
+  await app.click("#ordBatchPublishBtn"); // at once: the result names what stayed behind
   const lines = await app.until(() => app.eval("(() => { const n = document.querySelectorAll('#sharedPopover [data-batch-result=failed]'); return n.length ? Array.from(n).map((x) => x.textContent) : null; })()"), "result");
   assert.equal(lines.length, 2);
   assert.ok(lines.some((x) => x.startsWith(drafts[0].code) && x.includes("Ng\u00e0y nh\u1eadn") && x.includes("Th\u1ee3 in")));
@@ -173,7 +171,7 @@ test("batch operator and printer changes are confirmed for every role, with the 
     await app.open({ rows: 60, actor });
     await filter("trang_thai:draft"); // a coordinator gives no reason for drafts, and was not asked at all
     await selectAll();
-    for (const [button, choose, value, route] of [["ordBatchPerformerBtn", async () => { await app.type("tho.moi"); await app.key("Enter"); }, "tho.moi", "patch-fields"],
+    for (const [button, choose, value, route] of [["ordBatchPerformerBtn", () => app.click("#sharedPopover [data-pick]"), "L\u00ea V\u0103n C\u01b0\u1eddng", "patch-fields"],
       ["ordBatchPrinterBtn", () => app.click('#sharedPopover [data-pick="4"]'), "HP Latex 365", "change-printer"]]) {
       await app.click("#" + button);
       await choose();
@@ -192,6 +190,21 @@ test("batch operator and printer changes are confirmed for every role, with the 
       await selectAll();
     }
   }
+});
+
+test("a batch question says what happens, and the operator question tells of published orders", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  await filter("trang_thai:ready");
+  await selectAll();
+  await app.click("#ordBatchPerformerBtn");
+  await app.click("#sharedPopover [data-pick]");
+  assert.match(await dialog(), /\(g\u1ed3m l\u1ec7nh \u0111\u00e3 ph\u00e1t h\u00e0nh\)\?$/);
+  await app.key("Escape");
+  await filter("trang_thai:draft");
+  await selectAll();
+  await app.click("#ordBatchPerformerBtn");
+  await app.click("#sharedPopover [data-pick]");
+  assert.doesNotMatch(await dialog(), /\(/);
 });
 
 test("every button of the order fits in the panel with its whole text", async () => {

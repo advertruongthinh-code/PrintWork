@@ -31,9 +31,8 @@ test("an old tray answer does not bring a removed file back", async () => {
   await app.control({ faults: { tray: { delay_ms: 900 } }, event: "local.refresh", data: { scope: "dropzone", generation: 7 } });
   await new Promise((r) => setTimeout(r, 100)); // the slow read is on its way
   await app.control({ faults: { silent: true } });
-  await app.click("#dzDeleteBtn");
-  await app.until(() => app.eval("Boolean(document.querySelector('#pwConfirmCard .btn-danger'))"), "question");
-  await app.click("#pwConfirmCard .btn-danger");
+  await app.click("#dzList .dz-item");
+  await app.click("#dzDeleteBtn"); // up to five files go at once
   await app.until(async () => (await names()).length === rest.length, "removed");
   await new Promise((r) => setTimeout(r, 1000)); // the slow answer has arrived
   assert.deepEqual(await names(), rest);
@@ -206,4 +205,147 @@ test("the picker button fits in the tray at 100, 150 and 200 % zoom", async () =
   } finally {
     await app.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   }
+});
+
+test("files that arrive are picked, told and shown on the button; six or more are asked about before they go", async () => {
+  await openTray();
+  await app.key("Escape");
+  const had = (await names()).length;
+  const old = await app.eval("import('/js/core/store.js').then((m) => m.store.dropzone)");
+  const fresh = Array.from({ length: 5 }, (_, i) => Object.assign({}, old[0], { rel_path: "2026-12/moi-" + i + ".tif", state: "ready" }));
+  await app.control({ dropzone: fresh.concat(old), event: "local.refresh", data: { scope: "dropzone", generation: 70 } });
+  await app.until(async () => (await names()).length === had + 5, "new files");
+  assert.equal(await toast(), await app.eval("import('/js/core/store.js').then((m) => m.t('Office_FilesReceived', 5))"));
+  assert.equal(await app.eval("document.getElementById('toggleDropzoneBtn').classList.contains('dz-drop-success')"), true);
+  const picked = () => app.eval("Array.from(document.querySelectorAll('#dzList .dz-item.selected'), (n) => n.dataset.dz)");
+  assert.deepEqual(await picked(), fresh.map((f) => f.rel_path));
+  await app.until(() => app.eval("!document.getElementById('toggleDropzoneBtn').classList.contains('dz-drop-success')"), "the mark goes");
+  await app.click('#dzList .dz-item[data-dz="' + old[0].rel_path + '"]', { ctrl: true });
+  await app.click("#dzDeleteBtn");
+  await app.until(asked, "six are asked about");
+  await app.key("Escape");
+  await app.click('#dzList .dz-item[data-dz="' + old[0].rel_path + '"]', { ctrl: true });
+  await app.click("#dzDeleteBtn");
+  await app.until(async () => (await names()).length === had, "five go at once");
+});
+
+test("a box drawn over the tray picks the files it touches; an empty spot picks none", async () => {
+  await openTray();
+  await fill(6);
+  const box = (i) => app.eval("(() => { const r = document.getElementById('dzItem" + i + "').getBoundingClientRect(); return { x: r.left + 10, y: r.top + 10 }; })()");
+  const count = () => app.eval("document.querySelectorAll('#dzList .dz-item.selected').length");
+  const [a, b] = [await box(0), await box(2)];
+  await app.mouse("mousePressed", a);
+  await app.mouse("mouseMoved", { x: a.x + 3, y: a.y });
+  assert.equal(await count(), 1); // under 6 px it is still a click
+  await app.mouse("mouseMoved", { x: b.x, y: a.y + 5 });
+  assert.equal(await count(), 3);
+  assert.equal(await app.eval("getComputedStyle(document.getElementById('marqueeBox')).display"), "block");
+  await app.mouse("mouseReleased", { x: b.x, y: a.y + 5 });
+  assert.equal(await app.eval("getComputedStyle(document.getElementById('marqueeBox')).display"), "none");
+  await fill(1);
+  const list = await app.center("#dzList");
+  await app.clickAt(list); // one card leaves the middle free
+  assert.equal(await count(), 0);
+});
+
+test("new drafts are selected in the table and open in the detail panel", async () => {
+  await openTray();
+  await fill(1);
+  await all();
+  await app.click("#newOrderBtn");
+  const draft = await app.until(async () => { const r = (await app.orders()).rows; return r.length === 61 && r.reduce((x, y) => (y.id > x.id ? y : x)); }, "draft");
+  await app.until(() => app.eval("(() => { const s = document.querySelectorAll('#ordersTbody tr.selected'); return s.length === 1 && s[0].dataset.id === '" + draft.id + "'; })()"), "selected");
+  await app.until(async () => (await app.eval("document.getElementById('rightPanel').textContent")).includes(draft.code), "open");
+});
+
+const created = async () => (await app.control({})).writes.filter((w) => w.method === "POST" && w.path === "/local/api/orders");
+// No file picked in the tray, then the button.
+const emptyDraft = async (actor = "coord-1") => {
+  await app.open({ rows: 60, actor });
+  await app.eval("document.getElementById('newOrderBtn').focus()");
+  await app.until(() => app.eval("document.getElementById('newOrderBadge').textContent === '1'"), "preselected file");
+  await app.eval("(document.getElementById('dropzoneDrawer').classList.contains('hidden') || !document.getElementById('dzList').offsetParent) && document.getElementById('toggleDropzoneBtn').click()");
+  await app.eval("(document.getElementById('dzList').focus(), true)");
+  await app.key("Escape");
+  await app.until(() => app.eval("document.getElementById('newOrderBadge').classList.contains('hidden')"), "nothing picked");
+};
+const newest = () => app.until(async () => { const r = (await app.orders()).rows; return r.length === 61 && r.reduce((a, b) => (a.id > b.id ? a : b)); }, "the draft");
+
+test("with no file picked the button makes one empty draft, selected and open", async () => {
+  await emptyDraft();
+  const tip = () => app.eval("document.getElementById('newOrderBtn').dataset.tip");
+  assert.equal(await tip(), "T\u1ea1o l\u1ec7nh nh\u00e1p m\u1edbi");
+  await app.click("#newOrderBtn");
+  const draft = await newest();
+  assert.deepEqual((await created()).map((w) => w.body), [{ received_date: await app.eval("import('/js/core/store.js').then((m) => m.store.todayIso)") }]);
+  assert.equal((await sent("/batch-draft")).length, 0);
+  assert.equal(draft.path_source_type, null);
+  await app.until(() => app.eval("document.getElementById('rpHeaderTitle').textContent.includes('" + draft.code + "') && Boolean(document.getElementById('rpPathInput'))"), "its details");
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr.selected')).map((tr) => Number(tr.dataset.id))"), [draft.id]);
+  // Nothing of a file that is not there: no type tag, no image, no way to open it.
+  assert.deepEqual(await app.eval("[document.querySelectorAll('#rpPreviewBox .pw-ext-tag, #rpPreviewBox img').length, document.getElementById('rpPreviewBox').dataset.tip || '', document.getElementById('rpPathInput').value, document.getElementById('rpOpenFileBtn').disabled]"), [0, "", "", true]);
+  await app.click("#rpPreviewBox");
+  assert.equal((await sent("/smb/open")).length, 0);
+});
+
+test("a double click or a held Enter makes one draft, from files as well", async () => {
+  await emptyDraft();
+  const at = await app.center("#newOrderBtn");
+  await app.clickAt(at, undefined, 1);
+  await newest();
+  await app.until(() => app.eval("document.getElementById('newOrderBtn').getAttribute('aria-busy') === null"), "answered");
+  await app.clickAt(at, undefined, 2);
+  await app.eval("document.getElementById('newOrderBtn').focus()");
+  assert.equal(await app.eval("document.getElementById('newOrderBtn').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }))"), false);
+  await app.open({ rows: 60 });
+  await app.until(() => app.eval("document.getElementById('newOrderBadge').textContent === '1'"), "preselected file");
+  await app.clickAt(await app.center("#newOrderBtn"), undefined, 1);
+  await app.until(async () => (await app.orders()).rows.length === 61, "draft of the file");
+  await app.until(() => app.eval("document.getElementById('newOrderBadge').classList.contains('hidden')"), "tray let go");
+  await app.clickAt(await app.center("#newOrderBtn"), undefined, 2);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal((await created()).length, 0);
+  assert.equal((await app.orders()).rows.length, 61);
+});
+
+test("a draft without a file is not published and says so; a path typed later attaches one", async () => {
+  await emptyDraft("mgr-1");
+  await app.click("#newOrderBtn");
+  const draft = await newest();
+  await app.until(() => app.eval("document.getElementById('rpHeaderTitle').textContent.includes('" + draft.code + "') && Boolean(document.getElementById('rpPathInput'))"), "its details");
+  const missing = "T\u1ec7p in";
+  await app.click('#rpFooter [data-act="publish"]');
+  await app.until(() => app.eval("document.getElementById('rpPathErr').textContent.includes('t\u1ec7p in')"), "the panel names the file");
+  assert.equal((await sent("/publish")).length, 0);
+  await app.click("#rpPathInput");
+  await app.type("2026-12-16/khach.tif");
+  await app.key("Enter");
+  await app.click("#rpSaveBtn");
+  await app.until(async () => (await sent("/orders/" + draft.id)).some((w) => w.body.manual_file_rel_path === "2026-12-16/khach.tif"), "path sent");
+  await app.until(async () => (await app.orders()).rows.find((r) => r.id === draft.id).path_source_type === "manual", "attached");
+  // In a batch: the one with a path lacks other fields, the new one the file as well.
+  await app.click("#newOrderBtn");
+  const second = await app.until(async () => { const r = (await app.orders()).rows; return r.length === 62 && r.reduce((a, b) => (a.id > b.id ? a : b)); }, "second draft");
+  await app.until(() => app.eval("document.querySelectorAll('#ordersTbody tr.selected[data-id=\"" + second.id + "\"]').length === 1"), "selected");
+  await app.click('#ordersTbody tr[data-id="' + draft.id + '"] td:nth-child(2)', { ctrl: true });
+  await app.click("#ordBatchPublishBtn");
+  const told = await app.until(async () => { const l = await app.eval("Array.from(document.querySelectorAll('#sharedPopover [data-batch-result=\"failed\"]'), (n) => n.textContent)"); return l.length === 2 && l; }, "the batch says why");
+  assert.deepEqual([draft, second].map((d) => told.find((x) => x.includes(d.code)).includes(missing)), [false, true]);
+  assert.equal((await sent("/publish")).length, 0);
+});
+
+test("a draft without a file is duplicated and deleted like any other", async () => {
+  await emptyDraft("mgr-1");
+  await app.click("#newOrderBtn");
+  const draft = await newest();
+  await app.until(() => app.eval("document.getElementById('rpHeaderTitle').textContent.includes('" + draft.code + "') && Boolean(document.querySelector('#rpFooter [data-act=\"delete\"]'))"), "its details");
+  await app.click('#rpFooter [data-act="duplicate"]');
+  await app.until(asked, "question");
+  await app.click("#pwConfirmCard .btn-primary");
+  await app.until(async () => (await app.orders()).rows.length === 62, "copy");
+  await app.click('#rpFooter [data-act="delete"]');
+  await app.until(asked, "question");
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => !(await app.orders()).rows.some((r) => r.id === draft.id), "deleted");
 });

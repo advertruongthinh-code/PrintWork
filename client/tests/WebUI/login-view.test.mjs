@@ -222,6 +222,17 @@ test("the page starts in the theme the host sent, before any settings are read",
   await page.close();
 });
 
+test("the page cannot be zoomed, and other Ctrl keys and the plain wheel keep working", async () => {
+  const page = await browser.open("lan-ok");
+  assert.deepEqual(await page.run(() => {
+    const blocked = (e) => !document.getElementById("usernameInput").dispatchEvent(e);
+    const key = (k, ctrlKey) => blocked(new KeyboardEvent("keydown", { key: k, ctrlKey, bubbles: true, cancelable: true }));
+    const wheel = (ctrlKey) => blocked(new WheelEvent("wheel", { deltaY: -100, ctrlKey, bubbles: true, cancelable: true }));
+    return { zoom: [wheel(true), ...["+", "=", "-", "_", "0"].map((k) => key(k, true))], rest: [wheel(false), key("a", true), key("v", true), key("0", false), key("-", false)] };
+  }), { zoom: [true, true, true, true, true, true], rest: [false, false, false, false, false] });
+  await page.close();
+});
+
 test("Settings opens only once the server list has loaded, and saving then keeps every server", async () => {
   const page = await browser.open("slow-routes", { ready: "document.documentElement.classList.contains('pw-ready')" });
   assert.equal(await page.run(() => document.getElementById("settingsBtn").disabled), true);

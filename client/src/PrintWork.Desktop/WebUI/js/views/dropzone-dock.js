@@ -2,6 +2,7 @@
 import { API, $, t, el, clear, call, errorText, store, setTray, loadDropzone, isoFromMs, time12, fmtShort } from "../core/store.js";
 import { showToast, requestConfirm } from "../core/confirm-modal.js";
 import { setNotice } from "../core/notice-bar.js";
+import { animateFlip } from "../core/flip.js";
 
 const STATE_LABEL = {
   ready: () => t("Dropzone_ready"),
@@ -65,7 +66,7 @@ export function initDropzone(app) {
     }
     items.forEach((f, i) => {
       const item = el("div", "dz-item" + (sel.has(f.rel_path) ? " selected" : ""));
-      item.dataset.dz = f.rel_path;
+      item.dataset.dz = item.dataset.flipKey = f.rel_path;
       item.title = f.rel_path;
       item.id = "dzItem" + i;
       item.setAttribute("role", "option");
@@ -81,16 +82,59 @@ export function initDropzone(app) {
     });
   }
 
+  // Files that came in after the first list are picked and told, however they got there (dialog or dropped on the window).
+  let known = null;
+  function onTray() {
+    const paths = store.dropzone.map((f) => f.rel_path);
+    const fresh = known ? paths.filter((p) => !known.has(p)) : [];
+    known = new Set(paths);
+    if (!fresh.length) { render(); return; }
+    animateFlip(listEl, () => {
+      fresh.forEach((p) => sel.add(p));
+      render();
+    });
+    btn.classList.add("dz-drop-success");
+    setTimeout(() => btn.classList.remove("dz-drop-success"), 700);
+    showToast(t("Office_FilesReceived", fresh.length));
+  }
+
+  // Dragging a box over the tray picks the files it touches (mockup: from 6 px on).
+  function startMarquee(e) {
+    const box = $("marqueeBox");
+    let active = false;
+    const onMove = (ev) => {
+      if (!active && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return;
+      active = true;
+      const [x, y] = [Math.min(e.clientX, ev.clientX), Math.min(e.clientY, ev.clientY)];
+      const [w, h] = [Math.abs(ev.clientX - e.clientX), Math.abs(ev.clientY - e.clientY)];
+      Object.entries({ display: "block", left: x + "px", top: y + "px", width: w + "px", height: h + "px" }).forEach(([k, v]) => box.style.setProperty(k, v));
+      sel.clear();
+      listEl.querySelectorAll(".dz-item").forEach((n) => {
+        const r = n.getBoundingClientRect();
+        if (r.right >= x && r.left <= x + w && r.bottom >= y && r.top <= y + h) sel.add(n.dataset.dz);
+      });
+      render();
+    };
+    const onUp = () => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      if (active) box.style.setProperty("display", "none");
+    };
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  }
+
   $("dzList").addEventListener("mousedown", (e) => {
     const item = e.target.closest(".dz-item");
     if (e.button !== 0) return;
+    startMarquee(e);
     if (!item) { sel.clear(); render(); return; }
     const id = item.dataset.dz;
     const order = store.dropzone.map((f) => f.rel_path);
     if (e.shiftKey && anchor && order.indexOf(anchor) >= 0) {
       const a = order.indexOf(anchor);
       const b = order.indexOf(id);
-      sel.clear();
+      if (!e.ctrlKey && !e.metaKey) sel.clear();
       order.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((p) => sel.add(p));
     } else if (e.ctrlKey || e.metaKey) {
       if (sel.has(id)) sel.delete(id); else sel.add(id);
@@ -133,8 +177,7 @@ export function initDropzone(app) {
   async function removeSelected() {
     if (!sel.size) return;
     const paths = Array.from(sel);
-    const ok = await requestConfirm({ message: t("Office_RemoveFilesConfirm", paths.length), danger: true });
-    if (!ok) return;
+    if (paths.length > 5 && !(await requestConfirm({ message: t("Office_RemoveFilesConfirm", paths.length), danger: true }))) return;
     let removed = 0;
     for (let i = 0; i < paths.length; i += MAX_FILES) {
       const part = paths.slice(i, i + MAX_FILES);
@@ -170,9 +213,11 @@ export function initDropzone(app) {
 
   const draftBtn = $("newOrderBtn");
   let drafting = false; // a second click would ask for the same drafts again; a disabled button would drop the keyboard focus
-  draftBtn.addEventListener("click", async () => {
-    if (drafting) return;
-    if (!sel.size) { showToast(t("Office_SelectTrayFiles")); return; }
+  // The first click empties the pick, so the rest of a double click or a held Enter would add empty drafts.
+  draftBtn.addEventListener("keydown", (e) => { if (e.repeat) e.preventDefault(); });
+  draftBtn.addEventListener("click", async (e) => {
+    if (drafting || e.detail > 1) return;
+    const empty = !sel.size;
     let paths = usable();
     if (paths.length > MAX_FILES) { showToast(t("Dropzone_BatchLimitExceeded", paths.length)); return; }
     if (paths.length > 5) {
@@ -180,17 +225,20 @@ export function initDropzone(app) {
       const now = usable(); // the tray may have changed while the question was open
       paths = paths.filter((p) => now.includes(p));
     }
-    if (!paths.length) { showToast(t("Msg_DropzoneNoSelectableFiles")); return; }
+    if (!empty && !paths.length) { showToast(t("Msg_DropzoneNoSelectableFiles")); return; }
     drafting = true;
     draftBtn.setAttribute("aria-busy", "true");
     // Without a received date the draft is in no period, so the default week would not show it.
-    const res = await call("POST", API.batchDraft, { dropzone_rel_paths: paths, common: { received_date: store.todayIso } });
+    const common = { received_date: store.todayIso };
+    const res = await (empty ? call("POST", API.orderCreate, common) : call("POST", API.batchDraft, { dropzone_rel_paths: paths, common }));
     drafting = false;
     draftBtn.removeAttribute("aria-busy");
     if (!res.ok) { showToast(errorText(res)); return; }
+    if (empty) { app.views.orders.showNew([res.data.order.id]); return; }
     sel.clear();
     await loadDropzone();
-    showToast(t("Office_DraftsCreated", Array.isArray(res.data.items) ? res.data.items.length : paths.length));
+    showToast(t("Office_DraftsCreated", res.data.items.length));
+    app.views.orders.showNew(res.data.items.map((d) => d.order.id));
   });
 
   function openFloat() {
@@ -220,8 +268,8 @@ export function initDropzone(app) {
   drawer.addEventListener("mouseenter", () => { if (!layout.dropzoneDocked) clearTimeout(hideTimer); });
   drawer.addEventListener("mouseleave", scheduleClose);
 
-  store.on("dropzone", render);
+  store.on("dropzone", onTray);
   store.on("today", render);
   render();
-  return { render, toggleDock, selected: () => Array.from(sel) };
+  return { render, toggleDock, selected: () => Array.from(sel), clear: () => { if (sel.size) { sel.clear(); render(); } } };
 }

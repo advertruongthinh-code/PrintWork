@@ -47,7 +47,7 @@ export function writeOrder(o, action, body, role) {
   const published = Boolean(o.published_at);
   if ((published || action === "soft-delete") && role === "coordinator" && REASON_NEEDED.has(action) && !body.reason_code && !body.reason_text) return fail(400, "reason_required");
   const pending = o.status === "pending";
-  const fits = (printer, material) => PRINTER_MATERIALS[printer - 1].material_ids.includes(material);
+  const fits = (printer, material) => !printer || !material || PRINTER_MATERIALS[printer - 1].material_ids.includes(material);
   const printerId = OFFICE_PRINTERS.indexOf(o.printer_name) + 1;
   const materialId = OFFICE_MATERIALS.indexOf(o.material_name) + 1;
   if (action === "edit") {
@@ -56,6 +56,7 @@ export function writeOrder(o, action, body, role) {
     if (!fits(body.printer_id || printerId, body.material_id || materialId)) return fail(422, "material_incompatible");
     const map = { customer_name: "customer_name", received_date: "received_date", expected_delivery_at: "expected_delivery_at", width_mm: "width_mm", height_mm: "length_mm", quantity: "quantity", notes: "note", performer_username: "performer_username", performer_display_name: "performer_display_name", manual_file_rel_path: "file_rel_path" };
     Object.keys(map).forEach((k) => { if (body[k] !== undefined) o[map[k]] = body[k]; });
+    if (body.manual_file_rel_path) o.path_source_type = "manual";
     if (body.printer_id) o.printer_name = OFFICE_PRINTERS[body.printer_id - 1];
     if (body.material_id) o.material_name = OFFICE_MATERIALS[body.material_id - 1];
     if (body.post_process_ids) o.post_process_names = body.post_process_ids.map((id) => OFFICE_POST[id - 1]);

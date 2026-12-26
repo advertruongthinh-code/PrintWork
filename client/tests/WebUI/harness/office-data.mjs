@@ -188,8 +188,8 @@ export function detailFor(o) {
       width_mm: o.width_mm || null, height_mm: o.length_mm || o.height_mm || null, dim_unit: "mm", quantity: o.quantity || null,
       area_mm2: o.area_mm2 || null, notes: o.note || null, file_version: o.file_version || 0,
       file_rel_path: versions.length ? versions[versions.length - 1].file_rel_path : o.file_rel_path || null,
-      dropzone_rel_path: versions.length || o.file_rel_path ? null : o.dropzone_rel_path || "2026-12/" + (o.order_code || o.code) + ".tif",
-      path_source_type: o.path_source_type || "dropzone", thumb_key: o.thumb_key || null, published_at: o.published_at || null,
+      dropzone_rel_path: versions.length || o.file_rel_path || o.path_source_type === null ? null : o.dropzone_rel_path || "2026-12/" + (o.order_code || o.code) + ".tif",
+      path_source_type: o.path_source_type === undefined ? "dropzone" : o.path_source_type, thumb_key: o.thumb_key || null, published_at: o.published_at || null,
       done_at: o.done_at || null, seen_at: o.seen_at || null, last_network_zone: o.last_network_zone || null,
       post_process_ids: postIds
     },

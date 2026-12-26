@@ -14,7 +14,14 @@ namespace PrintWork.Desktop.Services
     /// </summary>
     internal sealed class HostForm : Form
     {
+        private const int WmGetMinMaxInfo = 0x0024;
         private const int WmDpiChanged = 0x02E0;
+
+        /// <summary>
+        /// Smallest size at 100 %, or empty. Form.MinimumSize will not do: it is in pixels of one scale, and setting it while the window
+        /// is minimized overwrites the size the window goes back to.
+        /// </summary>
+        public Size LeastSize { get; set; }
 
         /// <summary>New DPI and the bounds Windows suggests for it.</summary>
         public event Action<int, Rectangle>? ScaleChanged;
@@ -28,6 +35,14 @@ namespace PrintWork.Desktop.Services
                 return;
             }
             base.WndProc(ref m);
+            if (m.Msg == WmGetMinMaxInfo && !LeastSize.IsEmpty)
+            {
+                double scale = HostWindowNative.DpiOf(m.HWnd) / 96.0;
+                Size area = Screen.FromHandle(m.HWnd).WorkingArea.Size;
+                // MINMAXINFO.ptMinTrackSize, the fourth of five points.
+                Marshal.WriteInt32(m.LParam, 24, Math.Min((int)Math.Round(LeastSize.Width * scale), area.Width));
+                Marshal.WriteInt32(m.LParam, 28, Math.Min((int)Math.Round(LeastSize.Height * scale), area.Height));
+            }
         }
     }
 
@@ -47,6 +62,7 @@ namespace PrintWork.Desktop.Services
         private const uint SwpNoZOrder = 0x4;
         private const uint SwpNoActivate = 0x10;
         private const uint SwpFrameChanged = 0x20;
+        private const uint SwpAsync = 0x4000; // the thread of another program may hang; for a window of this one it changes nothing
         private static readonly IntPtr HwndMessage = new(-3);
 
         /// <summary>DPI of the monitor the window is on; the DPI of the system for no window and on Windows 7.</summary>
@@ -96,14 +112,30 @@ namespace PrintWork.Desktop.Services
         }
 
         public static void SetBounds(IntPtr hwnd, Rectangle bounds) =>
-            SetWindowPos(hwnd, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, SwpNoZOrder | SwpNoActivate);
+            SetWindowPos(hwnd, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, SwpNoZOrder | SwpNoActivate | SwpAsync);
 
-        public static void Maximize(IntPtr hwnd) => ShowWindow(hwnd, SwMaximize);
+        /// <summary>For the browser window: returns before the window has obeyed.</summary>
+        public static void Maximize(IntPtr hwnd) => ShowWindowAsync(hwnd, SwMaximize);
 
-        /// <summary>From minimized back to normal or maximized, whichever it was; from maximized to normal.</summary>
+        /// <summary>From minimized back to normal or maximized, whichever it was.</summary>
         public static void Restore(IntPtr hwnd) => ShowWindow(hwnd, SwRestore);
 
+        /// <summary>
+        /// True when the browser window is neither minimized nor maximized; otherwise it is asked for one step back and looked at again later.
+        /// </summary>
+        public static bool IsNormal(IntPtr hwnd)
+        {
+            if (!IsIconic(hwnd) && !IsZoomed(hwnd))
+            {
+                return true;
+            }
+            ShowWindowAsync(hwnd, SwRestore);
+            return false;
+        }
+
         public static bool Exists(IntPtr hwnd) => IsWindow(hwnd);
+
+        public static bool IsHung(IntPtr hwnd) => IsHungAppWindow(hwnd);
 
         public static void SetResizable(IntPtr hwnd, bool resizable)
         {
@@ -112,7 +144,7 @@ namespace PrintWork.Desktop.Services
             if (wanted != style)
             {
                 SetWindowLong(hwnd, GwlStyle, wanted);
-                SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
+                SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoZOrder | SwpNoActivate | SwpFrameChanged | SwpAsync);
             }
         }
 
@@ -127,9 +159,9 @@ namespace PrintWork.Desktop.Services
                 return;
             }
             SetResizable(hwnd, false);
-            if (IsZoomed(hwnd))
+            if (!IsNormal(hwnd))
             {
-                Restore(hwnd);
+                return;
             }
             IntPtr content = FindWindowEx(hwnd, IntPtr.Zero, "Chrome_RenderWidgetHostHWND", null);
             if (content == IntPtr.Zero || !GetWindowRect(content, out Rect inner) || !GetWindowRect(hwnd, out Rect outer) || inner.ToRectangle().IsEmpty)
@@ -210,6 +242,12 @@ namespace PrintWork.Desktop.Services
 
         [DllImport("user32.dll")]
         private static extern bool ShowWindow(IntPtr hwnd, int command);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindowAsync(IntPtr hwnd, int command);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsHungAppWindow(IntPtr hwnd);
 
         [DllImport("user32.dll")]
         private static extern bool IsWindow(IntPtr hwnd);

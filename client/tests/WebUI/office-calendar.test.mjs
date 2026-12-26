@@ -95,6 +95,10 @@ test("the heat map and its day tips count the same orders as the totals of the c
 // ---------- Selection, panes and keys as the mockup ----------
 const openMonth = async (q) => {
   await app.open(Object.assign({ rows: 2000 }, q));
+  // Orders starts with its first order open, and the calendar keeps an order that is already picked.
+  await app.until(() => app.eval("Boolean(document.querySelector('#ordersTbody tr.selected'))"), "first order");
+  await app.key("Escape");
+  await app.until(() => app.eval("!document.querySelector('#ordersTbody tr.selected')"), "nothing picked");
   await app.click('[data-tab="calendar"]');
   await app.until(() => app.eval("document.querySelectorAll('#calAgendaTbody tr[data-oid]').length > 2 && document.querySelectorAll('#calAgendaTbody tr.selected').length === 1"), "month with its first order");
 };

@@ -309,3 +309,10 @@ test("missing catalogs are told once with a retry, and no number stands in for a
   await app.until(() => app.eval("document.querySelector('#ordersTbody tr[data-row-idx=\"0\"] td[data-col-key=\"printer\"]').textContent !== '\\u2014'"), "names back in the table");
   await app.until(() => app.eval("/Taimes|Mimaki|Roland|HP/.test(document.getElementById('rpTabPanel').textContent)"), "names back in the detail");
 });
+
+test("when the settings cannot be read, the page keeps the theme the host sent", async () => {
+  await app.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+  await app.open({ theme: "dark", settingsDown: "1" });
+  assert.equal(await app.eval("document.documentElement.dataset.theme"), "dark");
+  await app.page.send("Emulation.setEmulatedMedia", { features: [] });
+});

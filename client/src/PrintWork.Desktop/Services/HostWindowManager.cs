@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -127,6 +128,8 @@ namespace PrintWork.Desktop.Services
         private Timer? _browserWatch;
         private IntPtr _browserWindow;
         private SavedWindowPlacement? _browserPlacement;
+        private bool _browserLaidOut;
+        private int _browserSearches;
         private Task _browserExit = Task.CompletedTask;
 
         public HostWindowManager(LocalWebHost host, LocalConfigStore store, bool devTools)
@@ -177,8 +180,9 @@ namespace PrintWork.Desktop.Services
             if (_form is null && _windowId is not null)
             {
                 _host.Broadcast("local.window", new Dictionary<string, string> { ["state"] = "reload" });
-                LayOutBrowserWindow();
             }
+            _browserLaidOut = false;
+            _browserPlacement = null;
             _host.InvalidateAllDocuments();
             if (_form is not null)
             {
@@ -219,7 +223,10 @@ namespace PrintWork.Desktop.Services
             Screen screen = Screen.FromControl(form); // creates the window handle
             SavedWindowPlacement? saved = _main ? _store.LoadWindowPlacement() : null;
             form.WindowState = FormWindowState.Normal;
-            form.MinimumSize = Size.Empty;
+            if (form is HostForm own)
+            {
+                own.LeastSize = _main ? new Size(MainMinWidth, MainMinHeight) : Size.Empty;
+            }
             form.FormBorderStyle = _main ? FormBorderStyle.Sizable : FormBorderStyle.FixedSingle;
             form.MaximizeBox = _main;
             if (saved is not null && ScreenOf(saved) is Screen last && !last.Equals(screen))
@@ -232,7 +239,6 @@ namespace PrintWork.Desktop.Services
             form.Bounds = Place(saved, form.Size, screen.WorkingArea, scale);
             if (_main)
             {
-                SetMinimumSize(form, scale);
                 form.WindowState = saved?.Maximized == true ? FormWindowState.Maximized : FormWindowState.Normal;
             }
         }
@@ -240,24 +246,11 @@ namespace PrintWork.Desktop.Services
         /// <summary>The window came to a monitor of another scale, or the scale of its monitor was changed.</summary>
         internal void ApplyScale(Form form, int dpi, Rectangle suggested)
         {
-            double scale = dpi / 96.0;
-            form.MinimumSize = Size.Empty;
             HostWindowNative.SetBounds(form.Handle, suggested);
-            if (_main)
+            if (!_main)
             {
-                SetMinimumSize(form, scale);
+                SetPageSize(form, Scaled(LoginCssWidth, LoginCssHeight, dpi / 96.0)); // borders do not grow in step with the page
             }
-            else
-            {
-                SetPageSize(form, Scaled(LoginCssWidth, LoginCssHeight, scale)); // borders do not grow in step with the page
-            }
-        }
-
-        private static void SetMinimumSize(Form form, double scale)
-        {
-            Size area = Screen.FromControl(form).WorkingArea.Size;
-            Size least = Scaled(MainMinWidth, MainMinHeight, scale);
-            form.MinimumSize = new Size(Math.Min(least.Width, area.Width), Math.Min(least.Height, area.Height));
         }
 
         /// <summary>WinForms reckons the borders at the scale of the first monitor, so what is left over is corrected.</summary>
@@ -272,7 +265,7 @@ namespace PrintWork.Desktop.Services
         private static Screen ScreenOf(SavedWindowPlacement saved) => Screen.FromRectangle(new Rectangle(saved.X, saved.Y, saved.Width, saved.Height));
 
         /// <summary>
-        /// Bounds of a window in a work area: centered at its first size, or where it was left, moved and shrunk until all of it shows.
+        /// Bounds of a window in a work area: centered at its first size, or where it was left, no smaller than the main window can be and moved until all of it shows.
         /// </summary>
         internal static Rectangle Place(SavedWindowPlacement? saved, Size first, Rectangle area, double scale)
         {
@@ -284,8 +277,8 @@ namespace PrintWork.Desktop.Services
             // Windows 10 and 11 count an unseen border of some 7 px at three sides: a window snapped to a side stands that far outside.
             int border = (int)Math.Round(8 * scale);
             area = Rectangle.FromLTRB(area.Left - border, area.Top, area.Right + border, area.Bottom + border);
-            int width = (int)Math.Min(Math.Round(saved.Width * scale), area.Width);
-            int height = (int)Math.Min(Math.Round(saved.Height * scale), area.Height);
+            int width = (int)Math.Min(Math.Round(Math.Max(saved.Width, MainMinWidth) * scale), area.Width);
+            int height = (int)Math.Min(Math.Round(Math.Max(saved.Height, MainMinHeight) * scale), area.Height);
             return new Rectangle(
                 Math.Max(area.Left, Math.Min(saved.X, area.Right - width)), Math.Max(area.Top, Math.Min(saved.Y, area.Bottom - height)), width, height);
         }
@@ -660,48 +653,58 @@ namespace PrintWork.Desktop.Services
         /// Chrome has no switch for a fixed size and tells nobody about its window, so the window that appears after the start is looked
         /// after from here: the sign-in page keeps its size, the main page has its place noted.
         /// </summary>
-        private void WatchBrowser(string profile, HashSet<IntPtr> before)
+        internal void WatchBrowser(string profile, HashSet<IntPtr> before)
         {
             StopBrowserWatch();
             _browserWatch = new Timer { Interval = 250 };
-            _browserWatch.Tick += (_, _) =>
+            _browserWatch.Tick += (_, _) => LookAtBrowser(profile, before);
+            _browserWatch.Start();
+        }
+
+        /// <summary>One look. Chrome does what it is told in its own time, so what is not right yet is left to the next look.</summary>
+        internal void LookAtBrowser(string profile, HashSet<IntPtr> before)
+        {
+            if (_browserWindow == IntPtr.Zero)
             {
-                if (_browserWindow == IntPtr.Zero)
+                HashSet<IntPtr> now = HostWindowNative.BrowserWindows(profile);
+                now.ExceptWith(before);
+                _browserWindow = now.FirstOrDefault();
+                if (_browserWindow == IntPtr.Zero && ++_browserSearches == 120) // 30 seconds
                 {
-                    HashSet<IntPtr> now = HostWindowNative.BrowserWindows(profile);
-                    now.ExceptWith(before);
-                    foreach (IntPtr window in now)
-                    {
-                        _browserWindow = window;
-                        LayOutBrowserWindow();
-                        break;
-                    }
-                }
-                else if (!HostWindowNative.Exists(_browserWindow))
-                {
-                    RememberPlacement();
+                    _store.LogWarning("Win7 browser window not found, its size and place are left alone.");
                     StopBrowserWatch();
                 }
-                else if (_main)
-                {
-                    _browserPlacement = HostWindowNative.Capture(_browserWindow) ?? _browserPlacement;
-                }
-                else
-                {
-                    HostWindowNative.KeepPageSize(_browserWindow, Scaled(LoginCssWidth, LoginCssHeight, HostWindowNative.DpiOf(_browserWindow) / 96.0));
-                }
-            };
-            _browserWatch.Start();
+            }
+            else if (!HostWindowNative.Exists(_browserWindow))
+            {
+                RememberPlacement();
+                StopBrowserWatch();
+            }
+            else if (HostWindowNative.IsHung(_browserWindow))
+            {
+                // Changing its style would wait for it.
+            }
+            else if (!_browserLaidOut)
+            {
+                LayOutBrowserWindow();
+            }
+            else if (_main)
+            {
+                _browserPlacement = HostWindowNative.Capture(_browserWindow) ?? _browserPlacement;
+            }
+            else
+            {
+                HostWindowNative.KeepPageSize(_browserWindow, Scaled(LoginCssWidth, LoginCssHeight, HostWindowNative.DpiOf(_browserWindow) / 96.0));
+            }
         }
 
         private void LayOutBrowserWindow()
         {
-            _browserPlacement = null;
-            if (!HostWindowNative.Exists(_browserWindow))
+            if (!HostWindowNative.IsNormal(_browserWindow))
             {
                 return;
             }
-            HostWindowNative.Restore(_browserWindow);
+            _browserLaidOut = true;
             HostWindowNative.SetResizable(_browserWindow, _main);
             HostWindowNative.SetBounds(_browserWindow, BrowserBounds(Screen.FromHandle(_browserWindow), HostWindowNative.DpiOf(_browserWindow) / 96.0));
             if (_main && _store.LoadWindowPlacement()?.Maximized == true)
@@ -716,6 +719,8 @@ namespace PrintWork.Desktop.Services
             _browserWatch = null;
             _browserWindow = IntPtr.Zero;
             _browserPlacement = null;
+            _browserLaidOut = false;
+            _browserSearches = 0;
         }
 
         internal static Icon AppIcon()
