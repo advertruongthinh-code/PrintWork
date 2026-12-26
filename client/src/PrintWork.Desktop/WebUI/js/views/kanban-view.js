@@ -111,26 +111,43 @@ export function initKanban(app) {
     save();
   }
   // Every card of the board, also those with a kind of their own. The first card in view of each column stays in view.
+  let keeping = null; // the change that still holds its columns in place; a hand on the wheel, the pointer or the keys ends it
+  ["wheel", "pointerdown", "keydown"].forEach((type) => window.addEventListener(type, () => { keeping = null; }, { capture: true, passive: true }));
   function setCardMode(mode) {
     const cardsIn = (key) => Array.from(lanes[key].body.querySelectorAll(".k-card"));
     const kept = Array.from(scrolled, (key) => {
-      const box = lanes[key].body;
-      const top = box.getBoundingClientRect().top;
-      const card = cardsIn(key).find((n) => n.getBoundingClientRect().bottom > top);
-      return card && { box, card, y: Math.max(top, card.getBoundingClientRect().top) };
+      const top = lanes[key].body.getBoundingClientRect().top;
+      const list = cardsIn(key);
+      const at = list.findIndex((n) => n.getBoundingClientRect().bottom > top);
+      return at >= 0 && { key, at, id: Number(list[at].dataset.oid), y: Math.max(0, list[at].getBoundingClientRect().top - top) };
     }).filter(Boolean);
     prefs.card_mode = mode;
     prefs.card_modes = [];
     syncToolbar();
-    if (LANES.some((key) => limit[key] < page())) render(); else cards.forEach(showMode); // the same cards in the same places
+    let more = LANES.some((key) => limit[key] < page());
+    kept.forEach(({ key, at }) => { // enough below the first card now: cards drawn by the scrolling would move it
+      const need = Math.min(laneRows[key].length, at + 2 * page());
+      if (limit[key] < need) { limit[key] = need; more = true; }
+    });
+    if (more) render(); else cards.forEach(showMode); // the same cards in the same places
     // A board of headers has over a hundred cards near the view: those that leave it are laid out after the first paint.
     LANES.forEach((key) => {
-      const list = cardsIn(key);
-      const at = Math.max(0, list.findIndex((n) => kept.some((k) => k.card === n)));
-      list.forEach((n, i) => n.classList.toggle("is-far", Math.abs(i - at) > page()));
+      const first = kept.find((k) => k.key === key);
+      cardsIn(key).forEach((n, i) => n.classList.toggle("is-far", Math.abs(i - (first ? first.at : 0)) > page()));
     });
-    kept.forEach(({ box, card, y }) => { box.scrollTop += card.getBoundingClientRect().top - y; });
-    requestAnimationFrame(() => requestAnimationFrame(() => cards.forEach((c) => c.node.classList.remove("is-far"))));
+    const keep = () => kept.forEach(({ key, id, y }) => {
+      const box = lanes[key].body, c = cards.get(id);
+      if (c && box.contains(c.node)) box.scrollTop += c.node.getBoundingClientRect().top - box.getBoundingClientRect().top - y;
+    });
+    keep();
+    keeping = keep;
+    // Cards above the first one get their real height some frames later, each time it is put back.
+    const later = (frame) => requestAnimationFrame(() => {
+      if (frame === 2) cards.forEach((c) => c.node.classList.remove("is-far"));
+      if (keeping === keep) keep();
+      if (frame < 6) later(frame + 1);
+    });
+    later(1);
     save();
   }
   function syncToolbar() {
@@ -271,7 +288,7 @@ export function initKanban(app) {
       body.appendChild(acts);
     }
     card.appendChild(body);
-    card.setAttribute("aria-label", [r.code, r.customer, r.printer, r.material, dims, fmtAreaUnit(r.area_sort), due,
+    card.setAttribute("aria-label", [r.code, r.customer, r.printer, r.material, dims, fmtAreaUnit(r.area_sort), due, isOverdue(r, store.todayIso) ? t("Office_Overdue") : "",
       FILE_TEXT[r.status] ? FILE_TEXT[r.status]() : LANE_TITLE[r.status](), state, urgent ? t("Filter_Alert") : ""].filter(Boolean).join(", "));
     return card;
   }
