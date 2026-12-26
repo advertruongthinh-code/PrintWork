@@ -39,5 +39,29 @@ namespace PrintWork.Core.Tests
                 File.Delete(path);
             }
         }
+
+        [Theory]
+        [InlineData("abc;=1+1;x", "abc;'=1+1;x")]
+        [InlineData("a;+1;-2;@x", "a;'+1;'-2;'@x")]
+        [InlineData("a\t=1", "a\t'=1")]
+        [InlineData("a\r\n=1\n-2", "a\r\n'=1\n'-2")]
+        [InlineData("a; =1", "a; '=1")]
+        [InlineData("a;\"=1+1", "a;\"'=1+1")]
+        [InlineData("=1;=2", "'=1;'=2")]
+        [InlineData("A-B", "A-B")]
+        [InlineData("3+1", "3+1")]
+        [InlineData("a, -5 = b@c", "a, -5 = b@c")]
+        [InlineData("a; b-c\n3+1", "a; b-c\n3+1")]
+        public void ExportKeepsFormulasInertAfterAnotherSeparator(string value, string expected)
+        {
+            using var tmp = new TempDirScope();
+            string path = Path.Combine(tmp.Path, "out.csv");
+            ClientCsvExporter.Export(new FilteredExportDocument
+            {
+                Columns = new[] { new FilteredExportColumn("H") },
+                Rows = new[] { new[] { FilteredExportCell.Text(value) } },
+            }, path);
+            Assert.Equal("\"H\"\r\n\"" + expected.Replace("\"", "\"\"") + "\"\r\n", File.ReadAllText(path));
+        }
     }
 }
