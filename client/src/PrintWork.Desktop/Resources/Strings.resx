@@ -1544,7 +1544,7 @@
   <data name="Admin_AdDisplayTooLong" xml:space="preserve">
     <value>Tên hiển thị AD tối đa 128 ký tự và không chứa ký tự điều khiển.</value>
   </data>
-  <data name="Admin_AdSaveConfirmChangedOnly" xml:space="preserve"><value>Lưu ánh xạ AD và đổi quyền? Chỉ người bị đổi quyền phải đăng nhập lại, các phiên khác vẫn được giữ nguyên. Người vừa chuyển nhóm trong AD giữ quyền cũ tới lần đăng nhập sau; cần đổi ngay thì dùng Thu hồi phiên ở mục Phiên hệ thống.</value></data>
+  <data name="Admin_AdSaveConfirmChangedOnly" xml:space="preserve"><value>Lưu ánh xạ AD và đổi quyền? Chỉ người bị đổi quyền phải đăng nhập lại, kể cả ở xưởng, nên lưu ngoài ca in. Người vừa chuyển nhóm trong AD giữ quyền cũ tới lần đăng nhập sau; cần đổi ngay thì dùng Thu hồi phiên ở mục Phiên hệ thống.</value></data>
   <data name="Admin_AdSaveConfirmZones" xml:space="preserve">
     <value>Lưu ánh xạ AD sẽ thu hồi phiên đang hoạt động (Văn phòng: {0}, Xưởng: {1}, Internet: {2}). Hiện có {1} phiên xưởng, nên lưu ngoài ca in. Tiếp tục?</value>
   </data>

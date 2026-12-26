@@ -773,7 +773,7 @@ test("a server that signs out only the people a save changes: the question says 
   await pickRole(2, "operator");
   assert.match(await app.eval("document.getElementById('adMappingSaveBar').textContent"), /Ch\u1ec9 ng\u01b0\u1eddi b\u1ecb \u0111\u1ed5i quy\u1ec1n/);
   const asked = await saveAd();
-  assert.match(asked, /Ch\u1ec9 ng\u01b0\u1eddi b\u1ecb \u0111\u1ed5i quy\u1ec1n/);
+  assert.match(asked, /Ch\u1ec9 ng\u01b0\u1eddi b\u1ecb \u0111\u1ed5i quy\u1ec1n ph\u1ea3i \u0111\u0103ng nh\u1eadp l\u1ea1i, k\u1ec3 c\u1ea3 \u1edf x\u01b0\u1edfng, n\u00ean l\u01b0u ngo\u00e0i ca in\./);
   assert.doesNotMatch(asked, /\d/); // no count of sessions that all stay
   assert.match(asked, /nh\u00f3m trong AD gi\u1eef quy\u1ec1n c\u0169.*Thu h\u1ed3i phi\u00ean/); // the server knows the groups of the sign-in only
   await app.click("#pwConfirmCard .btn-danger");

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { openOffice } from "./office-page.mjs";
 
 const MATERIAL_UNFIT = "V\u1eadt li\u1ec7u n\u00e0y kh\u00f4ng t\u01b0\u01a1ng th\u00edch v\u1edbi m\u00e1y in \u0111\u00e3 ch\u1ecdn.";
+const MATERIAL_REQUIRED = "L\u1ec7nh \u0111\u00e3 ph\u00e1t h\u00e0nh ph\u1ea3i c\u00f3 v\u1eadt li\u1ec7u in.";
 const MATERIAL_RETIRED = "V\u1eadt li\u1ec7u n\u00e0y \u0111\u00e3 ng\u1eebng d\u00f9ng. H\u00e3y ch\u1ecdn v\u1eadt li\u1ec7u kh\u00e1c.";
 let app;
 before(async () => { app = await openOffice(); });
@@ -207,6 +208,7 @@ test("printer and material change together, before or after the size as the serv
     return {
       both: routes(base, { printer: 2, material: 5 }),
       materialOnly: [routes(base, { material: 5 }), f.saveRequests(7, true, base, Object.assign({}, base, { material: 5 }), ["printer", "material"]).map((r) => r[0])],
+      noneSaved: f.problems(true, Object.assign({}, base, { material: null }), Object.assign({}, base, { material: null, note: "x" })).material,
       emptied: [Object.keys(f.problems(true, base, Object.assign({}, base, { material: null }))), draft(base, { material: null })],
       oldPair: [draft(unfit, { note: "x" }), draft(unfit, { printer: 2 }), draft(base, { material: 5 })],
       retired: ((store.catalogs.materials[0].active = false), f.publishProblems(base, Object.assign({ path: "a" }, base, { performer: "p" })).material),
@@ -218,6 +220,7 @@ test("printer and material change together, before or after the size as the serv
   assert.deepEqual(out, {
     both: [["change-printer", { printer_id: 2, material_id: 5 }, ["printer", "material"]]],
     materialOnly: [[["7", { material_id: 5 }, ["material"]]], ["PATCH"]], // also with a printer that is the saved one again
+    noneSaved: MATERIAL_REQUIRED, // nothing is unfit when nothing was saved
     emptied: [["material"], []], // only a draft may be without one
     oldPair: [[], [], ["material"]], // a pair nobody touched is no reason to hold the other fields
     retired: MATERIAL_RETIRED,
@@ -249,7 +252,7 @@ for (const actor of ["mgr-1", "coord-1"]) for (const other of [false, true]) {
     await app.until(() => app.eval("Boolean(document.activeElement) && document.activeElement.dataset.editField === 'material'"), "led to the material");
     assert.equal((await writes()).length, 1); // the one that met the newer version
     // The other person's pair is fine, so the reason is only that the material is missing.
-    assert.equal(await app.eval("document.getElementById('toastMsg').textContent"), other ? MATERIAL_UNFIT : "L\u1ec7nh \u0111\u00e3 ph\u00e1t h\u00e0nh ph\u1ea3i c\u00f3 v\u1eadt li\u1ec7u in.");
+    assert.equal(await app.eval("document.getElementById('toastMsg').textContent"), other ? MATERIAL_UNFIT : MATERIAL_REQUIRED);
     await choose("material", 2);
     await enter();
     if (actor === "coord-1") {
