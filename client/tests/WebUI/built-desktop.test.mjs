@@ -151,6 +151,39 @@ test("the layout is saved by the bridge and comes back after a reload", async ()
   await page.until("document.getElementById('ordersBottomDock').getBoundingClientRect().height === " + data.dropzone_height);
 });
 
+test("a file of the tray becomes a draft in the default view and is filled in and published from the panel alone", async () => {
+  assert.equal(await page.run(() => document.getElementById("ordersTableWrap").dataset.loadedScope), "current_week");
+  const before = (await api("GET", "orders")).data.rows.map((r) => r.id);
+  await page.run(() => document.getElementById("newOrderBtn").focus());
+  await page.key("Enter");
+  await page.until("(async () => (await (await import('/js/core/store.js')).call('GET', '/local/api/orders')).data.rows.length === " + (before.length + 1) + ")()");
+  const id = (await api("GET", "orders")).data.rows.find((r) => !before.includes(r.id)).id;
+  const row = '#ordersTbody tr[data-id="' + id + '"]';
+  await page.click(row + ' td[data-col-key="code"]');
+  await page.until("document.getElementById('rpReceivedBtn')");
+  await page.click('#rpFooter [data-act="publish"]'); // refused: the gaps are marked, the received date is not one of them
+  assert.deepEqual(await page.run(() => Array.from(document.querySelectorAll("#rpContent .prop-error:not(.hidden)")).map((n) => n.id)), ["rpCustErr", "rpPrinterErr", "rpMaterialErr", "rpSizeErr", "rpPerformerErr"]);
+  for (const [field, text] of [["rpCustInput", "Khach tu khay"], ["rpWInput", "500"], ["rpHInput", "700"], ["rpQtyInput", "2"]]) {
+    await page.click("#" + field);
+    await page.type(text);
+  }
+  const chosen = (button) => page.until("document.activeElement.id === '" + button + "' && document.activeElement.querySelector('.pw-ellipsis').textContent !== '\u2014'");
+  await page.click("#rpPrinterBtn"); // brings its first material along
+  await page.click("#sharedPopover .pop-item");
+  await chosen("rpPrinterBtn");
+  await page.click("#rpPerformerBtn");
+  await page.click("#rpPerformerUser");
+  await page.type("an.nv");
+  await page.key("Enter");
+  await chosen("rpPerformerBtn");
+  await page.click('#rpFooter [data-act="publish"]');
+  await page.click("#pwConfirmCard .btn-primary");
+  await page.until("(async () => (await (await import('/js/core/store.js')).call('GET', '/local/api/orders/" + id + "')).data.order.published_at)()");
+  const { order } = (await api("GET", "orders/" + id)).data;
+  assert.deepEqual([order.received_date, order.customer_name, order.width_mm, order.height_mm, order.quantity, order.performer_username, order.file_version], [fixture.todayIso, "Khach tu khay", 500, 700, 2, "an.nv", 1]);
+  await page.until("(() => { const n = document.querySelector('" + row + " td[data-col-key=version]'); return n && n.textContent === 'v1'; })()"); // still in the week
+});
+
 test("signing out shows the sign-in page and closes the bridge", async () => {
   await page.click("#roleBtn");
   // By its text: the menu gained the help entry in Lat 3a.

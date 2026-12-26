@@ -58,7 +58,7 @@ function statusOf(d) {
 const uncJoin = (root, rel) => (rel ? String(root || "").replace(/\\+$/, "") + "\\" + rel.replace(/\//g, "\\") : "");
 const text = (v) => (v === null || v === undefined ? "" : String(v));
 
-// status and version are compared but never edited here; neither is the received date.
+// status and version are compared but never edited here.
 const FIELDS = Object.assign({
   status: ["Col_Status", (v) => badge(v.status).textContent],
   version: ["Col_FileVersion", (v) => "v" + v.version]
@@ -75,7 +75,7 @@ const minutesOf = (ms) => { const d = new Date(ms + 7 * 3600000); return d.getUT
 const atVn = (iso, minutes) => Date.parse(iso + "T00:00:00+07:00") + minutes * 60000;
 
 // [message row, problem, control]
-const MARKS = [["rpPathErr", "path", "rpPathInput"], ["rpCustErr", "customer", "rpCustInput"], ["rpDueErr", "due", "rpDueBtn"], ["rpReceivedErr", "received", ""], ["rpDoneErr", "done", "rpDoneAtBtn"],
+const MARKS = [["rpPathErr", "path", "rpPathInput"], ["rpCustErr", "customer", "rpCustInput"], ["rpDueErr", "due", "rpDueBtn"], ["rpReceivedErr", "received", "rpReceivedBtn"], ["rpDoneErr", "done", "rpDoneAtBtn"],
   ["rpPrinterErr", "printer", "rpPrinterBtn"], ["rpMaterialErr", "material", "rpMaterialBtn"], ["rpSizeErr", "size", "rpWInput"], ["rpPerformerErr", "performer", "rpPerformerBtn"]];
 
 export function initInspector(app) {
@@ -503,13 +503,15 @@ export function initInspector(app) {
     b.appendChild(hero);
     b.appendChild(errorRow("rpCustErr", "pw-err-flush"));
 
-    const received = ord.received_date || null;
     const late = isOverdue({ status: draft.status, due_sort: draft.due }, store.todayIso) ? " pw-danger" : "";
     const dueText = draft.due === null ? t("DeliveryPicker_Unscheduled") : fmtDateTime(draft.due * 1000);
-    const firstDay = received && received > store.todayIso ? received : store.todayIso;
+    const firstDay = draft.received > store.todayIso ? draft.received : store.todayIso;
     b.appendChild(row(t("Office_Col_Due"), ro ? fixed(dueText, "num" + late) : pick("rpDueBtn", dueText, (btn) => openMoment(btn, draft.due === null ? null : draft.due * 1000, (ms) => ({ due: ms === null ? null : ms / 1000 }), { from: firstDay, fallback: firstDay, clear: true }), "num" + late)));
     b.appendChild(errorRow("rpDueErr"));
-    b.appendChild(row(t("Col_ReceivedDate"), fixed(received && fmtDate(received), "num pw-muted")));
+    b.appendChild(row(t("Col_ReceivedDate"), ro ? fixed(fmtDate(draft.received), "num pw-muted") : pick("rpReceivedBtn", fmtDate(draft.received), (btn) => {
+      closePopover();
+      openCalendar(btn, draft.received || null, (iso) => choose("rpReceivedBtn", { received: iso }), { todayIso: store.todayIso, focus: true });
+    }, "num")));
     b.appendChild(errorRow("rpReceivedErr"));
     if (draft.status === "done") {
       const doneText = draft.doneAt ? fmtDateTime(draft.doneAt) : "";

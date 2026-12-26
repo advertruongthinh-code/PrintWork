@@ -1036,6 +1036,7 @@ namespace PrintWork.Core.Contracts
         public const string OfficeReadOnlyCol = "Office_ReadOnlyCol";
         public const string OfficeReadOnlyColTip = "Office_ReadOnlyColTip";
         public const string OfficeRemoveCondition = "Office_RemoveCondition";
+        public const string OfficePickFiles = "Office_PickFiles";
         public const string OfficeRemoveFile = "Office_RemoveFile";
         public const string OfficeRemoveFilesConfirm = "Office_RemoveFilesConfirm";
         public const string OfficeReplaceConfirm = "Office_ReplaceConfirm";
@@ -1173,7 +1174,6 @@ namespace PrintWork.Core.Contracts
         public const string OfficePublishFile = "Office_PublishFile";
         public const string OfficePublishIncomplete = "Office_PublishIncomplete";
         public const string OfficePublishMissing = "Office_PublishMissing";
-        public const string OfficePublishReceived = "Office_PublishReceived";
         public const string OfficePublishRequired = "Office_PublishRequired";
         public const string OfficePublishSkipped = "Office_PublishSkipped";
         public const string OfficeExportFilterError = "Office_ExportFilterError";

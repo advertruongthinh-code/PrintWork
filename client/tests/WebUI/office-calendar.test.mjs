@@ -41,3 +41,21 @@ test("a printer chosen in the calendar stays visible in both views and the count
   assert.equal(await chip(), null);
   assert.equal(await app.eval("document.activeElement.id"), "calMonthBtn");
 });
+
+test("the heat map and its day tips count the same orders as the totals of the chosen printer", async () => {
+  await app.open({ rows: 2000 });
+  await app.click('[data-tab="calendar"]');
+  await app.until(() => app.eval("document.querySelectorAll('#calAgendaTbody tr[data-oid]').length > 1"), "month");
+  const days = () => app.eval("Array.from(document.querySelectorAll('#calDaysGrid .cal-day[data-iso]')).map((n) => ({ iso: n.dataset.iso, tip: n.dataset.tip, label: n.getAttribute('aria-label'), heat: (/heat-\\d/.exec(n.className) || [''])[0] }))");
+  const all = await days();
+  await app.click('[data-cal-pr="' + await app.eval("document.querySelector('#calAgendaTbody tr[data-oid] td:nth-child(4)').textContent") + '"]');
+  const some = await days();
+  assert.ok(some.some((d, i) => d.heat < all[i].heat));
+  for (const day of some.filter((d, i) => d.tip !== all[i].tip).slice(0, 6)) {
+    await app.click('.cal-day[data-iso="' + day.iso + '"]');
+    const [orders, m2] = await app.eval("Array.from(document.querySelectorAll('#calDaySummary .sum-stat-val')).map((n) => parseFloat(n.textContent))");
+    const [, tipOrders, tipM2] = /: (\d+) \D+([\d.]+) m/.exec(day.tip) || [null, "0", "0"];
+    assert.deepEqual([Number(tipOrders), Number(tipM2).toFixed(1), day.label], [orders, m2.toFixed(1), day.tip], day.iso);
+    assert.equal(day.heat, m2 <= 0 ? "" : m2 >= 90 ? "heat-4" : m2 >= 30 ? "heat-3" : m2 >= 15 ? "heat-2" : "heat-1", day.iso);
+  }
+});

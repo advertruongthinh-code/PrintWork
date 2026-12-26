@@ -141,8 +141,12 @@ export function initDropzone(app) {
   $("dzDeleteBtn").addEventListener("click", removeSelected);
 
   // Native OpenFileDialog through Core (spec section 4); WebView2 drops arrive from the host with full UNC paths.
+  let picking = false; // the dialog is open: a second one would stack behind it
   async function pick() {
+    if (picking) return;
+    picking = true;
     const res = await call("POST", API.dropzonePick);
+    picking = false;
     if (!res.ok) { showToast(errorText(res)); return; }
     if (Array.isArray(res.data.items)) setTray(res.data.items);
     const refused = res.data.rejected || [];
@@ -152,15 +156,21 @@ export function initDropzone(app) {
       actions: [[t("Btn_Close"), () => setNotice("tray", null)]]
     } : null);
   }
+  $("dzPickBtn").addEventListener("click", pick);
   $("dzList").addEventListener("dblclick", (e) => { if (!e.target.closest(".dz-item")) pick(); });
 
   const draftBtn = $("newOrderBtn");
+  let drafting = false; // a second click would ask for the same drafts again; a disabled button would drop the keyboard focus
   draftBtn.addEventListener("click", async () => {
+    if (drafting) return;
     if (!sel.size) { showToast(t("Office_SelectTrayFiles")); return; }
     const paths = Array.from(sel);
-    draftBtn.disabled = true; // a second click would ask for the same drafts again
-    const res = await call("POST", API.batchDraft, { dropzone_rel_paths: paths, common: {} });
-    draftBtn.disabled = false;
+    drafting = true;
+    draftBtn.setAttribute("aria-busy", "true");
+    // Without a received date the draft is in no period, so the default week would not show it.
+    const res = await call("POST", API.batchDraft, { dropzone_rel_paths: paths, common: { received_date: store.todayIso } });
+    drafting = false;
+    draftBtn.removeAttribute("aria-busy");
     if (!res.ok) { showToast(errorText(res)); return; }
     sel.clear();
     await loadDropzone();

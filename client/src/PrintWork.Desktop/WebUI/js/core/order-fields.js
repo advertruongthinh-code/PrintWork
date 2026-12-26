@@ -70,8 +70,8 @@ export function problems(published, base, form) {
 // What the server wants before it publishes: every one of these filled in, and a file. path: the file of the order as text.
 export function publishProblems(base, form) {
   const p = problems(true, base, form);
-  ["performer", "printer", "material"].forEach((k) => { if (!form[k]) p[k] = t("Office_PublishRequired", t(FIELDS[k][0])); });
-  if (!form.received) p.received = t("Office_PublishReceived");
+  if (!fits(form.printer, form.material)) p.material = t("Err_material_incompatible"); // also a pair nobody touched: the catalog may have changed
+  ["performer", "received", "printer", "material"].forEach((k) => { if (!form[k]) p[k] = t("Office_PublishRequired", t(FIELDS[k][0])); });
   if (!form.path) p.path = t("Office_PublishFile");
   return p;
 }

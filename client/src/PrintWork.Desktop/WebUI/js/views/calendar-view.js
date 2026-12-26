@@ -52,8 +52,8 @@ export function initCalendar(app) {
     render();
   }
 
-  function heat(iso) {
-    const m2 = (byDay.get(iso) || []).filter(unprinted).reduce((s, r) => s + (r.area_sort || 0), 0) / 1e6;
+  function heat(mm2) {
+    const m2 = mm2 / 1e6;
     if (m2 <= 0) return "";
     return m2 >= 90 ? "heat-4" : m2 >= 30 ? "heat-3" : m2 >= 15 ? "heat-2" : "heat-1";
   }
@@ -79,14 +79,14 @@ export function initCalendar(app) {
     }
     for (let d = 1; d <= days; d++) {
       const iso = year + "-" + String(month + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0");
-      const list = byDay.get(iso) || [];
-      const m2 = list.filter(unprinted).reduce((s, r) => s + (r.area_sort || 0), 0);
+      const list = (byDay.get(iso) || []).filter(ofPrinter);
+      const mm2 = list.filter(unprinted).reduce((s, r) => s + (r.area_sort || 0), 0);
       const on = dates.has(iso);
-      const b = el("button", ["cal-day", heat(iso), iso === store.todayIso ? "today" : "", on ? "selected" : ""].join(" ").trim(), String(d));
+      const b = el("button", ["cal-day", heat(mm2), iso === store.todayIso ? "today" : "", on ? "selected" : ""].join(" ").trim(), String(d));
       b.type = "button";
       b.dataset.iso = iso;
       b.setAttribute("aria-pressed", String(on));
-      b.dataset.tip = list.length ? t("Office_DayTip", fmtDate(iso), list.length, fmtArea(m2)) : t("Office_DayTipEmpty", fmtDate(iso));
+      b.dataset.tip = list.length ? t("Office_DayTip", fmtDate(iso), list.length, fmtArea(mm2)) : t("Office_DayTipEmpty", fmtDate(iso));
       b.setAttribute("aria-label", b.dataset.tip);
       if (iso === store.todayIso) b.setAttribute("aria-current", "date");
       b.tabIndex = iso === (dateAnchor.slice(0, 7) === iso.slice(0, 7) ? dateAnchor : iso.slice(0, 8) + "01") ? 0 : -1;
@@ -95,7 +95,7 @@ export function initCalendar(app) {
     const sel = sortedDates();
     const dayRows = [];
     sel.forEach((iso) => (byDay.get(iso) || []).forEach((r) => dayRows.push(r)));
-    // The totals follow the chosen printer like the list below them; the printer list keeps every printer to choose from.
+    // The days and the totals follow the chosen printer like the list below them; the printer list keeps every printer to choose from.
     const counted = dayRows.filter(ofPrinter);
     const total = counted.length;
     const open = dayRows.filter(unprinted);
