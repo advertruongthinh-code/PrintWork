@@ -92,14 +92,16 @@ test("the focus stays where the work is after a Week filter and after closing an
   assert.equal(await app.eval("document.querySelector('[data-notice=alerts]') === null && document.activeElement !== document.body && document.activeElement.offsetParent !== null"), true);
 });
 
-test("calendar filters tell whether they are on, and each agenda sort button has its own name", async () => {
+test("calendar filters tell whether they are on, and each agenda filter button has its own name", async () => {
   await app.open({ rows: 200 });
   await app.click('[data-tab="calendar"]');
-  await app.until(() => app.eval("document.querySelectorAll('[data-cal-pr]').length > 0 && document.querySelectorAll('[data-agenda-sort]').length === 6"), "month");
+  await app.until(() => app.eval("document.querySelectorAll('[data-cal-pr]').length > 0 && document.querySelectorAll('#calAgendaThead [data-cf-col]').length === 6"), "month");
   assert.equal(await attr("[data-cal-pr]", "aria-pressed"), "false");
   await app.click("[data-cal-pr]");
   assert.equal(await attr("[data-cal-pr]", "aria-pressed"), "true");
-  assert.equal(new Set(await app.eval("Array.from(document.querySelectorAll('[data-agenda-sort]')).map((b) => b.getAttribute('aria-label'))")).size, 6);
-  await app.click('[data-agenda-sort="customer"]');
-  assert.equal(await app.eval("document.querySelector('[data-agenda-sort=\"customer\"]').closest('th').getAttribute('aria-sort')"), "ascending");
+  assert.equal(new Set(await app.eval("Array.from(document.querySelectorAll('#calAgendaThead [data-cf-col]')).map((b) => b.getAttribute('aria-label'))")).size, 6);
+  await app.click('#calAgendaThead [data-cf-col="customer"]');
+  await app.click('#sharedPopover [data-cf="asc"]');
+  await app.click('#sharedPopover [data-cf="apply"]');
+  assert.equal(await app.eval("document.querySelector('#calAgendaThead [data-cf-col=\"customer\"]').closest('th').getAttribute('aria-sort')"), "ascending");
 });

@@ -968,6 +968,8 @@ namespace PrintWork.Core.Contracts
         public const string OfficeCustomerPlaceholder = "Office_CustomerPlaceholder";
         public const string OfficeCustomerRequired = "Office_CustomerRequired";
         public const string OfficeDateRangeDays = "Office_DateRangeDays";
+        public const string OfficeDatesFewFormat = "Office_DatesFewFormat";
+        public const string OfficeThisWeek = "Office_ThisWeek";
         public const string OfficeDatesSelected = "Office_DatesSelected";
         public const string OfficeDayTip = "Office_DayTip";
         public const string OfficeDayTipEmpty = "Office_DayTipEmpty";
@@ -1223,7 +1225,6 @@ namespace PrintWork.Core.Contracts
         public const string OfficePickWhyNotFound = "Office_PickWhy_not_found";
         public const string OfficePickWhyOutsideXuatFile = "Office_PickWhy_outside_xuat_file";
         public const string OfficePickWhyUnsupportedExtension = "Office_PickWhy_unsupported_extension";
-        public const string OfficeAgendaSort = "Office_AgendaSort";
         public const string OfficeSuggestCount = "Office_SuggestCount";
         public const string OfficeCalendarFilter = "Office_CalendarFilter";
         public const string OfficeCalendarFilterClear = "Office_CalendarFilterClear";

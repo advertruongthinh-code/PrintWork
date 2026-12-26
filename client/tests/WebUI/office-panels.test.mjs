@@ -327,13 +327,13 @@ test("Calendar keeps the selected order and places orders on their UTC+7 day", a
   assert.deepEqual(await idsOn("2027-03-10"), [id, other[0]]);
   assert.equal(await page.eval(q("#calAgendaTbody tr.selected") + ".dataset.oid"), String(id));
   assert.deepEqual(await idsOn("2027-03-09"), []);
-  assert.ok((await headText()).includes(code));
+  await waitFor("!" + q("#rpTabPanel"), "a day without orders empties the panel");
   assert.deepEqual(await idsOn("2027-03-11"), [other[1]]);
   await waitFor("Boolean(" + q("#calAgendaTbody tr.selected") + ")", "first order of the day selected");
-  // Arrow keys move over the month edge.
-  await clickSelector(page, '#calDaysGrid [data-iso="2027-03-31"]');
+  // Arrow keys stop at the month edge.
+  await clickSelector(page, '#calDaysGrid [data-iso="2027-03-30"]');
   await press(page, "ArrowDown");
-  assert.equal(await page.eval("document.activeElement.dataset.iso"), "2027-04-07");
+  assert.equal(await page.eval("document.activeElement.dataset.iso"), "2027-03-31");
   // No delivery date: on no day, and still open in the inspector when it was selected in the table.
   await clickSelector(page, '[data-tab="orders"]');
   await clickSelector(page, rowSel(await page.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).find((tr) => Number(tr.dataset.id) === " + other[2] + ").dataset.rowIdx")));

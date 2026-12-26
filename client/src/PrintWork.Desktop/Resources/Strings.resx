@@ -964,6 +964,8 @@
   <data name="Office_CustomerPlaceholder" xml:space="preserve"><value>Tên khách hàng...</value></data>
   <data name="Office_CustomerRequired" xml:space="preserve"><value>Vui lòng nhập tên khách hàng</value></data>
   <data name="Office_DateRangeDays" xml:space="preserve"><value>{0} – {1} ({2} ngày)</value></data>
+  <data name="Office_DatesFewFormat" xml:space="preserve"><value>{0} ngày ({1})</value></data>
+  <data name="Office_ThisWeek" xml:space="preserve"><value>Tuần này</value></data>
   <data name="Office_DatesSelected" xml:space="preserve"><value>{0} ngày đã chọn ({1} – {2})</value></data>
   <data name="Office_DayTip" xml:space="preserve"><value>{0}: {1} đơn · {2} m² chưa in</value></data>
   <data name="Office_DayTipEmpty" xml:space="preserve"><value>{0}: Không có đơn</value></data>
@@ -1219,7 +1221,6 @@
   <data name="Office_PickWhy_not_found" xml:space="preserve"><value>không còn trong XuatFile</value></data>
   <data name="Office_PickWhy_outside_xuat_file" xml:space="preserve"><value>nằm ngoài XuatFile</value></data>
   <data name="Office_PickWhy_unsupported_extension" xml:space="preserve"><value>không phải tệp in được hỗ trợ</value></data>
-  <data name="Office_AgendaSort" xml:space="preserve"><value>Sắp xếp theo {0}</value></data>
   <data name="Office_SuggestCount" xml:space="preserve"><value>{0} gợi ý. Dùng phím mũi tên để chọn.</value></data>
   <data name="Office_CalendarFilter" xml:space="preserve"><value>Đang lọc: {0}</value></data>
   <data name="Office_CalendarFilterClear" xml:space="preserve"><value>Bỏ lọc máy in {0}</value></data>

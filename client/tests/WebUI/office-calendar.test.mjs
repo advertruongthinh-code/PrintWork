@@ -91,3 +91,106 @@ test("the heat map and its day tips count the same orders as the totals of the c
     assert.equal(day.heat, m2 <= 0 ? "" : m2 >= 90 ? "heat-4" : m2 >= 30 ? "heat-3" : m2 >= 15 ? "heat-2" : "heat-1", day.iso);
   }
 });
+
+// ---------- Selection, panes and keys as the mockup ----------
+const openMonth = async (q) => {
+  await app.open(Object.assign({ rows: 2000 }, q));
+  await app.click('[data-tab="calendar"]');
+  await app.until(() => app.eval("document.querySelectorAll('#calAgendaTbody tr[data-oid]').length > 2 && document.querySelectorAll('#calAgendaTbody tr.selected').length === 1"), "month with its first order");
+};
+const oids = (sel) => app.eval("Array.from(document.querySelectorAll('#calAgendaTbody tr[data-oid]" + (sel || "") + "')).map((n) => n.dataset.oid)");
+const panel = () => app.eval("(document.getElementById('rpHeaderTitle') || { textContent: '' }).textContent");
+const daysOn = () => app.eval("Array.from(document.querySelectorAll('#calDaysGrid .cal-day.selected')).map((n) => n.dataset.iso)");
+const days = () => app.eval("Array.from(document.querySelectorAll('#calDaysGrid [data-iso]')).map((n) => n.dataset.iso)");
+const day = (iso) => '#calDaysGrid [data-iso="' + iso + '"]';
+const calendarLayout = async () => (await (await fetch(app.base + "/local/api/ui-layout", { headers: { "X-PrintWork-Local-Token": "qa-csrf" } })).json()).calendar_layout;
+
+test("the agenda picks several orders: the panel and the batch bar follow, and Week or another tab takes the bar away", async () => {
+  await openMonth();
+  const ids = await oids();
+  assert.deepEqual(await oids(".selected"), [ids[0]]);
+  await app.click('#calAgendaTbody [data-oid="' + ids[1] + '"]', { ctrl: true });
+  assert.deepEqual(await oids(".selected"), ids.slice(0, 2));
+  await app.until(async () => /\b2\b/.test(await panel()), "panel of two");
+  const bar = () => app.eval("document.getElementById('calBottomBar').offsetHeight > 0 && document.querySelectorAll('#calBatchActions button').length > 2");
+  assert.equal(await bar(), true);
+  await app.click('[data-cal-mode="week"]');
+  assert.equal(await bar(), false);
+  await app.click('[data-cal-mode="month"]');
+  assert.equal(await bar(), true);
+  await app.click('[data-tab="orders"]');
+  await app.until(() => app.eval("document.querySelectorAll('#calBatchActions button').length === 0"), "bar emptied");
+  await app.click('[data-tab="calendar"]');
+  await app.until(bar, "bar back");
+  await app.eval("(document.getElementById('agendaList').focus(), true)");
+  await app.key("a", { ctrl: true });
+  assert.equal((await oids(".selected")).length, ids.length);
+  await app.key("Escape");
+  assert.deepEqual(await oids(".selected"), []);
+  assert.equal(await bar(), false);
+});
+
+test("days are chosen by drag box, range and arrows, and the selection moves to their orders", async () => {
+  await openMonth();
+  const all = await days();
+  const row = all.slice(7, 10);
+  const from = await app.center(day(row[0]));
+  await app.drag(from, await app.center(day(row[2])));
+  assert.ok((await daysOn()).length >= 2);
+  const dragged = await daysOn();
+  assert.ok(row.every((d) => dragged.includes(d)));
+  await app.click(day(all[3]));
+  assert.deepEqual(await daysOn(), [all[3]]);
+  await app.click(day(all[6]), { shift: true });
+  assert.deepEqual(await daysOn(), all.slice(3, 7));
+  await app.click(day(all[3]));
+  await app.key("ArrowRight");
+  assert.deepEqual(await daysOn(), [all[4]]);
+  await app.key("ArrowRight", { shift: true });
+  assert.deepEqual(await daysOn(), all.slice(4, 6));
+  assert.equal(await app.eval("document.activeElement.dataset.iso"), all[5]);
+  await app.key("a", { ctrl: true });
+  assert.equal((await daysOn()).length, all.length);
+  await app.click(day(all[0]));
+  await app.click(day(all[2]), { ctrl: true });
+  const short = (d) => d.slice(8) + "/" + d.slice(5, 7);
+  assert.ok((await app.eval("document.getElementById('calAgendaTable').getAttribute('aria-label')")).includes("(" + short(all[0]) + ", " + short(all[2]) + ")"));
+});
+
+test("Escape empties the panel in Week too, but not when it closes a popover", async () => {
+  await openMonth();
+  await app.click('[data-cal-mode="week"]');
+  await app.until(async () => (await panel()) !== "", "order shown");
+  await app.click("#calMonthBtn");
+  await app.key("Escape");
+  assert.notEqual(await panel(), "");
+  await app.key("Escape");
+  await app.until(async () => (await panel()) === "" || (await app.eval("document.getElementById('rpTabPanel') === null")), "panel emptied");
+});
+
+test("the month pane docks on another side, hides, comes back, and the layout is saved", async () => {
+  await openMonth();
+  assert.equal(await app.eval("document.getElementById('calSplitter').getAttribute('aria-orientation')"), "horizontal");
+  await app.eval("(document.getElementById('calSplitter').focus(), true)");
+  const height = () => app.eval("Math.round(document.getElementById('calLeft').getBoundingClientRect().height)");
+  const was = await height();
+  await app.key("ArrowDown");
+  assert.ok((await height()) > was);
+  // By its summary, which is no control, to the left edge of the view.
+  const box = await app.eval("(() => { const s = document.getElementById('calDaySummary').getBoundingClientRect(); const v = document.getElementById('calMonthView').getBoundingClientRect(); return { x: s.right - 6, y: s.bottom - 6, left: v.left + 12, mid: v.top + v.height / 2 }; })()");
+  await app.drag({ x: box.x, y: box.y }, { x: box.left, y: box.mid });
+  await app.until(() => app.eval("document.getElementById('calMonthView').className === 'cal-layout is-horizontal'"), "docked left");
+  assert.equal(await app.eval("document.getElementById('calLeft').offsetWidth"), 316);
+  await app.until(async () => (await calendarLayout()).split_dir === "left", "saved side");
+  // Dragged shut, then back by the chip.
+  const bar = await app.center("#calSplitter");
+  await app.drag(bar, { x: box.left - 8, y: bar.y });
+  const chipThere = () => app.eval("document.querySelectorAll('#calRestorePanes button').length === 1");
+  await app.until(chipThere, "month hidden");
+  assert.equal(await app.eval("document.getElementById('calLeft').offsetWidth"), 0);
+  await app.until(async () => (await calendarLayout()).hidden === "first", "saved hidden");
+  await app.click("#calRestorePanes button");
+  assert.ok(await app.eval("document.getElementById('calLeft').offsetWidth > 200 && document.querySelectorAll('#calRestorePanes button').length === 0"));
+  await app.click('[data-cal-mode="week"]');
+  await app.until(async () => (await calendarLayout()).mode === "week", "saved mode");
+});
