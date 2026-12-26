@@ -255,8 +255,10 @@ test("a required update whose manifest cannot be read says so and can be tried a
   const ready = await gate();
   assert.deepEqual([ready[0], ready[1], ready[3]], ["", true, false]);
   for (let i = 0; i < 2; i++) {
+    await qa(page, "/qa/hold");
     await click(page, "#updateView .btn-primary");
-    await page.until("!document.querySelector('#updateView .form-err').textContent");
+    await page.until("!document.querySelector('#updateView .form-err').textContent && document.querySelector('#updateView .btn-primary').disabled");
+    await qa(page, "/qa/release");
     await page.until("document.querySelector('#updateView .form-err').textContent");
     assert.deepEqual(await gate(), ["Ch\u01b0a \u0111\u1ecdc \u0111\u01b0\u1ee3c th\u00f4ng tin phi\u00ean b\u1ea3n t\u1eeb m\u00e1y ch\u1ee7.", false, "Th\u1eed l\u1ea1i", false]);
   }
