@@ -42,7 +42,7 @@ namespace PrintWork.Desktop.Services
             ["change-printer"] = (IsLive, Reason.Always),
             ["batch/change-printer"] = (o => o.Status == "pending", Reason.WhenPublished),
             ["complete"] = (IsLive, Reason.WhenPublished),
-            ["done-at"] = (o => o.Status == "done", Reason.None),
+            ["done-at"] = (o => o.Status == "done", Reason.WhenPublished),
             ["reopen"] = (o => o.Status == "done", Reason.Always),
             ["cancel"] = (o => o.Status != "cancelled", Reason.WhenPublished),
             ["soft-delete"] = (o => o.Status == "cancelled", Reason.Always),
@@ -284,6 +284,10 @@ namespace PrintWork.Desktop.Services
             }
             if (published && Rules[action].Reason == Reason.WhenPublished)
             {
+                if (action == "done-at" && _me.RoleCode == "coordinator")
+                {
+                    body["reason_code"] = "custom"; // the request has a text only, and the server takes it as this one
+                }
                 RequireReason(body);
             }
             long? doneBefore = order.DoneAt;
@@ -324,7 +328,7 @@ namespace PrintWork.Desktop.Services
                     break;
                 case "reopen":
                     order.Status = "pending";
-                    order.DoneAt = null;
+                    order.SeenAt = null;
                     break;
                 case "cancel":
                     order.Status = "cancelled";
@@ -363,7 +367,8 @@ namespace PrintWork.Desktop.Services
         private void RequireReason(JsonObject body)
         {
             string? code = (string?)body["reason_code"];
-            if (_me.RoleCode == "coordinator" && string.IsNullOrEmpty(code))
+            if ((_me.RoleCode == "coordinator" && string.IsNullOrEmpty(code)) ||
+                (code == "custom" && ((string?)body["reason_text"] ?? string.Empty).Count(char.IsLetterOrDigit) < 5))
             {
                 throw new BridgeException(400, "validation_failed");
             }

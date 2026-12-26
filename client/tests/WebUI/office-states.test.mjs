@@ -153,6 +153,15 @@ test("a lost NAS shows until it is back; an optional update can be put off", asy
   await gone("update");
   await push("local.update_status", { state: "optional_available", current_version: "0.8.0", latest_version: "0.9.3" });
   assert.match(await shows("update"), /0\.9\.3/);
+  // Update now: without a manifest it says so and stays; with one the gate shows the progress.
+  await app.control({ faults: { manifest: true } });
+  await click("update", 1);
+  await app.until(() => app.eval("document.getElementById('pwToast').classList.contains('show')"), "manifest error told");
+  assert.equal(await text("#pwUpdateGate .upd-title"), null);
+  assert.match(await notice("update"), /0\.9\.3/);
+  await app.control({ faults: {} });
+  await click("update", 1);
+  await app.until(async () => /42%/.test(await text("#pwUpdateView")), "progress");
 });
 
 test("a required update covers the page, at the start and in the middle of work", async () => {

@@ -130,6 +130,7 @@ namespace PrintWork.Desktop.Services
         private SavedWindowPlacement? _browserPlacement;
         private bool _browserLaidOut;
         private int _browserSearches;
+        private bool _browserGone; // closed, until the next one opens
         private Task _browserExit = Task.CompletedTask;
 
         public HostWindowManager(LocalWebHost host, LocalConfigStore store, bool devTools)
@@ -296,7 +297,9 @@ namespace PrintWork.Desktop.Services
         }
 
         /// <summary>False while the window is hidden in the tray, minimized or closed: only the tray can tell the user something.</summary>
-        public bool OnScreen => _form is null ? _host.HasOpenPage : _form.Visible && _form.WindowState != FormWindowState.Minimized;
+        public bool OnScreen => _form is null
+            ? _host.HasOpenPage && !_browserGone && !HostWindowNative.IsMinimized(_browserWindow)
+            : _form.Visible && _form.WindowState != FormWindowState.Minimized;
 
         public void Activate()
         {
@@ -669,16 +672,33 @@ namespace PrintWork.Desktop.Services
                 HashSet<IntPtr> now = HostWindowNative.BrowserWindows(profile);
                 now.ExceptWith(before);
                 _browserWindow = now.FirstOrDefault();
-                if (_browserWindow == IntPtr.Zero && ++_browserSearches == 120) // 30 seconds
+                if (_browserWindow != IntPtr.Zero)
                 {
-                    _store.LogWarning("Win7 browser window not found, its size and place are left alone.");
+                    _browserGone = false;
+                    _browserSearches = 0;
+                }
+                else if (++_browserSearches == (_browserGone ? 4 : 120)) // a second for a window that takes the place of a closed one, 30 for the first
+                {
+                    bool closed = _browserGone;
                     StopBrowserWatch();
+                    if (closed)
+                    {
+                        _browserGone = true;
+                        WebWindowClosedByUser?.Invoke();
+                    }
+                    else
+                    {
+                        _store.LogWarning("Win7 browser window not found, its size and place are left alone.");
+                    }
                 }
             }
             else if (!HostWindowNative.Exists(_browserWindow))
             {
                 RememberPlacement();
-                StopBrowserWatch();
+                _browserWindow = IntPtr.Zero;
+                _browserPlacement = null;
+                _browserLaidOut = false;
+                _browserGone = true;
             }
             else if (HostWindowNative.IsHung(_browserWindow))
             {
@@ -721,6 +741,7 @@ namespace PrintWork.Desktop.Services
             _browserPlacement = null;
             _browserLaidOut = false;
             _browserSearches = 0;
+            _browserGone = false;
         }
 
         internal static Icon AppIcon()

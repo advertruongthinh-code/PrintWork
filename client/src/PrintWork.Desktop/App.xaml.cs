@@ -408,8 +408,9 @@ namespace PrintWork.Desktop
                 };
                 _webWindows.WebWindowClosedByUser += () =>
                 {
-                    // Closing the login window with no session ends the process (section 2 case b).
-                    if (!_currentSessionId.HasValue && _activeWindow is null && !_isExitingForUpdate)
+                    // Closing the login window with no session ends the process (section 2 case b), but not under an update that is on its way.
+                    if (!_currentSessionId.HasValue && _activeWindow is null && !_isExitingForUpdate &&
+                        backend.GetUpdateStatus().State is not ("preparing" or "ready_to_handoff" or "handing_off"))
                     {
                         Shutdown(0);
                     }

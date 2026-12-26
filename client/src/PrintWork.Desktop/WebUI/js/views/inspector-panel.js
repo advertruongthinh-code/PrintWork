@@ -5,6 +5,7 @@ import { API, $, t, el, ico, clear, call, isStale, errorText, store, badge, fmtD
 import { requestConfirm, askText, showToast, openPopover, closePopover, popItem, popTitle, popSep, REASON_LABEL } from "../core/confirm-modal.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import * as fields from "../core/order-fields.js";
+import { printerLabel } from "./orders-menus.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 function svgEl(tag, attrs) {
@@ -430,7 +431,7 @@ export function initInspector(app) {
 
   async function openPrinters(btn) {
     if (!store.catalogs) await loadCatalogs();
-    const items = catalog("printers").filter((p) => p.active !== false || p.id === draft.printer).map((p) => popItem(p.name + (p.max_width_mm ? " (" + p.max_width_mm / 1000 + "m)" : ""), {
+    const items = catalog("printers").filter((p) => p.active !== false || p.id === draft.printer).map((p) => popItem(printerLabel(p), {
       active: p.id === draft.printer,
       onClick: () => choose("rpPrinterBtn", fields.withPrinter(p.id, draft.material))
     }));

@@ -328,7 +328,7 @@ namespace PrintWork.Core.Tests
         [InlineData("ready", "POST", "/replace-file", "{\"expected_revision\":R,\"dropzone_rel_path\":\"QA/poster-01.tif\",\"reason_code\":\"customer_file_updated\"}", 200, "status", "sync")]
         [InlineData("ready", "POST", "/cancel", "{\"expected_revision\":R,\"reason_code\":\"customer_cancelled\"}", 200, "status", "cancelled")]
         [InlineData("done", "POST", "/reopen", "{\"expected_revision\":R,\"reason_code\":\"data_entry_correction\"}", 200, "status", "ready")]
-        [InlineData("done", "PATCH", "/done-at", "{\"expected_revision\":R,\"done_at\":1797300000000}", 200, "status", "done")]
+        [InlineData("done", "PATCH", "/done-at", "{\"expected_revision\":R,\"done_at\":1797300000000,\"reason_text\":\"wrong day\"}", 200, "status", "done")]
         public async Task Single_writes_answer_with_the_new_row_and_refresh_only_that_order(
             string status, string method, string suffix, string body, int expected, string field, string value)
         {
@@ -348,6 +348,21 @@ namespace PrintWork.Core.Tests
 
             JsonElement stale = await SendJsonAsync(method, "orders/" + Id(row) + suffix, body.Replace("R", Revision(row).ToString()), 409);
             Assert.Equal("revision_conflict", stale.GetProperty("error_code").GetString());
+        }
+
+        [Fact]
+        public async Task Reopening_keeps_the_completion_time_and_asks_the_workshop_to_look_again()
+        {
+            Assert.Contains("status = 'pending', seen_at = NULL", File.ReadAllText(Path.Combine(RepoRoot(), "server", "src", "db", "orders.rs")));
+            OrderListItemResponse done = OfficeQaDataset.Generate().Orders.First(o => o.Status == "done" && o.SeenAt is not null);
+            var server = new QaOfficeServer();
+            server.SignIn("ha.lt", "QA", "manager", 1);
+            using var http = new HttpClient(server) { BaseAddress = new Uri("http://qa.test") };
+            using var body = new StringContent("{\"expected_revision\":" + done.Revision + "}", Encoding.UTF8, "application/json");
+            using HttpResponseMessage response = await http.PostAsync($"/api/orders/{done.Id}/reopen", body);
+            JsonElement order = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("order");
+            Assert.Equal(done.DoneAt, order.GetProperty("done_at").GetInt64());
+            Assert.Equal(JsonValueKind.Null, order.GetProperty("seen_at").ValueKind);
         }
 
         [Fact]
@@ -1290,7 +1305,7 @@ namespace PrintWork.Core.Tests
         [InlineData("replace-file", "400 400 400 400", "422 ok 422 422", "replace-file requires a published pending order")]
         [InlineData("change-printer", "400 400 400 400", "422 ok 422 422", "change-printer requires a published pending order")]
         [InlineData("complete", "422 400 422 422", "422 ok 422 422", "only published pending orders can be completed")]
-        [InlineData("done-at", "422 422 ok 422", "422 422 ok 422", "only done orders can edit completion time")]
+        [InlineData("done-at", "422 422 400 422", "422 422 ok 422", "only done orders can edit completion time")]
         [InlineData("reopen", "400 400 400 400", "422 422 ok 422", "only done orders can be reopened")]
         [InlineData("cancel", "ok 400 400 422", "ok ok ok 422", "order is already cancelled")]
         [InlineData("soft-delete", "400 400 400 400", "422 422 422 ok", "only cancelled orders can be soft-deleted")]
@@ -1327,7 +1342,7 @@ namespace PrintWork.Core.Tests
                     var body = new Dictionary<string, object?>
                     {
                         ["expected_revision"] = order.Revision, ["customer_name"] = "QA", ["dropzone_rel_path"] = "QA/poster-01.tif", ["done_at"] = 1797300000000,
-                        ["reason_code"] = reason ? "data_entry_correction" : null, ["cancel_first"] = cancelFirst,
+                        ["reason_code"] = reason ? "data_entry_correction" : null, ["reason_text"] = reason ? "wrong day" : null, ["cancel_first"] = cancelFirst,
                         ["items"] = new[] { new { id = order.Id, expected_revision = order.Revision, expected_file_version = order.FileVersion, expected_file_generation = order.FileGeneration } },
                     };
                     if (action.EndsWith("change-printer", StringComparison.Ordinal))

@@ -418,6 +418,24 @@ namespace PrintWork.Core.Tests
             return new PutRoleMappingRequest { SchemaVersion = 1, ExpectedRevision = Text(current, "revision")!, Entries = entries };
         }
 
+        [Theory]
+        [InlineData("S-1-1-0", "x", 400)]
+        [InlineData("S-1-5-11", "x", 400)]
+        [InlineData("S-1-5-32-545", "x", 400)]
+        [InlineData("S-1-5-21-1-2-3-513", "x", 400)]
+        [InlineData("S-1-5-21-1-2-3-514", "x", 400)]
+        [InlineData("S-1-5-21-1-2-3-2000", "a\u0007b", 400)]
+        [InlineData("S-1-5-21-1-2-3-2000", "a\u200Bb", 400)]
+        [InlineData("S-1-5-21-1-2-3-2000", "x", 200)]
+        public async Task Qa_mapping_refuses_the_broad_groups_and_the_labels_the_server_refuses(string sid, string label, int status)
+        {
+            using BridgeFixture f = Office(out _, "mgr-1");
+            var body = (PutRoleMappingRequest)Mapping(await f.SendAsync("GET", "admin/role-mapping", null, 200), "x", addCoordinator: true);
+            body.Entries.Last().Sid = sid;
+            body.Entries.Last().DisplayNameSnapshot = label;
+            await f.SendAsync("PUT", "admin/role-mapping", body, status);
+        }
+
         [Fact]
         public async Task A_label_change_keeps_the_session_and_an_old_revision_is_a_conflict()
         {

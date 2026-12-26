@@ -363,7 +363,7 @@ namespace PrintWork.Desktop.Services
             }
         }
 
-        public Task<UpdateStatusView> CheckForUpdateAsync(CancellationToken ct)
+        public Task<UpdateStatusView> CheckForUpdateAsync(CancellationToken ct, string? endpointId = null)
         {
             UpdateStatusView status = GetUpdateStatus();
             UpdateStatusChanged?.Invoke(status);
@@ -371,7 +371,7 @@ namespace PrintWork.Desktop.Services
         }
 
         /// <summary>Walks preparing to 100 % and ends in failed: QA sees progress, error and retry without touching files.</summary>
-        public UpdateStatusView StartUpdate()
+        public UpdateStatusView StartUpdate(string? endpointId = null)
         {
             lock (_lock)
             {

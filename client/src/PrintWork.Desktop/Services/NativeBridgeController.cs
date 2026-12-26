@@ -129,8 +129,9 @@ namespace PrintWork.Desktop.Services
         SettingsView GetSettings();
         SettingsView PutSettings(SettingsView settings);
         UpdateStatusView GetUpdateStatus();
-        Task<UpdateStatusView> CheckForUpdateAsync(CancellationToken ct);
-        UpdateStatusView StartUpdate();
+        /// <summary>endpointId: the route chosen in the login window, the only one to ask; null leaves the choice to Core.</summary>
+        Task<UpdateStatusView> CheckForUpdateAsync(CancellationToken ct, string? endpointId = null);
+        UpdateStatusView StartUpdate(string? endpointId = null);
         void RequestExit();
     }
 
@@ -193,9 +194,9 @@ namespace PrintWork.Desktop.Services
                     case "GET /local/api/update/status":
                         return LocalResponse.Json(200, _backend.GetUpdateStatus());
                     case "POST /local/api/update/check":
-                        return LocalResponse.Json(200, await _backend.CheckForUpdateAsync(ct));
+                        return LocalResponse.Json(200, await _backend.CheckForUpdateAsync(ct, ChosenRoute(r)));
                     case "POST /local/api/update/start":
-                        return LocalResponse.Json(202, _backend.StartUpdate());
+                        return LocalResponse.Json(202, _backend.StartUpdate(ChosenRoute(r)));
                     case "POST /local/api/update/exit":
                         _backend.RequestExit();
                         return LocalResponse.NoContent();
@@ -420,6 +421,17 @@ namespace PrintWork.Desktop.Services
                 OfficeSanxuatUncRoot = RequireString(root, "office_sanxuat_unc_root"),
                 ThemeMode = RequireString(root, "theme_mode"),
             };
+        }
+
+        /// <summary>The optional body of the update routes.</summary>
+        private static string? ChosenRoute(LocalRequest r)
+        {
+            if (r.Body.Length == 0)
+            {
+                return null;
+            }
+            using JsonDocument doc = JsonDocument.Parse(r.Body);
+            return RequireString(RequireObject(doc.RootElement, "endpoint_id"), "endpoint_id");
         }
 
         /// <summary>Exactly the listed fields: missing ones or fields from another step are a 400.</summary>

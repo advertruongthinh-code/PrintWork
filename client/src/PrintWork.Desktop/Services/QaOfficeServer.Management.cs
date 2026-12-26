@@ -361,12 +361,19 @@ namespace PrintWork.Desktop.Services
             return true;
         }
 
+        /// <summary>As is_broad_sid of server/src/role_mapping.rs.</summary>
+        private static bool IsBroad(string sid) => sid is "S-1-1-0" or "S-1-5-11" or "S-1-5-32-545" ||
+            (sid.StartsWith("S-1-5-21-", StringComparison.Ordinal) && (sid.EndsWith("-513", StringComparison.Ordinal) || sid.EndsWith("-514", StringComparison.Ordinal)));
+
+        /// <summary>QA accounts have no SIDs, so the server's refusal to let a manager lock themselves out is not played here.</summary>
         private PutRoleMappingResponse SaveMapping(PutRoleMappingRequest body)
         {
             RequireToken(_mapping.Revision, body.ExpectedRevision);
             if (body.SchemaVersion != 1 || body.Entries.All(e => e.Role != "manager") ||
                 body.Entries.Select(e => e.Sid).Distinct(StringComparer.OrdinalIgnoreCase).Count() != body.Entries.Count ||
-                body.Entries.Any(e => !e.Sid.StartsWith("S-1-", StringComparison.Ordinal) || !ServerCodes.RoleCodes.Contains(e.Role) || e.DisplayNameSnapshot?.Length > 128))
+                body.Entries.Any(e => !e.Sid.StartsWith("S-1-", StringComparison.Ordinal) || !ServerCodes.RoleCodes.Contains(e.Role) || e.DisplayNameSnapshot?.Length > 128 ||
+                    e.DisplayNameSnapshot?.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format) == true ||
+                    (IsBroad(e.Sid) && _mapping.Entries.All(old => old.Sid != e.Sid || old.Role != e.Role))))
             {
                 throw new BridgeException(400, "validation_failed");
             }

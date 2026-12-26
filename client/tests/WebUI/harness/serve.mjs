@@ -1,6 +1,6 @@
 // Test-only mock of the Desktop loopback host for Web UI QA screenshots. Not shipped.
 // Usage: node client/tests/WebUI/harness/serve.mjs [port, 0 = any]  then open http://127.0.0.1:<port>/ui/<scenario>/
-// Scenarios: slow-routes (GET routes waits for /qa/release; /qa/hold starts holding in any scenario), mockup, lan-ok, lan-confirm, cert-mismatch, bad-folder (a stored SMB root is broken), soft-update, update-required, update-progress.
+// Scenarios: slow-routes (GET routes waits for /qa/release; /qa/hold starts holding in any scenario), mockup, lan-ok, lan-confirm, cert-mismatch, bad-folder (a stored SMB root is broken), soft-update, soft-update-down (the manifest cannot be read), soft-update-lost (not any more when the update starts), soft-update-long, late-required (only a check says so), update-required, update-progress.
 // Office (Lat 2): /office/<dataset>-<actor>/?theme=light|dark with dataset office2000 (OfficeQaDataset seed 20261225)
 // or fixture (client/tests/fixtures/gh-filter-orders-fixture.json) and actor mgr-1 | coord-1 | op-1. Port 0 picks a free port.
 // Same wire shapes as NativeBridgeController; the dictionary is read from the real Strings.resx.
@@ -51,7 +51,7 @@ let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-1
 const streams = new Set();
 const layouts = new Map();
 let documentNo = 0; // one id per served page, so a late save of the page before is refused as the host does
-let held = null; // while set, GET routes waits for it
+let held = null; // while set, GET routes and update/check wait for it
 let release = () => {};
 function hold() { held = new Promise((resolve) => { release = () => { held = null; resolve(); }; }); }
 const CERT = { subject: "CN=ds923.adver-tt.local", issuer: "CN=ADVER-TT-CA, DC=adver-tt, DC=local", not_before: "2026-01-05T00:00:00Z", not_after: "2027-01-05T00:00:00Z", fingerprint: "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07", previous_fingerprint: null };
@@ -60,8 +60,10 @@ const PINNED = "9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6
 // The host resolves "auto" from Windows; here the page is left to do it.
 const themed = (html) => (settings.theme_mode === "auto" ? html : html.replace("<html", '<html data-theme="' + settings.theme_mode + '"'));
 const loginPage = () => themed(readFileSync(join(webui, "login.html"), "utf8")).replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="fedcba9876543210fedcba9876543210">');
+let updating = {}; // where update/start got to, over the other status fields
 function resetScenario(name, theme) {
   scenario = name;
+  updating = {};
   release();
   if (name === "slow-routes") hold();
   routes = baseRoutes.map((r) => Object.assign({}, r));
@@ -74,9 +76,12 @@ function resetScenario(name, theme) {
   if (name === "bad-folder") settings.office_sanxuat_unc_root = "\\\\10.0.0.10";
 }
 
+const NO_MANIFEST = { state: "manifest_error", latest_version: null, error_key: "Err_manifest_unavailable", can_retry: false };
+const softUpdate = () => scenario.startsWith("soft-update");
 function updateStatus() {
   const base = { current_version: "0.8.0", latest_version: "0.9.2", min_supported_version: "0.7.0", progress_percent: 0, error_key: null, can_retry: false, can_exit: true };
-  if (scenario === "soft-update") return Object.assign(base, { state: "optional_available" });
+  if (scenario === "soft-update-long") Object.assign(base, { current_version: "0.9.0-rc.11", latest_version: "0.9.0-rc.12" });
+  if (softUpdate()) return Object.assign(base, { state: "optional_available" });
   if (scenario === "update-required") return Object.assign(base, { state: "required", min_supported_version: "0.9.0", can_retry: true });
   if (scenario === "update-progress") return Object.assign(base, { state: "preparing", min_supported_version: "0.9.0", progress_percent: 42, can_exit: false });
   return Object.assign(base, { state: "up_to_date", latest_version: "0.8.0" });
@@ -97,6 +102,7 @@ function readBody(req) {
 
 const DAY = 86400000;
 function resetOffice(dataset, actorId, theme, url) {
+  updating = {};
   const actor = fixture.actors.find((a) => a.id === actorId) || fixture.actors[1];
   office = {
     dataset,
@@ -425,9 +431,27 @@ async function api(req, res, path, url) {
     const handled = await officeApi(req, res, path, url);
     if (handled !== null) return handled;
   }
-  if (path === "/local/api/update/status") return send(res, 200, Object.assign(updateStatus(), office.update));
-  if (path === "/local/api/update/start") return send(res, 200, Object.assign(updateStatus(), { state: "preparing", progress_percent: 42, can_exit: false }));
-  if (path === "/local/api/update/check" || path === "/local/api/update/exit") return send(res, 200, updateStatus());
+  if (path === "/local/api/update/status") return send(res, 200, Object.assign(updateStatus(), office.update, updating));
+  if (path === "/local/api/update/start") {
+    // As Core: the manifest is read first, the result comes as events.
+    office.writes.push({ method: req.method, path, body: await readBody(req) });
+    const tell = (s) => { updating = s; push("local.update_status", Object.assign(updateStatus(), office.update, s)); };
+    tell({ state: "checking", can_retry: false });
+    setTimeout(() => tell(["soft-update-down", "soft-update-lost"].includes(scenario) || office.faults.manifest
+      ? NO_MANIFEST
+      : { state: "preparing", progress_percent: 42, can_retry: false, can_exit: false }), 100);
+    return send(res, 200, Object.assign(updateStatus(), office.update, updating));
+  }
+  if (path === "/local/api/update/check") {
+    office.writes.push({ method: req.method, path, body: await readBody(req) });
+    push("local.update_status", Object.assign(updateStatus(), { state: "checking" }));
+    if (held) await held;
+    const result = Object.assign(updateStatus(), scenario === "soft-update-down" ? NO_MANIFEST
+      : scenario === "late-required" ? { state: "required", latest_version: "0.9.2", min_supported_version: "0.9.0", can_retry: true } : {});
+    push("local.update_status", result);
+    return send(res, 200, result);
+  }
+  if (path === "/local/api/update/exit") return send(res, 200, updateStatus());
   if (path === "/local/api/auth/resume") return send(res, 200, { status: "unauthenticated" });
   if (path === "/local/api/settings" && office.faults.settings) return send(res, 503, { error_code: "server_unavailable", message: "Err_server_unavailable" });
   if (path === "/local/api/settings" && req.method === "GET") return send(res, 200, settings);
@@ -479,7 +503,7 @@ const server = http.createServer(async (req, res) => {
     if (office.faults.stream-- > 0) return send(res, 503, { error_code: "server_unavailable" }); // the browser gives up on this one
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
     res.write(": open\n\n");
-    if (scenario === "soft-update") res.write("event: server.hello\ndata: " + JSON.stringify({ latest_version: "0.9.2", min_supported_version: "0.7.0" }) + "\n\n");
+    if (softUpdate()) res.write("event: server.hello\ndata: " + JSON.stringify({ latest_version: "0.9.2", min_supported_version: "0.7.0" }) + "\n\n");
     const hb = setInterval(() => res.write(": hb\n\n"), 15000);
     streams.add(res);
     req.on("close", () => { clearInterval(hb); streams.delete(res); });

@@ -899,6 +899,11 @@ namespace PrintWork.Core.Contracts
         public const string SettingsUrlBadPort = "Settings_UrlBadPort";
         public const string SettingsUrlDuplicate = "Settings_UrlDuplicate";
         public const string SettingsDerivedNasNameFormat = "Settings_DerivedNasNameFormat";
+        public const string SettingsCurrentVersion = "Settings_CurrentVersion";
+        public const string SettingsCheckingVersion = "Settings_CheckingVersion";
+        public const string SettingsLatestVersion = "Settings_LatestVersion";
+        public const string SettingsNewVersion = "Settings_NewVersion";
+        public const string SettingsCheckFailed = "Settings_CheckFailed";
         public const string SettingsStaleRoutes = "Settings_StaleRoutes";
         public const string ThemeGroup = "Theme_Group";
         public const string ThemeSystem = "Theme_System";

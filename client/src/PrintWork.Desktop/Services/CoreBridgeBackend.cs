@@ -26,6 +26,7 @@ namespace PrintWork.Desktop.Services
         private readonly object _updateLock = new();
         private UpdateStatusView _update;
         private ReleaseManifestResponse? _manifest;
+        private bool _startWanted;
 
         public CoreBridgeBackend(ApiClient api, LocalConfigStore store, UpdateService updates,
             Func<RememberedSession?> currentSession, Action exitForInstaller, Func<IEnumerable<string>>? policyShareRoots = null, OfficeBridge? office = null)
@@ -47,13 +48,14 @@ namespace PrintWork.Desktop.Services
                     v.State = "required";
                 }
             });
-            // server.hello soft signal: only a reminder; starting still needs a manifest from update/check.
+            // server.hello soft signal: only a reminder, it brings no manifest.
             updates.UpdateAvailable += (_, version) => SetState(v =>
             {
-                if (v.State is "idle" or "up_to_date")
+                if (v.State is "idle" or "up_to_date" or "manifest_error" or "optional_available")
                 {
                     v.State = "optional_available";
                     v.LatestVersion = version;
+                    v.ErrorKey = null;
                 }
             });
         }
@@ -89,8 +91,8 @@ namespace PrintWork.Desktop.Services
                     Label = LoginViewModel.LocalizeEndpointLabel(endpoint.Id, endpoint.Label, DesktopLocalizationProvider.Instance),
                     Origin = endpoint.Origin.GetLeftPart(UriPartial.Authority),
                     Locked = user.All(u => u.Id != endpoint.Id),
-                    // The workshop route stays out of the office login list until it answers.
-                    Hidden = endpoint.Id == "lan-workshop" && status != RouteStatus.Online,
+                    // Out of the office login list while nothing answers there. One still to be confirmed shows, or a new PC could never confirm it.
+                    Hidden = endpoint.Id == "lan-workshop" && status == RouteStatus.Offline,
                     Status = status,
                     LatencyMs = status == RouteStatus.Online ? probe?.RoundtripMs : null,
                     ObservedDeploymentId = probe?.ObservedDeploymentId is Guid id && id != Guid.Empty ? id.ToString("D") : null,
@@ -218,6 +220,7 @@ namespace PrintWork.Desktop.Services
                 ConfirmedCustomOrigin = _api.ConfirmedSessionOrigin,
             };
             Authenticated?.Invoke(session, remember);
+            _ = CheckForUpdateAsync(CancellationToken.None);
             return ToAuth(resp.Actor, resp.DeploymentId);
         }
 
@@ -295,8 +298,10 @@ namespace PrintWork.Desktop.Services
             }
         }
 
-        public async Task<UpdateStatusView> CheckForUpdateAsync(CancellationToken ct)
+        public async Task<UpdateStatusView> CheckForUpdateAsync(CancellationToken ct, string? endpointId = null)
         {
+            bool locked = _updates.IsMandatoryLocked;
+            ReleaseManifestResponse? start = null;
             lock (_updateLock)
             {
                 if (_update.State is "checking" or "preparing" or "ready_to_handoff" or "handing_off")
@@ -306,7 +311,16 @@ namespace PrintWork.Desktop.Services
                 _update.State = "checking";
             }
             PublishUpdate();
-            UpdateEvaluationResult result = await _updates.CheckForUpdatesAsync(ct);
+            UpdateEvaluationResult result;
+            try
+            {
+                result = await _updates.CheckForUpdatesAsync(ct, endpointId is null ? null : Find(endpointId));
+            }
+            catch (Exception ex)
+            {
+                _store.LogWarning($"Web update check failed: {ex.GetType().Name}");
+                result = new UpdateEvaluationResult { Status = UpdateEvaluationStatus.ManifestUnavailable, CurrentVersion = _api.ClientVersion };
+            }
             lock (_updateLock)
             {
                 _manifest = result.Manifest ?? _manifest;
@@ -321,28 +335,37 @@ namespace PrintWork.Desktop.Services
                 _update.MinSupportedVersion = _manifest?.MinSupportedVersion;
                 _update.ErrorKey = result.Status == UpdateEvaluationStatus.ManifestUnavailable ? "Err_manifest_unavailable" : null;
                 _update.CanRetry = _manifest is not null && _update.State is "required" or "optional_available";
+                // A lock that this check brought opens the gate, and only a click there starts the update.
+                if (_startWanted && _updates.IsMandatoryLocked == locked &&
+                    result.Status is UpdateEvaluationStatus.SoftUpdateAvailable or UpdateEvaluationStatus.MandatoryUpdateRequired)
+                {
+                    start = result.Manifest;
+                    _update.State = "preparing";
+                    _update.ProgressPercent = 0;
+                    _update.CanRetry = false;
+                }
+                _startWanted = false;
             }
             PublishUpdate();
+            if (start is not null)
+            {
+                _ = RunUpdateAsync(start);
+            }
             return GetUpdateStatus();
         }
 
-        public UpdateStatusView StartUpdate()
+        /// <summary>Reads the manifest first: a reminder of the server brings none, and an earlier one may be out of date.</summary>
+        public UpdateStatusView StartUpdate(string? endpointId = null)
         {
-            ReleaseManifestResponse manifest;
             lock (_updateLock)
             {
-                if (_manifest is null || _update.State is "preparing" or "ready_to_handoff" or "handing_off")
+                if (_update.State is "preparing" or "ready_to_handoff" or "handing_off")
                 {
                     return Copy(_update);
                 }
-                manifest = _manifest;
-                _update.State = "preparing";
-                _update.ProgressPercent = 0;
-                _update.ErrorKey = null;
-                _update.CanRetry = false;
+                _startWanted = true; // a check already under way takes it along
             }
-            PublishUpdate();
-            _ = RunUpdateAsync(manifest);
+            _ = CheckForUpdateAsync(CancellationToken.None, endpointId);
             return GetUpdateStatus();
         }
 

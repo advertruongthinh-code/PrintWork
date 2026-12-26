@@ -450,14 +450,20 @@ namespace PrintWork.Core.Services
             return await SendJsonAsync<HealthResponse>(req, ct);
         }
 
-        public async Task<ReleaseManifestResponse> GetVersionAsync(CancellationToken ct = default)
+        /// <summary><paramref name="chosen"/>: ask this route and no other, and only when it is confirmed and answers as the confirmed deployment.</summary>
+        public async Task<ReleaseManifestResponse> GetVersionAsync(CancellationToken ct = default, TrustedEndpoint? chosen = null)
         {
             if (_fixtureTransport)
             {
                 return await SendAsync<ReleaseManifestResponse>(HttpMethod.Get, "/api/version", null, includeAuth: false, ct);
             }
 
-            TrustedEndpoint endpoint = Routes.State.ActiveUpdateEndpoint ??
+            if (chosen is not null && (chosen.ExpectedDeploymentId == Guid.Empty ||
+                !(await Routes.ProbeRecoveryRoutesAsync(new[] { chosen }, ct))[0].DeploymentMatches))
+            {
+                throw RouteUnavailable();
+            }
+            TrustedEndpoint endpoint = chosen ?? Routes.State.ActiveUpdateEndpoint ??
                 (await RefreshRoutesAsync(ct)).ActiveUpdateEndpoint ?? throw RouteUnavailable();
             using var req = BuildRequest(HttpMethod.Get, "/api/version", null, endpoint.Origin);
             ReleaseManifestResponse manifest = await SendJsonAsync<ReleaseManifestResponse>(req, ct);

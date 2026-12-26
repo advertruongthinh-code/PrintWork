@@ -881,6 +881,11 @@
   <data name="Settings_UrlBadPort" xml:space="preserve"><value>Cổng kết nối không hợp lệ.</value></data>
   <data name="Settings_UrlDuplicate" xml:space="preserve"><value>Địa chỉ này đã tồn tại.</value></data>
   <data name="Settings_DerivedNasNameFormat" xml:space="preserve"><value>NAS {0}</value></data>
+  <data name="Settings_CurrentVersion" xml:space="preserve"><value>Bản đang dùng: {0}</value></data>
+  <data name="Settings_CheckingVersion" xml:space="preserve"><value>Đang kiểm tra...</value></data>
+  <data name="Settings_LatestVersion" xml:space="preserve"><value>{0} là bản mới nhất</value></data>
+  <data name="Settings_NewVersion" xml:space="preserve"><value>Có bản mới {0}</value></data>
+  <data name="Settings_CheckFailed" xml:space="preserve"><value>Chưa kiểm tra được</value></data>
   <data name="Settings_StaleRoutes" xml:space="preserve"><value>Danh sách máy chủ vừa đổi ở cửa sổ khác. Đã nạp lại.</value></data>
   <data name="Theme_Group" xml:space="preserve"><value>Chế độ giao diện</value></data>
   <data name="Theme_System" xml:space="preserve"><value>Theo hệ thống</value></data>

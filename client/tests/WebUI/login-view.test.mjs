@@ -173,6 +173,96 @@ test("starting an update keeps focus inside the update view", async () => {
   await page.close();
 });
 
+test("an optional update without a manifest returns to the login form and says why", async () => {
+  const page = await browser.open("soft-update-down");
+  await page.until("!document.getElementById('updatePill').classList.contains('hidden')");
+  await click(page, "#updatePill");
+  await page.until("!document.getElementById('pwModal').classList.contains('hidden')");
+  await click(page, "#pwModalCard .btn-primary");
+  await page.until("document.getElementById('formMsg').classList.contains('error') && document.getElementById('formMsg').textContent");
+  assert.equal(await page.run(() => document.getElementById("updateView").offsetParent), null);
+  await page.close();
+});
+
+const footer = (page) => page.run(() => {
+  const b = document.getElementById("setUpdBtn"), x = document.getElementById("setUpdText");
+  return [b.textContent, b.disabled, x.textContent, x.className.split(" ")[1] || ""];
+});
+const CHECK = "Ki\u1ec3m tra c\u1eadp nh\u1eadt", NOW = "C\u1eadp nh\u1eadt ngay";
+const qa = (page, path, body) => page.run(async (p, b) => { const r = await fetch(p, b ? { method: "POST", body: b } : {}); return r.status === 204 ? null : r.json(); }, path, body ? JSON.stringify(body) : null);
+const checked = (page) => page.until("!document.getElementById('setUpdBtn').disabled");
+
+test("the version check in Settings goes through its five states and asks the chosen server", async () => {
+  const results = {
+    "lan-ok": [CHECK, false, "0.8.0 l\u00e0 b\u1ea3n m\u1edbi nh\u1ea5t", "ok"],
+    "soft-update": [NOW, false, "C\u00f3 b\u1ea3n m\u1edbi 0.9.2", ""],
+    "soft-update-down": [CHECK, false, "Ch\u01b0a ki\u1ec3m tra \u0111\u01b0\u1ee3c", "err"]
+  };
+  for (const [scenario, result] of Object.entries(results)) {
+    const page = await browser.open(scenario);
+    const before = (await qa(page, "/qa/control", {})).writes.length;
+    await page.run(() => document.querySelectorAll(".route-row")[1].click());
+    await click(page, "#settingsBtn");
+    assert.deepEqual(await footer(page), [CHECK, false, "B\u1ea3n \u0111ang d\u00f9ng: 0.8.0", ""]);
+    await qa(page, "/qa/hold");
+    await click(page, "#setUpdBtn");
+    assert.deepEqual(await footer(page), [CHECK, true, "\u0110ang ki\u1ec3m tra...", ""]);
+    await qa(page, "/qa/release");
+    await checked(page);
+    assert.deepEqual(await footer(page), result, scenario);
+    assert.equal(await focused(page), "setUpdBtn", scenario);
+    assert.equal(await shown(page, "updatePill"), scenario === "soft-update-down", scenario); // a found version stands in the footer
+    const writes = (await qa(page, "/qa/control", {})).writes.slice(before);
+    assert.deepEqual(writes.map((w) => [w.path.split("/").pop(), Object.keys(w.body)]), [["check", ["endpoint_id"]]]); // nothing is installed
+    assert.equal(writes[0].body.endpoint_id, await page.run(async () => (await (await fetch("/local/api/routes", { headers: { "X-PrintWork-Local-Token": "qa-csrf" } })).json()).routes.filter((r) => !r.hidden)[1].endpoint_id));
+    await page.key("Tab");
+    assert.equal(await focused(page), "saveSettingsBtn");
+    await page.close();
+  }
+});
+
+test("a check keeps the unsaved settings, and so does an update that could not start", async () => {
+  const page = await browser.open("soft-update-lost");
+  await click(page, "#settingsBtn");
+  await click(page, ".ep-card:nth-child(4) .danger");
+  const names = () => page.run(() => Array.from(document.querySelectorAll(".ep-name"), (n) => n.textContent));
+  const draft = await names();
+  await click(page, "#setUpdBtn");
+  await checked(page);
+  assert.deepEqual(await names(), draft);
+  await click(page, "#setUpdBtn");
+  await page.until("document.querySelector('#setUpdText.err')");
+  assert.equal(await shown(page, "settingsView"), true);
+  assert.deepEqual(await names(), draft);
+  assert.equal(await focused(page), "setUpdBtn");
+  await page.close();
+});
+
+test("a check that finds a required update opens its own screen", async () => {
+  const page = await browser.open("late-required");
+  await click(page, "#settingsBtn");
+  await click(page, "#setUpdBtn");
+  await page.until("!document.getElementById('updateView').classList.contains('hidden')");
+  await page.close();
+});
+
+test("a long version number leaves Save settings whole, also at 200 % zoom", async () => {
+  for (const size of [undefined, { width: 220, height: 227 }]) {
+    const page = await browser.open("soft-update-long", size);
+    await click(page, "#settingsBtn");
+    await click(page, "#setUpdBtn");
+    await checked(page);
+    const at = await page.run(() => {
+      const box = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom]; };
+      const save = document.getElementById("saveSettingsBtn"), text = document.getElementById("setUpdText");
+      return { save: box("saveSettingsBtn"), text: box("setUpdText"), whole: save.scrollWidth <= save.clientWidth, cut: text.scrollWidth > text.clientWidth, width: innerWidth };
+    });
+    assert.ok(at.whole && !at.cut && at.save[1] <= at.width && at.text[1] <= at.width, JSON.stringify(at));
+    assert.ok(at.text[1] <= at.save[0] || at.text[3] <= at.save[2], JSON.stringify(at));
+    await page.close();
+  }
+});
+
 test("at 200 % zoom the login view scrolls to a full-height server list and the submit button", async () => {
   const page = await browser.open("lan-ok", { width: 220, height: 227 });
   const measure = (selector) => page.run((s) => {
