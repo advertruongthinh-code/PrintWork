@@ -457,6 +457,29 @@ namespace PrintWork.Core.Tests
             Assert.Empty(f.Pushed("session_revoked"));
         }
 
+        [Fact]
+        public async Task A_rights_change_signs_out_only_the_people_it_changes_and_says_how_many()
+        {
+            using BridgeFixture f = Office(out _, "mgr-1");
+            JsonElement before = await f.SendAsync("GET", "admin/role-mapping", null, 200);
+            Assert.True(before.GetProperty("revokes_changed_only").GetBoolean());
+            JsonElement added = await f.SendAsync("PUT", "admin/role-mapping", Mapping(before, "x", addCoordinator: true), 200);
+            Assert.Equal((false, 0), (added.GetProperty("reauth_required").GetBoolean(), added.GetProperty("sessions_revoked").GetInt32()));
+
+            var body = (PutRoleMappingRequest)Mapping(added, "x");
+            body.Entries.RemoveAll(e => e.Role == "coordinator");
+            JsonElement saved = await f.SendAsync("PUT", "admin/role-mapping", body, 200);
+            Assert.Equal((false, 1), (saved.GetProperty("reauth_required").GetBoolean(), saved.GetProperty("sessions_revoked").GetInt32()));
+            JsonElement zones = (await f.SendAsync("GET", "admin/sessions", null, 200)).GetProperty("active_by_zone");
+            Assert.Equal((2, 1), (zones.GetProperty("office_lan").GetInt32(), zones.GetProperty("workshop_lan").GetInt32()));
+            Assert.True(f.Bridge.HasSession);
+            Assert.Empty(f.Pushed("session_revoked"));
+        }
+
+        /// <summary>The answer of a server that ended the saver's own session, as every server before revokes_changed_only did.</summary>
+        private static HttpResponseMessage? SaverSignedOut(HttpRequestMessage r) => r.Method != HttpMethod.Put ? null
+            : StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"schema_version\":1,\"revision\":\"r2\",\"hash\":\"h2\",\"entries\":[],\"reauth_required\":true,\"sessions_revoked\":5}");
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -474,6 +497,7 @@ namespace PrintWork.Core.Tests
                 }
                 return Task.CompletedTask;
             };
+            f.Reply = SaverSignedOut;
             JsonElement saved = await f.SendAsync("PUT", "admin/role-mapping", Mapping(before, "x", addCoordinator: true), 200);
 
             Assert.True(saved.GetProperty("reauth_required").GetBoolean());
@@ -549,6 +573,7 @@ namespace PrintWork.Core.Tests
                 }
                 return Task.CompletedTask;
             };
+            f.Reply = SaverSignedOut;
             await f.SendAsync("PUT", "admin/role-mapping", Mapping(before, "x", addCoordinator: true), 200);
             Assert.Empty(f.Pushed("session_revoked"));
             Assert.True(f.Bridge.HasSession);

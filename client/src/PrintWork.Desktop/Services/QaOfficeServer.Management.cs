@@ -81,6 +81,7 @@ namespace PrintWork.Desktop.Services
 
             _mapping = _fixture?.CreateRoleMapping() ?? new RoleMappingResponse();
             _mapping.SchemaVersion = 1;
+            _mapping.RevokesChangedOnly = true;
             _mapping.UpdatedUtc = "2026-12-01T01:00:00Z";
         }
 
@@ -370,7 +371,10 @@ namespace PrintWork.Desktop.Services
         private static bool IsBroad(string sid) => sid is "S-1-1-0" or "S-1-5-11" or "S-1-5-32-545" ||
             (sid.StartsWith("S-1-5-21-", StringComparison.Ordinal) && (sid.EndsWith("-513", StringComparison.Ordinal) || sid.EndsWith("-514", StringComparison.Ordinal)));
 
-        /// <summary>QA accounts have no SIDs, so the server's refusal to let a manager lock themselves out is not played here.</summary>
+        /// <summary>
+        /// QA accounts have no SIDs: a changed entry stands for everyone of its old role, the saver always stays, and the server's refusal to
+        /// let a manager lock themselves out is not played here.
+        /// </summary>
         private PutRoleMappingResponse SaveMapping(PutRoleMappingRequest body)
         {
             RequireToken(_mapping.Revision, body.ExpectedRevision);
@@ -382,10 +386,11 @@ namespace PrintWork.Desktop.Services
             {
                 throw new BridgeException(400, "validation_failed");
             }
-            static string Rights(IEnumerable<RoleMappingEntryRecord> entries) =>
-                string.Join("\n", entries.Select(e => e.Sid + "|" + e.Kind + "|" + e.Role).OrderBy(x => x, StringComparer.Ordinal));
-            bool changed = Rights(_mapping.Entries) != Rights(body.Entries);
-            int revoked = changed ? _sessions.Count(Revoke) : 0;
+            static HashSet<(string Sid, string Kind, string Role)> Rights(IEnumerable<RoleMappingEntryRecord> entries) => entries.Select(e => (e.Sid, e.Kind, e.Role)).ToHashSet();
+            var old = Rights(_mapping.Entries);
+            bool changed = !old.SetEquals(Rights(body.Entries));
+            HashSet<string> lost = old.Except(Rights(body.Entries)).Select(e => e.Role).ToHashSet();
+            int revoked = _sessions.Where(s => s.Id != _me.SessionId && lost.Contains(s.RoleCode)).Count(Revoke);
             _token++;
             _mapping = new RoleMappingResponse
             {
@@ -394,6 +399,7 @@ namespace PrintWork.Desktop.Services
                 Revision = _token.ToString("x64", CultureInfo.InvariantCulture),
                 Hash = changed ? (_token + 0x1000).ToString("x64", CultureInfo.InvariantCulture) : _mapping.Hash,
                 Entries = body.Entries,
+                RevokesChangedOnly = true,
             };
             return new PutRoleMappingResponse
             {
@@ -402,7 +408,7 @@ namespace PrintWork.Desktop.Services
                 Revision = _mapping.Revision,
                 Hash = _mapping.Hash,
                 Entries = _mapping.Entries,
-                ReauthRequired = changed,
+                ReauthRequired = false,
                 SessionsRevoked = revoked,
             };
         }

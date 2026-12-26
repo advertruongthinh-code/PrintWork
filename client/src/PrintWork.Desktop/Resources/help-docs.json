@@ -305,7 +305,7 @@
         },
         {
           "heading": "Khi lưu ánh xạ AD",
-          "body": "Đổi SID, loại hoặc vai trò sẽ thu hồi các phiên đang mở, kể cả ở xưởng, nên lưu ngoài ca in. Chỉ đổi 'Tên hiển thị AD' thì các phiên được giữ nguyên.",
+          "body": "Đổi SID, loại hoặc vai trò thì chỉ người bị đổi quyền phải đăng nhập lại, kể cả ở xưởng, nên lưu ngoài ca in. Máy chủ bản cũ đăng xuất mọi người; khi đó hộp hỏi trước khi lưu ghi rõ số phiên. Chỉ đổi 'Tên hiển thị AD' thì các phiên được giữ nguyên.",
           "bullets": [
             "Máy chủ chỉ nhận lưu trong 15 phút đầu sau khi đăng nhập. Quá thời gian này, hãy đăng xuất, đăng nhập lại rồi sửa.",
             "Nếu mất kết nối khi đang lưu, hãy đăng nhập lại và đọc lại bảng trước khi sửa tiếp. PrintWork không tự gửi lại."
