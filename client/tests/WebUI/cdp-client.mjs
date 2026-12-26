@@ -31,7 +31,9 @@ export async function launchChrome(width, height) {
   const dir = mkdtempSync(join(tmpdir(), "pw-cdp-"));
   const proc = spawn(resolveChrome(), [
     "--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + dir, "--no-first-run", "--no-default-browser-check",
-    "--disable-gpu", "--hide-scrollbars", "--window-size=" + width + "," + height, "about:blank"
+    "--disable-gpu", "--hide-scrollbars",
+    // Each fresh profile calls Google (updates, translate): some 90 sockets a run, and Windows then has none left for a page (error 10055).
+    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--window-size=" + width + "," + height, "about:blank"
   ], { stdio: "ignore" });
   const portFile = join(dir, "DevToolsActivePort");
   for (let i = 0; i < 200 && !existsSync(portFile); i++) await sleep(50);

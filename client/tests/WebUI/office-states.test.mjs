@@ -5,7 +5,14 @@ import { fileURLToPath } from "node:url";
 import { openOffice } from "./office-page.mjs";
 
 let app;
-before(async () => { app = await openOffice(); });
+let drop = false; // the next request that Fetch.enable stops is lost, as when Windows has no socket for it
+before(async () => {
+  app = await openOffice();
+  app.page.on("Fetch.requestPaused", ({ requestId }) => {
+    app.page.send(drop ? "Fetch.failRequest" : "Fetch.continueRequest", drop ? { requestId, errorReason: "ConnectionFailed" } : { requestId });
+    drop = false;
+  });
+});
 after(async () => { if (app) await app.close(); });
 
 const text = (sel) => app.eval("(() => { const n = document.querySelector(" + JSON.stringify(sel) + "); return n && n.offsetParent ? n.textContent : null; })()");
@@ -22,6 +29,24 @@ const filter = async (query, n) => {
   await app.until(async () => (await count()) === n, query + " leaves " + n);
 };
 const exportOff = () => app.eval("document.getElementById('exportOrdersBtn').disabled");
+
+for (const [name, path, lost, ready] of [
+  ["office", "/office/office2000-coord-1/?rows=20", "*/js/views/shell.js", "document.documentElement.dataset.pwBooted === '1'"],
+  ["office", "/office/office2000-coord-1/?rows=20", "*/js/core/store.js", "document.documentElement.dataset.pwBooted === '1'"],
+  ["sign-in", "/ui/lan-ok/", "*/js/login.js", "document.getElementById('loginForm') && document.documentElement.classList.contains('pw-ready')"]
+]) {
+  test("the " + name + " page says so when " + lost + " is lost on the way, and its button loads it again", async () => {
+    drop = true;
+    await app.page.send("Fetch.enable", { patterns: [{ urlPattern: lost }] });
+    try {
+      await app.page.navigate(app.base + path);
+      await app.until(() => text(".pw-empty-state[role=alert]"), "a word about the lost file");
+      assert.equal(await app.eval("getComputedStyle(document.body).visibility"), "visible");
+      await app.click(".pw-empty-state .btn");
+      await app.until(() => app.eval("Boolean(" + ready + ")"), "the page after its reload");
+    } finally { await app.page.send("Fetch.disable"); }
+  });
+}
 
 test("a failed period change keeps the old label over the old rows, locks the export and can be retried", async () => {
   await app.open({ rows: 200 });
