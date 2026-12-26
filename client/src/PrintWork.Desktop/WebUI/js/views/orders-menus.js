@@ -264,4 +264,4 @@ export function performerOptions(more = []) {
   return Array.from(seen, ([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, "vi"));
 }
 export const activePrinters = () => ((store.catalogs && store.catalogs.printers) || []).filter((p) => p.active !== false);
-export const printerLabel = (p) => (p.max_width_mm ? p.name + " (" + p.max_width_mm + ")" : p.name);
+export const printerLabel = (p) => (p.max_width_mm ? p.name + " (" + p.max_width_mm / 1000 + "m)" : p.name);

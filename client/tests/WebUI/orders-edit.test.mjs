@@ -87,6 +87,7 @@ test("a published order needs a reason, and its printer goes through change-prin
   await edit(row.id, "customer");
   await retype("Khach B");
   await app.click('tr.row-editing [data-edit-field="printer"]');
+  assert.ok((await app.eval("document.getElementById('sharedPopover').textContent")).includes("Taimes T5 (3.2m)"));
   await app.click('#sharedPopover [data-pick="3"]');
   assert.equal(await app.eval("document.querySelector('tr.row-editing [data-edit-field=\"printer\"]').textContent"), "Roland VG3");
   await app.click('tr.row-editing [data-edit-field="customer"]');
