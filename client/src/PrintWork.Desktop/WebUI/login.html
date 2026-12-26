@@ -73,19 +73,21 @@
           </div>
         </div>
         <div class="ep-list" id="epList"></div>
-        <div class="unc-section" role="group" aria-labelledby="uncTitle">
-          <div class="sub-title" id="uncTitle" data-i18n="Settings_NetworkFolders"></div>
-          <div class="field">
-            <label for="uncSanXuatInput" data-i18n="Settings_OfficeSanXuatUnc"></label>
-            <input id="uncSanXuatInput" class="input-ctrl mono" type="text" spellcheck="false" autocomplete="off">
-          </div>
-          <div class="field">
-            <label for="uncDropzoneInput" data-i18n="Settings_OfficeDropzoneUnc"></label>
-            <input id="uncDropzoneInput" class="input-ctrl mono" type="text" spellcheck="false" autocomplete="off">
-          </div>
-          <div class="field">
-            <label for="uncWorkshopInput" data-i18n="Settings_WorkshopUnc"></label>
-            <input id="uncWorkshopInput" class="input-ctrl mono" type="text" spellcheck="false" autocomplete="off">
+        <div class="unc-section">
+          <button type="button" class="unc-toggle" id="uncToggle" aria-expanded="false" aria-controls="uncFields" data-icon="chevron-down"><span class="sub-title" data-i18n="Settings_NetworkFolders"></span></button>
+          <div class="unc-fields hidden" id="uncFields" role="group" aria-labelledby="uncToggle">
+            <div class="field">
+              <label for="uncSanXuatInput" data-i18n="Settings_OfficeSanXuatUnc"></label>
+              <input id="uncSanXuatInput" class="input-ctrl mono" type="text" spellcheck="false" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="uncDropzoneInput" data-i18n="Settings_OfficeDropzoneUnc"></label>
+              <input id="uncDropzoneInput" class="input-ctrl mono" type="text" spellcheck="false" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="uncWorkshopInput" data-i18n="Settings_WorkshopUnc"></label>
+              <input id="uncWorkshopInput" class="input-ctrl mono" type="text" spellcheck="false" autocomplete="off">
+            </div>
           </div>
         </div>
       </div>
