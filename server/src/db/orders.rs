@@ -926,11 +926,13 @@ impl Db {
         }
         let next_printer_id = patch.printer_id.or(cur.printer_id);
         let next_material_id = patch.material_id.unwrap_or(cur.material_id);
-        // Emptying the material of a draft asks nothing of the printer it keeps; publishing checks both.
-        let only_emptied =
+        // Emptying the material of a draft asks nothing of the printer it keeps, except that a new size
+        // fits; publishing checks everything.
+        let emptied =
             !is_published && patch.material_id == Some(None) && next_printer_id == cur.printer_id;
         let next_width = patch.width_mm.or(cur.width_mm);
         let next_height = patch.height_mm.or(cur.height_mm);
+        let same_size = next_width == cur.width_mm && next_height == cur.height_mm;
         let next_quantity = patch.quantity.or(cur.quantity);
         let next_dim_unit = patch.dim_unit.unwrap_or(cur.dim_unit);
         let next_area_unit = patch.area_unit.unwrap_or(cur.area_unit);
@@ -967,7 +969,7 @@ impl Db {
             performer_display_name: next_performer_disp.clone(),
             received_date: next_received_date.clone(),
             expected_delivery_at: next_expected_delivery,
-            printer_id: next_printer_id.filter(|_| !only_emptied),
+            printer_id: next_printer_id.filter(|_| !(emptied && same_size)),
             material_id: next_material_id,
             width_mm: next_width,
             height_mm: next_height,
@@ -979,7 +981,7 @@ impl Db {
         };
         // An unchanged pair stays valid when the catalog has moved on; publishing checks it again.
         let check_current_pair =
-            next_printer_id != cur.printer_id || next_material_id != cur.material_id;
+            !emptied && (next_printer_id != cur.printer_id || next_material_id != cur.material_id);
         let next_area_mm2 = validate_draft_specs(&tx, &spec_check, check_current_pair)?;
 
         if is_published && !has_required_order_fields(&spec_check) {

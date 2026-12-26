@@ -387,6 +387,10 @@ async fn a_draft_on_a_retired_printer_can_empty_its_material() {
     let same_printer = draft(&coord, p1, m1).await;
     let other = draft(&coord, p2, m2).await;
     let published = coord.publish("in01", 1, p1, m1).await[0];
+    // A new size still has to fit the 1600 mm printer.
+    let too_wide = json!({ "material_id": null, "width_mm": 3000, "height_mm": 3000 });
+    refused(&coord, other, "", too_wide, 422, "roll_width_exceeded").await;
+    assert_eq!(coord.detail(other).await["order"]["width_mm"], 100);
     let retire = format!("UPDATE printers SET active = 0, max_width_mm = 50 WHERE id = {p1}");
     must(raw_db(&h).execute_batch(&retire), &retire);
 
@@ -396,6 +400,8 @@ async fn a_draft_on_a_retired_printer_can_empty_its_material() {
     assert_eq!(emptied["order"]["printer_id"], p1);
     let form = json!({ "printer_id": p1, "material_id": null });
     accepted(&coord, same_printer, "", form.clone()).await;
+    let fits = json!({ "material_id": null, "width_mm": 40, "height_mm": 40 });
+    accepted(&coord, same_printer, "", fits).await;
 
     // Moving to the retired printer, publishing with it, and a published order stay refused.
     refused(&coord, other, "", form, 400, "validation_failed").await;

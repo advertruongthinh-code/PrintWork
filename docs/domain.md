@@ -88,7 +88,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 
 - Nháp: sửa mọi trường trừ người phụ trách; không bắt lý do, không tạo version.
 - Từ lúc phát hành: sửa mọi trường, bắt buộc lý do, trừ quản lý; hệ thống lưu `order_versions` trước khi ghi đè.
-- Vật liệu khi sửa một lệnh (`PATCH`): không gửi `material_id` nghĩa là giữ nguyên; gửi `null` là để trống, chỉ dùng được trên nháp, kể cả khi máy in của nháp đã ngừng dùng. Lệnh đã phát hành luôn phải có vật liệu; nháp thiếu vật liệu không phát hành được.
+- Vật liệu khi sửa một lệnh (`PATCH`): không gửi `material_id` nghĩa là giữ nguyên; gửi `null` là để trống, chỉ dùng được trên nháp, kể cả khi máy in của nháp đã ngừng dùng (kích thước mới gửi kèm vẫn phải vừa khổ). Lệnh đã phát hành luôn phải có vật liệu; nháp thiếu vật liệu không phát hành được.
 - Đổi máy in trên lệnh đã phát hành (`change-printer`) có thể gửi kèm `material_id` để đổi cả hai trong một lần: server chỉ kiểm cặp mới, ghi một sự kiện `printer_changed` nêu cả hai thay đổi, mở một đợt giao và báo xưởng như đổi máy in. Đổi máy in hàng loạt không nhận vật liệu. Chỉ đổi vật liệu mà giữ máy in thì sửa bằng `PATCH`; `change-printer` từ chối (`400 validation_failed`).
 - Nháp giữ nguyên cặp máy in và vật liệu đã lưu thì sửa được trường khác, kể cả khi máy in hoặc vật liệu đó đã ngừng dùng hay không còn tương thích. Chọn cặp khác và phát hành vẫn đòi máy in, vật liệu còn dùng và tương thích.
 - Đã hủy: không sửa.
