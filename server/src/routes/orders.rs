@@ -1092,6 +1092,9 @@ pub struct RevisionReasonRequest {
     pub expected_file_version: Option<i32>,
     #[serde(default)]
     pub client_completed_at_ms: Option<i64>,
+    /// Soft delete only: also take a published order that is not cancelled, and cancel it first.
+    #[serde(default)]
+    pub cancel_first: bool,
 }
 
 pub async fn complete_order(
@@ -1287,6 +1290,7 @@ pub async fn soft_delete(
         body.expected_revision,
         body.reason_code,
         body.reason_text,
+        body.cancel_first,
         MutationOrigin::new(auth.id, auth.network_zone),
     )?;
     let deleted = std::slice::from_ref(&deleted);
@@ -1509,6 +1513,9 @@ pub struct BatchRevisionItemsRequest {
     pub items: Vec<BatchRevisionItem>,
     pub reason_code: Option<ReasonCode>,
     pub reason_text: Option<String>,
+    /// Soft delete only, see `RevisionReasonRequest::cancel_first`.
+    #[serde(default)]
+    pub cancel_first: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1877,6 +1884,7 @@ pub async fn batch_soft_delete_orders(
         &body.items,
         body.reason_code,
         body.reason_text,
+        body.cancel_first,
         MutationOrigin::new(auth.id, auth.network_zone),
     )?;
     if !resp.succeeded.is_empty() {

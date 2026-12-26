@@ -2116,6 +2116,7 @@ impl Db {
         expected_revision: i64,
         reason_code: Option<ReasonCode>,
         reason_text: Option<String>,
+        cancel_first: bool,
         origin: MutationOrigin,
     ) -> Result<BatchOrderSucceeded, AppError> {
         if !actor.is_office() {
@@ -2142,6 +2143,7 @@ impl Db {
             actor_display_name,
             rc,
             rt,
+            cancel_first,
             origin,
         )?;
         touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
@@ -2996,6 +2998,7 @@ impl Db {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn batch_soft_delete_orders(
         &self,
         actor: &ActorScope,
@@ -3003,6 +3006,7 @@ impl Db {
         items: &[BatchRevisionItem],
         reason_code: Option<ReasonCode>,
         reason_text: Option<String>,
+        cancel_first: bool,
         origin: MutationOrigin,
     ) -> Result<BatchOrderResponse, AppError> {
         if !actor.is_office() {
@@ -3035,6 +3039,7 @@ impl Db {
                     actor_display_name,
                     rc,
                     rt.clone(),
+                    cancel_first,
                     origin,
                 )
             }) {
@@ -4519,9 +4524,10 @@ fn cancel_order_tx(
     })
 }
 
-/// Soft-deletes an order; a published order that is not cancelled yet is cancelled first, so its
-/// revision goes up by two. `event_id` names the `cancelled` event only when this call wrote it.
-/// The caller has already validated the reason, whose codes are the same for a cancel.
+/// Soft-deletes a cancelled order. With `cancel_first` a published order that is not cancelled yet is
+/// cancelled first, so its revision goes up by two; without it (client 0.8.0) it is refused.
+/// `event_id` names the `cancelled` event only when this call wrote it. The caller has already
+/// validated the reason, whose codes are the same for a cancel.
 #[allow(clippy::too_many_arguments)]
 fn soft_delete_order_tx(
     tx: &Transaction<'_>,
@@ -4531,6 +4537,7 @@ fn soft_delete_order_tx(
     actor_display_name: &str,
     reason_code: Option<ReasonCode>,
     reason_text: Option<String>,
+    cancel_first: bool,
     origin: MutationOrigin,
 ) -> Result<BatchOrderSucceeded, AppError> {
     let cur = load_order_row(tx, order_id)?;
@@ -4551,7 +4558,7 @@ fn soft_delete_order_tx(
             event_id: None,
             recycle_candidates: Vec::new(),
         }
-    } else if cur.published_at.is_some() {
+    } else if cancel_first && cur.published_at.is_some() {
         cancel_order_tx(
             tx,
             order_id,
@@ -4565,7 +4572,7 @@ fn soft_delete_order_tx(
     } else {
         return Err(AppError::new(
             ErrorCode::OrderImmutableInStatus,
-            "unpublished drafts cannot be soft-deleted",
+            "only cancelled orders can be soft-deleted",
         ));
     };
     let now = now_ms();
