@@ -210,7 +210,7 @@ namespace PrintWork.Core.Services
         [JsonIgnore]
         public bool IsValid => SnapOpen is not null && SplitDir is "bottom" or "right" or "top" or "left" && SnapSize is >= 120.0 and <= 640.0;
 
-        public static ReportsPaneLayout Default => new() { SnapOpen = true, SplitDir = "bottom", SnapSize = 184.0 };
+        public static ReportsPaneLayout Default => new() { SnapOpen = true, SplitDir = "bottom", SnapSize = 192.0 };
     }
 
     /// <summary>Printers pane above the finishes pane of the Web catalog tab, in percent. Range as catalog-admin-view.js reads it.</summary>

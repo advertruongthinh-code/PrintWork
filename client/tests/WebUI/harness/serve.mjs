@@ -175,7 +175,7 @@ const LAYOUT_KEYS = {
   // the types of KanbanLayout in OfficeBridge.Workshop.cs
   kanban: (k) => ["group_by", "sort_by", "sort_direction"].every((x) => typeof k[x] === "string") && ["collapsed_columns", "collapsed_groups"].every((x) => k[x].every((v) => typeof v === "string")) && k.pinned_order_ids.every(Number.isInteger)
 };
-const PANE_DEFAULTS = { reports_layout: { snap_open: true, split_dir: "bottom", snap_size: 184 }, catalog_layout: { split_dir: "vertical", top_size: 58 } };
+const PANE_DEFAULTS = { reports_layout: { snap_open: true, split_dir: "bottom", snap_size: 192 }, catalog_layout: { split_dir: "vertical", top_size: 58 } };
 
 const documentId = () => String(documentNo).padStart(32, "0");
 async function officeApi(req, res, path, url) {

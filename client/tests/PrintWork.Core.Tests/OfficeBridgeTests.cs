@@ -253,7 +253,7 @@ namespace PrintWork.Core.Tests
         public async Task Report_and_catalog_panes_are_kept_checked_and_reset()
         {
             // What reports-view.js and catalog-admin-view.js send, each on its own.
-            const string defaults = "{\"snap_open\":true,\"split_dir\":\"bottom\",\"snap_size\":184} {\"split_dir\":\"vertical\",\"top_size\":58}";
+            const string defaults = "{\"snap_open\":true,\"split_dir\":\"bottom\",\"snap_size\":192} {\"split_dir\":\"vertical\",\"top_size\":58}";
             const string saved = "{\"snap_open\":false,\"split_dir\":\"left\",\"snap_size\":320} {\"split_dir\":\"vertical\",\"top_size\":35}";
             static string Panes(JsonElement e) => e.GetProperty("reports_layout").GetRawText() + " " + e.GetProperty("catalog_layout").GetRawText();
             Assert.Equal(defaults, Panes(await SendAsync("GET", "ui-layout", null, 200)));
