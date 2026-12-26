@@ -361,7 +361,7 @@ test("the closing history says who closed each version and how many orders chang
   await openReports();
   await app.click("#repPrevBtn");
   await app.until(async () => (await loadedMonth()) === "2026-11", "November");
-  const old = ["Rev 2", minh, "C\u00f3 sai l\u1ec7ch"];
+  const old = ["Rev 2", minh, "C\u00f3 thay \u0111\u1ed5i sau ch\u1ed1t"];
   const unknown = ["Rev 1", minh, "L\u1ec7ch 3 \u0111\u01a1n sau ch\u1ed1t"];
   assert.deepEqual(await rows(), [old, unknown]);
   assert.deepEqual([await kpi("kpiLatest"), await kpi("kpiReconcile")], [old[0], old[2]]);

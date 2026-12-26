@@ -581,7 +581,7 @@ export function initReports(app) {
   // ---------- Snapshots Table & Split ----------
   // An older server sends no kind and no count.
   const revNo = (r) => t(r.kind === "manual" ? "Rep_RevManual" : r.kind === "auto" ? "Rep_RevAuto" : "Rep_RevFormat", r.revision_no);
-  const recOf = (r) => (!r.has_post_finalize_changes ? t("Rep_ReconcileOk") : r.changed_orders ? t("Rep_ChangedOrders", r.changed_orders) : t("Kpi_HasDivergence"));
+  const recOf = (r) => (!r.has_post_finalize_changes ? t("Rep_ReconcileOk") : r.changed_orders ? t("Rep_ChangedOrders", r.changed_orders) : t("Rep_ChangedAfterClose"));
   const changedOrders = (r) => (r.has_post_finalize_changes ? Number(r.changed_orders) || 0.5 : 0); // changed, but not known by how many: after the matching ones
   function snapCols() {
     return [

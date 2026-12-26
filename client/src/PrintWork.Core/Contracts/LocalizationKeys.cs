@@ -161,6 +161,7 @@ namespace PrintWork.Core.Contracts
         public const string RepRevManual = "Rep_RevManual";
         public const string RepRevAuto = "Rep_RevAuto";
         public const string RepChangedOrders = "Rep_ChangedOrders";
+        public const string RepChangedAfterClose = "Rep_ChangedAfterClose";
         public const string RepChartOrdersCount = "Rep_ChartOrdersCount";
         public const string AdminPrintersMaterialsTitle = "Admin_PrintersMaterialsTitle";
         public const string AdminPostProcessesShort = "Admin_PostProcessesShort";
