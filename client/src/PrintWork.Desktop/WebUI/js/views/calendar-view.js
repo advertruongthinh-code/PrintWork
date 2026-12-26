@@ -1,5 +1,5 @@
 // "Lich giao" Month (heat grid, multi-day selection, summary, agenda) and Week (7 columns of cards) by expected_delivery_at.
-import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, dueIso, addDays, mondayOf, fmtDate, fmtShort, fmtArea, time12, normalizeSearch, STATUS_META } from "../core/store.js";
+import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, dueIso, addDays, mondayOf, fmtDate, fmtShort, fmtArea, time12, finishText, normalizeSearch, STATUS_META } from "../core/store.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import { setNotice, partialNotice } from "../core/notice-bar.js";
 import { showToast } from "../core/confirm-modal.js";
@@ -245,7 +245,7 @@ export function initCalendar(app) {
         prod.appendChild(line);
         if (r.finishes && r.finishes.length) {
           const fin = el("div", "k-card-finishes");
-          r.finishes.forEach((f) => fin.appendChild(el("span", "k-finish-badge", f)));
+          r.finishes.forEach((f) => fin.appendChild(el("span", "k-finish-badge", finishText(f))));
           prod.appendChild(fin);
         }
         card.appendChild(prod);

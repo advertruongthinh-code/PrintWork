@@ -262,6 +262,17 @@ test("Escape empties the panel in Month when the order shown is not in the agend
   assert.deepEqual(await shown(), [false, 0]);
 });
 
+test("a finish without a name is said in words on the cards of a week", async () => {
+  await app.open({ rows: 400 });
+  const { id, at } = await app.eval("import('/js/core/store.js').then(({ store }) => ({ id: store.rows.find((r) => r.status === 'ready').id, at: Date.parse(store.todayIso + 'T15:00:00+07:00') / 1000 }))");
+  await app.control({ order: { id, post_process_names: ["Can mo", "#99"], expected_delivery_at: at } });
+  await app.click('[data-tab="calendar"]');
+  await app.click('[data-cal-mode="week"]');
+  await app.until(() => app.eval("document.querySelectorAll('#calWeekView .week-item').length > 0"), "week");
+  const badges = await app.eval("import('/js/core/store.js').then(({ t }) => { const all = Array.from(document.querySelectorAll('#calWeekView .k-card-finishes')).map((n) => Array.from(n.children).map((c) => c.textContent)); return { mine: all.find((f) => f[0] === 'Can mo'), word: t('Office_FinishUnnamed') }; })");
+  assert.deepEqual(badges.mine, ["Can mo", badges.word]);
+});
+
 test("pressing the order a day shows by itself counts as opening it", async () => {
   await app.open({ rows: 400, actor: "coord-1" });
   await app.openBoard({ rows: 400 });

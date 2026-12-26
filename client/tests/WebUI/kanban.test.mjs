@@ -1256,6 +1256,17 @@ test("while Core only polls, an open panel follows every change of the order and
   assert.equal((await writes("/seen")).length, before);
 });
 
+test("a finish without a name is said in words on its card, as in the panel", async () => {
+  await app.openBoard({ rows: 60 });
+  const r = await withFinishes();
+  const at = (await app.eval("import('/js/core/store.js').then(({ store }) => Date.parse(store.todayIso + 'T15:00:00+07:00') / 1000)"));
+  await app.control({ order: { id: r.id, post_process_ids: [98, 99], post_process_names: ["Can mo", "#99"], expected_delivery_at: at }, workshop: true });
+  const names = ["Can mo", await tr("Office_FinishUnnamed")];
+  const badges = (sel) => app.eval("Array.from(document.querySelectorAll(" + JSON.stringify(sel + " .k-finish-badge") + ")).map((n) => n.textContent)");
+  await app.until(async () => (await badges(card(r.id))).includes("Can mo"), "card");
+  assert.deepEqual(await badges(card(r.id)), names);
+});
+
 test("the catalogs are read again after a reconnect, and the open panel shows what they brought", async () => {
   await app.openBoard({ rows: 60 });
   const r = await withFinishes();
