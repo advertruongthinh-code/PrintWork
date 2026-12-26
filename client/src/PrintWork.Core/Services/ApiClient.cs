@@ -464,9 +464,25 @@ namespace PrintWork.Core.Services
             {
                 throw RouteUnavailable();
             }
-            // Without a data route look again: the update route of an earlier look may belong to another deployment.
-            TrustedEndpoint endpoint = chosen ?? Routes.State.ActiveDataEndpoint ??
-                (await RefreshRoutesAsync(ct)).ActiveUpdateEndpoint ?? throw RouteUnavailable();
+            if (chosen is null && Routes.State.ActiveDataEndpoint is TrustedEndpoint active)
+            {
+                try
+                {
+                    // A third of the time, so that a silent route leaves enough to find and ask another one.
+                    return await WithinAsync(TimeSpan.FromTicks(VersionTimeLimit.Ticks / 3), ct,
+                        (limit, stalled) => UnlessAsync(stalled, ReadVersionFromAsync(active, limit.Token)));
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested && (ex is not ApiException || IsTransientNetworkOrGatewayError(ex)))
+                {
+                    _configStore.LogWarning($"Version check left the active route: {ex.GetType().Name}");
+                }
+            }
+            // Look again instead of using the update route of an earlier look: it may be down or belong to another deployment.
+            return await ReadVersionFromAsync(chosen ?? (await RefreshRoutesAsync(ct)).ActiveUpdateEndpoint ?? throw RouteUnavailable(), ct);
+        }
+
+        private async Task<ReleaseManifestResponse> ReadVersionFromAsync(TrustedEndpoint endpoint, CancellationToken ct)
+        {
             using var req = BuildRequest(HttpMethod.Get, "/api/version", null, endpoint.Origin);
             ReleaseManifestResponse manifest = await SendJsonAsync<ReleaseManifestResponse>(req, ct);
             manifest.Endpoint = endpoint;

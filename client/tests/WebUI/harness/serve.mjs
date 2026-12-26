@@ -51,7 +51,7 @@ let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-1
 const streams = new Set();
 const layouts = new Map();
 let documentNo = 0; // one id per served page, so a late save of the page before is refused as the host does
-let held = null; // while set, GET routes and update/check wait for it
+let held = null; // while set, GET routes, update/check and the end of update/start wait for it
 let release = () => {};
 function hold() { held = new Promise((resolve) => { release = () => { held = null; resolve(); }; }); }
 const CERT = { subject: "CN=ds923.adver-tt.local", issuer: "CN=ADVER-TT-CA, DC=adver-tt, DC=local", not_before: "2026-01-05T00:00:00Z", not_after: "2027-01-05T00:00:00Z", fingerprint: "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07", previous_fingerprint: null };
@@ -440,9 +440,9 @@ async function api(req, res, path, url) {
     office.writes.push({ method: req.method, path, body: await readBody(req) });
     const tell = (s) => { updating = s; push("local.update_status", Object.assign(updateStatus(), office.update, s)); };
     tell({ state: "checking", can_retry: false });
-    setTimeout(() => tell(["soft-update-down", "soft-update-lost", "required-down"].includes(scenario) || office.faults.manifest
+    setTimeout(async () => { await held; tell(["soft-update-down", "soft-update-lost", "required-down"].includes(scenario) || office.faults.manifest
       ? noManifest()
-      : { state: "preparing", progress_percent: 42, can_retry: false, can_exit: false }), 100);
+      : { state: "preparing", progress_percent: 42, can_retry: false, can_exit: false }); }, 100);
     return send(res, 200, Object.assign(updateStatus(), office.update, updating));
   }
   if (path === "/local/api/update/check") {
