@@ -2838,7 +2838,7 @@ namespace PrintWork.Core.ViewModels
             return string.Join(", ", parts);
         }
 
-        private static string BuildClientFilterSummary(
+        private string BuildClientFilterSummary(
             string quickSearch,
             string quickStatus,
             IReadOnlyList<FilterChipSummary> chips)
@@ -2856,7 +2856,7 @@ namespace PrintWork.Core.ViewModels
             {
                 parts.Add(chip.Label);
             }
-            return parts.Count > 0 ? string.Join("; ", parts) : "-";
+            return parts.Count > 0 ? string.Join("; ", parts) : _loc.Get(LocalizationKeys.ExportFiltersNone);
         }
 
         private static TableFilterEngine<OrderRowItem> CreateOrdersFilterEngine(

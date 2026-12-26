@@ -41,6 +41,28 @@ test("Office screens open their own chapter, without the operator's", async () =
   assert.ok((await app.control({})).loads.some((l) => l.endsWith("/help?screen=office-orders&role=coordinator")));
 });
 
+test("Admin screens open their own chapter; only a manager reads the one on sessions and AD mapping", async () => {
+  const onScreen = async (tab, sub) => {
+    await app.click('#mainNav [data-tab="' + tab + '"]' + (sub ? '[data-sub="' + sub + '"]' : ":not([data-sub])"));
+    await f1();
+    const open = await chapter();
+    await app.key("Escape");
+    return open;
+  };
+  await app.open({ rows: 60, actor: "mgr-1" });
+  assert.equal(await onScreen("archives"), "reports-area");
+  assert.equal(await onScreen("catalog", "catalogs"), "catalog-admin");
+  assert.equal(await onScreen("catalog", "sessions"), "system-access");
+  assert.equal(await onScreen("catalog", "ad_mapping"), "system-access");
+  await app.open({ rows: 60 });
+  assert.equal(await onScreen("catalog"), "catalog-admin");
+  await f1();
+  assert.equal((await chapters()).includes("system-access"), false);
+  await app.type("ma tran");
+  assert.deepEqual(await chapters(), ["catalog-admin"]);
+  await app.key("Escape");
+});
+
 test("search ignores accents, says when nothing matches, and works while the server is away", async () => {
   await app.openBoard({ rows: 60 });
   await app.control({ offline: true });

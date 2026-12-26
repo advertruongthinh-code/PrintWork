@@ -343,6 +343,8 @@ export function createAdminMock(fixture, office, url) {
       const body = await readBody(req);
       office.writes.push({ method: "POST", path, body });
       if (!body.load_id || body.load_id !== state.activeReportLoadId) return send(res, 409, { error_code: "stale_view", message: "Err_stale_view" });
+      const ef = office.faults.reportExport;
+      if (ef) return send(res, ef.status, { error_code: ef.error_code, message: "Err_" + ef.error_code });
       if (body.format !== "csv" && body.format !== "xlsx") return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
       return send(res, 200, { saved: true });
     }

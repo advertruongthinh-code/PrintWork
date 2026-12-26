@@ -298,7 +298,7 @@ namespace PrintWork.Core.Tests
                 Assert.StartsWith("\"PW-1\",", lines[2], StringComparison.Ordinal);
                 Assert.Contains("\"'  =SUM(A1)\"", lines[2]);
                 Assert.StartsWith("\"PW-2\",", lines[3], StringComparison.Ordinal);
-                Assert.Contains("\"'-" + "\"", lines[3]);
+                Assert.Contains("\"\u2014\"", lines[3]);
 
                 // Manager export: includes LastNetworkZone column, numeric cells, integer-summed total in metadata.
                 LiveReportSnapshot mgrSnap = (await svc.LoadAsync(view.YearMonth, "manager"))!;
@@ -326,17 +326,35 @@ namespace PrintWork.Core.Tests
                 Assert.Equal("n", rows[2].Elements(NsMain + "c").ElementAt(8).Attribute("t")?.Value);
                 Assert.Equal("0.333333", rows[2].Elements(NsMain + "c").ElementAt(8).Element(NsMain + "v")?.Value);
                 Assert.Equal(loc.Get(LocalizationKeys.ZoneOfficeLan), CellText(rows[2], 9));
-                Assert.Equal("'-", CellText(rows[3], 6));
+                Assert.Equal("\u2014", CellText(rows[3], 6));
                 Assert.Equal(loc.Get(LocalizationKeys.ZoneUnknown), CellText(rows[3], 9));
 
                 XDocument sheet2 = LoadXml(zip, "xl/worksheets/sheet2.xml");
                 var meta = sheet2.Descendants(NsMain + "row")
                     .ToDictionary(r => CellText(r, 0), r => CellText(r, 1));
                 Assert.Equal("year_month=2026-12", meta[loc.Get(LocalizationKeys.ExportMetaServerFilters)]);
-                Assert.Equal("'-", meta[loc.Get(LocalizationKeys.ExportMetaClientFilters)]);
+                Assert.Equal(loc.Get(LocalizationKeys.ExportFiltersNone), meta[loc.Get(LocalizationKeys.ExportMetaClientFilters)]);
                 Assert.Equal("3 / 3", meta[loc.Get(LocalizationKeys.ExportMetaRowScope)]);
                 Assert.Equal("1.00", meta[loc.Get(LocalizationKeys.ExportMetaTotalAreaM2)]);
-                Assert.Equal("'-", meta[loc.Get(LocalizationKeys.ExportMetaTruncatedNote)]);
+                Assert.Equal("\u2014", meta[loc.Get(LocalizationKeys.ExportMetaTruncatedNote)]);
+
+                // The page sends every row it shows: fewer than the month has means its filter hid some, selected rows or not.
+                foreach ((long[] shown, long[]? picked, string expected) in new[]
+                {
+                    (new long[] { 3, 1 }, (long[]?)null, LocalizationKeys.ExportFiltersOn),
+                    (new long[] { 3, 1, 2 }, new long[] { 1 }, LocalizationKeys.ExportFiltersNone),
+                })
+                {
+                    FilteredExportDocument doc = svc.BuildDocument(new LiveReportExportRequest
+                    {
+                        Format = "xlsx",
+                        LoadId = mgrSnap.LoadId,
+                        Scope = picked is null ? "filtered" : "selected",
+                        OrderIds = shown,
+                        SelectedIds = picked,
+                    }, "manager", loc, "Mgr");
+                    Assert.Equal(loc.Get(expected), doc.MetadataRows.Single(kv => kv.Key == loc.Get(LocalizationKeys.ExportMetaClientFilters)).Value);
+                }
 
                 // Static overload retains optional clientFilterSummary for WPF.
                 FilteredExportDocument wpfDoc = LiveReportExportService.BuildDocument(
@@ -362,7 +380,7 @@ namespace PrintWork.Core.Tests
                 FilteredExportDocument doc = svc.BuildDocument(Request("xlsx", snap.LoadId, 7), "manager", loc, "Mgr");
                 Assert.Single(doc.Rows);
                 Assert.Equal("PW-7", doc.Rows[0][0].TextValue);
-                Assert.Equal("-", doc.Rows[0][6].TextValue);
+                Assert.Equal("\u2014", doc.Rows[0][6].TextValue);
                 Assert.Equal(loc.Get(LocalizationKeys.ZoneUnknown), doc.Rows[0][9].TextValue);
             }
         }
