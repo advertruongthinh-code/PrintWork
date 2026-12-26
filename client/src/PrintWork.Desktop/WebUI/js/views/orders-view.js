@@ -90,7 +90,7 @@ export function initOrders(app) {
     onSaved: (id) => app.views.inspector.touched([id]), // the row itself came with the answer
     onStale: (id) => { reload(); app.views.inspector.touched([id]); }
   });
-  const batch = createBatchBar({ bar: $("ordersBatchActions"), table, wrap, reload, isManager, locked: () => filter.notApplied });
+  const batch = createBatchBar({ bar: $("ordersBatchActions"), left: $("ordersLeftActions"), table, wrap, reload, isManager, locked: () => filter.notApplied });
   const menus = {
     table, cols, wrap, label: (c) => colLabel(c.key),
     openFilter: (col, btn) => filter.openColumnFilter(col, btn),
