@@ -223,6 +223,49 @@ namespace PrintWork.Core.Tests
             Assert.Equal(stale, f.Service.UrgentAlertOrderIds.Contains(1));
         }
 
+        private const string Good = "{\"delivery_id\":\"d-1\",\"order_id\":1,\"delivery_seq\":1,\"file_version\":1,\"milestone\":\"seen\"}";
+
+        [Fact]
+        public async Task Unusable_entries_of_the_queue_file_never_reach_the_server_or_stop_the_connection()
+        {
+            using var f = new Server();
+            string path = f.Store.GetSeenAckOutboxPath(DeploymentId, "in01", f.Store.LoadConfig().DeviceId);
+            File.WriteAllText(path, "[null,{}," + Good.Replace("d-1", " ") + "," + Good.Replace("seen", "received") + "," + Good.Replace("\"order_id\":1", "\"order_id\":0") + "," + Good + "," + Good + "]");
+            f.Attach();
+            await f.Service.OnStreamReadyAsync("in01", 10);
+            Assert.Equal("d-1", Assert.Single(f.Acks).Single().DeliveryId);
+            Assert.False(f.Service.HasWaitingAcks);
+        }
+
+        [Fact]
+        public async Task A_queue_file_damaged_together_with_its_backup_is_moved_aside_and_marks_are_saved_again()
+        {
+            using var f = new Server();
+            string path = f.Store.GetSeenAckOutboxPath(DeploymentId, "in01", f.Store.LoadConfig().DeviceId);
+            File.WriteAllText(path, "{damaged");
+            File.WriteAllText(path + ".bak", "{damaged too");
+            f.Attach();
+            await f.Service.MarkSeenAsync(Opened(1), "in01", 1, offline: true);
+            f.Attach();
+            Assert.True(f.Service.HasWaitingAcks);
+            Assert.Equal(new[] { "{damaged", "{damaged too" },
+                Directory.GetFiles(Path.GetDirectoryName(path)!, "*.corrupt-*").Select(File.ReadAllText).OrderBy(t => t.Length));
+        }
+
+        [Fact]
+        public async Task A_queue_file_another_program_holds_is_not_written_over()
+        {
+            using var f = new Server();
+            string path = f.Store.GetSeenAckOutboxPath(DeploymentId, "in01", f.Store.LoadConfig().DeviceId);
+            File.WriteAllText(path, "[" + Good + "]");
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                f.Attach();
+            }
+            await f.Service.MarkSeenAsync(Opened(2), "in01", 1, offline: true);
+            Assert.Equal("[" + Good + "]", File.ReadAllText(path));
+        }
+
         [Fact]
         public async Task Seen_is_sent_for_the_version_and_the_person_shown_only_and_an_older_server_gets_its_own_call()
         {

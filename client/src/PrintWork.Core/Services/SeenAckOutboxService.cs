@@ -24,15 +24,23 @@ namespace PrintWork.Core.Services
             List<DeliveryAckItem>? loaded = null;
             try
             {
-                _locked = store.ReadBytesDurable(_path, raw =>
-                    raw.Length != 0 && (loaded = JsonSerializer.Deserialize<List<DeliveryAckItem>>(raw, LocalConfigStore.JsonOptions)) is not null)
-                    == DurableLoadStatus.Unreadable;
+                DurableLoadStatus status = store.ReadBytesDurable(_path, raw =>
+                    raw.Length != 0 && (loaded = JsonSerializer.Deserialize<List<DeliveryAckItem>>(raw, LocalConfigStore.JsonOptions)) is not null);
+                _locked = status == DurableLoadStatus.Unreadable && File.Exists(_path); // held by another program
+                if (status == DurableLoadStatus.Unreadable && !_locked)
+                {
+                    // Both copies are damaged: the backup goes aside as well, or no mark could be saved on this PC again.
+                    File.Move(_path + ".bak", $"{_path}.bak.corrupt-{DateTime.UtcNow:yyyyMMdd'T'HHmmssfff'Z'}");
+                }
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 _locked = true;
             }
-            Items = loaded ?? new List<DeliveryAckItem>();
+            // One entry the server cannot read would refuse the whole request, and every later mark with it.
+            Items = (loaded ?? new List<DeliveryAckItem>())
+                .Where(i => i is { Milestone: DeliveryAckItem.Seen, OrderId: > 0, DeliverySeq: > 0, FileVersion: > 0 } && !string.IsNullOrWhiteSpace(i.DeliveryId))
+                .GroupBy(i => i.DeliveryId).Select(g => g.First()).ToList();
         }
 
         public IReadOnlyList<DeliveryAckItem> Items { get; private set; }
