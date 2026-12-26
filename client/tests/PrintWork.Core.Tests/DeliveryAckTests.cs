@@ -326,12 +326,17 @@ namespace PrintWork.Core.Tests
         [Fact]
         public async Task An_ack_reaches_the_office_table_although_the_revision_stays()
         {
-            using var f = new BridgeFixture(d => d.Orders.Single(o => o.Id == 2).DeliverySummary = new DeliverySummary { AggregateState = "sent", TargetDeviceCount = 2 });
+            using var f = new BridgeFixture(d =>
+            {
+                d.Orders.Single(o => o.Id == 2).DeliverySummary = new DeliverySummary { AggregateState = "sent", TargetDeviceCount = 2 };
+                d.Orders.Single(o => o.Id == 3).DeliverySeq = null; // as an older server sends it
+            });
             f.SignIn("mgr-1");
-            async Task<JsonElement> RowAsync() => (await f.SendAsync("GET", "orders", null, 200)).GetProperty("rows").EnumerateArray().Single(r => r.GetProperty("id").GetInt64() == 2);
+            async Task<JsonElement> RowAsync(long id = 2) => (await f.SendAsync("GET", "orders", null, 200)).GetProperty("rows").EnumerateArray().Single(r => r.GetProperty("id").GetInt64() == id);
             JsonElement before = await RowAsync();
             Assert.Equal("sent", before.GetProperty("delivery").GetString());
-            Assert.Equal(JsonValueKind.Null, before.GetProperty("delivery_seq").ValueKind);
+            Assert.Equal(1, before.GetProperty("delivery_seq").GetInt32());
+            Assert.Equal(JsonValueKind.Null, (await RowAsync(3)).GetProperty("delivery_seq").ValueKind);
 
             f.Data.Orders.Single(o => o.Id == 2).DeliverySummary = new DeliverySummary { AggregateState = "received", TargetDeviceCount = 2, ReceivedDeviceCount = 1 };
             await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed", OrderIds = new List<long> { 2 } });
