@@ -57,7 +57,6 @@ export const FIELDS = {
 };
 export const changedKeys = (keys, base, form) => keys.filter((k) => !same(form[k], base[k]));
 
-const required = (k) => t("Office_PublishRequired", t(FIELDS[k][0]));
 export const positive = (v) => /^[1-9]\d{0,8}$/.test(v);
 const narrowOf = (v) => Math.min(Number(v.width), Number(v.height));
 // Field -> message, for what the server would refuse or quietly not save.
@@ -69,7 +68,7 @@ export function problems(published, base, form) {
   // The server keeps the old value for a missing number, so an emptied field must not look saved.
   ["width", "height", "qty"].forEach((k) => { if (!positive(form[k]) && (published || moved(k))) p[k] = t("Office_SizeInvalid"); });
   // Only a draft may be without one. After a conflict the saved material can be fine with this printer: then it is just missing.
-  if (!form.material && published) p.material = fits(form.printer, base.material) && !retired(base.material) ? required("material") : whyEmptied(base.material);
+  if (!form.material && published) p.material = fits(form.printer, base.material) && !retired(base.material) ? t("Office_MaterialRequired") : whyEmptied(base.material);
   const pr = catalog("printers").find((x) => x.id === form.printer);
   const narrow = narrowOf(form);
   if (!p.width && !p.height && pr && pr.max_width_mm && narrow > pr.max_width_mm) p.width = t("Office_WidthExceeds", narrow, pr.name, pr.max_width_mm);
@@ -82,7 +81,7 @@ export function problems(published, base, form) {
 export function publishProblems(base, form) {
   const p = problems(true, base, form);
   if (retired(form.material) || !fits(form.printer, form.material)) p.material = whyEmptied(form.material); // also a pair nobody touched: the catalog may have changed
-  ["performer", "received", "printer", "material"].forEach((k) => { if (!form[k]) p[k] = required(k); });
+  ["performer", "received", "printer", "material"].forEach((k) => { if (!form[k]) p[k] = t("Office_PublishRequired", t(FIELDS[k][0])); });
   if (!form.path) p.path = t("Office_PublishFile");
   return p;
 }

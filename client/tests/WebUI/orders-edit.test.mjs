@@ -249,7 +249,7 @@ for (const actor of ["mgr-1", "coord-1"]) for (const other of [false, true]) {
     await app.until(() => app.eval("Boolean(document.activeElement) && document.activeElement.dataset.editField === 'material'"), "led to the material");
     assert.equal((await writes()).length, 1); // the one that met the newer version
     // The other person's pair is fine, so the reason is only that the material is missing.
-    assert.equal(await app.eval("document.getElementById('toastMsg').textContent"), other ? MATERIAL_UNFIT : "C\u1ea7n c\u00f3 V\u1eadt li\u1ec7u in tr\u01b0\u1edbc khi ph\u00e1t h\u00e0nh.");
+    assert.equal(await app.eval("document.getElementById('toastMsg').textContent"), other ? MATERIAL_UNFIT : "L\u1ec7nh \u0111\u00e3 ph\u00e1t h\u00e0nh ph\u1ea3i c\u00f3 v\u1eadt li\u1ec7u in.");
     await choose("material", 2);
     await enter();
     if (actor === "coord-1") {
