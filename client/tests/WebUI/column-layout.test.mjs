@@ -57,6 +57,18 @@ test("a row of the column picker dropped with Escape goes back and saves nothing
   assert.equal(await app.eval("document.querySelector('.dnd-ghost')"), null);
 });
 
+test("Escape on a pressed row of the column picker closes it, and moving on starts no drag", async () => {
+  await app.open({ rows: 60 });
+  await app.click("#ordersColsBtn");
+  const at = await app.center('#sharedPopover [data-pcol-row="status"]');
+  await app.mouse("mouseMoved", at);
+  await app.mouse("mousePressed", at);
+  await app.key("Escape");
+  await app.mouse("mouseMoved", { x: at.x, y: at.y + 60 });
+  assert.equal(await app.eval("document.querySelector('.dnd-ghost')"), null);
+  await app.mouse("mouseReleased", { x: at.x, y: at.y + 60 });
+});
+
 test("order and width set by hand are saved although the page closes at once, and come back", async () => {
   await app.open({ rows: 60 });
   await resize("customer", 47);

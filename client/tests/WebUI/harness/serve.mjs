@@ -252,6 +252,7 @@ async function officeApi(req, res, path, url) {
   if (path === "/local/api/dropzone/files/remove") {
     const body = await readBody(req);
     office.writes.push({ method: req.method, path, body });
+    if (office.faults.remove_after !== undefined && office.faults.remove_after-- <= 0) return send(res, 503, { error_code: "server_unavailable", message: "Err_server_unavailable" });
     const drop = new Set(Array.isArray(body.rel_paths) ? body.rel_paths : []);
     const removed = office.dropzone.filter((f) => drop.has(f.rel_path) && f.state !== "attached").map((f) => f.rel_path);
     office.dropzone = office.dropzone.filter((f) => !removed.includes(f.rel_path));
@@ -482,6 +483,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (c.workshop) tellWorkshop(); // the server or the file watcher changed something
     if (c.update) office.update = c.update; // fields over GET update/status
+    if (c.dropzone) office.dropzone = c.dropzone;
     if (c.picked) office.picked = c.picked; // {rejected: [{rel_path, reason}]}: what the file dialog leads to
     if (c.duplicates) office.duplicates = c.duplicates;
     if (c.event === "session_revoked") office.signedOut = true;
