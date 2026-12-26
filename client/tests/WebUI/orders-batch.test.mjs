@@ -199,3 +199,33 @@ test("a reload leaves the buttons of the batch bar in place", async () => {
   await app.until(() => app.eval("document.getElementById('ordersTbody').textContent.includes('Khach moi doi')"), "reloaded");
   assert.equal(await app.eval("window.qaButton === document.getElementById('ordBatchStateBtn')"), true);
 });
+
+test("another view can bring its own rows, result anchor and no compact group", async () => {
+  await app.open({ rows: 20 });
+  await app.eval(`(async () => {
+    const { createBatchBar } = await import("/js/views/orders-batch.js");
+    const { store } = await import("/js/core/store.js");
+    const host = document.createElement("div");
+    host.innerHTML = '<div id="otherBar"></div><div id="otherAnchor"></div>';
+    document.body.appendChild(host);
+    const [bar, anchor] = host.children;
+    Object.entries({ position: "fixed", left: "400px", top: "60px", width: "60px", height: "20px" }).forEach(([k, v]) => anchor.style.setProperty(k, v)); // the page's CSP drops style attributes
+    // A row the Orders table does not hold, and a draft that cannot be published, so the result list opens without a request.
+    const base = Object.assign({}, store.rows[0], { status: "draft", customer: "" });
+    const rows = [Object.assign({}, base, { id: 990001, code: "PW-OTHER-1" }), Object.assign({}, base, { id: 990002, code: "PW-OTHER-2" })];
+    const table = { selected: [990001, 990002], select() {} };
+    const other = createBatchBar({ bar, anchor, rows: () => rows, table, wrap: anchor, reload() {}, isManager: () => true, locked: () => false });
+    other.render(table.selected);
+    bar.querySelector("#ordBatchPublishBtn").click();
+    return true;
+  })()`);
+  await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result=\"failed\"]').length === 2"), "result list");
+  const got = await app.eval(`(() => {
+    const pop = document.getElementById("sharedPopover").getBoundingClientRect();
+    return { codes: Array.from(document.querySelectorAll("#sharedPopover [data-batch-result] .num"), (n) => n.textContent), top: Math.round(pop.top),
+      compact: document.getElementById("ordersLeftActions").classList.contains("is-compact-for-batch") };
+  })()`);
+  assert.deepEqual(got.codes, ["PW-OTHER-1", "PW-OTHER-2"]);
+  assert.ok(got.top < 200, "opens at its own anchor: " + got.top);
+  assert.equal(got.compact, false);
+});
