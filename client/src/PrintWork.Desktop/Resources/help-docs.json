@@ -98,9 +98,35 @@
       ]
     },
     {
+      "id": "shortcuts-troubleshoot",
+      "title": "5. Phím tắt & Xử lý sự cố thường gặp",
+      "screens": ["help"],
+      "roles": ["manager", "coordinator", "operator"],
+      "sections": [
+        {
+          "heading": "Phím tắt thao tác nhanh",
+          "body": "Sử dụng bàn phím để mở trợ giúp, tìm kiếm và thao tác nhanh trên mọi màn hình.",
+          "bullets": [
+            "F1: Mở hướng dẫn theo đúng màn hình và vai trò đang làm việc.",
+            "Esc: Đóng cửa sổ trợ giúp hoặc hộp thoại cài đặt hiện tại.",
+            "Nhấp đúp thanh chia (GridSplitter): Trả độ rộng/cao panel về kích thước mặc định."
+          ]
+        },
+        {
+          "heading": "Khắc phục sự cố kết nối & hiển thị",
+          "body": "Khi gặp cảnh báo mất kết nối hoặc không mở được tệp in, kiểm tra theo thứ tự sau trước khi báo IT:",
+          "bullets": [
+            "Kiểm tra dây mạng LAN hoặc kết nối Internet, sau đó bấm nút Làm mới / Dò máy chủ.",
+            "Trên Windows 7, chế độ 'Theo hệ thống' tự động dùng giao diện Sáng 2026 để đảm bảo tương thích."
+          ]
+        }
+      ]
+    },
+    {
       "id": "catalog-admin",
-      "title": "5. Danh mục máy in, vật liệu & gia công",
+      "title": "6. Danh mục máy in, vật liệu & gia công",
       "screens": ["office-admin"],
+      "web_only": true,
       "roles": ["manager", "coordinator"],
       "sections": [
         {
@@ -133,8 +159,9 @@
     },
     {
       "id": "system-access",
-      "title": "6. Phiên hệ thống & Ánh xạ AD",
+      "title": "7. Phiên hệ thống & Ánh xạ AD",
       "screens": ["office-system"],
+      "web_only": true,
       "roles": ["manager"],
       "sections": [
         {
@@ -162,31 +189,6 @@
           "bullets": [
             "Máy chủ chỉ nhận lưu trong 15 phút đầu sau khi đăng nhập. Quá thời gian này, hãy đăng xuất, đăng nhập lại rồi sửa.",
             "Nếu mất kết nối khi đang lưu, hãy đăng nhập lại và đọc lại bảng trước khi sửa tiếp. PrintWork không tự gửi lại."
-          ]
-        }
-      ]
-    },
-    {
-      "id": "shortcuts-troubleshoot",
-      "title": "7. Phím tắt & Xử lý sự cố thường gặp",
-      "screens": ["help"],
-      "roles": ["manager", "coordinator", "operator"],
-      "sections": [
-        {
-          "heading": "Phím tắt thao tác nhanh",
-          "body": "Sử dụng bàn phím để mở trợ giúp, tìm kiếm và thao tác nhanh trên mọi màn hình.",
-          "bullets": [
-            "F1: Mở hướng dẫn theo đúng màn hình và vai trò đang làm việc.",
-            "Esc: Đóng cửa sổ trợ giúp hoặc hộp thoại cài đặt hiện tại.",
-            "Nhấp đúp thanh chia (GridSplitter): Trả độ rộng/cao panel về kích thước mặc định."
-          ]
-        },
-        {
-          "heading": "Khắc phục sự cố kết nối & hiển thị",
-          "body": "Khi gặp cảnh báo mất kết nối hoặc không mở được tệp in, kiểm tra theo thứ tự sau trước khi báo IT:",
-          "bullets": [
-            "Kiểm tra dây mạng LAN hoặc kết nối Internet, sau đó bấm nút Làm mới / Dò máy chủ.",
-            "Trên Windows 7, chế độ 'Theo hệ thống' tự động dùng giao diện Sáng 2026 để đảm bảo tương thích."
           ]
         }
       ]

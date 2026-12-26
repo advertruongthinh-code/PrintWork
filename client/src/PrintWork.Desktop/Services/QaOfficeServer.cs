@@ -292,9 +292,19 @@ namespace PrintWork.Desktop.Services
                 case "change-printer":
                 case "batch/change-printer":
                     CopyFields(order, body);
+                    if ((string?)body["manual_file_rel_path"] is { Length: > 0 } typed)
+                    {
+                        order.PathSourceType = "manual";
+                        order.FileRelPath = typed;
+                        order.FileGeneration = $"qa-gen-{order.Id}";
+                    }
                     break;
                 case "publish":
                 case "replace-file":
+                    if (action == "publish" && order.PathSourceType is null)
+                    {
+                        throw new BridgeException(400, "validation_failed");
+                    }
                     order.FileVersion++;
                     order.PublishedAt ??= Tick();
                     order.FileRelPath = $"{OfficeQaDataset.DefaultAnchorDay:yyyy-MM-dd}/{order.Code}_v{order.FileVersion}_qa.tif";
@@ -371,17 +381,17 @@ namespace PrintWork.Desktop.Services
                 Code = $"PW-{OfficeQaDataset.DefaultAnchorDay.Year}-{_nextId:000000}",
                 AssigneeUsername = _me.Username,
                 AssigneeDisplayName = _me.DisplayName,
-                PathSourceType = source,
+                PathSourceType = relPath is null ? null : source, // as the server: no file, no source
                 DropzoneRelPath = source == "dropzone" ? relPath : null,
                 FileRelPath = source == "manual" ? relPath : null,
-                FileGeneration = source == "manual" ? $"qa-gen-{_nextId}" : null,
+                FileGeneration = relPath is not null && source == "manual" ? $"qa-gen-{_nextId}" : null,
                 Revision = 1,
                 CreatedAt = now,
                 UpdatedAt = now,
                 NasStatus = new DualNasStatus { Ds923 = "in_dropzone" },
             };
             _nextId++;
-            order.ThumbKey = ThumbKey(order);
+            order.ThumbKey = relPath is null ? null : ThumbKey(order);
             CopyFields(order, fields);
             _data.Orders.Insert(0, order);
             if (_dropzone.Find(f => f.RelPath == order.DropzoneRelPath) is DropzoneFileItem file)

@@ -922,6 +922,10 @@ function bind() {
   });
 }
 
+// The window has a fixed size and Chrome --app= has no switch against zoom: a zoomed page would be cut off.
+window.addEventListener("wheel", (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+window.addEventListener("keydown", (e) => { if (e.ctrlKey && "+=-_0".includes(e.key)) e.preventDefault(); });
+
 // In Chrome --app= a file dropped on the page would open in place of the app.
 ["dragover", "drop"].forEach((n) => window.addEventListener(n, (e) => e.preventDefault()));
 

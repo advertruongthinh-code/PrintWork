@@ -30,7 +30,8 @@ export const API = {
   //     409 duplicate_in_progress {order_ids} while an earlier batch with these orders has no known result, unless allow_repeat is true
   //   complete -> {results: [{id, status: queued|completed|conflict|rejected, error_code, current_revision}]}
   batch: (action) => "/local/api/orders/batch/" + action,
-  batchDraft: "/local/api/orders/batch-draft", // POST {rel_paths} -> {results}
+  orderCreate: "/local/api/orders", // POST {received_date, any other draft field, file_rel_path?} -> same as GET of one order; no path: a draft without a file
+  batchDraft: "/local/api/orders/batch-draft", // POST {dropzone_rel_paths, common} -> {items}, one draft per file
   duplicatesPending: "/local/api/orders/batch/duplicate/pending", // GET -> {batches: [{batch_op_id, status: pending|uncertain, created_at_ms, source_order_ids, last_error}]}
   duplicatesAcknowledge: "/local/api/orders/batch/duplicate/acknowledge", // POST {batch_op_id} -> {batches}
   catalogs: "/local/api/catalogs", // GET -> {printers, materials, post_processes, printer_materials}

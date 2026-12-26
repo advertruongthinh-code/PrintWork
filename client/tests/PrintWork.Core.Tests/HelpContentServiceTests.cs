@@ -68,6 +68,14 @@ namespace PrintWork.Core.Tests
             Assert.Empty(quoted.Where(label => !labels.Contains(label)).Distinct());
         }
 
+        [Fact]
+        public void Wpf_help_leaves_out_the_chapters_on_web_screens_and_keeps_its_own_chapter_for_the_admin_tab()
+        {
+            HelpContentService wpf = HelpContentService.Parse(File.ReadAllText(FindHelpJsonPath())).WithoutWebOnly();
+            Assert.Equal(new[] { "login-connect", "office-orders", "workshop-print", "reports-area", "shortcuts-troubleshoot" }, wpf.Chapters.Select(c => c.Id));
+            Assert.Equal("office-orders", wpf.ResolveInitialChapterId("office-admin", "coordinator"));
+        }
+
         [Theory]
         [InlineData("login", null, "login-connect")]
         [InlineData("settings", "manager", "login-connect")]

@@ -32,7 +32,7 @@ test("the column funnel opens with the caret in its text field", async () => {
   await new Promise((r) => setTimeout(r, 200)); // a late second focus would have come by now
   assert.equal(await app.eval("document.activeElement.classList.contains('cf-input')"), true);
 });
-test("the filter bar is a combobox: count told, active suggestion named, Tab closes the list", async () => {
+test("the filter bar is a combobox: count told, active suggestion named, Tab takes it", async () => {
   await app.open({ rows: 60 });
   await app.click("#ordersSearch");
   await app.type("trang_thai:");
@@ -42,6 +42,8 @@ test("the filter bar is a combobox: count told, active suggestion named, Tab clo
   await app.key("ArrowDown");
   assert.equal(await app.eval("document.getElementById(document.getElementById('ordersSearch').getAttribute('aria-activedescendant')).classList.contains('is-focus')"), true);
   await app.eval("(document.getElementById('ordersSearch').dispatchEvent(new Event('input')), true)"); // the list again, nothing chosen
+  await app.key("Tab");
+  assert.match(await app.eval("document.getElementById('ordersSearch').value"), /trang_thai\S* $/); // the first one
   await app.key("Tab");
   assert.equal(await app.eval("document.getElementById('sharedPopover').classList.contains('open')"), false);
   assert.equal(await attr("#ordersSearch", "aria-expanded"), "false");
@@ -71,6 +73,37 @@ test("the table shows that it has the focus as soon as the keyboard reaches it",
   assert.equal(await ring(), true);
   await app.key("Tab");
   assert.equal(await ring(), false);
+  // A mouse click on a row never draws it, also when the focus comes from the search field or the ring is already there.
+  await app.click("#ordersSearch");
+  await app.click('#ordersTbody tr[data-row-idx="1"] td[data-col-key="customer"]');
+  assert.deepEqual([await active(), await ring()], ["ordersTableWrap", false]);
+  await app.key("Tab", { shift: true });
+  await app.key("Tab");
+  assert.deepEqual([await active(), await ring()], ["ordersTableWrap", true]);
+  await app.click('#ordersTbody tr[data-row-idx="2"] td[data-col-key="customer"]');
+  assert.equal(await ring(), false);
+});
+
+test("Ctrl+A and Esc work from anywhere on the Orders tab, except in a text field, a menu or a dialog", async () => {
+  await app.open({ rows: 60 });
+  const picked = () => app.eval("Number(document.getElementById('exportOrdersBadge').textContent)");
+  const files = () => app.eval("document.querySelectorAll('#dzList .dz-item.selected').length");
+  await focus("ordersColsBtn");
+  await app.key("a", { ctrl: true });
+  assert.deepEqual([await picked(), await files()], [60, 1]);
+  await app.click("#ordersScopeBtn");
+  await app.key("Escape"); // closes the menu only
+  assert.equal(await picked(), 60);
+  await app.click("#ordersSearch");
+  await app.key("a", { ctrl: true });
+  await focus("ordersColsBtn");
+  await app.click('#ordersThead th[data-col-key="customer"] .th-label');
+  await focus("ordersColsBtn");
+  await app.key("Escape");
+  assert.deepEqual([await picked(), await files(), await app.eval("document.querySelectorAll('th.col-selected').length")], [0, 0, 0]);
+  await app.click("#ordersSearch");
+  await app.key("a", { ctrl: true });
+  assert.equal(await picked(), 0);
 });
 
 test("the focus stays where the work is after a Week filter and after closing an alert", async () => {
