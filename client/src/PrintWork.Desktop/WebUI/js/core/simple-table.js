@@ -65,7 +65,7 @@ export function createSimpleTable(o) {
     return { key: c.key, frozen: false, width: c.width, left: 0, base: cls.filter(Boolean).join(" ") };
   });
   const header = createHeader(ho, {
-    info, rows: bodyRows, changed: layout,
+    info, rows: bodyRows, changed: (save) => { layout(); if (save) ho.onLayout(); },
     sorts: () => (st.sort ? [st.sort] : []),
     groupBy: () => null,
     cursorCol: () => null

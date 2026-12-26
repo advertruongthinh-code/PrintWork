@@ -937,13 +937,14 @@ test("order and widths of the small tables are kept per table and go back with t
   const was = await heads();
   const grip = await app.eval("(() => { const r = document.querySelector('#catThead th[data-col-key=\"s2\"]').getBoundingClientRect(); return { x: r.right - 1, y: r.top + 20 }; })()");
   await app.drag(grip, { x: grip.x + 70, y: grip.y });
+  const stored = (test) => app.eval("import('/js/core/store.js').then((m) => m.call('GET', m.API.uiLayout)).then((r) => ((r.data.tables.sessions || {}).columns || [])" + test + ")");
+  await app.until(() => stored(".some((c) => c.key === 's2' && c.width === " + (was.find((c) => c[0] === "s2")[1] + 70) + ")"), "width stored"); // or its late save would carry the order too
   const label = await app.center('#catThead th[data-col-key="s1"] .th-label');
   await app.drag(await app.center('#catThead th[data-col-key="s3"] .th-label'), { x: label.x - 30, y: label.y });
   const now = await heads();
   assert.deepEqual(now.map((c) => c[0]), ["s0", "s3", "s1", "s2", "s4", "s5"]);
   assert.equal(now.find((c) => c[0] === "s2")[1], was.find((c) => c[0] === "s2")[1] + 70);
-  // Two saves, each 160 ms late: a reload before the second one is stored would lose the order.
-  await app.until(() => app.eval("import('/js/core/store.js').then((m) => m.call('GET', m.API.uiLayout)).then((r) => ((r.data.tables.sessions || {}).columns || []).map((c) => c.key).join().startsWith('s0,s3'))"), "order stored");
+  await app.until(() => stored(".map((c) => c.key).join().startsWith('s0,s3')"), "order stored");
 
   await openCatalog("mgr-1", "sessions", { keepLayout: 1 });
   await app.until(() => app.eval("document.querySelectorAll('#catTbody tr[data-ses-id]').length > 0"), "sessions");
