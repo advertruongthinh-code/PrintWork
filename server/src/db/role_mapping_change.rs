@@ -79,6 +79,7 @@ pub enum RoleMappingRecoveryOutcome {
     NoPendingIntentUnavailable,
     RolledBackToOld,
     RolledForwardToNew,
+    LoadedHandEdit,
 }
 
 /// Re-resolves every open session against the new mapping from its stored SIDs. A session granted
@@ -292,6 +293,7 @@ impl Db {
 /// Recovers any pending `role_mapping_change` intent on startup or after a PUT write failure,
 /// then publishes the verified snapshot to `store`. If DB or file consistency cannot be verified,
 /// publishes `RoleMappingStore::empty()` (fail-closed) and preserves evidence on disk and in DB.
+/// A valid file edited by hand is loaded at startup only: a running server keeps what it serves.
 pub fn recover_role_mapping_change(
     db: &Db,
     main_path: &Path,
@@ -318,11 +320,42 @@ pub fn recover_role_mapping_change(
         });
     };
 
+    // This server already serves the committed save: whatever the file holds now, only the clean-up is left.
+    if intent.phase == RoleMappingChangePhase::Committed
+        && store.current()?.revision() == Some(intent.new_revision.as_str())
+    {
+        clean_up_intent(db, main_path, fs_ops, &intent.operation_id)?;
+        return Ok(RoleMappingRecoveryOutcome::RolledForwardToNew);
+    }
+
     let result = recover_intent_inner(db, main_path, fs_ops, store, &intent);
     if result.is_err() {
         let _ = store.replace(RoleMappingStore::empty());
     }
     result
+}
+
+/// Clears the intent marker BEFORE removing the temp files.
+fn clean_up_intent(
+    db: &Db,
+    main_path: &Path,
+    fs_ops: &dyn RoleMappingFs,
+    operation_id: &str,
+) -> Result<(), AppError> {
+    db.delete_role_mapping_change(operation_id)?;
+    for path in [
+        temp_old_path(main_path, operation_id),
+        temp_new_path(main_path, operation_id),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let _ = fs_ops.remove(&path);
+    }
+    if let Some(parent_dir) = main_path.parent() {
+        let _ = fs_ops.sync_dir(parent_dir);
+    }
+    Ok(())
 }
 
 fn recover_intent_inner(
@@ -342,14 +375,18 @@ fn recover_intent_inner(
         ));
     };
 
-    let (target_revision, backup_path, outcome) = match intent.phase {
+    // `unfinished` is the other file a stop can leave behind; any further valid file was put there by hand.
+    let (target_revision, unfinished, backup_path, mut outcome) = match intent.phase {
         RoleMappingChangePhase::Prepared => (
             intent.old_revision.as_str(),
+            Some(intent.new_revision.as_str()),
             &old_path,
             RoleMappingRecoveryOutcome::RolledBackToOld,
         ),
         RoleMappingChangePhase::Committed => (
             intent.new_revision.as_str(),
+            // Without its staged copy the rename was done, so even the old file came back by hand.
+            (!matches!(new_path.try_exists(), Ok(false))).then_some(intent.old_revision.as_str()),
             &new_path,
             RoleMappingRecoveryOutcome::RolledForwardToNew,
         ),
@@ -360,11 +397,12 @@ fn recover_intent_inner(
         .and_then(|bytes| RoleMapping::from_json_bytes(&bytes).map(|(_, rev)| (bytes, rev)))
     {
         Ok((bytes, rev)) if rev == target_revision => bytes,
-        // The staged copy is gone, so the save was in place: this valid file is a later edit by hand.
-        Ok((bytes, _))
-            if intent.phase == RoleMappingChangePhase::Committed
-                && matches!(new_path.try_exists(), Ok(false)) =>
-        {
+        Ok((bytes, rev)) if Some(rev.as_str()) != unfinished => {
+            if store.current()?.revision() == Some(target_revision) {
+                clean_up_intent(db, main_path, fs_ops, &intent.operation_id)?;
+                return Ok(outcome);
+            }
+            outcome = RoleMappingRecoveryOutcome::LoadedHandEdit;
             bytes
         }
         _ => {
@@ -408,12 +446,6 @@ fn recover_intent_inner(
         .map_err(|e| AppError::internal(format!("cannot load recovered role mapping: {e}")))?;
     store.replace(recovered_store)?;
 
-    // Clear the intent marker BEFORE cleaning up temp files.
-    db.delete_role_mapping_change(&intent.operation_id)?;
-
-    let _ = fs_ops.remove(&old_path);
-    let _ = fs_ops.remove(&new_path);
-    let _ = fs_ops.sync_dir(parent_dir);
-
+    clean_up_intent(db, main_path, fs_ops, &intent.operation_id)?;
     Ok(outcome)
 }

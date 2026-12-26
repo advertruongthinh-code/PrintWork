@@ -205,6 +205,17 @@ impl Rig {
         self.start_save(&self.boss, pairs, must_some(ram.revision(), "revision"))
     }
 
+    fn edit_by_hand(&self, json: &str) {
+        must(std::fs::write(&self.h.role_mapping_path, json), "edit file");
+    }
+
+    fn file(&self) -> String {
+        must(
+            std::fs::read_to_string(&self.h.role_mapping_path),
+            "read file",
+        )
+    }
+
     /// Starts again from what is in the database and on disk.
     fn restart(&mut self) -> Result<RoleMappingRecoveryOutcome, printwork_server::error::AppError> {
         let store = SharedRoleMappingStore::new(RoleMappingStore::empty());
@@ -584,69 +595,153 @@ async fn a_file_changed_by_hand_or_by_an_upgrade_still_revokes_everyone() {
     must(rig.restart(), "restart");
     rig.assert_kept(&kept, "same file").await;
 
-    let mut pairs = NEW.to_vec();
-    pairs.push((DROPPED, "user", "operator"));
-    must(
-        std::fs::write(&rig.h.role_mapping_path, mapping_json_from_pairs(&pairs)),
-        "edit file",
-    );
+    rig.edit_by_hand(&edited_by_hand());
     must(rig.restart(), "restart");
     rig.assert_revoked(&kept, "edited file").await;
     let (status, body) = rig.me(&rig.boss).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
 }
 
-#[tokio::test]
-async fn a_hand_edit_over_a_leftover_committed_save_loads_only_when_valid() {
-    let mut edited = NEW.to_vec();
-    edited.remove(1);
-    for point in [HookPoint::AfterCommit, HookPoint::BeforeCleanup] {
-        for (name, file, loads) in [
-            (
-                "edited",
-                mapping_json_from_pairs(&edited),
-                Some(hash_of(&edited)),
-            ),
-            ("put back", mapping_json_from_pairs(OLD), Some(hash_of(OLD))),
-            ("broken", "{\"schema_version\": 1".to_string(), None),
-        ] {
-            let at = format!("{name} {point:?}");
-            let mut rig = Rig::new().await;
-            let kept = rig.seed_kept();
-            rig.hooks.crash_at(point);
-            joined(&at, rig.start_boss_save(NEW)).await;
-            must(std::fs::write(&rig.h.role_mapping_path, &file), &at);
+/// `NEW` without the coordinators.
+fn edited_by_hand() -> String {
+    let mut pairs = NEW.to_vec();
+    pairs.remove(1);
+    mapping_json_from_pairs(&pairs)
+}
 
-            for _ in 0..2 {
-                assert_eq!(rig.restart().is_ok(), loads.is_some(), "{at}");
-                assert_eq!(rig.ram().hash(), loads.as_deref(), "{at}");
-            }
-            let intent = must(rig.h.db.get_role_mapping_change(), &at);
-            assert_eq!(intent.is_some(), loads.is_none(), "{at}");
-            let on_disk = must(std::fs::read_to_string(&rig.h.role_mapping_path), &at);
-            assert_eq!(on_disk, file, "{at}");
-            rig.assert_revoked(&kept, &at).await;
-            assert_eq!(rig.me(&rig.boss).await.0, StatusCode::UNAUTHORIZED, "{at}");
-        }
+const BROKEN: &str = "{\"schema_version\": 1";
+
+#[tokio::test]
+async fn a_restart_over_a_leftover_save_loads_a_hand_edit_only_when_valid() {
+    let edited = edited_by_hand();
+    let old = mapping_json_from_pairs(OLD);
+    for (point, file, loads) in [
+        (HookPoint::AfterIntentWrite, edited.as_str(), true),
+        (HookPoint::BeforeCommit, &edited, true),
+        (HookPoint::AfterCommit, &edited, true),
+        (HookPoint::BeforeCleanup, &edited, true),
+        (HookPoint::AfterCommit, &old, true),
+        (HookPoint::BeforeCleanup, &old, true),
+        (HookPoint::AfterCommit, BROKEN, false),
+        (HookPoint::BeforeCleanup, BROKEN, false),
+    ] {
+        let at = format!("{point:?} {file}");
+        let mut rig = Rig::new().await;
+        let kept = rig.seed_kept();
+        rig.hooks.crash_at(point);
+        joined(&at, rig.start_boss_save(NEW)).await;
+        rig.edit_by_hand(file);
+
+        let first = rig.restart().ok();
+        let by_hand = loads.then_some(RoleMappingRecoveryOutcome::LoadedHandEdit);
+        assert_eq!(first, by_hand, "{at}");
+        let again = rig.restart().ok();
+        let loaded = loads.then_some(RoleMappingRecoveryOutcome::NoPendingIntentLoaded);
+        assert_eq!(again, loaded, "{at}");
+
+        let revision = loads.then(|| sha256_hex(file.as_bytes()));
+        assert_eq!(rig.ram().revision(), revision.as_deref(), "{at}");
+        assert_eq!(rig.file(), file, "{at}");
+        rig.assert_revoked(&kept, &at).await;
+        assert_eq!(rig.me(&rig.boss).await.0, StatusCode::UNAUTHORIZED, "{at}");
     }
 }
 
 #[tokio::test]
-async fn a_committed_save_whose_rename_was_lost_still_rolls_forward() {
-    let mut rig = Rig::new().await;
-    let kept = rig.seed_kept();
-    rig.hooks.crash_at(HookPoint::AfterCommit);
-    joined("save", rig.start_boss_save(NEW)).await;
-    let intent = must(rig.h.db.get_role_mapping_change(), "read intent");
-    let intent = must_some(intent, "intent");
-    let main = rig.h.role_mapping_path.clone();
-    let staged = printwork_server::role_mapping::temp_new_path(&main, &intent.operation_id);
-    must(std::fs::rename(&main, must(staged, "staged path")), "undo");
-    must(std::fs::write(&main, mapping_json_from_pairs(OLD)), "old");
+async fn a_running_server_never_loads_a_hand_edit() {
+    let edited = edited_by_hand();
+    for (point, file, serves) in [
+        (HookPoint::AfterIntentWrite, edited.as_str(), OLD),
+        (HookPoint::BeforeCommit, &edited, OLD),
+        (HookPoint::BeforeCleanup, &edited, NEW),
+        (HookPoint::BeforeCleanup, BROKEN, NEW),
+    ] {
+        let at = format!("{point:?} {file}");
+        let mut rig = Rig::new().await;
+        let kept = rig.seed_kept();
+        // The clean-up of this save fails, the server goes on.
+        rig.hooks.crash_at(point);
+        joined(&at, rig.start_boss_save(NEW)).await;
+        rig.edit_by_hand(file);
 
-    must(rig.restart(), "restart");
+        let mut events = rig.h.events.subscribe();
+        for _ in 0..2 {
+            let (status, body) = joined(&at, rig.start_boss_save(OLD)).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{at}: {body}");
+            assert_eq!(body["error_code"], "role_mapping_drift", "{at}");
+        }
+        assert_eq!(rig.ram_hash(), hash_of(serves), "{at}");
+        assert_eq!(rig.file(), file, "{at}");
+        assert!(must(rig.h.db.get_role_mapping_change(), &at).is_none());
+        assert!(revoked_events(&mut events).is_empty(), "{at}");
+        rig.assert_kept(&kept, &at).await;
+        assert_eq!(rig.me(&rig.boss).await.0, StatusCode::OK, "{at}");
+
+        must(rig.restart(), &at);
+        rig.assert_revoked(&kept, &at).await;
+    }
+}
+
+#[tokio::test]
+async fn a_hand_edit_during_a_failing_save_is_neither_loaded_nor_undone() {
+    let rig = Rig::new().await;
+    let kept = rig.seed_kept();
+    let gate = rig.hooks.pause_at(HookPoint::AfterDirSync);
+    rig.hooks.fail_at(HookPoint::BeforeCommit);
+    let save = rig.start_boss_save(NEW);
+    within("renamed", gate.wait_reached()).await;
+    rig.edit_by_hand(&edited_by_hand());
+    gate.release();
+    let (status, body) = joined("save", save).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(rig.ram_hash(), hash_of(OLD));
+    assert_eq!(rig.file(), edited_by_hand());
+    rig.assert_kept(&kept, "failed save").await;
+}
+
+#[tokio::test]
+async fn a_leftover_save_that_cannot_be_cleaned_up_locks_nobody_out() {
+    let rig = Rig::new().await;
+    let kept = rig.seed_kept();
+    rig.hooks.crash_at(HookPoint::BeforeCleanup);
+    joined("save", rig.start_boss_save(NEW)).await;
+    rig.sql(
+        "CREATE TRIGGER stuck BEFORE DELETE ON role_mapping_change
+         BEGIN SELECT RAISE(ABORT, 'stuck'); END",
+    );
+    let (status, body) = joined("next save", rig.start_boss_save(OLD)).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     assert_eq!(rig.ram_hash(), hash_of(NEW));
-    rig.assert_kept(&kept, "rolled forward").await;
+    rig.assert_kept(&kept, "still served").await;
+}
+
+#[tokio::test]
+async fn a_committed_save_whose_rename_was_lost_rolls_forward_unless_edited_by_hand() {
+    let old = mapping_json_from_pairs(OLD);
+    for (file, outcome) in [
+        (old, RoleMappingRecoveryOutcome::RolledForwardToNew),
+        (edited_by_hand(), RoleMappingRecoveryOutcome::LoadedHandEdit),
+    ] {
+        let mut rig = Rig::new().await;
+        let kept = rig.seed_kept();
+        rig.hooks.crash_at(HookPoint::AfterCommit);
+        joined("save", rig.start_boss_save(NEW)).await;
+        let intent = must(rig.h.db.get_role_mapping_change(), "read intent");
+        let intent = must_some(intent, "intent");
+        let main = rig.h.role_mapping_path.clone();
+        let staged = printwork_server::role_mapping::temp_new_path(&main, &intent.operation_id);
+        must(std::fs::rename(&main, must(staged, "staged path")), "undo");
+        rig.edit_by_hand(&file);
+
+        assert_eq!(must(rig.restart(), "restart"), outcome);
+        if outcome == RoleMappingRecoveryOutcome::RolledForwardToNew {
+            assert_eq!(rig.ram_hash(), hash_of(NEW));
+            rig.assert_kept(&kept, "rolled forward").await;
+        } else {
+            assert_eq!(rig.file(), file);
+            rig.assert_revoked(&kept, "edited by hand").await;
+        }
+    }
 }
 
 #[tokio::test]
