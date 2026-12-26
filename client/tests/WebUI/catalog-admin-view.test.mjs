@@ -395,7 +395,7 @@ test("the panes of Catalog move by their header, hide by the bar and come back b
   await app.drag(from, { x: from.x, y: wrap.t + 20 });
   await app.until(async () => (await shown("catPrintersPane")) === 0, "printers hidden");
   await app.click('#mainNav .sb-sub-btn[data-sub="sessions"]');
-  assert.equal(await app.eval("document.querySelectorAll('#catRestorePanes .pw-restore-chip').length"), 0);
+  assert.equal(await shown("subbarHost"), 0);
   await app.click('#mainNav .sb-sub-btn[data-sub="catalogs"]');
   await app.click("#catRestorePanes .pw-restore-chip");
   // The header of the second pane dropped on the left puts the first one on the right.

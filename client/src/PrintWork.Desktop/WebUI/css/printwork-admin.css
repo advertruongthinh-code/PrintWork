@@ -394,7 +394,7 @@ html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-
 .cat-split-wrap.is-reversed { flex-direction: column-reverse; }
 .cat-split-wrap.is-horizontal.is-reversed { flex-direction: row-reverse; }
 /* With the sidebar open this strip has nothing to show, except the button that brings a hidden pane back. */
-#subbarHost.hidden:has(#tb-catalog:not(.hidden) .pw-restore-chip) { display: flex !important; }
+#subbarHost.has-restore-chip { display: flex !important; }
 
 .cell-chips-wrap {
   display: flex;

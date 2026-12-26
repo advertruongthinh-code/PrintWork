@@ -1718,6 +1718,7 @@ export function initCatalogAdmin(app) {
     $("catFinishesPane").style.setProperty("flex", "1 1 0");
     const chips = clear($("catRestorePanes"));
     if (!both && subTab === "catalogs") chips.appendChild(restoreChip(t(hidden === "first" ? "Office_PaneShow_Printers" : "Office_PaneShow_Finishes"), () => showPanes("none")));
+    $("subbarHost").classList.toggle("has-restore-chip", chips.hasChildNodes()); // only the catalog tab hides that strip
   }
   const saveCatSplit = () => saveLayoutPart("catalog-layout", () => ({ patch: { catalog_layout: { split_dir: split.splitDir, hidden: split.hidden, top_size: Math.max(5, Math.min(95, split.ratio * 100)) } } }));
   function showPanes(hidden) {
