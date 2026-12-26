@@ -292,6 +292,8 @@ namespace PrintWork.Core.Services
                 JsonSerializer.Serialize(detail.Order, ApiClient.JsonOptions), ApiClient.JsonOptions) ?? new OrderListItemResponse();
             item.FileGeneration = detail.FileGeneration;
             item.NasStatus = detail.NasStatus;
+            item.DeliverySummary = detail.DeliverySummary;
+            item.MyDelivery = detail.MyDelivery;
             if (item.PostProcessIds.Count == 0)
             {
                 item.PostProcessIds = detail.PostProcessIds.ToList();

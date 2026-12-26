@@ -89,6 +89,15 @@ namespace PrintWork.Core.Tests
             ["MonthlyReportRecord.kind"] = "sent once the closing history of #210 is merged; then drop this line",
             ["MonthlyReportRecord.changed_orders"] = "sent once the closing history of #210 is merged; then drop this line",
             ["AdminSettingsPayload.monthly_auto_close"] = "sent once the closing history of #210 is merged; then drop this line",
+            ["OrderRecord.delivery_seq"] = "sent once the delivery milestones of #211 are merged; then drop this line",
+            ["OrderRecord.last_dispatched_at"] = "sent once the delivery milestones of #211 are merged; then drop this line",
+            ["OrderListItemResponse.delivery_seq"] = "sent once the delivery milestones of #211 are merged; then drop this line",
+            ["OrderListItemResponse.last_dispatched_at"] = "sent once the delivery milestones of #211 are merged; then drop this line",
+            ["OrderListItemResponse.delivery_summary"] = "sent once the delivery milestones of #211 are merged; then drop this line",
+            ["OrderListItemResponse.my_delivery"] = "sent once the delivery milestones of #211 are merged; then drop this line",
+            ["OrderDetailResponse.delivery_summary"] = "sent once the delivery milestones of #211 are merged; then drop this line",
+            ["OrderDetailResponse.my_delivery"] = "sent once the delivery milestones of #211 are merged; then drop this line",
+            ["OrderDetailResponse.deliveries"] = "sent once the delivery milestones of #211 are merged; then drop this line",
         };
 
         private static readonly Dictionary<string, JsonNode> Contracts = LoadContracts();

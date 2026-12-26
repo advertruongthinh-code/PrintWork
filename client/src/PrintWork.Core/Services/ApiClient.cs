@@ -775,6 +775,10 @@ namespace PrintWork.Core.Services
                 includeAuth: true,
                 ct);
 
+        /// <summary>Delivery milestones of this PC (ADR #211), 1 to 50 items; sending one again changes nothing.</summary>
+        public Task<DeliveryAckResponse> AckDeliveriesAsync(IReadOnlyList<DeliveryAckItem> items, CancellationToken ct = default)
+            => SendAsync<DeliveryAckResponse>(HttpMethod.Post, "/api/deliveries/ack", new DeliveryAckRequest { Items = items }, includeAuth: true, ct);
+
         public Task<OrderDetailResponse> CompleteOrderAsync(
             long orderId,
             long expectedRevision,
