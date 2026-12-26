@@ -228,6 +228,7 @@ test("opening a card marks it seen; pointing, picking a day, a hidden panel and 
   await app.click('[data-tab="calendar"]');
   await app.until(() => app.eval("Boolean(document.querySelector('.cal-day.today'))"), "calendar");
   await eachDay(false); // the panel follows the day
+  await app.click('.cal-day[class*="heat-"]'); // the last one may have no orders
   await app.until(() => app.eval("Boolean(document.getElementById('rpTabPanel'))"), "detail of a day");
   await app.click('[data-tab="kanban"]');
   assert.deepEqual(await seen(), []);
@@ -548,4 +549,27 @@ test("the workshop calendar shows the same orders by month and week", async () =
   await app.control({ offline: true });
   await shows("calendar-partial");
   assert.deepEqual(app.errors, []);
+});
+
+test("the board opens with its first card shown but not seen, and Escape empties the panel from anywhere", async () => {
+  await app.openBoard({ rows: 60 });
+  const selected = () => app.eval("Array.from(document.querySelectorAll('.k-card.selected')).map((n) => n.dataset.oid)");
+  await app.until(async () => (await selected()).length === 1, "first card");
+  assert.deepEqual(await selected(), [await app.eval("document.querySelector('.k-card').dataset.oid")]);
+  assert.equal((await writes("/seen")).length, 0);
+  await app.eval("(document.getElementById('kanbanSortBtn').focus(), true)");
+  await app.key("Escape");
+  await app.until(async () => (await selected()).length === 0 && (await app.eval("document.getElementById('rpTabPanel') === null")), "emptied");
+});
+
+test("a pinned card slides to its new place, and a wrong drop says why in the mockup's words", async () => {
+  await app.openBoard({ rows: 60 });
+  await wide();
+  const ids = await cards("ready");
+  await dragTo(ids[0], "cancelled");
+  assert.equal(await toast(), "Kh\u00f4ng th\u1ec3 chuy\u1ec3n sang c\u1ed9t n\u00e0y theo quy tr\u00ecnh x\u01b0\u1edfng");
+  const last = ids[Math.min(3, ids.length - 1)];
+  await app.eval("(() => { const run = Element.prototype.animate; window.slid = []; Element.prototype.animate = function (...a) { if (this.dataset.flipKey) window.slid.push(this.dataset.flipKey); return run.apply(this, a); }; return true; })()");
+  await tap(act(last, "pin"));
+  assert.ok((await app.eval("window.slid")).includes(String(last)));
 });
