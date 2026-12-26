@@ -375,6 +375,8 @@ html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-
 .arch-range-btn { min-width: 176px; justify-content: space-between; gap: 8px; }
 .arch-range-text { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .arch-range-form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px 8px; }
+.arch-range-text svg { color: var(--ink-secondary); }
+.arch-range-btn > svg, .arch-range-form .pw-date-btn svg { color: var(--ink-muted); }
 .arch-range-form .btn { grid-column: 1 / -1; justify-content: center; }
 
 /* ---------- Catalogs, Sessions & AD Role Mapping ---------- */
