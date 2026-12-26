@@ -1,0 +1,6 @@
+{
+  "endpoint": "POST /api/admin/sessions/revoke-all",
+  "response": {
+    "revoked_count": "integer"
+  }
+}

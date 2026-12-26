@@ -31,7 +31,7 @@ test("signing out asks about unsaved input, tells Core and leaves the page", asy
   await app.type("chua luu");
   const logout = async () => { await app.click("#roleBtn"); await app.eval("(Array.from(document.querySelectorAll('#sharedPopover .gh-menu-item')).pop().click(), true)"); };
   await logout();
-  await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "question");
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "question");
   await app.key("Escape");
   assert.equal((await app.control({})).writes.length, 0);
   await logout();
@@ -58,4 +58,58 @@ test("sidebar, detail panel and tray come back at the size they were left, and r
   await app.click("#roleBtn");
   await app.eval("(document.querySelectorAll('#sharedPopover .gh-menu-item')[0].click(), true)");
   await app.until(async () => JSON.stringify(await sizes()) === JSON.stringify(defaults), "defaults");
+});
+
+test("signing out also asks while a row is being edited or an unsaved row waits", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  const logout = async () => { await app.eval("(document.getElementById('roleBtn').click(), Array.from(document.querySelectorAll('#sharedPopover .gh-menu-item')).pop().click(), true)"); };
+  const asked = () => app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden') && document.getElementById('pwConfirmModal').contains(document.activeElement)"), "question");
+  const ids = await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).slice(0, 14).map((tr) => Number(tr.dataset.id))");
+  const row = (await app.orders()).rows.find((r) => ["draft", "sync", "ready"].includes(r.status) && ["Roland VG3", "HP Latex 365"].includes(r.printer) && ids.includes(r.id));
+  await app.dblclick('#ordersTbody tr[data-id="' + row.id + '"] td[data-col-key="customer"]');
+  await app.until(() => app.eval("document.activeElement.dataset.editField === 'customer'"), "row open");
+  await app.type("dang go");
+  await logout(); // by keyboard: nothing was clicked outside the row
+  await asked();
+  await app.key("Escape");
+  // A save that failed leaves the input behind as a line.
+  await app.eval("import('/js/core/notice-bar.js').then((m) => m.setNotice('unsaved-1', { text: 'x' }))");
+  await app.eval("(document.querySelector('tr.row-editing input').focus(), true)");
+  await app.key("Escape");
+  await logout();
+  await asked();
+  await app.key("Escape");
+  assert.equal((await app.control({})).writes.some((w) => w.path.endsWith("/auth/logout")), false);
+});
+
+test("at 200 % zoom on a 1366 px screen Save and Open file stay in reach, and the wide layout comes back", async () => {
+  const size = (width, height) => app.page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+  const reach = (id) => app.eval("(() => { const n = document.getElementById(" + JSON.stringify(id) + "); if (!n) return false; const r = n.getBoundingClientRect(); return r.right <= innerWidth && r.bottom <= innerHeight && r.width > 0 && n.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()");
+  try {
+    await app.open({ rows: 60 });
+    const docked = () => app.eval("[document.getElementById('pwSidebar').getBoundingClientRect().width, document.getElementById('rightDock').offsetWidth]");
+    const before = await docked();
+    await size(683, 384);
+    await app.until(() => app.eval("document.getElementById('ordersTableWrap').clientWidth > 500"), "room for the table");
+    const row = (await app.orders()).rows.find((r) => r.status === "ready");
+    await app.click("#ordersSearch");
+    await app.type("ma_lenh:=" + row.code);
+    await app.key("Enter");
+    await app.click('#ordersTbody tr[data-id="' + row.id + '"] td[data-col-key="code"]');
+    await app.click("#tb-orders [data-inspector-toggle]");
+    await app.until(async () => (await reach("rpSaveBtn")) && (await reach("rpOpenFileBtn")), "both buttons");
+    assert.ok(await app.eval("document.getElementById('rpTabPanel').clientHeight >= 90"));
+    await app.click("#rpCustInput");
+    await app.type("x");
+    assert.equal(await reach("rpSaveBtn"), true);
+    await app.key(".", { ctrl: true });
+    await app.until(async () => !(await reach("rpSaveBtn")), "closed again");
+    await new Promise((r) => setTimeout(r, 250)); // a save of the layout would have left by now
+    await size(1440, 900);
+    await app.until(async () => JSON.stringify(await docked()) === JSON.stringify(before), "wide layout");
+    await app.open({ rows: 60, keepLayout: true });
+    await app.until(async () => JSON.stringify(await docked()) === JSON.stringify(before), "saved layout untouched");
+  } finally {
+    await app.page.send("Emulation.clearDeviceMetricsOverride");
+  }
 });

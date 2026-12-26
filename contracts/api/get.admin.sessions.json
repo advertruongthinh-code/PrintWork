@@ -1,0 +1,20 @@
+{
+  "endpoint": "GET /api/admin/sessions",
+  "response": {
+    "items": [
+      {
+        "created_at": "integer",
+        "created_network_zone?": "string",
+        "device_id": "string",
+        "display_name": "string",
+        "expires_at": "integer",
+        "id": "integer",
+        "last_network_zone?": "string",
+        "revoked_at|null": "integer",
+        "revoked_by|null": "string",
+        "role_code": "string",
+        "username": "string"
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "endpoint": "POST /api/auth/login",
+  "response": {
+    "actor": {
+      "display_name": "string",
+      "role_code": "string",
+      "username": "string"
+    },
+    "deployment_id": "string",
+    "expires_at": "integer",
+    "session_id": "integer",
+    "token": "string"
+  }
+}

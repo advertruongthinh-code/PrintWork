@@ -632,6 +632,9 @@ Lát 0 là việc mức Nặng theo `AGENTS.md` §4: lập kế hoạch rủi ro
 | Đổi thứ tự máy chủ trong Cài đặt không cần kéo thả | mục 10 | Đã duyệt 2026-12-25: mỗi thẻ máy chủ có nút chuyển lên và chuyển xuống, tên nút nêu tên máy chủ, khóa ở hai đầu; kéo thả giữ nguyên | Không chặn |
 | Hợp đồng giao lệnh ba mốc | mục 12 | issue riêng | Mốc M3a |
 | Dòng thông báo và menu tài khoản của trang Văn phòng, không có trong mẫu | mục 13 | đã dựng ở Lát 2, chờ duyệt hình thức | Nghiệm thu hình thức Lát 2 |
+| Lọc máy in ở Lịch giao | mục 13 | Đã duyệt 2026-12-25: hiện chip `Đang lọc: <máy in>` ở cả Tháng và Tuần, bấm hoặc phím Delete để bỏ; số đếm trạng thái và ô tổng theo máy in đang lọc | Không chặn |
+| Đổi máy in và gán thợ in theo lô | mục 13 | Đã duyệt 2026-12-25: hỏi xác nhận với mọi vai trò qua `#pwConfirmModal`, nêu số lệnh và giá trị mới | Không chặn |
+| Độ tương phản chữ ở trang Văn phòng | mục 13 | Đã duyệt 2026-12-25: chữ có nội dung (ngày, nhãn trường, tên khách, dòng phụ, chữ gợi ý) dùng `--ink-secondary` để đạt 4,5:1 ở Sáng và Tối; giữ nguyên giá trị `--ink-muted` cho biểu tượng, viền và mục bị khóa. Ở Tối, nút xác nhận đỏ dùng chữ `--btn-primary-ink`, diện tích và nhãn loại tệp dùng `--navy-text`. Mẫu Office đổi cùng lúc | Không chặn |
 | `--qa --mock` thiếu `--qa-actor` mở trang Đăng nhập | mục 6 | đang mở trang Đăng nhập, chờ duyệt | Không chặn |
 
 #### Lát 0 · Dữ liệu, quyền và kiểm thử

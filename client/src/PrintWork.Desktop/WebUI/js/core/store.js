@@ -13,14 +13,14 @@ export const API = {
   // PUT {table_id?, patch} -> the same after the save. patch is {columns} with table_id "orders", or any of the other fields without it.
   // DELETE -> defaults for every table, units kept.
   uiLayout: "/local/api/ui-layout",
-  orderStatistics: "/local/api/order-statistics", // GET ?from=YYYY-MM-DD&through=YYYY-MM-DD -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, rows}
+  orderStatistics: "/local/api/order-statistics", // GET ?from=YYYY-MM-DD&through=YYYY-MM-DD -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, catalogs_unavailable?, rows}
   orders: "/local/api/orders", // GET (scope All, 3 merged status streams) -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, rows}
   // GET -> {file_generation, order, post_process_ids, file_versions, events, nas_status}
   // DELETE ?expected_revision= -> 204 (draft only)
   // PATCH {expected_revision, customer_name?, performer_username?, performer_display_name?, received_date?, expected_delivery_at? (null clears),
   //        printer_id? (draft only), material_id?, width_mm?, height_mm?, quantity?, post_process_ids?, notes?, reason_code?, reason_text?} -> same as GET, plus row: the WebOrderRow after the save (so do the actions below)
   order: (id) => "/local/api/orders/" + encodeURIComponent(id),
-  orderAction: (id, action) => "/local/api/orders/" + encodeURIComponent(id) + "/" + action, // POST publish|complete|reopen|cancel|soft-delete|seen|change-printer {reason_code?, reason_text?, expected_revision, printer_id?}
+  orderAction: (id, action) => "/local/api/orders/" + encodeURIComponent(id) + "/" + action, // POST publish|complete|reopen|cancel|soft-delete|change-printer {reason_code?, reason_text?, expected_revision, printer_id?}
   // POST {items: [{id, expected_revision}] (at most 50, duplicate: any number), reason_code?, reason_text?}
   //   publish | reopen | cancel | soft-delete | delete-drafts | change-printer {printer_id} | patch-fields {performer_username, performer_display_name}
   //     -> {succeeded: [{id}], failed: [{id, code, error_code}], unprocessed_ids?}
@@ -105,9 +105,13 @@ export async function call(method, path, body) {
   if (ended) return never;
   if (method !== "GET") store.emit("write", { path, body, done: out.ok, failed: !out.ok, data: out.data });
   if (method !== "GET" && out.data.row) applyRow(out.data.row);
+  if (out.data.catalogs_unavailable) store.emit("catalogs", false);
   if (out.status === 426) store.emit("upgrade-required");
   return out;
 }
+
+// The order moved on since it was read: what is on screen has to be read again.
+export const isStale = (res) => res.status === 409 || (res.data || {}).error_code === "order_immutable_in_status";
 
 export function errorText(res) {
   const d = res.data || {};
@@ -217,6 +221,7 @@ export const store = {
   truncated: false,
   generation: 0,
   catalogs: null,
+  namesMissing: false, // Core could not read the catalogs: rows and details may lack printer, material and finish names
   dropzone: [],
   on(evt, fn) {
     if (!listeners.has(evt)) listeners.set(evt, []);
@@ -287,6 +292,7 @@ async function loadRows(path) {
   store.loadId = res.data.load_id || null;
   store.complete = res.data.complete === true;
   store.truncated = res.data.truncated === true;
+  if (!res.data.catalogs_unavailable) store.emit("catalogs", true);
   store.emit("rows");
   return res;
 }
@@ -308,18 +314,26 @@ function applyRow(row) {
   store.emit("rows");
 }
 
+// An answer that was asked for before the tray last changed is dropped, or it would bring a removed file back.
+let trayGen = 0;
+export function setTray(items) {
+  trayGen++;
+  store.dropzone = items;
+  store.emit("dropzone");
+}
 export async function loadDropzone() {
+  const gen = ++trayGen;
   const res = await call("GET", API.dropzoneFiles);
-  if (res.ok && Array.isArray(res.data.items)) {
-    store.dropzone = res.data.items;
-    store.emit("dropzone");
-  }
+  if (gen === trayGen && res.ok && Array.isArray(res.data.items)) setTray(res.data.items);
   return res;
 }
 
 export async function loadCatalogs() {
   const res = await call("GET", API.catalogs);
-  if (res.ok) store.catalogs = res.data;
+  if (res.ok) {
+    store.catalogs = res.data;
+    store.emit("catalogs", true);
+  }
   return res;
 }
 

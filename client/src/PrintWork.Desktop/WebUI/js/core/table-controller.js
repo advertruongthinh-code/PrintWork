@@ -620,6 +620,9 @@ export function createTable(o) {
     e.preventDefault();
   }
   o.wrap.addEventListener("keydown", onKey);
+  // The ring sits on the box around the table: inside it the sticky header and columns would cover it.
+  o.wrap.addEventListener("focus", () => o.wrap.parentNode.classList.toggle("kbd-focus", o.wrap.matches(":focus-visible")));
+  o.wrap.addEventListener("blur", () => o.wrap.parentNode.classList.remove("kbd-focus"));
 
   o.thead.addEventListener("click", (e) => {
     const b = e.target.closest("button");

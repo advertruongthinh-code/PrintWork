@@ -1,6 +1,7 @@
 // Batch actions on the right of the Orders bottom bar (mockup renderOrderBatchGroup): one confirm, chunks of 50, a result per row.
 // Only rows the server confirmed lose their selection; refused rows and rows without an answer stay selected.
 import { API, $, t, el, ico, clear, call, errorText, store, fmtDateTime } from "../core/store.js";
+import { missingToPublish } from "../core/order-fields.js";
 import { setNotice } from "../core/notice-bar.js";
 import { closePopover, showToast, requestConfirm, popItem, popTitle, popSep } from "../core/confirm-modal.js";
 import { openMenu } from "../core/popover-menu.js";
@@ -39,7 +40,7 @@ export function showOutcome(label, summary, lines, o) {
     { role: "dialog", label: title, alignRight: true, minWidth: 340, markAnchor: false, returnTo: o.returnTo });
 }
 
-// ctx: {bar, table, wrap, reload(), isManager()}
+// ctx: {bar, table, wrap, reload(), isManager(), locked()}
 export function createBatchBar(ctx) {
   const { bar, table } = ctx;
   let busy = false;
@@ -50,32 +51,50 @@ export function createBatchBar(ctx) {
   const editable = (r) => r.status === "draft" || open(r); // the server refuses edits to done and cancelled orders
   const codeText = (code) => errorText({ status: 400, data: { error_code: code } });
 
+  // One request. Orders of a duplicate batch without a known result are only sent again after an explicit yes.
+  async function post(action, items, body) {
+    const send = (extra) => call("POST", API.batch(action), Object.assign({ items }, body, extra));
+    const res = await send();
+    if (res.data.error_code !== "duplicate_in_progress") return res;
+    const ids = res.data.order_ids || [];
+    return (await requestConfirm({ message: t("Batch_DuplicateRepeatConfirm", ids.length) + " (" + codesOf(ids) + ")", danger: true })) ? send({ allow_repeat: true }) : res;
+  }
+  // From the detail panel: the batch route too, because it cannot create the copy twice. order: {id, code, revision}
+  async function duplicateOne(order) {
+    const res = await post("duplicate", [{ id: order.id, expected_revision: order.revision }]);
+    syncDuplicates();
+    if (!res.ok) { showToast(errorText(res)); return; }
+    const { state, code } = readOutcome([order], res.data).get(order.id);
+    showToast(state === "ok" ? t("Office_ActionDone", t("Batch_Duplicate"), order.code) : order.code + ": " + (state === "failed" ? codeText(code) : t("Office_DupWaiting")));
+  }
+
   async function run(action, label, picked, o) {
     if (busy || !picked.length) return;
     // A menu opened before a reload still holds the old rows: send the revisions now on screen.
     const now = new Map(store.rows.map((r) => [r.id, r]));
-    const list = picked.map((r) => now.get(r.id) || r);
-    const needsReason = Boolean(o.group) && !ctx.isManager() && list.some(published);
+    const all = picked.map((r) => now.get(r.id) || r);
+    // The server refuses a draft with an empty required field without naming it, so those are named here and stay behind.
+    const outcome = new Map();
+    if (action === "publish") all.forEach((r) => { const m = missingToPublish(r); if (m.length) outcome.set(r.id, { state: "failed", text: t("Office_PublishMissing", m.join(", ")) }); });
+    const skipped = outcome.size;
+    const list = all.filter((r) => !outcome.has(r.id));
+    if (!list.length) { report(label, all, outcome, null); return; }
+    const needsReason = Boolean(o.group) && !ctx.isManager() && (action === "soft-delete" || list.some(published));
     let reason = { reason_code: null, reason_text: null };
     if (o.ask || needsReason) {
-      reason = await requestConfirm({ message: o.message || t("Office_BatchConfirm", label, list.length), danger: o.danger, reasonGroup: o.group, requireReason: needsReason });
+      reason = await requestConfirm({ message: (o.message || t("Office_BatchConfirm", label, list.length)) + (skipped ? " " + t("Office_PublishSkipped", skipped) : ""), danger: o.danger, reasonGroup: o.group, requireReason: needsReason });
       if (!reason) return;
     }
     busy = true;
     render(table.selected);
     const items = list.map((r) => ({ id: r.id, expected_revision: r.revision }));
-    const outcome = new Map(items.map((i) => [i.id, { state: "pending" }]));
+    items.forEach((i) => outcome.set(i.id, { state: "pending" }));
     const step = action === "duplicate" ? items.length : MAX_ITEMS;
     let stopText = null;
     for (let at = 0; at < items.length && stopText === null; at += step) {
       if (bar.firstChild) bar.firstChild.textContent = t("Office_BatchRunning", at, items.length);
       const part = items.slice(at, at + step);
-      const send = (extra) => call("POST", API.batch(action), Object.assign({ items: part }, reason, o.fields, extra));
-      let res = await send();
-      if (res.data.error_code === "duplicate_in_progress") {
-        const ids = res.data.order_ids || [];
-        if (await requestConfirm({ message: t("Batch_DuplicateRepeatConfirm", ids.length) + " (" + codesOf(ids) + ")", danger: true })) res = await send({ allow_repeat: true });
-      }
+      const res = await post(action, part, Object.assign({}, reason, o.fields));
       if (res.ok) readOutcome(part, res.data).forEach((v, id) => outcome.set(id, v));
       else {
         stopText = errorText(res);
@@ -85,8 +104,8 @@ export function createBatchBar(ctx) {
     }
     if (action === "duplicate") syncDuplicates();
     busy = false;
-    table.select(items.filter((i) => outcome.get(i.id).state !== "ok").map((i) => i.id));
-    report(label, list, outcome, stopText);
+    table.select(all.filter((r) => outcome.get(r.id).state !== "ok").map((r) => r.id));
+    report(label, all, outcome, stopText);
     ctx.reload();
   }
 
@@ -123,14 +142,19 @@ export function createBatchBar(ctx) {
       popSep(),
       item(t("Btn_CancelOrder"), rows.filter((r) => r.status !== "cancelled"), "cancel", { group: "cancel_delete", danger: true }),
       item(t("Office_BatchDeleteDrafts"), rows.filter((r) => r.status === "draft"), "delete-drafts", { danger: true }),
-      item(t("Btn_SoftDelete"), rows.filter(published), "soft-delete", { group: "cancel_delete", danger: true })
+      item(t("Btn_SoftDelete"), rows.filter((r) => r.status === "cancelled"), "soft-delete", { group: "cancel_delete", danger: true })
     ].filter(Boolean), { minWidth: 200, alignRight: true, label: t("Office_BatchStatusTip") });
   }
 
+  let drawn = "";
   function render(ids) {
     const picked = new Set(ids);
     rows = picked.size >= 2 ? store.rows.filter((r) => picked.has(r.id)) : [];
     const show = rows.length >= 2;
+    // A reload that changes nothing here must not replace a button under the pointer; run() looks the revisions up again.
+    const now = JSON.stringify([rows.map((r) => [r.id, r.status]), busy, ctx.locked()]);
+    if (show && now === drawn) return;
+    drawn = show ? now : "";
     bar.classList.toggle("hidden", !show);
     $("ordersLeftActions").classList.toggle("is-compact-for-batch", show);
     const focused = bar.contains(document.activeElement) ? document.activeElement.id : "";
@@ -154,7 +178,7 @@ export function createBatchBar(ctx) {
       icon.appendChild(ico(iconName, 14, 1.6));
       b.appendChild(icon);
       b.appendChild(el("span", "btn-txt", label));
-      b.disabled = busy || !list.length;
+      b.disabled = busy || !list.length || ctx.locked();
       b.addEventListener("click", (e) => { e.stopPropagation(); act(b); });
       bar.appendChild(b);
     };
@@ -164,13 +188,13 @@ export function createBatchBar(ctx) {
     mk("ordBatchPerformerBtn", "", "user-16", t("Office_BatchPerformer"), t("Office_BatchPerformerTip"), live, (b) => openPicker(b, performerOptions(), {
       alignRight: true, label: t("Office_BatchPerformerTip"), free: t("Office_OtherPerformer"),
       onPick: (x) => run("patch-fields", t("Office_BatchPerformer"), live, {
-        group: "edit", message: t("Office_BatchPerformerConfirm", x.label, live.length), fields: { performer_username: x.value, performer_display_name: x.label }
+        ask: true, group: "edit", message: t("Office_BatchPerformerConfirm", x.label, live.length), fields: { performer_username: x.value, performer_display_name: x.label }
       })
     }), true);
     mk("ordBatchPrinterBtn", "", "pen-16", t("Batch_ChangePrinter"), t("Office_BatchPrinterTip"), live, (b) => openPicker(b, activePrinters().map((p) => ({ value: p.id, label: printerLabel(p), name: p.name })), {
       alignRight: true, label: t("Office_BatchPrinterTip"),
       onPick: (x) => run("change-printer", t("Batch_ChangePrinter"), live, {
-        group: "change_printer", message: t("Office_BatchChangePrinterConfirm", x.name, live.length), fields: { printer_id: x.value }
+        ask: true, group: "change_printer", message: t("Office_BatchChangePrinterConfirm", x.name, live.length), fields: { printer_id: x.value }
       })
     }), true);
     mk("ordBatchStateBtn", "", "list-16", t("Col_Status"), t("Office_BatchStatusTip"), rows, statusMenu, true);
@@ -222,7 +246,8 @@ export function createBatchBar(ctx) {
   // The pending ones need nothing from the user, so they share a line; each uncertain one is checked on its own.
   function showDuplicates(batches) {
     waiting = batches.length;
-    dupKeys.forEach((key) => setNotice(key, null));
+    const open = batches.filter((b) => b.status === "uncertain").map((b) => "dup-" + b.batch_op_id);
+    dupKeys.filter((key) => open.indexOf(key) < 0).forEach((key) => setNotice(key, null));
     const pending = batches.filter((b) => b.status !== "uncertain");
     setNotice("dup-pending", pending.length ? { tab: "orders", text: t("Office_DupPending", pending.length), detail: detailOf(pending) } : null);
     dupKeys = batches.filter((b) => b.status === "uncertain").map((b) => {
@@ -239,5 +264,5 @@ export function createBatchBar(ctx) {
     });
   }
 
-  return { render, syncDuplicates, replayed };
+  return { render, syncDuplicates, replayed, duplicateOne };
 }

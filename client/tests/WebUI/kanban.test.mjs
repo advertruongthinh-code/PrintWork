@@ -49,6 +49,18 @@ test("four columns with their orders; operators have the workshop screens only",
   assert.deepEqual(app.errors, []);
 });
 
+test("the board tells missing catalogs with a retry, and an operator can sign out", async () => {
+  await app.openBoard({ rows: 60, catalogsDown: 1 });
+  await shows("catalogs");
+  await app.control({ catalogs_down: false });
+  await app.click('[data-notice="catalogs"] button');
+  await gone("catalogs");
+  await app.click("#roleBtn");
+  await app.eval("(Array.from(document.querySelectorAll('#sharedPopover .gh-menu-item')).pop().click(), true)");
+  await app.until(() => app.eval("document.readyState === 'complete' && !document.getElementById('mainPane')"), "sign-in page");
+  assert.deepEqual(app.errors, []);
+});
+
 test("grouping, sorting, folding and pins are applied and come back with the account", async () => {
   await app.openBoard({ rows: 60 });
   await wide();

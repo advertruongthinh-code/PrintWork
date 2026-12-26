@@ -1,7 +1,7 @@
 // "Chi tiet lenh": preview + SMB open on top, Info / History tabs below, editable fields, footer actions and Save.
 // Each selection loads GET /local/api/orders/{id}; a response is applied only while id, session and request generation still
 // match. Edits live in a draft over the loaded revision: a newer server revision is compared with it, never overwritten.
-import { API, $, t, el, ico, clear, call, errorText, store, badge, fmtDate, fmtDateTime, fmtShort, fmtAreaUnit, units, dimFromMm, dimToMm, orderImageUrl, time12, isoFromMs, addDays, loadCatalogs, isOverdue } from "../core/store.js";
+import { API, $, t, el, ico, clear, call, isStale, errorText, store, badge, fmtDate, fmtDateTime, fmtShort, fmtAreaUnit, units, dimFromMm, dimToMm, orderImageUrl, time12, isoFromMs, addDays, loadCatalogs, isOverdue } from "../core/store.js";
 import { requestConfirm, showToast, openPopover, closePopover, popItem, popTitle, popSep, REASON_LABEL } from "../core/confirm-modal.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import * as fields from "../core/order-fields.js";
@@ -19,8 +19,8 @@ function allowed(status, role) {
   const office = role === "manager" || role === "coordinator";
   const coord = role === "coordinator";
   if (status === "draft") return { publish: office, cancel: office, deleteDraft: office };
-  if (status === "sync" || status === "ready") return { complete: office, completeReason: coord, cancel: office, cancelReason: coord, softDelete: office, delReason: coord };
-  if (status === "done") return { reopen: office, reopenReason: coord, cancel: office, cancelReason: coord, softDelete: office, delReason: coord };
+  if (status === "sync" || status === "ready") return { complete: office || status === "ready", completeReason: coord, cancel: office, cancelReason: coord };
+  if (status === "done") return { reopen: office, reopenReason: coord, cancel: office, cancelReason: coord };
   if (status === "cancelled") return { softDelete: office, delReason: coord };
   return {};
 }
@@ -69,6 +69,10 @@ const TIMES = [540, 615, 870, 975, 1020]; // quick picks of the mockup, minutes 
 const minutesOf = (ms) => { const d = new Date(ms + 7 * 3600000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
 const atVn = (iso, minutes) => Date.parse(iso + "T00:00:00+07:00") + minutes * 60000;
 
+// [message row, problem, control]
+const MARKS = [["rpPathErr", "path", "rpPathInput"], ["rpCustErr", "customer", "rpCustInput"], ["rpDueErr", "due", "rpDueBtn"], ["rpReceivedErr", "received", ""], ["rpDoneErr", "done", "rpDoneAtBtn"],
+  ["rpPrinterErr", "printer", "rpPrinterBtn"], ["rpMaterialErr", "material", "rpMaterialBtn"], ["rpSizeErr", "size", "rpWInput"], ["rpPerformerErr", "performer", "rpPerformerBtn"]];
+
 export function initInspector(app) {
   let ids = [];
   let detail = null; // OrderDetailResponse the draft is based on
@@ -79,6 +83,7 @@ export function initInspector(app) {
   let saving = false;
   let missedEvent = false;
   let asking = false;
+  let toPublish = false; // Publish was refused for missing fields: they stay marked until they are filled
   let tab = "info";
   let reqGen = 0;
   let passive = false;
@@ -123,6 +128,7 @@ export function initInspector(app) {
   function discard() {
     reqGen++;
     detail = base = draft = conflict = failure = null;
+    toPublish = false;
   }
 
   // opts.passive: shown as a side effect of something else, which does not count as opening the order.
@@ -202,7 +208,7 @@ export function initInspector(app) {
     store.emit("opened", ord); // whatever waited for the user to open this order is dealt with
     if (marking === ord || !ord.published_at) return;
     if ((ord.status !== "pending" || ord.seen_at) && !(rowById(ord.id) || {}).urgent) return; // over or seen before; with an alert Core still wants to know that it was opened
-    if (ord.performer_username !== store.user.username) return;
+    if (role() !== "operator" || ord.performer_username !== store.user.username) return;
     marking = ord;
     const res = await call("POST", API.orderAction(ord.id, "seen"), { expected_file_version: ord.file_version });
     if (!res.ok) marking = null; // no confirmation, so the next time it is opened tries again
@@ -490,6 +496,7 @@ export function initInspector(app) {
     area.id = "rpAreaReadout";
     hero.appendChild(area);
     b.appendChild(hero);
+    b.appendChild(errorRow("rpCustErr", "pw-err-flush"));
 
     const received = ord.received_date || null;
     const late = isOverdue({ status: draft.status, due_sort: draft.due }, store.todayIso) ? " pw-danger" : "";
@@ -498,6 +505,7 @@ export function initInspector(app) {
     b.appendChild(row(t("Office_Col_Due"), ro ? fixed(dueText, "num" + late) : pick("rpDueBtn", dueText, (btn) => openMoment(btn, draft.due === null ? null : draft.due * 1000, (ms) => ({ due: ms === null ? null : ms / 1000 }), { from: firstDay, fallback: firstDay, clear: true }), "num" + late)));
     b.appendChild(errorRow("rpDueErr"));
     b.appendChild(row(t("Col_ReceivedDate"), fixed(received && fmtDate(received), "num pw-muted")));
+    b.appendChild(errorRow("rpReceivedErr"));
     if (draft.status === "done") {
       const doneText = draft.doneAt ? fmtDateTime(draft.doneAt) : "";
       b.appendChild(row(t("Col_DoneAt"), !isOffice() || conflict ? fixed(doneText, "num") : pick("rpDoneAtBtn", doneText, (btn) => openMoment(btn, draft.doneAt, (ms) => ({ doneAt: ms }), { from: addDays(store.todayIso, -4), fallback: store.todayIso }), "num")));
@@ -507,7 +515,9 @@ export function initInspector(app) {
     const printer = draft.printer ? nameOf("printers", draft.printer) : "";
     const material = draft.material ? nameOf("materials", draft.material) : "";
     b.appendChild(row(t("Col_Printer"), ro ? fixed(printer) : pick("rpPrinterBtn", printer, openPrinters)));
+    b.appendChild(errorRow("rpPrinterErr"));
     b.appendChild(row(t("Office_Material"), ro ? fixed(material) : pick("rpMaterialBtn", material, openMaterials)));
+    b.appendChild(errorRow("rpMaterialErr"));
     if (ro) b.appendChild(row(t("Office_DimsQty"), fixed(dimsText(), "num")));
     else {
       const grid = el("div", "dim-grid");
@@ -529,7 +539,7 @@ export function initInspector(app) {
     chips.setAttribute("role", "group");
     chips.setAttribute("aria-label", t("Col_PostProcesses"));
     const known = catalog("post_processes").filter((p) => draft.finishes.indexOf(p.id) >= 0 || (!ro && p.active !== false)).map((p) => p.id);
-    known.concat(draft.finishes.filter((id) => known.indexOf(id) < 0)).forEach((id) => {
+    known.forEach((id) => { // an id without a name cannot be shown; it stays in the draft
       const on = draft.finishes.indexOf(id) >= 0;
       if (ro) { chips.appendChild(el("span", "pp-chip active ro", nameOf("post_processes", id))); return; }
       const c = el("button", "pp-chip" + (on ? " active" : ""), nameOf("post_processes", id));
@@ -546,6 +556,7 @@ export function initInspector(app) {
     b.appendChild(el("div", "rp-section-sep"));
     const performer = draft.performerName || draft.performer;
     b.appendChild(row(t("Col_Performer"), ro ? fixed(performer) : pick("rpPerformerBtn", performer, openPerformers)));
+    b.appendChild(errorRow("rpPerformerErr"));
     b.appendChild(row(t("Kanban_Assignee"), fixed(ord.assignee_display_name || ord.assignee_username, "pw-muted")));
     if (role() === "manager") b.appendChild(row(t("Office_ZoneShort"), fixed(zoneLabel(ord.last_network_zone), "pw-zone")));
     let note = fixed(draft.note, "pw-wrap");
@@ -625,8 +636,8 @@ export function initInspector(app) {
   }
 
   // ---------- Save ----------
-  function problems() {
-    const p = fields.problems(draft.status !== "draft", base, draft);
+  function problems(publishing) {
+    const p = publishing ? fields.publishProblems(base, draft) : fields.problems(draft.status !== "draft", base, draft);
     p.size = p.width || p.height || p.qty;
     const received = detail.order.received_date;
     if (!same(draft.doneAt, base.doneAt) && (draft.doneAt > Date.now() || (received && isoFromMs(draft.doneAt) < received))) p.done = t("Detail_DoneAtOutOfRange");
@@ -680,7 +691,7 @@ export function initInspector(app) {
     if (!here()) return failed;
     render();
     if (failed && (failed.status === 403 || failed.status === 404)) refresh(); // the reload tells whether it is still ours to see
-    else if (again || (failed && failed.status === 409)) await refresh();
+    else if (again || (failed && isStale(failed))) await refresh();
     if (failed && !conflict) showToast(errorText(failed));
     return failed;
   }
@@ -705,6 +716,19 @@ export function initInspector(app) {
     openPopover(btn, [popTitle(t(files.length ? "Dialog_SelectReadyFile" : "Office_EmptyTray"))].concat(items.length ? scroller(items) : []), { focus: true, alignRight: true });
   }
 
+  // Every missing field is marked at its place and the first one gets the focus; nothing is sent.
+  function readyToPublish() {
+    toPublish = true;
+    tab = "info";
+    render();
+    const bad = MARKS.find(([id]) => $(id) && $(id).textContent);
+    toPublish = Boolean(bad);
+    if (!bad) return true;
+    showToast(t("Office_PublishIncomplete", detail.order.code));
+    if ($(bad[2])) $(bad[2]).focus();
+    return false;
+  }
+
   function footer() {
     const ord = detail.order;
     const p = allowed(draft.status, role());
@@ -712,32 +736,36 @@ export function initInspector(app) {
     f.id = "rpFooter";
     const line = el("div", "rp-footer-row");
     const acts = el("div", "rp-footer-actions");
-    const mk = (cls, iconName, labelKey, fn) => {
+    const mk = (cls, iconName, labelKey, action, opts) => {
       const b = el("button", "btn adaptive-btn w-footer-act " + cls);
       b.type = "button";
+      b.dataset.act = action;
       b.dataset.tip = t(labelKey);
       const bi = el("span", "btn-ico");
       bi.appendChild(ico(iconName, 13, 1.6));
       b.appendChild(bi);
       b.appendChild(el("span", "btn-txt", t(labelKey)));
-      b.addEventListener("click", fn);
+      b.addEventListener("click", opts.run || act(action, labelKey, opts));
       acts.appendChild(b);
     };
-    const mkIcon = (iconName, labelKey, fn) => {
-      const b = el("button", "btn-icon pw-ico-danger pw-ring");
+    const mkIcon = (iconName, labelKey, action, opts) => {
+      const b = el("button", "btn-icon pw-ring" + (opts.danger ? " pw-ico-danger" : ""));
       b.type = "button";
+      b.dataset.act = action;
       b.dataset.tip = t(labelKey);
       b.setAttribute("aria-label", t(labelKey));
       b.appendChild(ico(iconName, 13, 1.6));
-      b.addEventListener("click", fn);
+      b.addEventListener("click", act(action, labelKey, opts));
       acts.appendChild(b);
     };
     const act = (action, labelKey, opts) => async () => {
+      if (action === "publish" && !readyToPublish()) return;
       const ok = await requestConfirm({ message: t("Office_ConfirmAction", t(labelKey), ord.code), danger: opts.danger, reasonGroup: opts.group, requireReason: Boolean(opts.reason) });
       if (!ok || !detail || detail.order.id !== ord.id) return;
-      // Publishing sends the order to the workshop, so unsaved edits go in first.
-      if (action === "publish" && dirtyKeys().length && !(await save())) return;
+      // The workshop and the copy get what is on screen, so unsaved edits go in first.
+      if ((action === "publish" || action === "duplicate") && dirtyKeys().length && !(await save())) return;
       const now = detail.order;
+      if (action === "duplicate") { app.views.orders.duplicateOne(now); return; }
       const res = action === "delete"
         ? await call("DELETE", API.order(now.id) + "?expected_revision=" + encodeURIComponent(now.revision))
         : await call("POST", API.orderAction(now.id, action), { expected_revision: now.revision, expected_file_version: now.file_version, reason_code: ok.reason_code, reason_text: ok.reason_text });
@@ -745,22 +773,23 @@ export function initInspector(app) {
       const one = res.ok && Array.isArray(res.data.results) ? res.data.results[0] : null;
       if (!res.ok || (one && one.status !== "completed")) {
         showToast(errorText(one ? { status: 409, data: { error_code: one.error_code } } : res));
-        if (one || res.status === 409) refresh();
+        if (one || isStale(res)) refresh();
         return;
       }
       showToast(t("Office_ActionDone", t(labelKey), now.code));
       if (!detail || detail.order.id !== now.id) return;
       if (action === "delete" || action === "soft-delete") gone(); else refresh();
     };
-    if (p.publish) mk("btn-primary", "send-16", "Btn_Publish", act("publish", "Btn_Publish", {}));
+    if (p.publish) mk("btn-primary", "send-16", "Btn_Publish", "publish", {});
     if (role() === "operator") {
       acts.classList.add("is-wide");
-      if (!onCard() && app.views.kanban && app.views.kanban.canComplete(ord.id)) mk("btn-success-ghost sec", "check", "Btn_Complete", () => app.views.kanban.complete([ord.id]));
-    } else if (p.complete) mk("btn-success-ghost sec", "check", "Btn_Complete", act("complete", "Btn_Complete", { group: "complete", reason: p.completeReason }));
-    if (p.reopen) mk("sec", "reopen-16", "Btn_Reopen", act("reopen", "Btn_Reopen", { group: "reopen", reason: p.reopenReason }));
-    if (p.cancel) mk("btn-danger-ghost sec", "cancel-16", "Btn_CancelOrder", act("cancel", "Btn_CancelOrder", { danger: true, group: "cancel_delete", reason: p.cancelReason }));
-    if (p.deleteDraft) mkIcon("trash-16", "Office_DeleteDraft", act("delete", "Office_DeleteDraft", { danger: true }));
-    if (p.softDelete) mkIcon("trash-16", "Btn_SoftDelete", act("soft-delete", "Btn_SoftDelete", { danger: true, group: "cancel_delete", reason: p.delReason }));
+      if (!onCard() && app.views.kanban && app.views.kanban.canComplete(ord.id)) mk("btn-success-ghost sec", "check", "Btn_Complete", "complete", { run: () => app.views.kanban.complete([ord.id]) });
+    } else if (p.complete) mk("btn-success-ghost sec", "check", "Btn_Complete", "complete", { group: "complete", reason: p.completeReason });
+    if (p.reopen) mk("sec", "reopen-16", "Btn_Reopen", "reopen", { group: "reopen", reason: p.reopenReason });
+    if (p.cancel) mk("btn-danger-ghost sec", "cancel-16", "Btn_CancelOrder", "cancel", { danger: true, group: "cancel_delete", reason: p.cancelReason });
+    if (isOffice()) mkIcon("copy", "Batch_Duplicate", "duplicate", {});
+    if (p.deleteDraft) mkIcon("trash-16", "Office_DeleteDraft", "delete", { danger: true });
+    if (p.softDelete) mkIcon("trash-16", "Btn_SoftDelete", "soft-delete", { danger: true, group: "cancel_delete", reason: p.delReason });
     line.appendChild(acts);
     if (canEdit(detail) || (isOffice() && draft.status === "done")) {
       const s = el("button", "btn adaptive-btn w-footer-save");
@@ -789,13 +818,18 @@ export function initInspector(app) {
       s.disabled = !on || saving;
     }
     if ($("rpAreaReadout")) $("rpAreaReadout").textContent = areaText();
-    const p = problems();
-    [["rpPathErr", p.path], ["rpDueErr", p.due], ["rpDoneErr", p.done], ["rpSizeErr", p.size]].forEach(([id, found]) => {
-      const msg = found || "";
+    const p = problems(toPublish && draft.status === "draft");
+    if (!toPublish) p.customer = p.material = ""; // told by the toast of Save
+    MARKS.forEach(([id, key, control]) => {
+      const msg = p[key] || "";
       const n = $(id);
       if (!n) return;
       if (n.textContent !== msg) n.textContent = msg;
       n.classList.toggle("hidden", !msg);
+      const c = $(control);
+      if (!c) return;
+      c.setAttribute("aria-invalid", String(Boolean(msg)));
+      c.setAttribute("aria-describedby", id);
     });
   }
 

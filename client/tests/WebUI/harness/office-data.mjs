@@ -34,7 +34,7 @@ export function projectOrder(o, includeZone) {
     revision: o.revision || 1,
     file_version: o.file_version || 0,
     file_generation: o.file_generation || null,
-    path_source_type: o.path_source_type || "dropzone",
+    path_source_type: o.path_source_type === undefined ? "dropzone" : o.path_source_type,
     code: o.order_code || o.code,
     version: draft ? null : "V" + o.file_version,
     version_sort: draft ? 0 : o.file_version,

@@ -97,10 +97,14 @@ function connect(port, path) {
           client.on(method, fn);
         });
       },
+      // Over a blank page: a late reply (409 stale_window) makes the old document replace itself, which aborts the way to the new one.
       async navigate(url) {
-        const loaded = client.once("Page.loadEventFired", 15000);
-        await client.send("Page.navigate", { url });
-        await loaded;
+        for (const to of ["about:blank", url]) {
+          const loaded = client.once("Page.loadEventFired", 15000);
+          const { errorText } = await client.send("Page.navigate", { url: to });
+          if (errorText) throw new Error("Page.navigate " + to + ": " + errorText);
+          await loaded;
+        }
       },
       async eval(expression) {
         const r = await client.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });

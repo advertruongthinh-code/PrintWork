@@ -91,7 +91,7 @@ test("a published order needs a reason, and its printer goes through change-prin
   assert.equal(await app.eval("document.querySelector('tr.row-editing [data-edit-field=\"printer\"]').textContent"), "Roland VG3");
   await app.click('tr.row-editing [data-edit-field="customer"]');
   await app.key("Enter");
-  await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "reason dialog");
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "reason dialog");
   assert.equal((await writes()).length, 0);
   await app.click("#pwConfirmCard .btn-primary");
   const sent = await app.until(async () => { const w = await writes(); return w.length === 2 ? w : null; }, "two writes");

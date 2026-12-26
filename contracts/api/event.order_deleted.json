@@ -1,0 +1,16 @@
+{
+  "event": "order_deleted",
+  "response": {
+    "alert_kind|null": "null",
+    "file_version|null": "null",
+    "network_zone?": "string",
+    "old_performer_username|null": "null",
+    "order_ids?": [
+      "integer"
+    ],
+    "order_id|null": "integer",
+    "session_id|null": "null",
+    "target_username|null": "null",
+    "type": "string"
+  }
+}

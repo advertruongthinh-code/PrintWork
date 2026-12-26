@@ -411,6 +411,17 @@ try {
       throw "cargo clippy production unwrap/expect check failed with exit code $LASTEXITCODE."
     }
 
+    # The contract on main: api_contract.rs refuses a breaking change against it, so editing contracts/api by hand on the
+    # branch does not hide one.
+    $contractBase = Join-Path $root '.dev\api-contract-base'
+    if (Test-Path -LiteralPath $contractBase) { Remove-Item -LiteralPath $contractBase -Recurse -Force }
+    New-Item -ItemType Directory -Force $contractBase | Out-Null
+    $baseCommit = & git -C $root merge-base origin/main HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'API contract gate: no merge-base with origin/main; run git fetch origin main (CI: fetch-depth 0)' }
+    foreach ($file in @(& git -C $root ls-tree -r --name-only $baseCommit -- contracts/api)) {
+      & git -C $root show "${baseCommit}:$file" | Set-Content -LiteralPath (Join-Path $contractBase (Split-Path -Leaf $file))
+    }
+    $env:API_CONTRACT_BASE = $contractBase
     & cargo test --workspace --features printwork-server/test-hooks
     if ($LASTEXITCODE -ne 0) {
       throw "cargo test --workspace --features printwork-server/test-hooks failed with exit code $LASTEXITCODE."

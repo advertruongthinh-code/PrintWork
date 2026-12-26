@@ -1,0 +1,7 @@
+{
+  "endpoint": "DELETE /api/catalogs/materials/{id}",
+  "response": {
+    "action": "string",
+    "id": "integer"
+  }
+}
