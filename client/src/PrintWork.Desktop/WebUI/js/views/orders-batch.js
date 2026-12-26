@@ -4,7 +4,7 @@
 import { API, $, t, el, ico, clear, call, errorText, store, fmtDateTime } from "../core/store.js";
 import { missingToPublish } from "../core/order-fields.js";
 import { setNotice } from "../core/notice-bar.js";
-import { closePopover, showToast, requestConfirm, popItem, popTitle, popSep } from "../core/confirm-modal.js";
+import { closePopover, showToast, requestConfirm, askText, popItem, popTitle, popSep } from "../core/confirm-modal.js";
 import { openMenu } from "../core/popover-menu.js";
 import { activePrinters, printerLabel, performerOptions, openPicker } from "./orders-menus.js";
 
@@ -85,7 +85,7 @@ export function createBatchBar(ctx) {
     const needsReason = Boolean(o.group) && !ctx.isManager() && (action === "soft-delete" || list.some(published));
     let reason = { reason_code: null, reason_text: null };
     if (o.ask || needsReason) {
-      reason = await requestConfirm({ message: (o.message || t("Office_BatchConfirm", label, list.length)) + (skipped ? " " + t("Office_PublishSkipped", skipped) : ""), danger: o.danger, reasonGroup: o.group, requireReason: needsReason });
+      reason = await requestConfirm({ message: (o.message || askText(action, list.length)) + (skipped ? " " + t("Office_PublishSkipped", skipped) : ""), danger: o.danger, reasonGroup: o.group, requireReason: needsReason });
       if (!reason) return;
     }
     busy = true;
@@ -191,7 +191,7 @@ export function createBatchBar(ctx) {
     mk("ordBatchPerformerBtn", "", "user-16", t("Office_BatchPerformer"), t("Office_BatchPerformerTip"), live, (b) => openPicker(b, performerOptions(), {
       alignRight: true, label: t("Office_BatchPerformerTip"),
       onPick: (x) => run("patch-fields", t("Office_BatchPerformer"), live, {
-        ask: true, group: "edit", message: t("Office_BatchPerformerConfirm", x.label, live.length), fields: { performer_username: x.value, performer_display_name: x.label }
+        ask: true, group: "edit", message: t(live.some(published) ? "Office_BatchPerformerPublishedConfirm" : "Office_BatchPerformerConfirm", x.label, live.length), fields: { performer_username: x.value, performer_display_name: x.label }
       })
     }), true);
     mk("ordBatchPrinterBtn", "", "pen-16", t("Batch_ChangePrinter"), t("Office_BatchPrinterTip"), live, (b) => openPicker(b, activePrinters().map((p) => ({ value: p.id, label: printerLabel(p), name: p.name })), {

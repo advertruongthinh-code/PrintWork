@@ -29,7 +29,7 @@
     {
       "id": "office-orders",
       "title": "2. Tiếp nhận & Điều phối lệnh sản xuất",
-      "screens": ["office-orders", "office-admin"],
+      "screens": ["office-orders"],
       "roles": ["manager", "coordinator"],
       "sections": [
         {
@@ -98,8 +98,77 @@
       ]
     },
     {
+      "id": "catalog-admin",
+      "title": "5. Danh mục máy in, vật liệu & gia công",
+      "screens": ["office-admin"],
+      "roles": ["manager", "coordinator"],
+      "sections": [
+        {
+          "heading": "Thêm & sửa máy in, gia công",
+          "body": "Mở 'Danh mục' ở thanh bên, mục 'Máy in & Gia công'. Bảng máy in và bảng gia công nằm chung một màn hình, sửa trực tiếp trong ô.",
+          "bullets": [
+            "Thêm mới: điền dòng cuối bảng rồi nhấn Enter. Máy in cần đủ mã, tên và khổ tối đa từ 100 đến 100000 mm.",
+            "Sửa tên hoặc khổ tối đa: gõ vào ô rồi nhấn Enter hoặc bấm ra ngoài để lưu, nhấn Esc để trả lại chữ cũ. Mã máy in không đổi được sau khi tạo.",
+            "Tên mới hiện trên mọi lệnh chưa chốt; báo cáo tháng đã chốt giữ tên cũ."
+          ]
+        },
+        {
+          "heading": "Ma trận máy in và vật liệu",
+          "body": "Bấm mũi tên ở cột 'Vật liệu tương thích' của máy in, đánh dấu các vật liệu máy đó in được rồi bấm 'Lưu'.",
+          "bullets": [
+            "Gõ tên vào ô 'Thêm vật liệu mới...' để tạo vật liệu. Vật liệu vừa tạo được đánh dấu sẵn, vẫn phải bấm 'Lưu' để gắn với máy in.",
+            "Hai nút cạnh tên vật liệu dùng để đổi tên và để xóa hoặc ngừng dùng. Đánh dấu 'Hiện mục ngừng dùng' để thấy và khôi phục vật liệu đã ngừng.",
+            "Đóng bảng chọn khi chưa lưu thì PrintWork hỏi trước khi bỏ thay đổi."
+          ]
+        },
+        {
+          "heading": "Xóa, ngừng dùng & khôi phục",
+          "body": "Chọn dòng (giữ Ctrl để chọn nhiều dòng) rồi bấm 'Xóa / Ngừng dùng'. Mục chưa lệnh nào dùng bị xóa hẳn, không lấy lại được. Mục đang được dùng chuyển sang 'Ngừng dùng': lệnh cũ giữ nguyên, lệnh mới không chọn được nữa.",
+          "bullets": [
+            "Chọn mục đã ngừng dùng rồi bấm 'Khôi phục' để dùng lại.",
+            "Khi người khác vừa sửa cùng một mục, PrintWork hiện hai bản để so sánh. Bấm 'Lấy bản máy chủ' để bỏ phần đang sửa, hoặc 'Xác nhận áp dụng lại' để ghi phần đang sửa."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "system-access",
+      "title": "6. Phiên hệ thống & Ánh xạ AD",
+      "screens": ["office-system"],
+      "roles": ["manager"],
+      "sections": [
+        {
+          "heading": "Xem & thu hồi phiên đăng nhập",
+          "body": "Mục 'Phiên hệ thống' liệt kê các máy đang đăng nhập, kèm vai trò, máy trạm, 'Nguồn đăng nhập' và 'Nguồn gần nhất'. Dòng đầu cho biết số phiên ở Văn phòng, Xưởng và Internet ngoài.",
+          "bullets": [
+            "Chọn một hoặc nhiều dòng rồi bấm 'Thu hồi phiên'. Các máy đó phải đăng nhập lại ngay. Phiên có nhãn 'Phiên này' là của bạn và không thu hồi được bằng cách này.",
+            "'Thu hồi toàn bộ phiên' ngắt mọi máy, gồm cả máy bạn đang dùng.",
+            "Đổi nhóm của một người trong AD chưa có hiệu lực với phiên đang mở. Muốn đổi quyền ngay thì thu hồi phiên của người đó."
+          ]
+        },
+        {
+          "heading": "Gán vai trò theo tài khoản và nhóm AD",
+          "body": "Mục 'Ánh xạ AD' quyết định ai được vào PrintWork và với vai trò nào, theo SID của tài khoản hoặc nhóm trong Windows. Chỉ mở được qua mạng nội bộ Văn phòng.",
+          "bullets": [
+            "Thêm: điền dòng cuối bảng, chọn 'Nhóm AD' hoặc 'Người dùng', chọn vai trò rồi nhấn Enter. Gỡ: chọn dòng rồi bấm 'Xóa / Ngừng dùng'.",
+            "Thay đổi chỉ có hiệu lực sau khi bấm 'Lưu ánh xạ AD'. Bấm 'Hoàn tác' để bỏ các thay đổi chưa lưu.",
+            "Phải luôn còn ít nhất một Quản lý sản xuất. Không gán được nhóm quá rộng như Domain Users.",
+            "Một tài khoản khớp hai vai trò khác nhau, hoặc không khớp dòng nào, thì không đăng nhập được."
+          ]
+        },
+        {
+          "heading": "Khi lưu ánh xạ AD",
+          "body": "Đổi SID, loại hoặc vai trò sẽ thu hồi các phiên đang mở, kể cả ở xưởng, nên lưu ngoài ca in. Chỉ đổi 'Tên hiển thị AD' thì các phiên được giữ nguyên.",
+          "bullets": [
+            "Máy chủ chỉ nhận lưu trong 15 phút đầu sau khi đăng nhập. Quá thời gian này, hãy đăng xuất, đăng nhập lại rồi sửa.",
+            "Nếu mất kết nối khi đang lưu, hãy đăng nhập lại và đọc lại bảng trước khi sửa tiếp. PrintWork không tự gửi lại."
+          ]
+        }
+      ]
+    },
+    {
       "id": "shortcuts-troubleshoot",
-      "title": "5. Phím tắt & Xử lý sự cố thường gặp",
+      "title": "7. Phím tắt & Xử lý sự cố thường gặp",
       "screens": ["help"],
       "roles": ["manager", "coordinator", "operator"],
       "sections": [

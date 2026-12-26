@@ -927,7 +927,7 @@ function bind() {
 
 async function init() {
   applyStaticText();
-  setTheme("auto");
+  setTheme(document.documentElement.dataset.theme || "auto"); // the host sent the saved one
   bind();
   takeEndReason();
   syncSubmitState();

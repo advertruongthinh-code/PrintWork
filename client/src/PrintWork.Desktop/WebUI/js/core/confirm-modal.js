@@ -1,7 +1,7 @@
 // Shared overlay layer of the Office shell: #sharedPopover, #pwConfirmModal with REASON_GROUPS, toast and tooltip.
 import { $, el, ico, clear, t } from "./store.js";
 
-// Reason codes per action, docs/domain.md (same groups as the approved mockup).
+// Reason codes per action, docs/domain.md (same groups and order as the approved mockup: the first one is preselected).
 // Literal keys so the compat gate can check each one against Strings.resx.
 export const REASON_LABEL = {
   manager_override: () => t("Reason_manager_override"),
@@ -20,9 +20,9 @@ export const REASON_GROUPS = {
   edit: ["customer_file_updated", "print_defect_reprint", "printer_maintenance_switch", "printer_load_balance", "data_entry_correction"],
   replace_file: ["customer_file_updated", "print_defect_reprint", "data_entry_correction"],
   change_printer: ["printer_maintenance_switch", "printer_load_balance", "data_entry_correction"],
-  complete: ["late_completion_cover", "data_entry_correction"],
-  reopen: ["print_defect_reprint", "customer_file_updated", "data_entry_correction"],
-  cancel_delete: ["customer_cancelled", "duplicate_order", "data_entry_correction"]
+  complete: ["data_entry_correction", "late_completion_cover"],
+  reopen: ["customer_file_updated", "print_defect_reprint", "data_entry_correction"],
+  cancel_delete: ["data_entry_correction", "customer_cancelled", "duplicate_order"]
 };
 export const hasValidCustomReason = (text) => (String(text || "").trim().match(/[\p{L}\p{N}]/gu) || []).length >= 5;
 
@@ -117,43 +117,79 @@ document.addEventListener("mousedown", (e) => {
 
 // ---------- Toast ----------
 let toastTimer = 0;
-export function showToast(msg) {
-  const box = $("pwToast");
-  $("toastMsg").textContent = msg;
-  box.classList.add("show");
+function toastFor(ms) {
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => box.classList.remove("show"), 2600);
+  toastTimer = setTimeout(() => { if ($("pwToast").matches(":hover, :focus-within")) toastFor(400); else $("pwToast").classList.remove("show"); }, ms);
+}
+// Whoever walks to its button with Tab gets the time to arrive.
+document.addEventListener("keydown", (e) => { if (e.key === "Tab" && $("pwToast").matches(".show.has-btn")) toastFor(3200); });
+// askAgain: puts the button "ask again" in the toast, which then stays while the pointer or the focus is on it.
+export function showToast(msg, askAgain) {
+  const box = $("pwToast");
+  const btn = $("toastAskBtn");
+  $("toastMsg").textContent = msg;
+  btn.onclick = askAgain || null;
+  btn.classList.toggle("hidden", !askAgain);
+  box.classList.toggle("has-btn", Boolean(askAgain));
+  box.classList.add("show");
+  toastFor(3200);
 }
 
 // ---------- Tooltip (data-tip, data-kbd) ----------
 export function initTooltips() {
   const tip = $("pwTooltip");
-  let timer = 0;
   let target = null;
-  const hide = () => { clearTimeout(timer); target = null; tip.style.setProperty("display", "none"); };
-  document.addEventListener("mouseover", (e) => {
-    const n = e.target.closest ? e.target.closest("[data-tip]") : null;
-    if (n === target) return;
-    hide();
-    if (!n || n.closest(".popover")) return;
+  const hide = () => { target = null; tip.style.setProperty("display", "none"); };
+  // An open menu or calendar silences the tips of everything outside it, and the open sidebar those of a label that shows in full.
+  const silent = (n) => {
+    if (!n || !n.dataset.tip || !n.offsetWidth) return true;
+    if ([$("sharedPopover"), $("pwWin11Cal")].some((p) => p.classList.contains("open") && !p.contains(n))) return true;
+    const label = n.closest("#mainNav") && !$("pwSidebar").classList.contains("collapsed") && n.querySelector(".sb-txt");
+    return Boolean(label) && label.scrollWidth <= label.clientWidth + 1;
+  };
+  const show = (n) => {
+    if (silent(n)) { hide(); return; }
     target = n;
-    timer = setTimeout(() => {
-      clear(tip);
-      tip.appendChild(document.createTextNode(n.dataset.tip));
-      if (n.dataset.kbd) tip.appendChild(el("kbd", null, n.dataset.kbd));
-      tip.style.setProperty("display", "block");
-      const r = n.getBoundingClientRect();
-      const w = tip.offsetWidth;
-      tip.style.setProperty("left", Math.max(6, Math.min(window.innerWidth - w - 6, r.left + r.width / 2 - w / 2)) + "px");
-      tip.style.setProperty("top", (r.bottom + 6 + tip.offsetHeight > window.innerHeight ? r.top - tip.offsetHeight - 6 : r.bottom + 6) + "px");
-    }, 450);
-  });
-  document.addEventListener("mousedown", hide, true);
+    clear(tip).appendChild(document.createTextNode(n.dataset.tip));
+    if (n.dataset.kbd) tip.appendChild(el("kbd", null, n.dataset.kbd));
+    tip.style.setProperty("display", "block");
+    const r = n.getBoundingClientRect();
+    const w = tip.offsetWidth;
+    tip.style.setProperty("left", Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + "px");
+    tip.style.setProperty("top", (r.bottom + 6 + tip.offsetHeight > window.innerHeight - 8 ? r.top - tip.offsetHeight - 6 : r.bottom + 6) + "px");
+  };
+  const refresh = () => show(Array.from(document.querySelectorAll("[data-tip]:hover")).pop());
+  document.addEventListener("mouseover", (e) => show(e.target.closest ? e.target.closest("[data-tip]") : null));
+  document.documentElement.addEventListener("mouseleave", hide);
+  window.addEventListener("blur", hide);
   document.addEventListener("scroll", hide, true);
+  document.addEventListener("click", () => { if (target) requestAnimationFrame(refresh); });
+  // Ctrl+B and late answers change the tip under a pointer that stands still.
+  new MutationObserver((list) => { if (target && list.some((m) => m.target === target)) show(target); }).observe(document.body, { attributes: true, subtree: true, attributeFilter: ["data-tip"] });
 }
 
 // ---------- Confirm modal ----------
-// cfg: {message, danger, reasonGroup, requireReason}. Resolves {reason_code, reason_text} or null when cancelled.
+// The question before an action. what: the code of one order, or how many orders of a batch.
+const ASK_ONE = {
+  complete: () => t("Office_AskCompleteFormat", 1),
+  reopen: (code) => t("Office_AskReopenFormat", code),
+  cancel: (code) => t("Office_AskCancelFormat", code),
+  delete: (code) => t("Office_AskDeleteDraftFormat", code),
+  "soft-delete": (code) => t("Office_AskSoftDeleteFormat", code),
+  duplicate: (code) => t("Office_AskDuplicateFormat", code)
+};
+const ASK_BATCH = {
+  complete: (n) => t("Office_AskCompleteFormat", n),
+  reopen: (n) => t("Office_AskReopenManyFormat", n),
+  cancel: (n) => t("Office_AskCancelManyFormat", n),
+  "delete-drafts": (n) => t("Office_AskDeleteDraftsFormat", n),
+  "soft-delete": (n) => t("Office_AskSoftDeleteManyFormat", n),
+  duplicate: (n) => t("Office_AskDuplicateManyFormat", n)
+};
+export const askText = (action, what) => (typeof what === "number" ? ASK_BATCH : ASK_ONE)[action](what);
+
+// cfg: {message, danger, reasonGroup, requireReason, suppress}. Resolves {reason_code, reason_text} or null when cancelled;
+// with suppress also {suppress}: "do not ask again" was ticked.
 // One dialog at a time: a second question waits for the answer to the first.
 let asked = Promise.resolve();
 export function requestConfirm(cfg) {
@@ -208,11 +244,22 @@ function ask(cfg) {
             closePopover();
             (code === "custom" ? input : pickBtn).focus();
           }
-        })), { minWidth: pickBtn.offsetWidth, focus: true });
+        })), { minWidth: pickBtn.offsetWidth, focus: true }).querySelector(".pop-item.active").appendChild(ico("check", 13, 2));
       });
       bar.appendChild(pickBtn);
       bar.appendChild(input);
       bar.appendChild(err);
+    }
+    let quiet = null;
+    if (cfg.suppress) {
+      const row = el("div", "confirm-suppress-row");
+      const label = el("label", "confirm-check-label");
+      quiet = el("input");
+      quiet.type = "checkbox";
+      label.appendChild(quiet);
+      label.appendChild(el("span", null, t("Kanban_DontAsk")));
+      row.appendChild(label);
+      bar.appendChild(row);
     }
     const btns = el("div", "confirm-btns");
     const esc = el("button", "btn pw-btn-w92", t("Cert_CancelEsc"));
@@ -234,7 +281,7 @@ function ask(cfg) {
       resolve(result);
     };
     const submit = () => {
-      if (!cfg.requireReason) return done({ reason_code: null, reason_text: null });
+      if (!cfg.requireReason) return done({ reason_code: null, reason_text: null, suppress: Boolean(quiet && quiet.checked) });
       if (picked !== "custom") return done({ reason_code: picked, reason_text: null });
       if (!hasValidCustomReason(input.value)) {
         err.classList.remove("hidden");
@@ -253,7 +300,7 @@ function ask(cfg) {
     ok.addEventListener("click", submit);
     esc.addEventListener("click", () => done(null));
     bar.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && e.target !== esc && e.target !== pickBtn) { e.preventDefault(); submit(); }
+      if (e.key === "Enter" && e.target !== esc) { e.preventDefault(); submit(); }
       else if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();

@@ -191,6 +191,21 @@ test("batch operator and printer changes are confirmed for every role, with the 
   }
 });
 
+test("a batch question says what happens, and the operator question tells of published orders", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  await filter("trang_thai:ready");
+  await selectAll();
+  await app.click("#ordBatchPerformerBtn");
+  await app.click("#sharedPopover [data-pick]");
+  assert.match(await dialog(), /\(g\u1ed3m l\u1ec7nh \u0111\u00e3 ph\u00e1t h\u00e0nh\)\?$/);
+  await app.key("Escape");
+  await filter("trang_thai:draft");
+  await selectAll();
+  await app.click("#ordBatchPerformerBtn");
+  await app.click("#sharedPopover [data-pick]");
+  assert.doesNotMatch(await dialog(), /\(/);
+});
+
 test("every button of the order fits in the panel with its whole text", async () => {
   await app.open({ rows: 60 });
   const all = await rows();

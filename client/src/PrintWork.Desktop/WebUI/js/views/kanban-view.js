@@ -52,6 +52,7 @@ export function initKanban(app) {
   let anchor = null;
   let before = null; // Map(id -> {status, queued}) of the load before
   const busy = new Set(); // being completed
+  let quiet = false; // "do not ask again" was ticked: until this page goes, which signing out also does
   const opened = new Map(); // order id -> revision whose detail the operator opened: its alert is dealt with
   const raised = new Set(); // alerts that arrived since the last load
   let fresh = []; // ids of orders that arrived while this page is open, until opened, over or closed by the operator
@@ -448,7 +449,11 @@ export function initKanban(app) {
   async function complete(ids) {
     const list = ids.map(byId).filter(canComplete);
     if (!list.length || busy.size) return;
-    if (!(await requestConfirm({ message: list.length === 1 ? t("Kanban_CompleteOneConfirm", orderName(list[0])) : t("Kanban_CompleteConfirm", list.length) })) || busy.size) return;
+    if (!quiet) {
+      const answer = await requestConfirm({ message: list.length === 1 ? t("Kanban_CompleteOneConfirm", orderName(list[0])) : t("Kanban_CompleteConfirm", list.length), suppress: true });
+      if (!answer || busy.size) return;
+      quiet = answer.suppress;
+    }
     list.forEach((r) => busy.add(r.id));
     render();
     const got = new Map();
@@ -467,7 +472,7 @@ export function initKanban(app) {
     settled.forEach((r) => selected.delete(r.id));
     if (settled.length === list.length) {
       const queued = list.some((r) => statusOf(r) === "queued");
-      showToast(queued ? t("Msg_OfflineCompleteQueued") : t("Kanban_CompletedToast", list.length));
+      showToast(queued ? t("Msg_OfflineCompleteQueued") : t("Kanban_CompletedToast", list.length), quiet ? askAgain : null);
     } else {
       const line = {
         completed: () => ["ok", "pw-muted", t("Office_BatchResultOk")],
@@ -483,6 +488,12 @@ export function initKanban(app) {
     }
     await reload();
     app.views.inspector.touched(list.map((r) => r.id));
+  }
+
+  function askAgain() {
+    quiet = false;
+    board.querySelector('.k-card[tabindex="0"], [data-fold]').focus({ preventScroll: true }); // the button goes away under the focus
+    showToast(t("Kanban_AskAgainDone"));
   }
 
   // ---------- Offline queue ----------
@@ -651,7 +662,7 @@ export function initKanban(app) {
       if (act.dataset.act === "pin") toggle("pinned_order_ids", id);
       else if (act.dataset.act === "file") openFile(id);
       else if (act.dataset.act === "dismiss") dismiss(id, byId(id).code);
-      else complete([id]);
+      else if (!quiet || e.detail < 2) complete([id]); // the second half of a double click may land on the next card, which nobody is asked about
       return;
     }
     const card = e.target.closest(".k-card");

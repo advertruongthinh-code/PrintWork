@@ -211,6 +211,17 @@ test("the automatic theme follows Windows, also while the page is open", async (
   await page.close();
 });
 
+test("the page starts in the theme the host sent, before any settings are read", async () => {
+  // The update gate never reads the settings, so only the served page can say dark here.
+  const page = await browser.open("update-required", { theme: "dark", ready: "document.querySelector('.upd-actions')" });
+  await page.scheme("light");
+  await page.run(() => { delete document.documentElement.dataset.theme; });
+  await page.reload();
+  await page.until("document.documentElement.dataset.theme && document.querySelector('.upd-actions')");
+  assert.equal(await page.run(() => document.documentElement.dataset.theme), "dark");
+  await page.close();
+});
+
 test("Settings opens only once the server list has loaded, and saving then keeps every server", async () => {
   const page = await browser.open("slow-routes", { ready: "document.documentElement.classList.contains('pw-ready')" });
   assert.equal(await page.run(() => document.getElementById("settingsBtn").disabled), true);

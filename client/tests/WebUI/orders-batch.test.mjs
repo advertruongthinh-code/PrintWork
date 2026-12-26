@@ -52,7 +52,7 @@ test("complete: a 200 with a conflict inside keeps just that row selected and na
   await state("complete");
   await confirmDialog();
   const [sent] = await sentBatches(1);
-  assert.equal(sent.body.reason_code, "late_completion_cover");
+  assert.equal(sent.body.reason_code, "data_entry_correction");
   await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result=\"failed\"]').length === 1"), "result list");
   assert.ok((await app.eval("document.querySelector('#sharedPopover [data-batch-result=\"failed\"]').textContent")).startsWith(mine[3].code));
   assert.equal(await app.eval("document.querySelectorAll('#sharedPopover [data-batch-result=\"ok\"]').length"), mine.length - 1);
