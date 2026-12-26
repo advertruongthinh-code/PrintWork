@@ -173,15 +173,13 @@ test("a file of the tray becomes a draft in the default view and is filled in an
   await page.click("#sharedPopover .pop-item");
   await chosen("rpPrinterBtn");
   await page.click("#rpPerformerBtn");
-  await page.click("#rpPerformerUser");
-  await page.type("an.nv");
-  await page.key("Enter");
+  await page.click("#sharedPopover .pop-item");
   await chosen("rpPerformerBtn");
-  await page.click('#rpFooter [data-act="publish"]');
-  await page.click("#pwConfirmCard .btn-primary");
+  const performer = await page.run(() => document.querySelector("#rpPerformerBtn .pw-ellipsis").textContent);
+  await page.click('#rpFooter [data-act="publish"]'); // complete now: nothing is asked
   await page.until("(async () => (await (await import('/js/core/store.js')).call('GET', '/local/api/orders/" + id + "')).data.order.published_at)()");
   const { order } = (await api("GET", "orders/" + id)).data;
-  assert.deepEqual([order.received_date, order.customer_name, order.width_mm, order.height_mm, order.quantity, order.performer_username, order.file_version], [fixture.todayIso, "Khach tu khay", 500, 700, 2, "an.nv", 1]);
+  assert.deepEqual([order.received_date, order.customer_name, order.width_mm, order.height_mm, order.quantity, order.performer_display_name, order.file_version], [fixture.todayIso, "Khach tu khay", 500, 700, 2, performer, 1]);
   await page.until("(() => { const n = document.querySelector('" + row + " td[data-col-key=version]'); return n && n.textContent === 'v1'; })()"); // still in the week
 });
 

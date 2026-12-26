@@ -141,15 +141,38 @@ test("Complete answers 200 with a conflict inside and is not reported as done", 
   await boot("mgr-1");
   const { id } = await openRow("ready");
   await control({ order: { id, note: "vua doi" } });
-  await clickSelector(page, "#rpFooter .btn-success-ghost");
-  await dialogOpen();
-  await clickSelector(page, "#pwConfirmCard .confirm-btns .btn-primary");
+  await clickSelector(page, "#rpFooter .btn-success-ghost"); // the manager owes no reason, so nothing is asked
   await waitFor(q("#rpNoteInput") + ".value === 'vua doi'", "reloaded");
   assert.equal(await page.eval("Boolean(" + q("#rpHeaderTitle .badge-ready") + ")"), true);
   await clickSelector(page, "#rpFooter .btn-success-ghost");
-  await dialogOpen();
-  await clickSelector(page, "#pwConfirmCard .confirm-btns .btn-primary");
   await waitFor("Boolean(" + q("#rpHeaderTitle .badge-done") + ")", "completed");
+  assert.equal(await page.eval(q("#pwConfirmModal") + ".classList.contains('hidden')"), true);
+  assert.equal(await page.eval(q("#toastMsg") + ".textContent"), "\u0110\u00e3 ho\u00e0n th\u00e0nh 1 l\u1ec7nh");
+});
+
+test("The coordinator gives a reason to complete and none to publish", async () => {
+  await boot("coord-1");
+  await openRow("ready");
+  await clickSelector(page, "#rpFooter [data-act=complete]");
+  await dialogOpen();
+  assert.equal(await page.eval("Boolean(" + q("#pwConfirmCard .confirm-reason-select, #pwConfirmCard [aria-haspopup]") + ")"), true);
+  await press(page, "Escape");
+  assert.equal((await writes()).length, 0);
+});
+
+test("The panel speaks the mockup's words: file state, v0 of a draft, completion time, operators by name", async () => {
+  await boot("mgr-1");
+  await openRow("ready");
+  const badges = await page.eval(q("#rpContent .rp-sync-row") + ".textContent");
+  assert.match(badges, /DS918\+: \u0110\u00e3 \u0111\u1ed3ng b\u1ed9/);
+  await clickSelector(page, "#rpPerformerBtn");
+  assert.deepEqual(await page.eval("[document.querySelectorAll('#sharedPopover .pop-item').length > 0, document.querySelectorAll('#sharedPopover input').length]"), [true, 0]);
+  await press(page, "Escape");
+  await openRow("draft");
+  assert.equal(await page.eval(q("#rpHeaderTitle .cell-ver") + ".textContent"), "v0");
+  await openRow("done");
+  assert.equal(await page.eval(q("#rpDoneAtBtnLbl") + ".textContent"), "Ho\u00e0n th\u00e0nh");
+  assert.equal(await page.eval("Boolean(" + q("#rpTabPanel .prop-row-stack .prop-val-static") + ")"), true);
 });
 
 test("The end of a NAS copy is not a conflict and keeps the caret", async () => {

@@ -974,6 +974,11 @@ namespace PrintWork.Core.Contracts
         public const string OfficeDeleteDraft = "Office_DeleteDraft";
         public const string OfficeDimsQty = "Office_DimsQty";
         public const string OfficeDiscardConfirm = "Office_DiscardConfirm";
+        public const string OfficeDoneCancel = "Office_DoneCancel";
+        public const string OfficeDoneDelete = "Office_DoneDelete";
+        public const string OfficeDonePublish = "Office_DonePublish";
+        public const string OfficeDoneReopen = "Office_DoneReopen";
+        public const string OfficeDoneSoftDelete = "Office_DoneSoftDelete";
         public const string OfficeDowFri = "Office_Dow_Fri";
         public const string OfficeDowMon = "Office_Dow_Mon";
         public const string OfficeDowSat = "Office_Dow_Sat";
@@ -1090,6 +1095,10 @@ namespace PrintWork.Core.Contracts
         public const string OfficeTodayWithDate = "Office_TodayWithDate";
         public const string OfficeToggleAndOr = "Office_ToggleAndOr";
         public const string OfficeTotalArea = "Office_TotalArea";
+        public const string OfficeTipComplete = "Office_TipComplete";
+        public const string OfficeTipPublish = "Office_TipPublish";
+        public const string OfficeTipReopen = "Office_TipReopen";
+        public const string OfficeTipSoftDelete = "Office_TipSoftDelete";
         public const string OfficeUnfreeze = "Office_Unfreeze";
         public const string OfficeUnits = "Office_Units";
         public const string OfficeUnpinDropzone = "Office_UnpinDropzone";

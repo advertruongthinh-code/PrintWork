@@ -80,13 +80,14 @@ test("publishing a draft with gaps marks each one at its field and sends nothing
   assert.deepEqual(await writes(), []);
   await app.type("Khach du");
   assert.equal("rpCustErr" in (await errors()), false); // a filled field loses its mark
-  // Filled in and saved elsewhere: the same button now asks and publishes.
+  // Filled in and saved elsewhere: the same button now publishes, without a question.
   await app.control({ fill_drafts: true, order: { id: row.id, customer_name: "Khach du", material_name: "Canvas", quantity: 2 }, event: "orders_changed", data: { order_ids: [row.id] } });
   await app.until(async () => Object.keys(await errors()).length === 0, "no gaps left");
+  assert.equal(await app.eval("document.querySelector('#rpFooter [data-act=publish]').dataset.tip"), "Ph\u00e1t h\u00e0nh xu\u1ed1ng x\u01b0\u1edfng");
   await app.click('#rpFooter [data-act="publish"]');
-  await dialog();
-  await app.click("#pwConfirmCard .btn-primary");
   await app.until(async () => (await writes()).some((w) => w.path.endsWith("/publish")), "published");
+  assert.equal(await app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden')"), true);
+  await app.until(() => app.eval("document.getElementById('toastMsg').textContent === '\u0110\u00e3 ph\u00e1t h\u00e0nh " + row.code + "'"), "said");
 });
 
 test("a batch leaves incomplete drafts behind and names their gaps", async () => {

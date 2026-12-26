@@ -970,6 +970,11 @@
   <data name="Office_DeleteDraft" xml:space="preserve"><value>Xóa lệnh nháp</value></data>
   <data name="Office_DimsQty" xml:space="preserve"><value>Kích thước &amp; SL</value></data>
   <data name="Office_DiscardConfirm" xml:space="preserve"><value>Có thay đổi chưa lưu. Bỏ thay đổi để chuyển lệnh?</value></data>
+  <data name="Office_DoneCancel" xml:space="preserve"><value>Đã hủy {0}</value></data>
+  <data name="Office_DoneDelete" xml:space="preserve"><value>Đã xóa nháp</value></data>
+  <data name="Office_DonePublish" xml:space="preserve"><value>Đã phát hành {0}</value></data>
+  <data name="Office_DoneReopen" xml:space="preserve"><value>Đã mở lại {0}</value></data>
+  <data name="Office_DoneSoftDelete" xml:space="preserve"><value>Đã xóa lệnh</value></data>
   <data name="Office_Dow_Fri" xml:space="preserve"><value>T6</value></data>
   <data name="Office_Dow_Mon" xml:space="preserve"><value>T2</value></data>
   <data name="Office_Dow_Sat" xml:space="preserve"><value>T7</value></data>
@@ -1086,6 +1091,10 @@
   <data name="Office_TodayWithDate" xml:space="preserve"><value>Hôm nay ({0})</value></data>
   <data name="Office_ToggleAndOr" xml:space="preserve"><value>Bấm để chuyển AND / OR</value></data>
   <data name="Office_TotalArea" xml:space="preserve"><value>Tổng diện tích</value></data>
+  <data name="Office_TipComplete" xml:space="preserve"><value>Hoàn thành lệnh</value></data>
+  <data name="Office_TipPublish" xml:space="preserve"><value>Phát hành xuống xưởng</value></data>
+  <data name="Office_TipReopen" xml:space="preserve"><value>Mở lại lệnh</value></data>
+  <data name="Office_TipSoftDelete" xml:space="preserve"><value>Xóa mềm lệnh</value></data>
   <data name="Office_Unfreeze" xml:space="preserve"><value>Bỏ đóng băng cột</value></data>
   <data name="Office_Units" xml:space="preserve"><value>Đơn vị hiển thị (mm · m²)</value></data>
   <data name="Office_UnpinDropzone" xml:space="preserve"><value>Bỏ ghim khay nhập file</value></data>

@@ -270,7 +270,7 @@ test("the panel is read-only for operators and does not repeat the buttons of th
   await app.until(() => app.eval("Boolean(document.getElementById('rpTabPanel'))"), "detail");
   assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#rpContent input:not([readonly]), #rpContent textarea, #rpContent .prop-val-btn, #rpContent .pp-chip:not(.ro), #rpReplaceFileBtn, #rpSaveBtn, #rpOpenFileBtn, #rpFooter .btn')).map((n) => n.id || n.className)"), []);
   assert.ok((await app.eval("document.getElementById('rpPathInput').value")).startsWith("\\\\192.168.1.10\\SanXuat\\"));
-  assert.match(await text(".rp-sync-row"), /DS918\+: File \u0111\u00e3 s\u1eb5n s\u00e0ng/);
+  assert.match(await text(".rp-sync-row"), /DS918\+: \u0110\u00e3 \u0111\u1ed3ng b\u1ed9/);
   await app.click('[data-tab="calendar"]'); // no cards there: the panel has them
   await app.until(() => app.eval("Boolean(document.getElementById('rpOpenFileBtn')) && document.querySelectorAll('#rpFooter .btn').length === 1"), "buttons in the panel");
   await app.click("#rpFooter .btn");
