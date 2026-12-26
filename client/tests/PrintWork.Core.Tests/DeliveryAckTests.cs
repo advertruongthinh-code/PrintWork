@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
@@ -75,6 +77,179 @@ namespace PrintWork.Core.Tests
                 handler.Requests[0].Body);
             Assert.Equal(DeploymentId.ToString("D"), deployment);
             Assert.Equal(store.LoadConfig().DeviceId, device);
+        }
+
+        // ---- received ------------------------------------------------------------------------------------------------
+
+        [Fact]
+        public async Task Received_goes_out_once_for_pending_orders_still_marked_sent_in_batches_of_50()
+        {
+            using var f = new Server();
+            var rows = Enumerable.Range(1, 60).Select(i => Row(i)).ToList();
+            rows.Add(Row(61, state: "received"));
+            rows.Add(Row(62, state: "seen"));
+            rows.Add(Row(63, status: "done"));
+            var plain = Row(64);
+            plain.MyDelivery = null;
+            rows.Add(plain);
+
+            f.Fail = _ => StubHttpHandler.JsonResponse(HttpStatusCode.BadGateway, "{}");
+            await f.Service.AckReceivedAsync(rows);
+            Assert.Single(f.Acks);
+            f.Fail = null;
+            f.Acks.Clear();
+
+            await f.Service.AckReceivedAsync(rows);
+            await f.Service.AckReceivedAsync(rows);
+
+            Assert.Equal(new[] { 50, 10 }, f.Acks.Select(a => a.Count));
+            Assert.Equal(Enumerable.Range(1, 60).Select(i => "d-" + i), f.Acks.SelectMany(a => a).Select(i => i.DeliveryId));
+            Assert.All(f.Acks.SelectMany(a => a), i => Assert.Equal(("received", false, 1), (i.Milestone, i.QueuedOffline, i.DeliverySeq)));
+        }
+
+        [Fact]
+        public async Task Reconnecting_acks_received_before_completions_and_a_failed_ack_stops_neither_them_nor_the_alerts()
+        {
+            using var f = new Server();
+            f.Rows.Add(Row(1));
+            f.Store.SaveOfflineOutbox(DeploymentId, "in01", new List<OfflineOutboxItem>
+            {
+                new() { ClientOpId = "op-1", Username = "in01", OrderId = 9, ExpectedRevision = 1, ExpectedFileVersion = 1, SyncState = OfflineOutboxItem.SyncStatePending },
+            });
+            f.Attach();
+            await f.Service.OnStreamReadyAsync("in01", 10);
+            Assert.Equal(new[] { "me", "list", "ack received", "complete" }, f.Calls);
+
+            f.Calls.Clear();
+            f.Fail = _ => StubHttpHandler.JsonResponse(HttpStatusCode.NotFound, "{}");
+            WorkshopStreamReadyResult ready = await f.Service.OnStreamReadyAsync("in01", 12);
+            Assert.Equal(new[] { "me", "list", "ack received", "alerts" }, f.Calls);
+            Assert.Equal(new long[] { 5 }, ready.NewUrgentOrderIds);
+        }
+
+        [Theory]
+        [InlineData(403, "network_zone_forbidden")]
+        [InlineData(409, "deployment_mismatch")]
+        [InlineData(426, "client_upgrade_required")]
+        public async Task A_refusal_of_this_session_or_network_pauses_the_acks_until_the_connection_is_checked_again(int status, string code)
+        {
+            using var f = new Server();
+            f.Fail = _ => StubHttpHandler.JsonResponse((HttpStatusCode)status, "{\"error_code\":\"" + code + "\",\"message\":\"x\"}");
+            await f.Service.AckReceivedAsync(Enumerable.Range(1, 60).Select(i => Row(i)));
+            f.Fail = null;
+            int refused = f.Acks.Count;
+            await f.Service.AckReceivedAsync(new[] { Row(1) });
+            Assert.Equal(refused, f.Acks.Count);
+            Assert.True(f.Service.HasWaitingAcks);
+
+            f.Service.ResumeAcks();
+            await f.Service.AckReceivedAsync(new[] { Row(1) });
+            Assert.Equal(refused + 1, f.Acks.Count);
+        }
+
+        [Fact]
+        public async Task The_board_acks_what_it_loads_also_through_events_and_the_fallback_poll()
+        {
+            using var f = new BridgeFixture(d => Give(d, 2));
+            f.SignIn("op-1");
+            await f.SendAsync("GET", "workshop/board", null, 200);
+            await BridgeFixture.WaitAsync(() => f.Data.Orders.Single(o => o.Id == 2).MyDelivery!.State == "received", "ack of the board");
+
+            Give(f.Data, 3);
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed", OrderIds = new List<long> { 3 } });
+            await BridgeFixture.WaitAsync(() => f.Data.Orders.Single(o => o.Id == 3).MyDelivery!.State == "received", "ack of the event");
+
+            Give(f.Data, 8);
+            f.Bridge.OnFallbackPoll();
+            await BridgeFixture.WaitAsync(() => f.Data.Orders.Single(o => o.Id == 8).MyDelivery!.State == "received", "ack of the poll");
+            Assert.All(f.Http.Bodies("POST /api/deliveries/ack"), b => Assert.DoesNotContain("seen", b));
+        }
+
+        private static void Give(OfficeQaDatasetResult data, long id)
+        {
+            OrderListItemResponse order = data.Orders.Single(o => o.Id == id);
+            order.MyDelivery = new MyDelivery { DeliveryId = "d-" + id, DeliverySeq = 1, FileVersion = order.FileVersion, State = "sent", SentAt = 1 };
+            order.DeliverySeq = 1;
+        }
+
+        private static OrderListItemResponse Row(long id, string state = "sent", string status = "pending") => new()
+        {
+            Id = id,
+            Status = status,
+            DeliverySeq = 1,
+            FileVersion = 1,
+            Revision = 2,
+            PublishedAt = 1,
+            PerformerUsername = "in01",
+            MyDelivery = new MyDelivery { DeliveryId = "d-" + id, DeliverySeq = 1, FileVersion = 1, State = state },
+        };
+
+        /// <summary>A server with the ack route in front of an attached WorkshopDeliveryService.</summary>
+        private sealed class Server : IDisposable
+        {
+            private readonly TempDirScope _folder = new();
+            private readonly StubHttpHandler _http;
+
+            public Server()
+            {
+                Store = new LocalConfigStore(_folder.Path);
+                _http = new StubHttpHandler(Answer);
+                Api = new ApiClient(Store, "1.0.0", _http);
+                Api.SetBearerToken("tok", DeploymentId, 1);
+                Service = new WorkshopDeliveryService(Api, Store, new StubSmbProbe());
+                Attach();
+            }
+
+            public LocalConfigStore Store { get; }
+            public ApiClient Api { get; }
+            public WorkshopDeliveryService Service { get; }
+            public List<OrderListItemResponse> Rows { get; } = new();
+            public List<string> Calls { get; } = new();
+            public List<List<DeliveryAckItem>> Acks { get; } = new();
+            public Func<HttpRequestMessage, HttpResponseMessage>? Fail { get; set; }
+            public string Status { get; set; } = "applied";
+
+            public void Attach() => Service.AttachScope(DeploymentId, 1, "in01");
+
+            private HttpResponseMessage Answer(HttpRequestMessage request, string body)
+            {
+                switch (request.RequestUri!.AbsolutePath)
+                {
+                    case "/api/auth/me":
+                        Calls.Add("me");
+                        return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"session_id\":1,\"username\":\"in01\",\"display_name\":\"In 01\",\"role_code\":\"operator\"}");
+                    case "/api/deliveries/ack":
+                        List<DeliveryAckItem> items = Read<DeliveryAckRequest>(body).Items.ToList();
+                        Acks.Add(items);
+                        Calls.Add("ack " + items[0].Milestone);
+                        return Fail?.Invoke(request) ?? Ok(new DeliveryAckResponse
+                        {
+                            Results = items.Select(i => new DeliveryAckResult { DeliveryId = i.DeliveryId, Milestone = i.Milestone, Status = Status }).ToList(),
+                        });
+                    case "/api/orders/batch/complete":
+                        Calls.Add("complete");
+                        return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"succeeded\":[{\"id\":9,\"client_op_id\":\"op-1\",\"revision\":2,\"status\":\"done\",\"file_version\":1}],\"failed\":[]}");
+                    case "/api/orders" when request.RequestUri.Query.Contains("alert_after_event_id"):
+                        Calls.Add("alerts");
+                        return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                            "{\"items\":[],\"alert_events\":[{\"event_id\":12,\"order_id\":5,\"alert_kind\":\"file_replaced\"}],\"alert_cursor\":12,\"alert_has_more\":false}");
+                    case "/api/orders":
+                        Calls.Add("list");
+                        return Ok(new OrderListResponse { Items = Rows });
+                    default:
+                        Calls.Add(request.RequestUri.AbsolutePath);
+                        return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"order_id\":1,\"file_version\":1,\"seen_at\":5,\"revision\":2,\"ignored_stale\":false}");
+                }
+            }
+
+            private static HttpResponseMessage Ok<T>(T body) => StubHttpHandler.JsonResponse(HttpStatusCode.OK, JsonSerializer.Serialize(body, ApiClient.JsonOptions));
+
+            public void Dispose()
+            {
+                Service.Dispose();
+                Api.Dispose();
+                _folder.Dispose();
+            }
         }
 
         private static T Read<T>(string json) => JsonSerializer.Deserialize<T>(json, ApiClient.JsonOptions)!;

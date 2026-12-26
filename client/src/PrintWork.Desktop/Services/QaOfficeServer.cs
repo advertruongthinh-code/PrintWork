@@ -153,6 +153,8 @@ namespace PrintWork.Desktop.Services
             {
                 case "GET auth/me":
                     return Json(200, _me);
+                case "POST deliveries/ack":
+                    return Json(200, new DeliveryAckResponse { Results = body["items"]!.AsArray().Select(i => Ack(i!)).ToList() });
                 case "GET orders":
                     return Page(Visible().Where(o => !query.TryGetValue("status", out string? s) || o.Status == s), query);
                 case "GET order-statistics":
@@ -212,6 +214,36 @@ namespace PrintWork.Desktop.Services
             }
             Apply(action, order, (long?)body["expected_revision"] ?? 0, body);
             return Json(200, DetailOf(order));
+        }
+
+        private DeliveryAckResult Ack(JsonNode item)
+        {
+            var result = new DeliveryAckResult { DeliveryId = (string)item["delivery_id"]!, Milestone = (string)item["milestone"]! };
+            OrderListItemResponse? order = Visible().FirstOrDefault(o => o.MyDelivery?.DeliveryId == result.DeliveryId);
+            if (order?.MyDelivery is not MyDelivery mine)
+            {
+                result.Status = "rejected";
+                result.StatusCode = 404;
+                result.ErrorCode = result.Message = "delivery_not_found";
+                return result;
+            }
+            bool seen = result.Milestone == DeliveryAckItem.Seen;
+            result.Status = (seen ? mine.SeenAt : mine.ReceivedAt) is null ? "applied" : "already_applied";
+            if (result.Status == "applied")
+            {
+                mine.ReceivedAt ??= Tick();
+                mine.State = result.Milestone;
+                if (seen)
+                {
+                    mine.SeenAt = Tick();
+                    mine.SeenQueuedOffline = (bool?)item["queued_offline"] == true;
+                    order.SeenAt ??= mine.SeenAt;
+                }
+            }
+            result.Revision = order.Revision;
+            result.CurrentFileVersion = order.FileVersion;
+            result.CurrentDeliverySeq = order.DeliverySeq;
+            return result;
         }
 
         private HttpResponseMessage Batch(string action, JsonObject body)
@@ -484,7 +516,7 @@ namespace PrintWork.Desktop.Services
 
         private static OrderDetailResponse DetailOf(OrderListItemResponse o)
         {
-            var detail = new OrderDetailResponse { Order = o, FileGeneration = o.FileGeneration, PostProcessIds = o.PostProcessIds, NasStatus = o.NasStatus };
+            var detail = new OrderDetailResponse { Order = o, FileGeneration = o.FileGeneration, PostProcessIds = o.PostProcessIds, NasStatus = o.NasStatus, DeliverySummary = o.DeliverySummary, MyDelivery = o.MyDelivery };
             void Event(string type, string username, string displayName, long at) => detail.Events.Add(new OrderEventRecord
             {
                 Id = o.Id * 10 + detail.Events.Count,

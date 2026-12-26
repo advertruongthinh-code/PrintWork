@@ -137,7 +137,10 @@ namespace PrintWork.Core.Tests
         {
             JsonElement row = await FirstRowAsync("ready");
             JsonElement detail = await SendAsync("GET", "orders/" + Id(row), null, 200);
-            Assert.Equal(new[] { "events", "file_generation", "file_versions", "nas_status", "order", "post_process_ids", "row" }, Names(detail));
+            Assert.Equal(new[]
+            {
+                "deliveries", "delivery_summary", "events", "file_generation", "file_versions", "my_delivery", "nas_status", "order", "post_process_ids", "row",
+            }, Names(detail));
             Assert.Equal(row.GetRawText(), detail.GetProperty("row").GetRawText());
             JsonElement missing = await SendAsync("GET", "orders/999999", null, 404);
             Assert.Equal("order_not_found", missing.GetProperty("error_code").GetString());

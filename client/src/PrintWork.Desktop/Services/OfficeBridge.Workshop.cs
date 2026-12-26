@@ -292,6 +292,7 @@ namespace PrintWork.Desktop.Services
             _workshop!.UpdateObservedOrders(snap.Items
                 .Where(o => o.Status == "pending" && o.PublishedAt is not null && !string.IsNullOrWhiteSpace(o.FileRelPath))
                 .Select(o => new ObservedWorkshopOrder(o.Id, o.FileRelPath!, o.FileVersion, o.FileGeneration, o.PrinterId)).ToList());
+            _ = _workshop.AckReceivedAsync(snap.Items);
             if (arrived.Count != 0)
             {
                 NewOrders?.Invoke(arrived);
@@ -443,6 +444,7 @@ namespace PrintWork.Desktop.Services
             FileGeneration = row.FileGeneration,
             PostProcessIds = row.PostProcessIds,
             NasStatus = row.NasStatus,
+            MyDelivery = row.MyDelivery,
         };
 
         // ---- completion queue ----------------------------------------------------------------------------------------
@@ -658,9 +660,10 @@ namespace PrintWork.Desktop.Services
         {
             try
             {
-                if (_workshop!.Outbox?.PendingInOrder().Count > 0)
+                if (_workshop!.Outbox?.PendingInOrder().Count > 0 || _workshop.HasWaitingAcks)
                 {
                     await _api.GetMeAsync().ConfigureAwait(false);
+                    _workshop.ResumeAcks();
                     await _workshop.FlushOutboxAsync().ConfigureAwait(false);
                     PushOutbox();
                 }
