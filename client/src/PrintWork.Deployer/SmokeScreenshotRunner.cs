@@ -139,7 +139,8 @@ namespace PrintWork.Deployer
         {
             if (screen == "resolve-state-lost")
             {
-                return DeployerSession.MakeAclConfirmWindow("ResolveRun", LocExtension.Get("ResolveRun_StateLost"), Array.Empty<string>());
+                return DeployerSession.MakeAclConfirmWindow("ResolveRun", LocExtension.Get("ResolveRun_StateLost"),
+                    new[] { "/volume1/Setup/PrintWork/deploy-state/journal-0123456789abcdef0123456789abcdef.json" });
             }
 
             bool first = screen == "resolve-nothing";
@@ -147,7 +148,8 @@ namespace PrintWork.Deployer
             var run = new DeploymentJournalRecord("0123456789abcdef0123456789abcdef", first ? "Bootstrap" : "Upgrade", "ead33db8-d1f7-4cd7-aa45-199dd5e9f6aa",
                 first ? null : "1.0.0", "1.1.0", new string('a', 64), "NeedsManualRecovery", started ? "P6" : "P4", started, first ? null : (int?)7, 8, true,
                 first ? null : "printwork-db-1.0.0-s7-20261225T130000Z.sqlite", first ? null : "20261225T130000Z", null, null, 3, "2026-12-25T13:05:00Z",
-                failure: started ? "CanaryFailed: the canary login failed: ad_unavailable" : "StepFailed: docker load failed (exit 1)");
+                failure: started ? "CanaryFailed: the canary login failed: ad_unavailable" : "StepFailed: docker load failed (exit 1)",
+                keptDatabase: screen == "resolve-retry" ? "printwork-db-1.1.0-s8-20261225T140000Z.sqlite" : null);
             bool instead = screen == "resolve-return-instead";
             var seen = new RunInspection(new string('b', 64), false, new[]
             {
@@ -168,7 +170,7 @@ namespace PrintWork.Deployer
                 Alternative = screen == "resolve-keep" ? RunResolution.ReturnToPrevious : null,
             };
             return DeployerSession.MakeAclConfirmWindow("ResolveRun", LocExtension.Format("ResolveRun_" + (instead ? "ReturnInstead" : seen.Way.ToString()), run.PreviousVersion ?? string.Empty, run.TargetVersion),
-                DeployerSession.DescribeRun(run, seen).ToArray());
+                DeployerSession.DescribeRun(run, seen, string.Empty).ToArray());
         }
 
         private static void Capture(Window window, string path)

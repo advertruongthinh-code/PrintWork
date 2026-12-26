@@ -118,7 +118,7 @@ namespace PrintWork.Deployer.Remote.Nas
         /// <summary>How this run can be closed and what the owner has to know. Changes nothing; a given canary logs in once.</summary>
         public async Task<RunInspection> InspectAsync(DeploymentJournalRecord run, CanaryAccount? canary, CancellationToken ct)
         {
-            (string? revision, string? rights) = await ReadRoleMappingAsync(ct).ConfigureAwait(false);
+            (string? revision, string? rights, _) = await ReadRoleMappingAsync(ct).ConfigureAwait(false);
             var seen = new RunInspection(revision, rights is null, await CompareRightsAsync(run, revision, ct).ConfigureAwait(false));
             seen.Way = await FindWayAsync(run, seen, canary, ct).ConfigureAwait(false);
             return seen;
@@ -133,8 +133,8 @@ namespace PrintWork.Deployer.Remote.Nas
 
             // Tried once and not working: the same way again would only fail again.
             bool triedPrevious = run.Failure?.StartsWith(PreviousFailed, StringComparison.Ordinal) == true;
-            seen.PreviousAnswered = await HoldsAsync(() => CheckPreviousAsync(run, mustAnswer: true, ct)).ConfigureAwait(false);
-            if (seen.PreviousAnswered || (!run.StartRequested && !triedPrevious && await HoldsAsync(() => CheckPreviousAsync(run, mustAnswer: false, ct)).ConfigureAwait(false)))
+            seen.PreviousAnswered = await HoldsAsync(() => CheckPreviousAsync(run, seen, mustAnswer: true, ct)).ConfigureAwait(false);
+            if (seen.PreviousAnswered || (!run.StartRequested && !triedPrevious && await HoldsAsync(() => CheckPreviousAsync(run, seen, mustAnswer: false, ct)).ConfigureAwait(false)))
             {
                 seen.ConfigurationLost = !run.StartRequested && run.SnapshotFolder is not null
                     && !await HoldsAsync(() => _snapshots.OpenAsync(run.SnapshotFolder, ct)).ConfigureAwait(false);
@@ -160,12 +160,8 @@ namespace PrintWork.Deployer.Remote.Nas
         /// </summary>
         public async Task ResolveAsync(DeploymentJournalRecord run, RunInspection seen, string actor, Func<CancellationToken, Task> keepAlive, CancellationToken ct)
         {
-            if (!string.Equals(await ReadRoleMappingRevisionAsync(ct).ConfigureAwait(false), seen.RoleMappingRevision, StringComparison.Ordinal))
-            {
-                throw new DeployerException(DeployerErrorCode.RightsChanged, "role-mapping.json changed after the owner saw the rights");
-            }
-
-            if (seen.RightsFileInvalid && !seen.PreviousAnswered && seen.Way is RunResolution.ResumePrevious or RunResolution.ReturnToPrevious)
+            await RequireSeenRightsAsync(seen, ct).ConfigureAwait(false);
+            if (seen.RightsFileInvalid && seen.Way is RunResolution.ResumePrevious or RunResolution.ReturnToPrevious)
             {
                 throw new DeployerException(DeployerErrorCode.RightsFileInvalid, "role-mapping.json is missing or invalid, so the old server would let nobody in");
             }
@@ -174,22 +170,18 @@ namespace PrintWork.Deployer.Remote.Nas
             switch (seen.Way)
             {
                 case RunResolution.ResumePrevious:
+                    RequireLoaded(seen);
                     await ResumeAsync(run, seen, keepAlive, ct).ConfigureAwait(false);
                     how = seen.ConfigurationLost ? "previous-version-resumed;configuration-not-restored" : "previous-version-resumed";
                     break;
                 case RunResolution.KeepNewVersion:
                     // Without the canary: the login was judged when the owner looked, and every try counts against the account.
                     await CheckNewVersionAsync(run, seen, null, ct).ConfigureAwait(false);
-                    if (seen.RightsNotLoaded)
-                    {
-                        throw new DeployerException(seen.RightsFileInvalid ? DeployerErrorCode.RightsFileInvalid : DeployerErrorCode.RightsNotLoaded,
-                            "the server has loaded other rights than role-mapping.json holds");
-                    }
-
                     how = "new-version-kept;login=" + (seen.LoginProven ? "ok" : seen.LoginCode ?? "not-repeated");
                     break;
                 case RunResolution.ReturnToPrevious:
-                    how = "returned-to-previous;before=" + await ReturnAsync(run, seen, keepAlive, ct).ConfigureAwait(false);
+                    run = await ReturnAsync(run, seen, keepAlive, ct).ConfigureAwait(false);
+                    how = "returned-to-previous;before=" + (run.KeptDatabase ?? "none");
                     break;
                 case RunResolution.RetryInstall:
                     await keepAlive(ct).ConfigureAwait(false);
@@ -220,11 +212,37 @@ namespace PrintWork.Deployer.Remote.Nas
                     break;
             }
 
+            if (seen.Way is not (RunResolution.RetryInstall or RunResolution.NothingInstalled))
+            {
+                // Rights saved meanwhile never keep a server down (owner, 2026-12-25): it works with them, and the run stays open until the
+                // owner has seen them.
+                await RequireSeenRightsAsync(seen, ct).ConfigureAwait(false);
+                RequireLoaded(seen);
+            }
+
             // The rights the owner accepted stay readable in the journal.
             how += ";rights=" + (seen.RoleMappingRevision ?? "none")
                 + ";rights-differences=" + (seen.Rights is null ? "unknown" : seen.Rights.Count.ToString(CultureInfo.InvariantCulture));
             await keepAlive(ct).ConfigureAwait(false);
             await _journal.WriteCompletedAsync(run.Resolve(actor, how, _opts.UtcNow()), ct).ConfigureAwait(false);
+        }
+
+        private async Task RequireSeenRightsAsync(RunInspection seen, CancellationToken ct)
+        {
+            if (!string.Equals(await ReadRoleMappingRevisionAsync(ct).ConfigureAwait(false), seen.RoleMappingRevision, StringComparison.Ordinal))
+            {
+                throw new DeployerException(DeployerErrorCode.RightsChanged, "role-mapping.json changed after the owner saw the rights");
+            }
+        }
+
+        // The owner was shown the file. While the server works with something else, that confirmation is not about the rights in use.
+        private static void RequireLoaded(RunInspection seen)
+        {
+            if (seen.RightsNotLoaded)
+            {
+                throw new DeployerException(seen.RightsFileInvalid ? DeployerErrorCode.RightsFileInvalid : DeployerErrorCode.RightsNotLoaded,
+                    "the server has loaded other rights than role-mapping.json holds");
+            }
         }
 
         /// <summary>Who has another role now than before the run; null when that cannot be told. Read-only.</summary>
@@ -286,23 +304,23 @@ namespace PrintWork.Deployer.Remote.Nas
         /// <summary>SHA-256 of the active role-mapping.json; null when there is none.</summary>
         internal async Task<string?> ReadRoleMappingRevisionAsync(CancellationToken ct) => (await ReadRoleMappingAsync(ct).ConfigureAwait(false)).Revision;
 
-        /// <summary>The SHA-256 of the file's bytes and the hash of the permissions in it; the second is null when it is no valid role mapping.</summary>
-        internal async Task<(string? Revision, string? Rights)> ReadRoleMappingAsync(CancellationToken ct)
+        /// <summary>The SHA-256 of the file's bytes, the hash of the permissions in it (null when it is no valid role mapping) and its text.</summary>
+        internal async Task<(string? Revision, string? Rights, string? Text)> ReadRoleMappingAsync(CancellationToken ct)
         {
             string? text = await _shell.ReadTextAsync(_layout.RoleMappingFile, MaxRoleMappingBytes, ct).ConfigureAwait(false);
             if (text is null)
             {
-                return (null, null);
+                return (null, null, null);
             }
 
             string revision = SnapshotService.ComputeRevision(text);
             try
             {
-                return (revision, RoleMappingFile.Parse(text).CanonicalHash());
+                return (revision, RoleMappingFile.Parse(text).CanonicalHash(), text);
             }
             catch (DeployerException)
             {
-                return (revision, null);
+                return (revision, null, text);
             }
         }
 
@@ -381,8 +399,9 @@ namespace PrintWork.Deployer.Remote.Nas
 
         // The old container on the database of P3. After start_requested the database may have changed, so then only an old server that already
         // answers again counts: a return that was cut off after its last step, or one made by hand.
-        private async Task CheckPreviousAsync(DeploymentJournalRecord run, bool mustAnswer, CancellationToken ct)
+        private async Task CheckPreviousAsync(DeploymentJournalRecord run, RunInspection seen, bool mustAnswer, CancellationToken ct)
         {
+            bool notLoaded = false;
             if (run.PreviousVersion is null
                 || !await _shell.ExistsAsync(_layout.DatabaseFile, ct).ConfigureAwait(false)
                 || !string.Equals(await _backup.ContainerImageAsync(ct).ConfigureAwait(false), DeployOperations.ServerImage(run.PreviousVersion), StringComparison.Ordinal))
@@ -397,21 +416,26 @@ namespace PrintWork.Deployer.Remote.Nas
                 {
                     throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "the previous server does not run");
                 }
+
+                string? rights = (await ReadRoleMappingAsync(ct).ConfigureAwait(false)).Rights;
+                notLoaded = rights is null || !health.HasLoaded(rights);
             }
 
             await CheckUnchangedAsync(DeployOperations.ServerImage(run.PreviousVersion), run.DeploymentId, run.SourceSchemaVersion, null,
                 mustBeStopped: false, DeployPhase.None, ct).ConfigureAwait(false);
+            seen.RightsNotLoaded = notLoaded;
         }
 
         private async Task ResumeAsync(DeploymentJournalRecord run, RunInspection seen, Func<CancellationToken, Task> keepAlive, CancellationToken ct)
         {
-            await CheckPreviousAsync(run, mustAnswer: run.StartRequested, ct).ConfigureAwait(false);
+            await CheckPreviousAsync(run, seen, mustAnswer: run.StartRequested, ct).ConfigureAwait(false);
             if (run.StartRequested)
             {
                 return;
             }
 
             string version = run.PreviousVersion!;
+            string image = DeployOperations.ServerImage(version);
             bool start = run.InitiallyRunning == true;
             bool running = await _backup.IsServerRunningAsync(ct).ConfigureAwait(false);
             if (run.SnapshotFolder is not null && !seen.ConfigurationLost && !await _snapshots.IsConfigInPlaceAsync(run.SnapshotFolder, ct).ConfigureAwait(false))
@@ -425,8 +449,7 @@ namespace PrintWork.Deployer.Remote.Nas
                     running = false;
                 }
 
-                await CheckUnchangedAsync(DeployOperations.ServerImage(version), run.DeploymentId, run.SourceSchemaVersion, seen.RoleMappingRevision,
-                    mustBeStopped: true, DeployPhase.None, ct).ConfigureAwait(false);
+                await CheckUnchangedAsync(image, run.DeploymentId, run.SourceSchemaVersion, null, mustBeStopped: true, DeployPhase.None, ct).ConfigureAwait(false);
                 await _snapshots.RestoreConfigAsync(await _snapshots.OpenAsync(run.SnapshotFolder, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
             }
 
@@ -437,19 +460,26 @@ namespace PrintWork.Deployer.Remote.Nas
             else if (start)
             {
                 await keepAlive(ct).ConfigureAwait(false);
-                await CheckUnchangedAsync(null, null, null, seen.RoleMappingRevision, mustBeStopped: false, DeployPhase.None, ct).ConfigureAwait(false);
-                await TryPreviousAsync(run, () => StartPreviousAsync(version, run.DeploymentId, run.SourceSchemaVersion, null, stopProven: true, ct), ct).ConfigureAwait(false);
+
+                // Not left to the start below: a database that is not the old one says nothing against the old version.
+                await CheckUnchangedAsync(image, run.DeploymentId, run.SourceSchemaVersion, null, mustBeStopped: false, DeployPhase.None, ct).ConfigureAwait(false);
+                await TryPreviousAsync(run, () => StartPreviousAsync(version, null, null, null, stopProven: true, ct), ct).ConfigureAwait(false);
+            }
+
+            if (running || start)
+            {
+                await CheckPreviousAsync(run, seen, mustAnswer: true, ct).ConfigureAwait(false);
             }
         }
 
-        // The journal remembers that the previous version does not work either, so that the next look offers another way.
+        // The journal remembers that the previous version does not start or does not work, so that the next look offers another way.
         private async Task TryPreviousAsync(DeploymentJournalRecord run, Func<Task> start, CancellationToken ct)
         {
             try
             {
                 await start().ConfigureAwait(false);
             }
-            catch (DeployerException ex) when (ex.Code == DeployerErrorCode.HealthCheckFailed)
+            catch (DeployerException ex) when (ex.Code is DeployerErrorCode.HealthCheckFailed or DeployerErrorCode.StepFailed)
             {
                 await _journal.WriteIntentAsync(run.WithUpdate("NeedsManualRecovery", run.CompletedPhase, utcNow: _opts.UtcNow(),
                     failure: PreviousFailed + ex.Message + "; before that: " + (run.Failure ?? "none")), ct).ConfigureAwait(false);
@@ -490,7 +520,9 @@ namespace PrintWork.Deployer.Remote.Nas
                 }
 
                 seen.LoginProven = login.LoggedIn;
-                seen.LoginCode = login.ErrorCode;
+
+                // It goes into the journal, which has to stay readable whatever the server answers.
+                seen.LoginCode = login.LoggedIn ? null : DeployPlanner.ServerCode(login.ErrorCode);
             }
         }
 
@@ -499,7 +531,7 @@ namespace PrintWork.Deployer.Remote.Nas
         {
             var now = new RunInspection(seen.RoleMappingRevision, seen.RightsFileInvalid, seen.Rights);
             if ((!seen.NewVersionAnswered && await HoldsAsync(() => CheckNewVersionAsync(run, now, null, ct)).ConfigureAwait(false))
-                || (!seen.PreviousAnswered && await HoldsAsync(() => CheckPreviousAsync(run, mustAnswer: true, ct)).ConfigureAwait(false)))
+                || (!seen.PreviousAnswered && await HoldsAsync(() => CheckPreviousAsync(run, now, mustAnswer: true, ct)).ConfigureAwait(false)))
             {
                 throw new DeployerException(DeployerErrorCode.RunChanged, "a server that was down when the owner decided answers again");
             }
@@ -522,8 +554,8 @@ namespace PrintWork.Deployer.Remote.Nas
             await _shell.RequireSha256Async(_layout.BackupFile(run.BackupId), run.BackupSha256, ct).ConfigureAwait(false);
         }
 
-        // Every step can be repeated: a return that was cut off is offered again and starts over. Returns where the replaced database is kept.
-        private async Task<string> ReturnAsync(DeploymentJournalRecord run, RunInspection seen, Func<CancellationToken, Task> keepAlive, CancellationToken ct)
+        // Every step can be repeated: a return that was cut off is offered again and starts over. The answer names the replaced database.
+        private async Task<DeploymentJournalRecord> ReturnAsync(DeploymentJournalRecord run, RunInspection seen, Func<CancellationToken, Task> keepAlive, CancellationToken ct)
         {
             await CheckWayBackAsync(run, ct).ConfigureAwait(false);
             string image = DeployOperations.ServerImage(run.PreviousVersion!);
@@ -534,7 +566,12 @@ namespace PrintWork.Deployer.Remote.Nas
             await keepAlive(ct).ConfigureAwait(false);
             await RequireStillDownAsync(run, seen, ct).ConfigureAwait(false);
             await StopServerAsync(ct).ConfigureAwait(false);
-            string kept = await KeepCurrentDatabaseAsync(run, image, ct).ConfigureAwait(false);
+            if (await KeepCurrentDatabaseAsync(run, image, ct).ConfigureAwait(false) is string kept && run.KeptDatabase?.Contains(kept) != true)
+            {
+                // Before it is replaced: should the old version not start either, the owner still has to learn where the later orders are.
+                run = run.WithUpdate(run.IntendedPhase, run.CompletedPhase, utcNow: _opts.UtcNow(), keptDatabase: run.KeptDatabase is null ? kept : run.KeptDatabase + ", " + kept);
+                await _journal.WriteIntentAsync(run, ct).ConfigureAwait(false);
+            }
 
             await keepAlive(ct).ConfigureAwait(false);
             await _shell.RequireSha256Async(stage, staged, ct).ConfigureAwait(false);
@@ -546,16 +583,21 @@ namespace PrintWork.Deployer.Remote.Nas
             await _snapshots.RestoreReleaseManifestAsync(snapshot, ct).ConfigureAwait(false);
 
             await keepAlive(ct).ConfigureAwait(false);
-            await ComposeUpAsync(DeployPhase.None, ct).ConfigureAwait(false);
-            await TryPreviousAsync(run, () => RequireHealthyAsync(run.PreviousVersion!, ct), ct).ConfigureAwait(false);
-            return kept;
+            await TryPreviousAsync(run, async () =>
+            {
+                await ComposeUpAsync(DeployPhase.None, ct).ConfigureAwait(false);
+                await RequireHealthyAsync(run.PreviousVersion!, ct).ConfigureAwait(false);
+            }, ct).ConfigureAwait(false);
+            await CheckPreviousAsync(run, seen, mustAnswer: true, ct).ConfigureAwait(false);
+            return run;
         }
 
-        private async Task<string> KeepCurrentDatabaseAsync(DeploymentJournalRecord run, string image, CancellationToken ct)
+        // null: there was none.
+        private async Task<string?> KeepCurrentDatabaseAsync(DeploymentJournalRecord run, string image, CancellationToken ct)
         {
             try
             {
-                return await _backup.BackUpAsync(run.TargetVersion, run.DeploymentId!, image, BackupReason.PreRestore, ct).ConfigureAwait(false) ?? "none";
+                return await _backup.BackUpAsync(run.TargetVersion, run.DeploymentId!, image, BackupReason.PreRestore, ct).ConfigureAwait(false);
             }
             catch (DeployerException ex) when (ex.Code == DeployerErrorCode.BackupInvalid)
             {

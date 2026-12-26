@@ -38,6 +38,9 @@ namespace PrintWork.Deployer.Core.Services
 
         private static readonly Regex ServerCodeRegex = new Regex(@"\A[a-z_]{1,40}\z", RegexOptions.CultureInvariant);
 
+        /// <summary>The error code a server answered with, or "unknown" when the text is none: what is logged or stored is never its free text.</summary>
+        public static string ServerCode(string? code) => code is not null && ServerCodeRegex.IsMatch(code) ? code : "unknown";
+
         private readonly IDeployOperations _ops;
         private readonly IServerProbe _probe;
         private readonly DeployLockService _locks;
@@ -439,8 +442,7 @@ namespace PrintWork.Deployer.Core.Services
                     continue;
                 }
 
-                string code = result.ErrorCode is not null && ServerCodeRegex.IsMatch(result.ErrorCode) ? result.ErrorCode : "unknown";
-                throw new DeployerException(DeployerErrorCode.CanaryFailed, "the canary login failed: " + code, DeployPhase.P7);
+                throw new DeployerException(DeployerErrorCode.CanaryFailed, "the canary login failed: " + ServerCode(result.ErrorCode), DeployPhase.P7);
             }
 
             throw new CanaryAttentionException("the canary credentials were rejected " + MaxCanaryAttempts + " times");

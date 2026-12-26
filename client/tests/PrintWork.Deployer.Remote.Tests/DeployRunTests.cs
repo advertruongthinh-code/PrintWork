@@ -481,6 +481,174 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.NotNull(w.Unfinished());
         }
 
+        [Fact]
+        public async Task Rights_edited_between_the_stop_and_the_snapshot_are_a_change_and_never_the_rights_of_before()
+        {
+            World w = NewWorld();
+            string edited = StatefulNas.DefaultMapping.Replace("\"operator\"", "\"manager\"");
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (!after && w.Nas.Commands[index].Args.Any(a => a.StartsWith(".backup ", StringComparison.Ordinal)))
+                {
+                    w.Nas.Put(StatefulNas.Mapping, edited, "0640");
+                }
+            };
+            DeployResult r = await w.DeployAsync();
+            Assert.Equal((DeployOutcome.RollbackFailed, DeployPhase.P3, DeployerErrorCode.RoleMappingInvalid), (r.Outcome, r.LastPhase, r.Code));
+            Assert.Contains("rights differ for Production Dept.: operator before, manager now", r.Warnings);
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+            Assert.Equal(edited, w.Nas.LoadedMapping);
+            Assert.Equal((SnapshotService.ComputeRevision(StatefulNas.DefaultMapping), RoleMappingFile.Parse(StatefulNas.DefaultMapping).CanonicalHash()),
+                (w.Unfinished()!.RoleMappingRevision, w.Unfinished()!.RoleMappingHash));
+
+            w.Restart();
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal((RunResolution.ResumePrevious, "Production Dept."), (seen.Way, seen.Rights!.Single().Name));
+            await w.ResolveAsync(seen);
+            Assert.EndsWith(";rights-differences=1", w.Nas.Journals().Single().Resolution, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task A_lost_answer_to_the_stop_does_not_lose_the_warning_about_changed_rights()
+        {
+            World w = NewWorld();
+            string edited = StatefulNas.DefaultMapping.Replace("\"operator\"", "\"manager\"");
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (after && w.Nas.Commands[index].Args.FirstOrDefault() == "stop")
+                {
+                    w.Nas.Put(StatefulNas.Mapping, edited, "0640");
+                    throw new DeployerException(DeployerErrorCode.ConnectionFailed, "no answer");
+                }
+            };
+            DeployResult r = await w.DeployAsync();
+            Assert.Equal((DeployOutcome.RollbackFailed, DeployPhase.P3), (r.Outcome, r.LastPhase));
+            Assert.Contains(r.Warnings, x => x.Contains("the rights changed while the server was down"));
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+            Assert.NotNull(w.Unfinished());
+
+            // No copy was made yet, so nobody can be named, and that is what the owner is told.
+            Assert.Null((await w.InspectAsync()).Rights);
+        }
+
+        [Fact]
+        public async Task A_run_stays_open_while_the_old_server_uses_other_rights_than_the_file_the_owner_saw()
+        {
+            World w = NewWorld();
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (!after && w.Nas.Commands[index].Args.FirstOrDefault() == "load")
+                {
+                    w.Nas.Put(StatefulNas.Mapping, StatefulNas.DefaultMapping.Replace("\"operator\"", "\"manager\""), "0640");
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "load failed");
+                }
+            };
+            await w.DeployAsync();
+            w.Restart();
+
+            // Put back by hand: the file says that nothing changed, the server still works with the edit.
+            w.Nas.Put(StatefulNas.Mapping, StatefulNas.DefaultMapping, "0640");
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal((RunResolution.ResumePrevious, true, 0), (seen.Way, seen.RightsNotLoaded, seen.Rights!.Count));
+            Assert.Equal(DeployerErrorCode.RightsNotLoaded, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen))).Code);
+            Assert.NotNull(w.Unfinished());
+            Assert.True(w.Nas.Running);
+
+            // The way out: a restart, after which the server works with the file.
+            w.Nas.LoadedMapping = RightsOf(w.Nas);
+            await w.ResolveAsync(await w.InspectAsync());
+            Assert.Null(w.Unfinished());
+        }
+
+        // A run that died with the old server stopped, in P4 (nothing written yet) or in P5 (the new configuration is in place).
+        private async Task<World> StoppedWorldAsync(string lastCommand)
+        {
+            World w = NewWorld();
+            bool dead = false;
+            w.Nas.Intercept = (index, after) =>
+            {
+                dead |= after && w.Nas.Commands[index].Args.Contains(lastCommand);
+                if (dead)
+                {
+                    throw new DeployerException(DeployerErrorCode.ConnectionFailed, "gone");
+                }
+            };
+            await w.DeployAsync();
+            w.Restart();
+            Assert.False(w.Nas.Running);
+            return w;
+        }
+
+        [Fact]
+        public async Task Rights_the_old_server_loaded_while_it_was_brought_back_are_checked_before_the_run_is_closed()
+        {
+            World w = await StoppedWorldAsync("load");
+            RunInspection seen = await w.InspectAsync();
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (w.Nas.Commands[index].Args.FirstOrDefault() == "restart")
+                {
+                    w.Nas.Put(StatefulNas.Mapping, after ? StatefulNas.DefaultMapping : StatefulNas.DefaultMapping.Replace("\"operator\"", "\"manager\""), "0640");
+                }
+            };
+            Assert.Equal(DeployerErrorCode.RightsNotLoaded, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen))).Code);
+            Assert.True(w.Nas.Running);
+            Assert.NotNull(w.Unfinished());
+        }
+
+        [Fact]
+        public async Task Rights_saved_right_before_the_stop_of_a_resolution_do_not_keep_the_old_server_down()
+        {
+            World w = await StoppedWorldAsync("config");
+            string edited = StatefulNas.DefaultMapping.Replace("\"operator\"", "\"manager\"");
+
+            // Somebody started the old server by hand, and a manager saves until the very last moment.
+            w.Nas.Running = true;
+            RunInspection seen = await w.InspectAsync();
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (!after && w.Nas.Commands[index].Args.FirstOrDefault() == "stop")
+                {
+                    w.Nas.SaveMappingOnTheServer(edited);
+                }
+            };
+            Assert.Equal(DeployerErrorCode.RightsChanged, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen))).Code);
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+            Assert.Equal((edited, "old compose"), (w.Nas.LoadedMapping, w.Nas.Text(StatefulNas.Compose)));
+
+            w.Restart();
+            seen = await w.InspectAsync();
+            Assert.Equal("Production Dept.", seen.Rights!.Single().Name);
+            await w.ResolveAsync(seen);
+            Assert.Null(w.Unfinished());
+        }
+
+        [Theory]
+        [InlineData("restart")]
+        [InlineData("up")]
+        public async Task An_old_version_whose_container_does_not_start_is_tried_once_and_then_another_way_is_offered(string start)
+        {
+            World w = start == "restart" ? await StoppedWorldAsync("load") : BrokenWorld();
+            if (start == "up")
+            {
+                await w.DeployAsync();
+                w.Restart();
+            }
+
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal(start == "restart" ? RunResolution.ResumePrevious : RunResolution.ReturnToPrevious, seen.Way);
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (!after && w.Nas.Commands[index].Args.Contains(start))
+                {
+                    w.Nas.FailAt = index;
+                }
+            };
+            Assert.Equal(DeployerErrorCode.StepFailed, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen))).Code);
+            Assert.False(w.Nas.Running);
+            Assert.Equal(RunResolution.RetryInstall, (await w.InspectAsync()).Way);
+        }
+
         [Theory]
         [InlineData("{ broken")]
         [InlineData(null)]
@@ -701,6 +869,9 @@ namespace PrintWork.Deployer.Remote.Tests
                     continue;
                 }
 
+                // Once the backup is in use, the journal says where the later orders are.
+                Assert.True(w.Nas.Db.Orders == "order-1,order-2" || w.Unfinished()!.KeptDatabase is not null, where + ": the kept database has no name");
+
                 // The old server already works again: what it took since then must survive the second confirmation.
                 bool alreadyBack = w.Nas.Running && w.Nas.Container == "1.0.0";
                 if (alreadyBack)
@@ -878,6 +1049,21 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal((RunResolution.KeepNewVersion, true, null), (proven.Way, proven.LoginProven, proven.LoginCode));
             await w.ResolveAsync(proven);
             Assert.StartsWith("new-version-kept;login=ok;rights=", w.Nas.Journals().Single().Resolution, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task A_login_answer_that_is_no_code_never_reaches_the_journal()
+        {
+            World w = NewWorld();
+            w.Nas.LoginError = "ad_unavailable";
+            await w.DeployAsync();
+
+            // As long as it is, a journal with it would be too big to be read again, and would block every later run.
+            w.Nas.LoginError = new string('a', 70_000);
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal("unknown", seen.LoginCode);
+            await w.ResolveAsync(seen);
+            Assert.StartsWith("new-version-kept;login=unknown;rights=", w.Nas.Journals().Single().Resolution, StringComparison.Ordinal);
         }
 
         [Theory]

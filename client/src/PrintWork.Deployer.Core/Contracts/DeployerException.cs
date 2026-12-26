@@ -35,6 +35,7 @@ namespace PrintWork.Deployer.Core.Contracts
         AuthenticationFailed,
         UnfinishedRun,
         DeployStateLost,
+        DeployStateNewer,
         RightsChanged,
         RightsNotLoaded,
         RightsFileInvalid,

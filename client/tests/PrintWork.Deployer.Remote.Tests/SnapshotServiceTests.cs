@@ -24,7 +24,7 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         private static Task<DeploySnapshot> Capture(StatefulNas nas) =>
-            Service(nas).CaptureAsync("backup.sqlite", true, StatefulNas.DeploymentId, 7, "1.0.0", true, true, CancellationToken.None);
+            Service(nas).CaptureAsync("backup.sqlite", true, StatefulNas.DeploymentId, 7, "1.0.0", true, true, null, CancellationToken.None);
 
         [Fact]
         public async Task Capture_copies_the_config_for_root_only_and_writes_a_marker_with_every_hash_last()

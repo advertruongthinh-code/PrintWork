@@ -142,6 +142,10 @@ namespace PrintWork.Deployer
             {
                 progressLog.Report("RoleMappingKept");
             }
+            if (mode.Mode == DeployMode.Upgrade && await HasUnloadedRightsAsync(ssh, layout, probe, ct))
+            {
+                progressLog.Report("RightsTakeEffect");
+            }
             DeployResult result = await planner.RunAsync(request, async (attempt, token) =>
             {
                 CanaryAccount? account = attempt == 1 ? canary : await AskCanaryAgainAsync(canary.Username, attempt, token);
@@ -193,6 +197,21 @@ namespace PrintWork.Deployer
             }
 
             return result;
+        }
+
+        // The server only reads role-mapping.json when it starts, so an upgrade puts into effect what somebody edited there before.
+        private async Task<bool> HasUnloadedRightsAsync(ISshSession ssh, NasLayout layout, IServerProbe probe, CancellationToken ct)
+        {
+            try
+            {
+                string? file = await new NasShell(ssh, layout, _caps).ReadTextAsync(layout.RoleMappingFile, 1024 * 1024, ct);
+                return file is not null && !(await probe.GetHealthAsync(NetworkZone.OfficeLan, ct)).HasLoaded(RoleMappingFile.Parse(file).CanonicalHash());
+            }
+            catch (DeployerException)
+            {
+                // Only a notice: P3 stops at a broken file, and a server that does not answer uses no rights.
+                return false;
+            }
         }
 
         /// <summary>The log of this PC, which masks every password this session knows.</summary>

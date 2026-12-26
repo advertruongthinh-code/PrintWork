@@ -319,14 +319,50 @@ namespace PrintWork.Deployer.Remote.Tests
             _answer = false;
             await next.ResolveRunAsync();
             Assert.Equal(damaged, _nas.Text(bad));
+            Assert.Equal(new[] { bad }, Assert.Single(_asked).Facts);
 
             _answer = true;
             await next.ResolveRunAsync();
             Assert.False(next.HasPendingRun, next.DataFeedback);
+            Assert.Contains(" INFO deploy-state-recreated files=" + bad + "\n", Log, StringComparison.Ordinal);
             string aside = _nas.Nodes.Keys.Single(k => k.StartsWith(bad + ".unreadable-", StringComparison.Ordinal));
             Assert.Matches(@"\.unreadable-[0-9]{8}T[0-9]{6}Z\z", aside);
             Assert.Equal(damaged, _nas.Text(aside));
             Assert.NotNull(_nas.Text(good));
+        }
+
+        [Fact]
+        public async Task A_journal_of_a_newer_deployer_is_not_damaged_and_never_set_aside()
+        {
+            using (DeployerSession session = Open())
+            {
+                await ConnectAsync(session);
+                await DeployAsync(session);
+            }
+
+            string newer = StatefulNas.State + "/journal-0123456789abcdef0123456789abcdef.json";
+            _nas.Put(newer, "{\"schema_version\":2}", "0600", 0);
+            using DeployerSession next = Open();
+            await ConnectAsync(next);
+            string text = Resources.LocExtension.Status(nameof(DeployerErrorCode.DeployStateNewer));
+            Assert.NotEqual(Resources.LocExtension.Status(nameof(DeployerErrorCode.StepFailed)), text);
+            Assert.Equal(text, next.PendingRunWarning);
+            _answer = true;
+            await next.ResolveRunAsync();
+            Assert.Empty(_asked);
+            Assert.Equal(text, next.DataFeedback);
+
+            // Not even next to one that really is damaged, whichever is read first.
+            foreach (string id in new[] { "00000000000000000000000000000000", "ffffffffffffffffffffffffffffffff" })
+            {
+                string bad = StatefulNas.State + "/journal-" + id + ".json";
+                _nas.Put(bad, "{ cut off", "0600", 0);
+                await next.ResolveRunAsync();
+                Assert.Empty(_asked);
+                Assert.NotNull(_nas.Text(bad));
+                Assert.NotNull(_nas.Text(newer));
+                _nas.Nodes.Remove(bad);
+            }
         }
 
         [Fact]
@@ -372,6 +408,7 @@ namespace PrintWork.Deployer.Remote.Tests
 
             _answer = false;
             await next.ResolveRunAsync();
+            Assert.Equal(new[] { StatefulNas.State }, Assert.Single(_asked).Facts);
             Assert.DoesNotContain(StatefulNas.State, _nas.Nodes.Keys);
             _answer = true;
             await next.ResolveRunAsync();
@@ -405,22 +442,32 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.True(_nas.Running && _nas.Container == "1.1.0");
         }
 
-        [Fact]
-        public async Task Rights_edited_while_the_server_was_down_are_shown_like_a_mismatch_at_p7()
+        private static string ProductionBecameManager =>
+            Resources.LocExtension.Format("RightsDifference", "Production Dept.", Resources.LocExtension.Get("Operator"), Resources.LocExtension.Get("Manager"));
+
+        private static string ManagerEdit => StatefulNas.DefaultMapping.Replace("\"operator\"", "\"manager\"");
+
+        [Theory]
+        [InlineData("load")]
+        [InlineData(".backup ")]
+        public async Task Rights_edited_while_the_server_was_down_are_shown_like_a_mismatch_at_p7(string step)
         {
             using DeployerSession session = Open();
             await ConnectAsync(session);
             _nas.Intercept = (index, after) =>
             {
-                if (!after && _nas.Commands[index].Args.FirstOrDefault() == "load")
+                if (!after && _nas.Commands[index].Args.Any(a => a.StartsWith(step, StringComparison.Ordinal)))
                 {
-                    _nas.Put(StatefulNas.Mapping, StatefulNas.DefaultMapping.Replace("\"operator\"", "\"manager\""), "0640");
-                    throw new DeployerException(DeployerErrorCode.StepFailed, "failed");
+                    _nas.Put(StatefulNas.Mapping, ManagerEdit, "0640");
+                    if (step == "load")
+                    {
+                        throw new DeployerException(DeployerErrorCode.StepFailed, "failed");
+                    }
                 }
             };
             await DeployAsync(session);
             Assert.True(_nas.Running && _nas.Container == "1.0.0");
-            string changed = Resources.LocExtension.Format("RightsDifference", "Production Dept.", Resources.LocExtension.Get("Operator"), Resources.LocExtension.Get("Manager"));
+            string changed = ProductionBecameManager;
             Assert.Equal(Resources.LocExtension.Format("PendingRun", "1.1.0", "NAS") + " " + Resources.LocExtension.Format("PendingRunRights", changed), session.PendingRunWarning);
 
             Restart();
@@ -431,29 +478,137 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.True(_nas.Running);
         }
 
-        [Fact]
-        public async Task A_stopped_server_with_a_broken_rights_file_says_what_has_to_be_repaired()
+        [Theory]
+        [InlineData("stop")]
+        [InlineData(".backup ")]
+        [InlineData("load")]
+        public async Task A_stopped_server_with_a_broken_rights_file_says_how_to_repair_it_from_the_copy_of_p3(string step)
         {
             using DeployerSession session = Open();
             await ConnectAsync(session);
             _nas.Intercept = (index, after) =>
             {
-                if (!after && _nas.Commands[index].Args.FirstOrDefault() == "load")
+                if (after == (step == "stop") && _nas.Commands[index].Args.Any(a => a.StartsWith(step, StringComparison.Ordinal)))
                 {
                     _nas.Put(StatefulNas.Mapping, "{ broken", "0640");
-                    throw new DeployerException(DeployerErrorCode.StepFailed, "failed");
+                    if (step == "load")
+                    {
+                        throw new DeployerException(DeployerErrorCode.StepFailed, "failed");
+                    }
                 }
             };
             await DeployAsync(session);
             Assert.False(_nas.Running);
-            string repair = Resources.LocExtension.Get("RightsFileInvalid");
-            Assert.Equal(Resources.LocExtension.Format("PendingRunDown", "1.1.0", "NAS") + " " + repair, session.PendingRunWarning);
+            string invalid = Resources.LocExtension.Get("RightsFileInvalid");
+            Assert.Equal(Resources.LocExtension.Format("PendingRunDown", "1.1.0", "NAS") + " " + invalid, session.PendingRunWarning);
             Restart();
             _answer = true;
             await session.ResolveRunAsync();
             Assert.Empty(_asked);
-            Assert.Equal(repair, session.DataFeedback);
             Assert.False(_nas.Running);
+
+            // The command that is shown puts back the rights the server was stopped with.
+            string copy = StatefulNas.State + "/" + _nas.Journals().Single().SnapshotFolder + "/role-mapping.json";
+            Assert.Equal(invalid + " " + Resources.LocExtension.Get("RightsFileRepair") + "\nsudo install -m 0640 -o 1026 -g 100 " + copy + " " + StatefulNas.Mapping, session.DataFeedback);
+            _nas.Put(StatefulNas.Mapping, _nas.Text(copy)!, "0640");
+            await session.ResolveRunAsync();
+            Assert.False(session.HasPendingRun, session.DataFeedback);
+            Assert.Equal(StatefulNas.DefaultMapping, _nas.LoadedMapping);
+        }
+
+        [Fact]
+        public async Task A_running_server_with_a_broken_rights_file_is_not_to_be_restarted_before_the_repair()
+        {
+            _nas.LoginError = "ad_unavailable";
+            using DeployerSession session = Open();
+            await ConnectAsync(session);
+            await DeployAsync(session);
+            _nas.LoginError = null;
+            _nas.Put(StatefulNas.Mapping, "{ broken", "0640");
+            string running = Resources.LocExtension.Get("RightsFileInvalidRunning");
+            _answer = true;
+            await session.ResolveRunAsync();
+            Assert.Empty(_asked);
+            Assert.StartsWith(running + " " + Resources.LocExtension.Get("RightsFileRepair"), session.DataFeedback, StringComparison.Ordinal);
+            await ConnectAsync(session);
+            Assert.EndsWith(" " + running, session.PendingRunWarning, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task Rights_changed_while_a_run_is_being_closed_are_named_at_once_and_the_server_runs()
+        {
+            using DeployerSession session = Open();
+            await ConnectAsync(session);
+            bool dead = false;
+            _nas.Intercept = (index, after) =>
+            {
+                dead |= after && _nas.Commands[index].Args.FirstOrDefault() == "load";
+                if (dead)
+                {
+                    throw new DeployerException(DeployerErrorCode.ConnectionFailed, "gone");
+                }
+            };
+            await DeployAsync(session);
+            Restart();
+            _nas.Intercept = (index, after) =>
+            {
+                if (!after && _nas.Commands[index].Args.FirstOrDefault() == "restart")
+                {
+                    _nas.Put(StatefulNas.Mapping, ManagerEdit, "0640");
+                }
+            };
+            _answer = true;
+            await session.ResolveRunAsync();
+            Assert.Equal(Resources.LocExtension.Status(nameof(DeployerErrorCode.RightsChanged)), session.DataFeedback);
+            Assert.True(_nas.Running && _nas.Container == "1.0.0");
+            Assert.Equal(Resources.LocExtension.Format("PendingRun", "1.1.0", "NAS") + " " + Resources.LocExtension.Format("PendingRunRights", ProductionBecameManager), session.PendingRunWarning);
+        }
+
+        [Fact]
+        public async Task After_a_return_that_failed_the_owner_is_told_where_the_newer_data_is()
+        {
+            _nas.OnStart = version => _nas.Running = version != "1.1.0";
+            using DeployerSession session = Open();
+            await ConnectAsync(session);
+            await DeployAsync(session);
+            Restart();
+            _nas.Intercept = (index, after) =>
+            {
+                if (!after && _nas.Commands[index].Args.Contains("up"))
+                {
+                    _nas.FailAt = index;
+                }
+            };
+            _answer = true;
+            await Task.Delay(TimeSpan.FromSeconds(1.1));
+            await session.ResolveRunAsync();
+            Assert.Equal(Resources.LocExtension.Status(nameof(DeployerErrorCode.StepFailed)), session.DataFeedback);
+            string kept = Path.GetFileName(_nas.Nodes.Keys.Single(k => k.Contains("/backup/printwork-db-1.1.0-") && k.EndsWith(".sqlite", StringComparison.Ordinal)));
+
+            _asked.Clear();
+            await session.ResolveRunAsync();
+            (string summary, IReadOnlyList<string> facts) = Assert.Single(_asked);
+            Assert.Equal(Resources.LocExtension.Format("ResolveRun_RetryInstall", "1.0.0", "1.1.0"), summary);
+            Assert.Equal(Resources.LocExtension.Format("RunKeptDatabase", kept), facts[0]);
+            Assert.Equal((true, kept), (_nas.Journals().Single().IsTerminal, _nas.Journals().Single().KeptDatabase));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task An_upgrade_that_will_put_edited_rights_into_effect_says_so_first_and_goes_on(bool edited)
+        {
+            if (edited)
+            {
+                _nas.Put(StatefulNas.Mapping, ManagerEdit, "0640");
+            }
+
+            using DeployerSession session = Open();
+            await ConnectAsync(session);
+            await DeployAsync(session);
+            Assert.Equal(DeployOutcome.KeptNewVersion, session.Review.Result!.Outcome);
+            int notice = Log.IndexOf(" INFO RightsTakeEffect\n", StringComparison.Ordinal);
+            Assert.Equal(edited, notice >= 0 && notice < Log.IndexOf(" INFO P1\n", StringComparison.Ordinal));
         }
 
         [Fact]

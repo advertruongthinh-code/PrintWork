@@ -909,7 +909,7 @@ namespace PrintWork.Deployer.Remote.Tests
             DeploySnapshot snap = await ok.Ops.BackUpAsync(ok.Request, CancellationToken.None);
             Assert.Equal(8, snap.SourceSchemaVersion);
             await ok.Ops.WriteConfigAsync(ok.Request, snap, CancellationToken.None);
-            Assert.DoesNotContain(WrittenFiles.Of(ok.Ssh), f => f.Target.EndsWith("role-mapping.json", StringComparison.Ordinal));
+            Assert.DoesNotContain(WrittenFiles.Of(ok.Ssh), f => f.Target == Home + "/data/role-mapping.json");
         }
 
         [Fact]

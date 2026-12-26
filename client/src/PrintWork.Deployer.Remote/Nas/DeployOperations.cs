@@ -199,7 +199,7 @@ namespace PrintWork.Deployer.Remote.Nas
             string appVersion = request.InstalledVersion ?? (image is null ? "0.0.0" : TagOf(image));
             bool initiallyRunning = image is not null && await _backup.IsServerRunningAsync(ct).ConfigureAwait(false);
             _previousVersion = image is null ? null : appVersion;
-            (string? revision, string? rights) = await _recovery.ReadRoleMappingAsync(ct).ConfigureAwait(false);
+            (string? revision, string? rights, string? mapping) = await _recovery.ReadRoleMappingAsync(ct).ConfigureAwait(false);
             if (rights is null && request.Mode == DeployMode.Upgrade)
             {
                 // The running server still works with the rights it loaded. Stopped and started again, it would let nobody in.
@@ -224,6 +224,7 @@ namespace PrintWork.Deployer.Remote.Nas
             {
                 // Set before the command goes out: a stop whose answer is lost may still have worked.
                 _stoppedServerInP3 = true;
+                _rightsAtStop = rights;
                 CommandResult stop = await _ssh.RunAsync(_docker.StopContainer(), ct).ConfigureAwait(false);
                 if (!stop.Succeeded || await _backup.IsServerRunningAsync(ct).ConfigureAwait(false))
                 {
@@ -232,8 +233,13 @@ namespace PrintWork.Deployer.Remote.Nas
 
                 _stopProven = true;
 
-                // Read again: until the stop a manager could still save another mapping.
-                _rightsAtStop = (await _recovery.ReadRoleMappingAsync(ct).ConfigureAwait(false)).Rights;
+                // Read again: until the stop a manager could still save another mapping. The server never saves one that is missing or broken.
+                (_, string? last, string? saved) = await _recovery.ReadRoleMappingAsync(ct).ConfigureAwait(false);
+                if (last is not null)
+                {
+                    _rightsAtStop = last;
+                    mapping = saved;
+                }
             }
 
             DbBackupVerified? verified = await _backup.BackUpStoppedVerifiedAsync(appVersion, request.DeploymentId, image, BackupReason.PreUpgrade, ct).ConfigureAwait(false);
@@ -244,8 +250,8 @@ namespace PrintWork.Deployer.Remote.Nas
                     throw new DeployerException(DeployerErrorCode.BackupInvalid, "the database is missing during Upgrade P3 backup", DeployPhase.P3);
                 }
 
-                LastSnapshot = await _snapshots.CaptureAsync(null, false, request.DeploymentId, null, appVersion, initiallyRunning, true, ct).ConfigureAwait(false);
-                return LastSnapshot;
+                return await KeepSnapshotAsync(request,
+                    await _snapshots.CaptureAsync(null, false, request.DeploymentId, null, appVersion, initiallyRunning, true, mapping, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
             }
 
             ValidateSchemaTransition(request, verified.SchemaVersion, DeployPhase.P3);
@@ -259,6 +265,7 @@ namespace PrintWork.Deployer.Remote.Nas
                 appVersion,
                 initiallyRunning,
                 captureRoleMappingEvidence: true,
+                mapping,
                 ct).ConfigureAwait(false);
 
             if (request.Mode == DeployMode.Upgrade && (!snapshot.HadRoleMapping || snapshot.RoleMappingRevision is null || snapshot.RoleMappingHash is null))
@@ -268,8 +275,25 @@ namespace PrintWork.Deployer.Remote.Nas
 
             _deploymentId = verified.DeploymentId;
             _backupSha256 = verified.Sha256;
+            return await KeepSnapshotAsync(request, snapshot, ct).ConfigureAwait(false);
+        }
+
+        // The snapshot has the rights the server was stopped with. An edit since then ends the run here, instead of passing for "before".
+        private async Task<DeploySnapshot> KeepSnapshotAsync(DeployRequest request, DeploySnapshot snapshot, CancellationToken ct)
+        {
             LastSnapshot = snapshot;
-            return LastSnapshot;
+            try
+            {
+                await _recovery.CheckUnchangedAsync(null, null, null, snapshot.RoleMappingRevision, mustBeStopped: false, DeployPhase.P3, ct).ConfigureAwait(false);
+            }
+            catch (DeployerException ex) when (ex.Code == DeployerErrorCode.RoleMappingInvalid)
+            {
+                // The journal has to know the snapshot, or nobody could tell the owner who changed.
+                await RecordPhaseAsync(DeployPhase.P3, completed: false, request, snapshot, ct).ConfigureAwait(false);
+                throw;
+            }
+
+            return snapshot;
         }
 
         public async Task<string> PrepareBootstrapAsync(DeployRequest request, CancellationToken ct)
@@ -622,10 +646,11 @@ namespace PrintWork.Deployer.Remote.Nas
                 LastSnapshot?.SourceSchemaVersion, _rightsAtStop, _stopProven, ct).ConfigureAwait(false);
         }
 
+        // The planner has no snapshot of a P3 that failed after it was made.
         public async Task<RightsComparison?> CompareRightsAsync(DeploySnapshot? snapshot, CancellationToken ct) =>
-            snapshot is null
-                ? null
-                : await _snapshots.CompareRightsAsync(snapshot.FolderName, ct).ConfigureAwait(false);
+            (snapshot ?? LastSnapshot) is DeploySnapshot before
+                ? await _snapshots.CompareRightsAsync(before.FolderName, ct).ConfigureAwait(false)
+                : null;
 
         public Task RestoreReleaseManifestAsync(DeploySnapshot? snapshot, CancellationToken ct) => _snapshots.RestoreReleaseManifestAsync(snapshot, ct);
 

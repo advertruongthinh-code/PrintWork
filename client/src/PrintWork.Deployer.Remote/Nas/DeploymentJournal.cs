@@ -46,7 +46,8 @@ namespace PrintWork.Deployer.Remote.Nas
             string? resolution = null,
             string? failure = null,
             bool roleMappingCreated = false,
-            string? backupSha256 = null)
+            string? backupSha256 = null,
+            string? keptDatabase = null)
         {
             RunId = ValidateRunId(runId);
             Mode = mode == "Upgrade" || mode == "Bootstrap"
@@ -77,6 +78,7 @@ namespace PrintWork.Deployer.Remote.Nas
             Failure = failure;
             RoleMappingCreated = roleMappingCreated;
             BackupSha256 = backupSha256 is null ? null : ValidateHex64(backupSha256, "backup_sha256");
+            KeptDatabase = keptDatabase;
 
             ValidateConsistency();
         }
@@ -134,6 +136,9 @@ namespace PrintWork.Deployer.Remote.Nas
         /// <summary>There was no role-mapping.json, so this run brought its own (true from right before it is written).</summary>
         public bool RoleMappingCreated { get; }
 
+        /// <summary>File name of the database a return replaced, which has the later orders; one name for every try. null: no return got that far.</summary>
+        public string? KeptDatabase { get; }
+
         /// <summary>
         /// Only Done, a pre-P6 Aborted or a run that a person Resolved is terminal; NeedsManualRecovery or any mid-phase journal blocks subsequent runs.
         /// </summary>
@@ -161,7 +166,8 @@ namespace PrintWork.Deployer.Remote.Nas
             string? previousVersion = null,
             string? failure = null,
             bool roleMappingCreated = false,
-            string? backupSha256 = null)
+            string? backupSha256 = null,
+            string? keptDatabase = null)
         {
             bool nextStartRequested = StartRequested || (startRequested ?? false);
             return new DeploymentJournalRecord(
@@ -185,7 +191,8 @@ namespace PrintWork.Deployer.Remote.Nas
                 Time(utcNow ?? DateTime.UtcNow),
                 failure: failure ?? Failure,
                 roleMappingCreated: RoleMappingCreated || roleMappingCreated,
-                backupSha256: backupSha256 ?? BackupSha256);
+                backupSha256: backupSha256 ?? BackupSha256,
+                keptDatabase: keptDatabase ?? KeptDatabase);
         }
 
         /// <summary>The terminal record after a person closed this run. The completed phase and start_requested stay as evidence.</summary>
@@ -193,7 +200,7 @@ namespace PrintWork.Deployer.Remote.Nas
             new DeploymentJournalRecord(
                 RunId, Mode, DeploymentId, PreviousVersion, TargetVersion, PackageChecksum, "Resolved", CompletedPhase, StartRequested,
                 SourceSchemaVersion, TargetSchemaVersion, InitiallyRunning, BackupId, SnapshotFolder, RoleMappingRevision, RoleMappingHash,
-                RoleMappingEntries, Time(utcNow), actor, resolution, Failure, RoleMappingCreated, BackupSha256);
+                RoleMappingEntries, Time(utcNow), actor, resolution, Failure, RoleMappingCreated, BackupSha256, KeptDatabase);
 
         private static string Time(DateTime utc) =>
             utc.ToUniversalTime().ToString(ConfigGenerator.RoleMappingTimeFormat, CultureInfo.InvariantCulture);
@@ -228,6 +235,7 @@ namespace PrintWork.Deployer.Remote.Nas
                 WriteOptionalString(w, "resolution", Resolution);
                 WriteOptionalString(w, "failure", Failure);
                 w.WriteBoolean("role_mapping_created", RoleMappingCreated);
+                WriteOptionalString(w, "kept_database", KeptDatabase);
                 w.WriteEndObject();
             }
 
@@ -262,9 +270,14 @@ namespace PrintWork.Deployer.Remote.Nas
                 if (!root.TryGetProperty("schema_version", out JsonElement sv)
                     || sv.ValueKind != JsonValueKind.Number
                     || !sv.TryGetInt32(out int schema)
-                    || schema != CurrentSchemaVersion)
+                    || schema < CurrentSchemaVersion)
                 {
                     throw new DeployerException(DeployerErrorCode.StepFailed, "unsupported deployment journal schema_version");
+                }
+
+                if (schema > CurrentSchemaVersion)
+                {
+                    throw new DeployerException(DeployerErrorCode.DeployStateNewer, "a newer Deployer wrote this deployment journal");
                 }
 
                 return new DeploymentJournalRecord(
@@ -290,7 +303,8 @@ namespace PrintWork.Deployer.Remote.Nas
                     OptionalString(root, "resolution"),
                     OptionalString(root, "failure"),
                     OptionalBool(root, "role_mapping_created") == true,
-                    OptionalString(root, "backup_sha256"));
+                    OptionalString(root, "backup_sha256"),
+                    OptionalString(root, "kept_database"));
             }
         }
 
@@ -534,15 +548,33 @@ namespace PrintWork.Deployer.Remote.Nas
             return incomplete;
         }
 
-        /// <summary>
-        /// Renames every journal that is damaged to (name).unreadable-(UTC time), where nothing looks for it any more. Only for an owner who
-        /// confirmed that no run is open.
-        /// </summary>
-        public async Task SetAsideDamagedAsync(DateTime utcNow, CancellationToken ct)
+        /// <summary>The names of the journals that are damaged; none when deploy-state itself is missing or not root's. Read-only.</summary>
+        public async Task<IReadOnlyList<string>> FindDamagedAsync(CancellationToken ct)
         {
-            foreach (string name in await _shell.ListNamesAsync(_layout.DeployStateDir, ct).ConfigureAwait(false))
+            var damaged = new List<string>();
+            if (await _shell.IsStateDirectoryTrustedAsync(ct).ConfigureAwait(false) == true)
             {
-                if (IsJournalName(name) && await ReadListedAsync(name, ct).ConfigureAwait(false) is null)
+                foreach (string name in await _shell.ListNamesAsync(_layout.DeployStateDir, ct).ConfigureAwait(false))
+                {
+                    if (IsJournalName(name) && await ReadListedAsync(name, ct).ConfigureAwait(false) is null)
+                    {
+                        damaged.Add(name);
+                    }
+                }
+            }
+
+            return damaged;
+        }
+
+        /// <summary>
+        /// Renames these journals to (name).unreadable-(UTC time), where nothing looks for them any more. Only for an owner who saw the names
+        /// and confirmed that no run is open.
+        /// </summary>
+        public async Task SetAsideDamagedAsync(IReadOnlyList<string> names, DateTime utcNow, CancellationToken ct)
+        {
+            foreach (string name in names)
+            {
+                if (await ReadListedAsync(name, ct).ConfigureAwait(false) is null)
                 {
                     string path = _layout.DeployStateDir + "/" + name;
                     await _shell.MoveAsync(path, path + ".unreadable-" + utcNow.ToString(BackupCatalog.TimeFormat, CultureInfo.InvariantCulture), ct).ConfigureAwait(false);
@@ -553,7 +585,8 @@ namespace PrintWork.Deployer.Remote.Nas
         private static bool IsJournalName(string name) =>
             name.StartsWith(JournalPrefix, StringComparison.Ordinal) && name.EndsWith(JournalSuffix, StringComparison.Ordinal);
 
-        // null when the content is no journal of this name. A file that could not be read at all throws: that says nothing about its content.
+        // null when the content is no journal of this name. A file that could not be read at all throws, because that says nothing about its
+        // content, and so does one of a newer Deployer, because it is not damaged.
         private async Task<DeploymentJournalRecord?> ReadListedAsync(string name, CancellationToken ct)
         {
             string text = await _shell.ReadTextAsync(_layout.DeployStateDir + "/" + name, MaxJournalBytes, ct).ConfigureAwait(false)
@@ -563,7 +596,7 @@ namespace PrintWork.Deployer.Remote.Nas
                 DeploymentJournalRecord parsed = DeploymentJournalRecord.Parse(text);
                 return name == JournalPrefix + parsed.RunId + JournalSuffix ? parsed : null;
             }
-            catch (DeployerException)
+            catch (DeployerException ex) when (ex.Code != DeployerErrorCode.DeployStateNewer)
             {
                 return null;
             }

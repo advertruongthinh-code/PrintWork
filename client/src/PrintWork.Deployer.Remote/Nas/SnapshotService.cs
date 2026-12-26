@@ -49,18 +49,19 @@ namespace PrintWork.Deployer.Remote.Nas
 
         /// <summary>P3: copies what exists. .env and compose are required (an Upgrade always has them).</summary>
         public Task<DeploySnapshot> CaptureAsync(string? backupFileName, CancellationToken ct) =>
-            CaptureAsync(backupFileName, true, null, null, null, false, false, ct);
+            CaptureAsync(backupFileName, true, null, null, null, false, false, null, ct);
 
         /// <summary>
         /// P3. With requireConfig false (a Bootstrap that keeps an existing database, whose .env was lost) a missing .env or compose file
         /// is not an error; the snapshot then only carries what exists.
         /// </summary>
         public Task<DeploySnapshot> CaptureAsync(string? backupFileName, bool requireConfig, CancellationToken ct) =>
-            CaptureAsync(backupFileName, requireConfig, null, null, null, false, false, ct);
+            CaptureAsync(backupFileName, requireConfig, null, null, null, false, false, null, ct);
 
         /// <summary>
         /// Full P3 capture: copies config files, optionally verifies and extracts role-mapping revision/hash/entries,
-        /// and writes the completion marker with the SHA-256 of every copy last.
+        /// and writes the completion marker with the SHA-256 of every copy last. roleMapping is the role-mapping.json that was read when the
+        /// server was stopped: it is kept instead of the file, which somebody may have edited since. null: the file as it is.
         /// </summary>
         public async Task<DeploySnapshot> CaptureAsync(
             string? backupFileName,
@@ -70,6 +71,7 @@ namespace PrintWork.Deployer.Remote.Nas
             string? previousVersion,
             bool initiallyRunning,
             bool captureRoleMappingEvidence,
+            string? roleMapping,
             CancellationToken ct)
         {
             string stamp = _utcNow().ToUniversalTime().ToString(BackupCatalog.TimeFormat, CultureInfo.InvariantCulture);
@@ -82,9 +84,15 @@ namespace PrintWork.Deployer.Remote.Nas
             try
             {
                 var marker = new StringBuilder();
-                async Task<bool> SaveAsync(string source, string name)
+                async Task<bool> SaveAsync(string source, string name, string? text = null)
                 {
-                    if (!await _shell.CopyToStateAsync(source, folder + "/" + name, ct).ConfigureAwait(false))
+                    // Copied in any case, because that refuses a link.
+                    bool copied = await _shell.CopyToStateAsync(source, folder + "/" + name, ct).ConfigureAwait(false);
+                    if (text is not null)
+                    {
+                        await _shell.WriteStateFileAsync(folder + "/" + name, text, ct).ConfigureAwait(false);
+                    }
+                    else if (!copied)
                     {
                         return false;
                     }
@@ -105,7 +113,7 @@ namespace PrintWork.Deployer.Remote.Nas
 
                 // The production overlay may not exist yet on a NAS that was set up by hand; a restore then removes the one a run added.
                 await SaveAsync(_layout.ComposeProductionFile, SavedProduction).ConfigureAwait(false);
-                bool role = await SaveAsync(_layout.RoleMappingFile, SavedRoleMapping).ConfigureAwait(false);
+                bool role = await SaveAsync(_layout.RoleMappingFile, SavedRoleMapping, roleMapping).ConfigureAwait(false);
                 bool manifest = await SaveAsync(_layout.ReleaseManifestFile, SavedManifest).ConfigureAwait(false);
 
                 string? roleRevision = null;

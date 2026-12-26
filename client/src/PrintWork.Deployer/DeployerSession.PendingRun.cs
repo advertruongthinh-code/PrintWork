@@ -66,13 +66,16 @@ namespace PrintWork.Deployer
                 }
                 catch (DeployerException ex) when (ex.Code == DeployerErrorCode.DeployStateLost)
                 {
-                    if (Ask(LocExtension.Get("ResolveRun_StateLost"), Array.Empty<string>()) == true)
+                    var shell = new NasShell(ssh, layout, _caps);
+                    var journal = new DeploymentJournal(shell, layout);
+                    IReadOnlyList<string> damaged = await journal.FindDamagedAsync(token);
+                    string[] files = damaged.Count == 0 ? new[] { layout.DeployStateDir } : damaged.Select(n => layout.DeployStateDir + "/" + n).ToArray();
+                    if (Ask(LocExtension.Get("ResolveRun_StateLost"), files) == true)
                     {
                         await lease.RenewAsync(token);
-                        var shell = new NasShell(ssh, layout, _caps);
                         await shell.MakeStateDirectoryAsync(token);
-                        await new DeploymentJournal(shell, layout).SetAsideDamagedAsync(DateTime.UtcNow, token);
-                        await WriteDataLogAsync(ssh, layout, "deploy-state-recreated");
+                        await journal.SetAsideDamagedAsync(damaged, DateTime.UtcNow, token);
+                        await WriteDataLogAsync(ssh, layout, "deploy-state-recreated files=" + string.Join(",", files));
                         await FinishResolveAsync(ssh, layout, LocExtension.Get("StateRecreated"), token);
                     }
 
@@ -88,21 +91,23 @@ namespace PrintWork.Deployer
 
                 // As it is on the NAS now, under the lock: the containers are ours, and files go back to the account that is installed.
                 await RequireOwnedStackAsync(ssh, layout, await ReadModeAsync(ssh, layout, token), token);
-                RunRecovery recovery = MakeRecovery(ssh, layout, run, await ReadInstalledOwnerAsync(ssh, layout, token));
+                EnvSettings owner = await ReadInstalledOwnerAsync(ssh, layout, token);
+                RunRecovery recovery = MakeRecovery(ssh, layout, run, owner);
                 RunInspection seen = await recovery.InspectAsync(run, Roles.Canary, token);
+                string repair = seen.RightsFileInvalid ? DescribeRepair(layout, run, owner) : string.Empty;
+                if (seen.RightsFileInvalid && (seen.RightsNotLoaded || seen.Way is RunResolution.ResumePrevious or RunResolution.ReturnToPrevious))
+                {
+                    DataFeedback = LocExtension.Get(seen.RightsNotLoaded ? "RightsFileInvalidRunning" : "RightsFileInvalid") + " " + repair;
+                    return;
+                }
+
                 if (seen.RightsNotLoaded)
                 {
-                    DataFeedback = LocExtension.Status(seen.RightsFileInvalid ? nameof(DeployerErrorCode.RightsFileInvalid) : nameof(DeployerErrorCode.RightsNotLoaded));
+                    DataFeedback = LocExtension.Status(nameof(DeployerErrorCode.RightsNotLoaded));
                     return;
                 }
 
-                if (seen.RightsFileInvalid && !seen.PreviousAnswered && seen.Way is RunResolution.ResumePrevious or RunResolution.ReturnToPrevious)
-                {
-                    DataFeedback = LocExtension.Get("RightsFileInvalid");
-                    return;
-                }
-
-                bool? Choose(string way) => Ask(LocExtension.Format("ResolveRun_" + way, run.PreviousVersion ?? string.Empty, run.TargetVersion), DescribeRun(run, seen).ToArray());
+                bool? Choose(string way) => Ask(LocExtension.Format("ResolveRun_" + way, run.PreviousVersion ?? string.Empty, run.TargetVersion), DescribeRun(run, seen, repair).ToArray());
                 bool? answer = Choose(seen.Way.ToString());
                 if (answer == false && seen.Alternative is RunResolution other)
                 {
@@ -116,7 +121,17 @@ namespace PrintWork.Deployer
                 }
 
                 await lease.RenewAsync(token);
-                await recovery.ResolveAsync(run, seen, Actor, lease.RenewAsync, token);
+                try
+                {
+                    await recovery.ResolveAsync(run, seen, Actor, lease.RenewAsync, token);
+                }
+                catch (DeployerException)
+                {
+                    // The run is still open, but no longer as the banner says: the old server may run again, with rights nobody has seen yet.
+                    await RefreshPendingRunAsync(ssh, layout, Connect.NasName, token);
+                    throw;
+                }
+
                 await WriteDataLogAsync(ssh, layout, "run-resolved");
                 await FinishResolveAsync(ssh, layout, seen.Way == RunResolution.KeepNewVersion || seen.Way == RunResolution.RetryInstall
                     ? LocExtension.Format("ResolveRunDone_" + seen.Way, run.TargetVersion) : LocExtension.Get("ResolveRunDone"), token);
@@ -169,9 +184,21 @@ namespace PrintWork.Deployer
             }
         }
 
+        // How to get a missing or broken role-mapping.json back. The copy of P3 is root's, so File Station cannot reach it.
+        private static string DescribeRepair(NasLayout layout, DeploymentJournalRecord run, EnvSettings owner) =>
+            run.Mode == "Upgrade" && run.SnapshotFolder is string stamp
+                ? LocExtension.Get("RightsFileRepair") + "\nsudo install -m 0640 -o " + owner.PrintworkUid.ToString(CultureInfo.InvariantCulture)
+                    + " -g " + owner.PrintworkGid.ToString(CultureInfo.InvariantCulture) + " " + layout.StateFolder(stamp) + "/role-mapping.json " + layout.RoleMappingFile
+                : LocExtension.Get("RightsFileRepairNoCopy");
+
         /// <summary>The lines under the question: what the owner decides on first, what only support needs last.</summary>
-        internal static IEnumerable<string> DescribeRun(DeploymentJournalRecord run, RunInspection seen)
+        internal static IEnumerable<string> DescribeRun(DeploymentJournalRecord run, RunInspection seen, string repair)
         {
+            if (run.KeptDatabase is string kept)
+            {
+                yield return LocExtension.Format("RunKeptDatabase", kept);
+            }
+
             if (seen.Way == RunResolution.ReturnToPrevious &&
                 DateTime.TryParseExact(run.SnapshotFolder, BackupCatalog.TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTime taken))
             {
@@ -201,7 +228,7 @@ namespace PrintWork.Deployer
             {
                 if (seen.Rights is null)
                 {
-                    yield return LocExtension.Get(seen.RightsFileInvalid ? "RightsFileInvalid" : "RightsNotCompared");
+                    yield return seen.RightsFileInvalid ? LocExtension.Get("RightsFileInvalid") + " " + repair : LocExtension.Get("RightsNotCompared");
                 }
                 else
                 {
@@ -240,7 +267,7 @@ namespace PrintWork.Deployer
             {
                 run = await FindUnfinishedRunAsync(ssh, layout, ct);
             }
-            catch (DeployerException ex) when (ex.Code == DeployerErrorCode.DeployStateLost)
+            catch (DeployerException ex) when (ex.Code is DeployerErrorCode.DeployStateLost or DeployerErrorCode.DeployStateNewer)
             {
                 SavePendingRun(nas, LocExtension.Status(ex.Code.ToString()));
                 return;
@@ -288,7 +315,7 @@ namespace PrintWork.Deployer
 
             if (inFile is null || !serving.HasLoaded(inFile))
             {
-                return " " + LocExtension.Get("PendingRunRightsNotLoaded");
+                return " " + LocExtension.Get(inFile is null ? "RightsFileInvalidRunning" : "PendingRunRightsNotLoaded");
             }
 
             if (!run.StartRequested && (run.RoleMappingHash is null || run.RoleMappingHash == inFile))
