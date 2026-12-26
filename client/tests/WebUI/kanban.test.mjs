@@ -258,6 +258,25 @@ test("a workshop PC marks an order it has not shown yet, also when another one h
   assert.deepEqual((await writes("/seen")).map((w) => Number(w.path.split("/")[4])), [other.id]);
 });
 
+test("a mark names the delivery on screen: a newer one is read first and marked when the card is opened again", async () => {
+  await app.openBoard({ rows: 400 });
+  const { id } = (await board("ready"))[0];
+  const wave = (delivery_id) => ({ delivery_id, delivery_seq: 1, file_version: 1, state: "received", sent_at: 1, received_at: 1, seen_at: null, seen_queued_offline: false });
+  const marked = async () => (await writes("/seen")).map((w) => w.body.delivery_id);
+  await app.key(".", { ctrl: true }); // panel away: the detail is read but not opened yet
+  await app.control({ order: { id, my_delivery: wave("d1") } });
+  await tap(card(id) + " .k-card-material");
+  await app.until(async () => (await app.eval("document.getElementById('rpHeaderTitle').textContent")).length > 0, "detail");
+  await app.control({ order: { id, my_delivery: wave("d2"), note: "second delivery" } }); // no event reaches this page
+  await app.key(".", { ctrl: true });
+  await app.until(async () => (await marked()).length === 1, "first mark");
+  assert.deepEqual(await marked(), ["d1"]);
+  await app.until(async () => /second delivery/.test(await app.eval("Array.from(document.querySelectorAll('#rpContent textarea, #rpContent input')).map((n) => n.value).join('|') + document.getElementById('rpContent').textContent")), "the newer detail");
+  await tap(card(id) + " .k-card-material");
+  await app.until(async () => (await marked()).length === 2, "second mark");
+  assert.deepEqual(await marked(), ["d1", "d2"]);
+});
+
 test("opening a finished order tells Core only while its alert is up", async () => {
   await app.openBoard({ rows: 60 });
   const [raised, quiet] = (await board("done")).map((r) => r.id);

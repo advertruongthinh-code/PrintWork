@@ -238,7 +238,8 @@ export function initInspector(app) {
     if ((ord.status !== "pending" || seen) && !(boardRow(ord.id) || {}).urgent) return; // over or seen before; with an alert Core still wants to know that it was opened
     if (role() !== "operator" || ord.performer_username !== store.user.username) return;
     marking = ord;
-    const res = await call("POST", API.orderAction(ord.id, "seen"), { expected_file_version: ord.file_version });
+    const res = await call("POST", API.orderAction(ord.id, "seen"),
+      Object.assign({ expected_file_version: ord.file_version }, detail.my_delivery && { delivery_id: detail.my_delivery.delivery_id }));
     if (!res.ok) marking = null; // no confirmation, so the next time it is opened tries again
     else if (detail && detail.order === ord) refresh();
   }

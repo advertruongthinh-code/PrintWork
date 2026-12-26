@@ -342,6 +342,19 @@ async function officeApi(req, res, path, url) {
     office.orders = office.orders.filter((o) => !o.deleted);
     return send(res, 200, out);
   }
+  const seen = role === "operator" && /^\/local\/api\/orders\/(\d+)\/seen$/.exec(path);
+  if (seen) {
+    const o = office.orders.find((x) => x.id === Number(seen[1]));
+    const body = await readBody(req);
+    office.writes.push({ method: req.method, path, body });
+    const mine = o.my_delivery || {};
+    const stale = mine.delivery_id !== body.delivery_id; // another delivery than the one on screen
+    if (!stale) {
+      office.urgent.delete(o.id);
+      o.seen_at = mine.seen_at = Date.parse(office.today + "T09:00:00+07:00");
+    }
+    return send(res, 200, { order_id: o.id, file_version: o.file_version, seen_at: o.seen_at, revision: o.revision, ignored_stale: stale });
+  }
   const detail = /^\/local\/api\/orders\/(\d+)(?:\/([a-z-]+))?$/.exec(path);
   if (detail && req.method !== "GET") {
     const o = office.orders.find((x) => x.id === Number(detail[1]));
@@ -372,14 +385,6 @@ async function officeApi(req, res, path, url) {
     if (fault.delay_ms) await new Promise((r) => setTimeout(r, fault.delay_ms));
     if (fault.status) return send(res, fault.status, { error_code: fault.error_code, message: "Err_" + fault.error_code });
     return o ? send(res, 200, reply(o)) : send(res, 404, { error_code: "not_found", message: "Err_not_found" });
-  }
-  const seen = /^\/local\/api\/orders\/(\d+)\/seen$/.exec(path);
-  if (seen) {
-    const o = office.orders.find((x) => x.id === Number(seen[1]));
-    office.writes.push({ method: req.method, path, body: await readBody(req) });
-    office.urgent.delete(o.id);
-    o.seen_at = Date.parse(office.today + "T09:00:00+07:00");
-    return send(res, 200, { order_id: o.id, file_version: o.file_version, seen_at: o.seen_at, revision: o.revision, ignored_stale: false });
   }
   return null;
 }
