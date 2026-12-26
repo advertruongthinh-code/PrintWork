@@ -26,7 +26,7 @@ test("F1 opens the chapter of the workshop; Escape gives the focus back", async 
   assert.equal(await focus(), "kanbanSearch");
   // The same from the account menu, by mouse.
   await app.click("#roleBtn");
-  await app.eval("(document.querySelectorAll('#sharedPopover .gh-menu-item')[1].click(), true)");
+  await app.eval("(document.querySelectorAll('#sharedPopover .gh-menu-item')[2].click(), true)");
   await app.until(chapter, "help from the menu");
   await app.click("#helpClose");
   assert.equal(await focus(), "roleBtn");
@@ -98,7 +98,7 @@ test("sidebar entries follow the role; the tree folds and becomes a menu in the 
   await app.key("b", { ctrl: true });
   await app.until(async () => (await app.eval("document.getElementById('pwSidebar').offsetWidth")) === 52, "slim");
   await app.click('[data-tree-group="catalog"] .sb-nav-btn');
-  await app.until(() => app.eval("document.querySelectorAll('#sharedPopover .gh-menu-item').length === 3"), "menu of the group");
+  await app.until(() => app.eval("document.querySelectorAll('#sharedPopover .pop-item').length === 3"), "menu of the group");
   await app.open({ rows: 60 });
   assert.deepEqual(await entries(), ["orders", "calendar", "reports", "reports", "archives", "catalog"]);
 });

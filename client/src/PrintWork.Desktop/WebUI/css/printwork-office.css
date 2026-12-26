@@ -706,6 +706,7 @@ html[data-theme="dark"] .gh-fchip-op { border-color: rgba(171, 125, 248, 0.32); 
 .w11-my-btn.is-current { box-shadow: inset 0 0 0 1.5px var(--focus-blue); color: var(--blue-text); font-weight: 650; }
 .w11-my-btn.is-current:hover:not(.is-selected) { background: var(--sel-bg); }
 .w11-my-btn.is-selected { background: var(--focus-blue); color: #fff; font-weight: 650; box-shadow: none; }
+.w11-my-btn:disabled { opacity: 0.35; pointer-events: none; }
 .w11-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border-hairline); }
 .w11-foot.is-single { justify-content: center; }
 .w11-foot-btn {
@@ -1394,6 +1395,9 @@ html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); c
 .pop-item.active .pop-item-desc, .pop-item.active .pop-user-sub { color: var(--ink-primary); }
 .pop-sep { height: 1px; background: var(--border-line-muted); margin: 4px 8px; }
 .pop-user-sub { font-size: 11px; color: var(--ink-secondary); font-weight: 400; }
+.pop-title.has-tag { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pop-tag { font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 9999px; background: var(--sel-bg); color: var(--blue-text); white-space: nowrap; flex-shrink: 0; }
+.pop-tag.is-plain { background: var(--bg-input); color: var(--ink-secondary); }
 .gh-menu-item {
   width: 100%; min-height: 28px; padding: 4px 10px; border-radius: 8px; border: none; background: transparent;
   color: var(--ink-primary); font-family: inherit; font-size: 13px; font-weight: 400; display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; text-align: left;
@@ -1436,7 +1440,7 @@ html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); c
 .hidden { display: none !important; }
 
 /* ---------- Lat 2 additions: classes replacing the mockup's inline style attributes (CSP style-src 'self') ---------- */
-/* It lies over the batch bar for 2.6 s and must not take its clicks. */
+/* It lies over the batch bar for 3.2 s and must not take its clicks. */
 .toast { pointer-events: none; }
 .pw-contents { display: contents; }
 .pw-main-nav { display: flex; flex-direction: column; gap: 2px; width: 100%; }

@@ -2,7 +2,7 @@
 // Each selection loads GET /local/api/orders/{id}; a response is applied only while id, session and request generation still
 // match. Edits live in a draft over the loaded revision: a newer server revision is compared with it, never overwritten.
 import { API, $, t, el, ico, clear, call, isStale, errorText, store, badge, fmtDate, fmtDateTime, fmtShort, fmtAreaUnit, units, dimFromMm, dimToMm, orderImageUrl, time12, isoFromMs, addDays, loadCatalogs, isOverdue, nasLabel, zoneLabel } from "../core/store.js";
-import { requestConfirm, showToast, openPopover, closePopover, popItem, popTitle, popSep, REASON_LABEL } from "../core/confirm-modal.js";
+import { requestConfirm, askText, showToast, openPopover, closePopover, popItem, popTitle, popSep, REASON_LABEL } from "../core/confirm-modal.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import * as fields from "../core/order-fields.js";
 
@@ -774,7 +774,7 @@ export function initInspector(app) {
       bi.appendChild(ico(iconName, 13, 1.6));
       b.appendChild(bi);
       b.appendChild(el("span", "btn-txt", t(labelKey)));
-      b.addEventListener("click", opts.run || act(action, labelKey, opts));
+      b.addEventListener("click", opts.run || act(action, opts));
       acts.appendChild(b);
     };
     const mkIcon = (iconName, labelKey, action, opts) => {
@@ -784,13 +784,13 @@ export function initInspector(app) {
       b.dataset.tip = t(opts.tip || labelKey);
       b.setAttribute("aria-label", b.dataset.tip);
       b.appendChild(ico(iconName, 13, 1.6));
-      b.addEventListener("click", act(action, labelKey, opts));
+      b.addEventListener("click", act(action, opts));
       acts.appendChild(b);
     };
-    const act = (action, labelKey, opts) => async () => {
+    const act = (action, opts) => async () => {
       if (action === "publish" && !readyToPublish()) return;
       // Owner's rule: publishing never asks, completing asks only who owes a reason. The rest asks everyone.
-      const ok = action === "publish" || (action === "complete" && !opts.reason) ? {} : await requestConfirm({ message: t("Office_ConfirmAction", t(labelKey), ord.code), danger: opts.danger, reasonGroup: opts.group, requireReason: Boolean(opts.reason) });
+      const ok = action === "publish" || (action === "complete" && !opts.reason) ? {} : await requestConfirm({ message: askText(action, ord.code), danger: opts.danger, reasonGroup: opts.group, requireReason: Boolean(opts.reason) });
       if (!ok || !detail || detail.order.id !== ord.id) return;
       // The workshop and the copy get what is on screen, so unsaved edits go in first.
       if ((action === "publish" || action === "duplicate") && dirtyKeys().length && !(await save())) return;

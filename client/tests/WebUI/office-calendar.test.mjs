@@ -194,3 +194,22 @@ test("the month pane docks on another side, hides, comes back, and the layout is
   await app.click('[data-cal-mode="week"]');
   await app.until(async () => (await calendarLayout()).mode === "week", "saved mode");
 });
+
+test("the month picker brings the calendar back to today, in Week to this week", async () => {
+  await openMonth();
+  const label = () => app.eval("document.getElementById('calMonthLabel').textContent");
+  const now = await label();
+  await app.click("#calNextBtn");
+  assert.notEqual(await label(), now);
+  await app.click("#calMonthBtn");
+  await app.click("#pwWin11Cal .w11-foot-btn");
+  assert.equal(await label(), now);
+  assert.deepEqual(await daysOn(), [await app.eval("document.querySelector('#calDaysGrid .today').dataset.iso")]);
+  await app.click('[data-cal-mode="week"]');
+  const week = await label();
+  await app.click("#calPrevBtn");
+  await app.click("#calMonthBtn");
+  assert.equal(await app.eval("document.querySelector('#pwWin11Cal .w11-foot-btn').textContent"), "Tu\u1ea7n n\u00e0y");
+  await app.click("#pwWin11Cal .w11-foot-btn");
+  assert.equal(await label(), week);
+});
