@@ -117,6 +117,65 @@ test("duplicate, cancel, soft delete and delete drafts reach their own routes", 
   }
 });
 
+const T = (key, ...args) => app.eval("import('/js/core/store.js').then((m) => m.t(" + [key, ...args].map((x) => JSON.stringify(x)).join() + "))");
+const question = () => app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement) && document.getElementById('pwConfirmMsg').textContent"), "question");
+const failedLines = () => app.eval("Array.from(document.querySelectorAll('#sharedPopover [data-batch-result=failed]'), (n) => [n.firstChild.textContent, n.lastChild.textContent])");
+
+test("published orders of every status are deleted together, the question counts the ones to cancel, drafts are held back by name", async () => {
+  await app.open({ rows: 60 });
+  const all = await rows();
+  const drafts = all.filter((r) => r.status === "draft");
+  const uncancelled = all.filter((r) => r.status !== "draft" && r.status !== "cancelled").length;
+  await app.eval("(document.getElementById('ordersTableWrap').focus(), true)");
+  await app.key("a", { ctrl: true });
+  await app.click("#ordBatchStateBtn");
+  assert.equal(await app.eval("document.querySelector('#sharedPopover [data-batch=\"soft-delete\"] .pop-item-count').textContent"), String(60 - drafts.length));
+  await app.click('#sharedPopover [data-batch="soft-delete"]');
+  assert.equal(await question(), (await T("Office_AskSoftDeleteManyOpenFormat", 60 - drafts.length, uncancelled)) + " " + (await T("Office_DeleteDraftsSkipped", drafts.length)));
+  assert.equal(await app.eval("Boolean(document.querySelector('#pwConfirmCard .confirm-reason-pick'))"), true); // a coordinator owes a reason
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => (await failedLines()).length === drafts.length, "held drafts named");
+  const [sent] = await sentBatches(1);
+  assert.deepEqual([sent.path.split("/").pop(), sent.body.cancel_first, Boolean(sent.body.reason_code)], ["soft-delete", true, true]);
+  assert.equal(sent.body.items.some((i) => drafts.some((d) => d.id === i.id)), false);
+  assert.deepEqual((await failedLines()).sort(), (await Promise.all(drafts.map(async (d) => [d.code, await T("Office_DeleteDraftHeld")]))).sort());
+  assert.deepEqual((await rows()).map((r) => r.id).sort(), drafts.map((r) => r.id).sort());
+  await app.until(async () => (await selected()) === drafts.length, "the drafts stay selected");
+  // The server alerts whoever deleted them too: this page knows its own change.
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await app.eval("Boolean(document.querySelector('[data-notice=alerts]'))"), false);
+  // Drafts alone have only their own delete.
+  await app.key("Escape");
+  await app.click("#ordBatchStateBtn");
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#sharedPopover [data-batch$=delete], #sharedPopover [data-batch=delete-drafts]'), (n) => n.dataset.batch)"), ["delete-drafts"]);
+});
+
+test("a batch of cancelled orders is deleted without asking the server to cancel anything", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  await pick("cancelled");
+  await state("soft-delete");
+  assert.equal(await question(), await T("Office_AskSoftDeleteManyFormat", 12));
+  await app.click("#pwConfirmCard .btn-danger");
+  assert.equal("cancel_first" in (await sentBatches(1))[0].body, false);
+});
+
+test("an order cancelled in the question and reopened meanwhile is kept and named, the rest is deleted", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  await pick("ready,cancelled");
+  const [reopened] = (await rows()).filter((r) => r.status === "cancelled");
+  await state("soft-delete");
+  assert.equal(await question(), await T("Office_AskSoftDeleteManyOpenFormat", 24, 12));
+  await app.control({ order: { id: reopened.id, status: "pending" }, event: "local.refresh", data: { scope: "orders", generation: 77 } });
+  await app.until(() => app.eval("import('/js/core/store.js').then((m) => m.store.rows.find((r) => r.id === " + reopened.id + ").status !== 'cancelled')"), "the table knows");
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => (await failedLines()).length === 1, "one refused");
+  const [sent] = await sentBatches(1);
+  assert.deepEqual([sent.body.cancel_first, sent.body.items.find((i) => i.id === reopened.id).expected_revision], [true, reopened.revision]);
+  assert.deepEqual(await failedLines(), [[reopened.code, await T("Err_revision_conflict")]]);
+  assert.equal((await rows()).length, 37);
+  assert.equal((await rows()).some((r) => r.id === reopened.id), true);
+});
+
 const dup = (n) => "document.querySelectorAll('[data-notice^=dup-op]').length === " + n;
 const batchOf = (id, status, ids, last_error) => ({ batch_op_id: id, status, created_at_ms: Date.parse("2026-12-16T09:00:00+07:00"), source_order_ids: ids, last_error: last_error || null, retry_count: 1 });
 

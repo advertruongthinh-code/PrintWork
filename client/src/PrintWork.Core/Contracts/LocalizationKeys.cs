@@ -1023,6 +1023,8 @@ namespace PrintWork.Core.Contracts
         public const string OfficeDowThu = "Office_Dow_Thu";
         public const string OfficeDowTue = "Office_Dow_Tue";
         public const string OfficeDowWed = "Office_Dow_Wed";
+        public const string OfficeDeleteDraftHeld = "Office_DeleteDraftHeld";
+        public const string OfficeDeleteDraftsSkipped = "Office_DeleteDraftsSkipped";
         public const string OfficeDraftCreated = "Office_DraftCreated";
         public const string OfficeDraftsCreated = "Office_DraftsCreated";
         public const string OfficeDropzoneTitle = "Office_DropzoneTitle";

@@ -389,7 +389,7 @@ namespace PrintWork.Core.Tests
         {
             List<JsonElement> rows = await RowsAsync(status);
             string one = $"orders/{Id(rows[0])}/soft-delete";
-            Assert.Equal("order_immutable_in_status", (await SendAsync("POST", one, new { expected_revision = Revision(rows[0]), reason_code = "duplicate_order" }, 409)).GetProperty("error_code").GetString());
+            Assert.Equal("order_immutable_in_status", (await SendAsync("POST", one, new { expected_revision = Revision(rows[0]), reason_code = "duplicate_order" }, 422)).GetProperty("error_code").GetString());
             await SendAsync("POST", one, new { expected_revision = Revision(rows[0]), reason_code = "duplicate_order", cancel_first = true }, 204);
 
             var items = new[] { new { id = Id(rows[1]), expected_revision = Revision(rows[1]) } };
@@ -1264,26 +1264,26 @@ namespace PrintWork.Core.Tests
         // without a reason, "free" a coordinator with one or a manager without. The last column is the refusal text of that rule in the
         // server source: when it changes there, this row has to be read again.
         [Theory]
-        [InlineData("publish", "ok 409 409 409", "ok 409 409 409", "order is already published or not pending")]
-        [InlineData("delete", "ok 409 409 409", "ok 409 409 409", "only unpublished pending v0 drafts without version or report dependencies can be hard-deleted")]
-        [InlineData("patch", "ok 400 409 409", "ok ok 409 409", "cannot edit done or cancelled order")]
-        [InlineData("replace-file", "400 400 400 400", "409 ok 409 409", "replace-file requires a published pending order")]
-        [InlineData("change-printer", "400 400 400 400", "409 ok 409 409", "change-printer requires a published pending order")]
-        [InlineData("complete", "409 400 409 409", "409 ok 409 409", "only published pending orders can be completed")]
-        [InlineData("done-at", "409 409 ok 409", "409 409 ok 409", "only done orders can edit completion time")]
-        [InlineData("reopen", "400 400 400 400", "409 409 ok 409", "only done orders can be reopened")]
-        [InlineData("cancel", "ok 400 400 409", "ok ok ok 409", "order is already cancelled")]
-        [InlineData("soft-delete", "400 400 400 400", "409 409 409 ok", "only cancelled orders can be soft-deleted")]
-        [InlineData("soft-delete cancel_first", "400 400 400 400", "409 ok ok ok", "only cancelled orders can be soft-deleted")]
-        [InlineData("batch/publish", "ok 409 409 409", "ok 409 409 409", "order is already published or not pending")]
-        [InlineData("batch/delete-drafts", "ok 409 409 409", "ok 409 409 409", "only unpublished pending v0 drafts without version or report dependencies can be hard-deleted")]
-        [InlineData("batch/patch-fields", "ok 400 409 409", "ok ok 409 409", "cannot edit done or cancelled order")]
-        [InlineData("batch/change-printer", "ok 400 409 409", "ok ok 409 409", "change-printer requires a pending order")]
-        [InlineData("batch/complete", "409 400 ok 409", "409 ok ok 409", "cannot complete unpublished draft order")]
-        [InlineData("batch/reopen", "400 400 400 400", "409 409 ok 409", "only done orders can be reopened")]
-        [InlineData("batch/cancel", "ok 400 400 409", "ok ok ok 409", "order is already cancelled")]
-        [InlineData("batch/soft-delete", "400 400 400 400", "409 409 409 ok", "only cancelled orders can be soft-deleted")]
-        [InlineData("batch/soft-delete cancel_first", "400 400 400 400", "409 ok ok ok", "only cancelled orders can be soft-deleted")]
+        [InlineData("publish", "ok 422 422 422", "ok 422 422 422", "order is already published or not pending")]
+        [InlineData("delete", "ok 422 422 422", "ok 422 422 422", "only unpublished pending v0 drafts without version or report dependencies can be hard-deleted")]
+        [InlineData("patch", "ok 400 422 422", "ok ok 422 422", "cannot edit done or cancelled order")]
+        [InlineData("replace-file", "400 400 400 400", "422 ok 422 422", "replace-file requires a published pending order")]
+        [InlineData("change-printer", "400 400 400 400", "422 ok 422 422", "change-printer requires a published pending order")]
+        [InlineData("complete", "422 400 422 422", "422 ok 422 422", "only published pending orders can be completed")]
+        [InlineData("done-at", "422 422 ok 422", "422 422 ok 422", "only done orders can edit completion time")]
+        [InlineData("reopen", "400 400 400 400", "422 422 ok 422", "only done orders can be reopened")]
+        [InlineData("cancel", "ok 400 400 422", "ok ok ok 422", "order is already cancelled")]
+        [InlineData("soft-delete", "400 400 400 400", "422 422 422 ok", "only cancelled orders can be soft-deleted")]
+        [InlineData("soft-delete cancel_first", "400 400 400 400", "422 ok ok ok", "only cancelled orders can be soft-deleted")]
+        [InlineData("batch/publish", "ok 422 422 422", "ok 422 422 422", "order is already published or not pending")]
+        [InlineData("batch/delete-drafts", "ok 422 422 422", "ok 422 422 422", "only unpublished pending v0 drafts without version or report dependencies can be hard-deleted")]
+        [InlineData("batch/patch-fields", "ok 400 422 422", "ok ok 422 422", "cannot edit done or cancelled order")]
+        [InlineData("batch/change-printer", "ok 400 422 422", "ok ok 422 422", "change-printer requires a pending order")]
+        [InlineData("batch/complete", "422 400 ok 422", "422 ok ok 422", "cannot complete unpublished draft order")]
+        [InlineData("batch/reopen", "400 400 400 400", "422 422 ok 422", "only done orders can be reopened")]
+        [InlineData("batch/cancel", "ok 400 400 422", "ok ok ok 422", "order is already cancelled")]
+        [InlineData("batch/soft-delete", "400 400 400 400", "422 422 422 ok", "only cancelled orders can be soft-deleted")]
+        [InlineData("batch/soft-delete cancel_first", "400 400 400 400", "422 ok ok ok", "only cancelled orders can be soft-deleted")]
         public async Task Qa_server_answers_each_action_like_the_real_one(string action, string asked, string free, string serverText)
         {
             Assert.Contains("\"" + serverText + "\"", File.ReadAllText(Path.Combine(RepoRoot(), "server", "src", "db", "orders.rs")));

@@ -1001,6 +1001,8 @@
   <data name="Office_Dow_Thu" xml:space="preserve"><value>T5</value></data>
   <data name="Office_Dow_Tue" xml:space="preserve"><value>T3</value></data>
   <data name="Office_Dow_Wed" xml:space="preserve"><value>T4</value></data>
+  <data name="Office_DeleteDraftHeld" xml:space="preserve"><value>Chưa xóa: lệnh nháp dùng mục Xóa nháp</value></data>
+  <data name="Office_DeleteDraftsSkipped" xml:space="preserve"><value>{0} lệnh nháp đang chọn không bị xóa ở bước này.</value></data>
   <data name="Office_DraftCreated" xml:space="preserve"><value>Đã tạo lệnh nháp {0}</value></data>
   <data name="Office_DraftsCreated" xml:space="preserve"><value>Đã tạo {0} lệnh nháp từ khay nhập file in</value></data>
   <data name="Office_DropzoneTitle" xml:space="preserve"><value>Khay nhập file in</value></data>
