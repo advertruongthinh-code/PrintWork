@@ -31,7 +31,9 @@ export async function launchChrome(width, height) {
   const dir = mkdtempSync(join(tmpdir(), "pw-cdp-"));
   const proc = spawn(resolveChrome(), [
     "--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + dir, "--no-first-run", "--no-default-browser-check",
-    "--disable-gpu", "--hide-scrollbars", "--window-size=" + width + "," + height, "about:blank"
+    "--disable-gpu", "--hide-scrollbars",
+    // Each fresh profile calls Google (updates, translate): some 90 sockets a run, and Windows then has none left for a page (error 10055).
+    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--window-size=" + width + "," + height, "about:blank"
   ], { stdio: "ignore" });
   const portFile = join(dir, "DevToolsActivePort");
   for (let i = 0; i < 200 && !existsSync(portFile); i++) await sleep(50);
@@ -65,7 +67,7 @@ export async function launchChrome(width, height) {
   };
 }
 
-function connect(port, path) {
+export function connect(port, path) {
   return new Promise((resolve, reject) => {
     const sock = net.connect(port, "127.0.0.1");
     const key = crypto.randomBytes(16).toString("base64");
@@ -76,9 +78,9 @@ function connect(port, path) {
     const listeners = new Map();
     let fragments = [];
     const client = {
-      send(method, params) {
+      send(method, params, sessionId) {
         const id = nextId++;
-        writeFrame(sock, Buffer.from(JSON.stringify({ id, method, params: params || {} })));
+        writeFrame(sock, Buffer.from(JSON.stringify({ id, method, params: params || {}, sessionId })));
         return new Promise((res, rej) => pending.set(id, { res, rej, method }));
       },
       on(method, fn) {
@@ -151,7 +153,7 @@ function connect(port, path) {
             const p = pending.get(msg.id);
             pending.delete(msg.id);
             if (msg.error) p.rej(new Error(p.method + ": " + msg.error.message)); else p.res(msg.result);
-          } else if (msg.method) (listeners.get(msg.method) || []).slice().forEach((fn) => fn(msg.params));
+          } else if (msg.method) (listeners.get(msg.method) || []).slice().forEach((fn) => fn(msg.params, msg.sessionId));
         }
       }
     });

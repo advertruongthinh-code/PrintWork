@@ -102,6 +102,26 @@ test("assign an operator from the list; change printer lists the active printers
   assert.equal((await sentBatches(2))[1].body.printer_id, 4);
 });
 
+test("a result that comes after the user went on leaves the focus and the typing alone", async () => {
+  await app.open({ rows: 60 });
+  await fillDrafts();
+  await pick("draft");
+  await app.control({ faults: { batch: 1 } }); // the only request fails, so there is a list to show
+  let held = null;
+  app.page.on("Fetch.requestPaused", (p) => { held = p.requestId; });
+  await app.page.send("Fetch.enable", { patterns: [{ urlPattern: "*/batch/publish" }] });
+  try {
+    await app.click("#ordBatchPublishBtn");
+    await app.until(() => held, "the request under way");
+    await app.click("#ordersSearch");
+    await app.type("khach");
+    await app.page.send("Fetch.continueRequest", { requestId: held });
+    await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result]').length > 0"), "result list");
+    await app.key("x"); // a real key: Input.insertText reaches the field also without the focus
+    assert.deepEqual(await app.eval("[document.activeElement.id, document.getElementById('ordersSearch').value]"), ["ordersSearch", "khachx"]);
+  } finally { await app.page.send("Fetch.disable"); }
+});
+
 test("duplicate, cancel, soft delete and delete drafts reach their own routes", async () => {
   await app.open({ rows: 60 });
   for (const [status, action, delta] of [["draft", "duplicate", 12], ["ready", "cancel", 0], ["cancelled", "soft-delete", -24], ["draft", "delete-drafts", -24]]) {

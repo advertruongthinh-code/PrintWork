@@ -460,6 +460,7 @@ export function initKanban(app) {
   async function complete(ids) {
     let list = ids.map(byId).filter(canComplete);
     if (!list.length) return;
+    const from = document.activeElement;
     if (!quiet) {
       const answer = await requestConfirm({ message: list.length === 1 ? t("Kanban_CompleteOneConfirm", orderName(list[0])) : t("Kanban_CompleteConfirm", list.length), suppress: true });
       if (!answer) return;
@@ -500,7 +501,7 @@ export function initKanban(app) {
       // The result of another completion still on screen is kept, not replaced.
       const open = $("sharedPopover").querySelector(".orders-batch-result") ? told : { ok: 0, lines: [] };
       told = { ok: settled.length + open.ok, lines: lines.concat(open.lines) };
-      showOutcome(t("Btn_Complete"), t("Msg_BatchSummaryFormat", told.ok, told.lines.length - told.ok), told.lines, { anchor: $("subbarHost"), returnTo: board });
+      showOutcome(t("Btn_Complete"), t("Msg_BatchSummaryFormat", told.ok, told.lines.length - told.ok), told.lines, { anchor: $("subbarHost"), returnTo: board, from });
     }
     await reload();
     app.views.inspector.touched(list.map((r) => r.id));

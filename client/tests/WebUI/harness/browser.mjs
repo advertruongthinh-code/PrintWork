@@ -1,13 +1,12 @@
-// Drives headless Chrome or Edge over the DevTools protocol for the Web UI tests. No npm package, no window on screen.
+// Drives headless Chrome over the DevTools protocol for the Web UI tests. No npm package, no window on screen.
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as fullPath } from "node:path";
 import { fileURLToPath } from "node:url";
+import { connect, resolveChrome } from "../cdp-client.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const BROWSERS = [process.env.CHROME_PATH, "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "/usr/bin/google-chrome", "/usr/bin/chromium"];
 const KEYS = { Escape: 27, Enter: 13, Tab: 9, " ": 32, ArrowDown: 40, a: 65, F1: 112 };
 const EXE = "client/src/PrintWork.Desktop/bin/Release/net48/PrintWork.Desktop.exe";
 
@@ -47,11 +46,10 @@ export async function startDesktop(actor) {
 }
 
 export async function launch(start = startHarness) {
-  const exe = BROWSERS.find((p) => p && existsSync(p));
-  if (!exe) throw new Error("Chrome or Edge is required; set CHROME_PATH");
+  const exe = resolveChrome();
   const profile = mkdtempSync(join(tmpdir(), "pw-webui-"));
   const chrome = spawn(exe, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run",
-    "--no-default-browser-check", "--force-color-profile=srgb", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+    "--no-default-browser-check", "--force-color-profile=srgb", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   let host;
   let wsUrl;
   try {
@@ -60,27 +58,14 @@ export async function launch(start = startHarness) {
     chrome.kill();
     throw e;
   }
-  const ws = new WebSocket(wsUrl);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-  let id = 0;
-  const pending = new Map();
+  const { port, pathname } = new URL(wsUrl);
+  const { send, on, close: disconnect } = await connect(Number(port), pathname);
   const seen = new Map(); // sessionId -> {errors, requests} of a page on the built Desktop
-  ws.onmessage = (m) => {
-    const d = JSON.parse(m.data);
-    const log = seen.get(d.sessionId);
-    if (log && d.method === "Network.requestWillBeSent") log.requests.push(d.params.request.url);
-    if (log && d.method === "Runtime.exceptionThrown") log.errors.push((d.params.exceptionDetails.exception || {}).description || d.params.exceptionDetails.text);
-    if (log && d.method === "Runtime.consoleAPICalled" && d.params.type === "error") log.errors.push(d.params.args.map((a) => a.value || a.description).join(" "));
-    if (log && d.method === "Log.entryAdded" && d.params.entry.level === "error") log.errors.push(d.params.entry.text + " " + (d.params.entry.url || ""));
-    const p = pending.get(d.id);
-    if (!p) return;
-    pending.delete(d.id);
-    if (d.error) p.reject(new Error(d.error.message)); else p.resolve(d.result);
-  };
-  const send = (method, params, sessionId) => new Promise((resolve, reject) => {
-    pending.set(++id, { resolve, reject });
-    ws.send(JSON.stringify({ id, method, params: params || {}, sessionId }));
-  });
+  const record = (method, fn) => on(method, (params, sessionId) => { if (seen.has(sessionId)) fn(seen.get(sessionId), params); });
+  record("Network.requestWillBeSent", (log, p) => log.requests.push(p.request.url));
+  record("Runtime.exceptionThrown", (log, p) => log.errors.push((p.exceptionDetails.exception || {}).description || p.exceptionDetails.text));
+  record("Runtime.consoleAPICalled", (log, p) => { if (p.type === "error") log.errors.push(p.args.map((a) => a.value || a.description).join(" ")); });
+  record("Log.entryAdded", (log, p) => { if (p.entry.level === "error") log.errors.push(p.entry.text + " " + (p.entry.url || "")); });
 
   // scenario: a page of the harness, or the full address the host gave out.
   async function open(scenario, { width = 440, height = 454, theme = "light", ready = "document.querySelector('.route-row')" } = {}) {
@@ -154,7 +139,7 @@ export async function launch(start = startHarness) {
     const exited = chrome.exitCode === null ? new Promise((resolve) => chrome.once("exit", resolve)) : null;
     send("Browser.close").catch(() => {}); // the socket may drop before the reply arrives, so only the exit is awaited
     await exited;
-    ws.close();
+    disconnect();
     await host.stop();
     try {
       rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

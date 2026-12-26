@@ -120,6 +120,13 @@ test("reports: live export stays locked while a query is not applied, also while
   assert.deepEqual(await live(), [false, false]);
 });
 
+test("a menu shut before it took the focus does not take it from the filter field afterwards", async () => {
+  await VIEWS[1].open();
+  // In one task, so the focus timer of the menu is always still waiting when the field opens its suggestions.
+  const now = await app.eval("(() => { const b = document.getElementById('repExportBtn'); b.click(); b.click(); document.getElementById('repItemsSearch').focus(); return new Promise((r) => setTimeout(() => r([document.activeElement.id, document.getElementById('repItemsSearch').getAttribute('aria-expanded')]), 0)); })()");
+  assert.deepEqual(now, ["repItemsSearch", "true"]);
+});
+
 test("archives: a refused query belongs to its package, the list and the other package do not show it", async () => {
   const v = VIEWS[2];
   await v.open();
