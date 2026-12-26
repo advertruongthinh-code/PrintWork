@@ -141,8 +141,12 @@ export function initDropzone(app) {
   $("dzDeleteBtn").addEventListener("click", removeSelected);
 
   // Native OpenFileDialog through Core (spec section 4); WebView2 drops arrive from the host with full UNC paths.
+  let picking = false; // the dialog is open: a second one would stack behind it
   async function pick() {
+    if (picking) return;
+    picking = true;
     const res = await call("POST", API.dropzonePick);
+    picking = false;
     if (!res.ok) { showToast(errorText(res)); return; }
     if (Array.isArray(res.data.items)) setTray(res.data.items);
     const refused = res.data.rejected || [];
@@ -152,6 +156,7 @@ export function initDropzone(app) {
       actions: [[t("Btn_Close"), () => setNotice("tray", null)]]
     } : null);
   }
+  $("dzPickBtn").addEventListener("click", pick);
   $("dzList").addEventListener("dblclick", (e) => { if (!e.target.closest(".dz-item")) pick(); });
 
   const draftBtn = $("newOrderBtn");

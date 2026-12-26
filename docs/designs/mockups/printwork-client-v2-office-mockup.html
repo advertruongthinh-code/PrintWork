@@ -2265,6 +2265,9 @@
           <span class="col-count num" id="dzCount">3</span>
         </div>
         <div class="pw-panel-actions">
+          <button type="button" class="btn-icon" id="dzPickBtn" data-tip="Chọn tệp" aria-label="Chọn tệp">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
           <button type="button" class="btn-icon" id="dzDeleteBtn" data-tip="Gỡ tệp" data-kbd="Del" style="color:var(--danger);">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
           </button>
@@ -5992,6 +5995,7 @@
   $("dropzoneDrawer").addEventListener("mouseenter", () => { if (!state.dropzoneDocked) clearTimeout(dzFloatHideTimer); });
   $("dropzoneDrawer").addEventListener("mouseleave", scheduleCloseFloatDropzone);
   $("dzDeleteBtn").onclick = deleteSelectedDropzone;
+  $("dzPickBtn").onclick = () => showToast("Mở hộp chọn tệp từ XuatFile");
 
   let dzMarquee = null;
   $("dzList").addEventListener("mousedown", (e) => {

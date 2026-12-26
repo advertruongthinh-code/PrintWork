@@ -209,7 +209,11 @@ async function officeApi(req, res, path, url) {
     push("local.refresh", { scope: "dropzone", generation: ++office.generation });
     return send(res, 200, { removed, skipped_attached: Array.from(drop).filter((p) => !removed.includes(p)), items: office.dropzone });
   }
-  if (path === "/local/api/dropzone/pick") return office.picked ? send(res, 200, Object.assign({ added: [], already_present: [], items: office.dropzone }, office.picked)) : send(res, 204, "");
+  if (path === "/local/api/dropzone/pick") {
+    office.writes.push({ method: req.method, path, body: null });
+    if (office.faults.pick) await new Promise((r) => setTimeout(r, office.faults.pick.delay_ms));
+    return office.picked ? send(res, 200, Object.assign({ added: [], already_present: [], items: office.dropzone }, office.picked)) : send(res, 204, "");
+  }
   if (path === "/local/api/smb/open") return send(res, 204, "");
   if (path === "/local/api/exports/xlsx") {
     office.writes.push({ method: req.method, path, body: await readBody(req) });

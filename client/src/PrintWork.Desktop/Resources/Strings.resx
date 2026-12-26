@@ -1002,6 +1002,7 @@
   <data name="Office_PathOutsideRoot" xml:space="preserve"><value>Đường dẫn phải nằm trong {0}.</value></data>
   <data name="Office_PinDropzone" xml:space="preserve"><value>Ghim khay nhập file</value></data>
   <data name="Office_PinInspector" xml:space="preserve"><value>Ghim chi tiết</value></data>
+  <data name="Office_PickFiles" xml:space="preserve"><value>Chọn tệp</value></data>
   <data name="Office_PrevWeek" xml:space="preserve"><value>Tuần trước</value></data>
   <data name="Office_PrinterUnprinted" xml:space="preserve"><value>Máy in (m² chưa in)</value></data>
   <data name="Office_RangeInvalid" xml:space="preserve"><value>Ngày bắt đầu phải trước ngày kết thúc.</value></data>

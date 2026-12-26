@@ -63,3 +63,39 @@ test("a second click on the draft button while the first one runs creates nothin
   assert.equal(await app.eval("document.activeElement.id"), "newOrderBtn"); // the keyboard stays where it was
   assert.equal((await app.control({})).writes.filter((w) => w.path.endsWith("/batch-draft")).length, 1);
 });
+
+const picks = async () => (await app.control({})).writes.filter((w) => w.path.endsWith("/dropzone/pick")).length;
+test("the tray header has a button for the file picker: by Tab, one request per Enter, the double click stays", async () => {
+  await app.open({ rows: 60 });
+  await app.click("#toggleDropzoneBtn");
+  await app.control({ faults: { pick: { delay_ms: 400 } } });
+  await app.eval("(document.getElementById('toggleDropzoneBtn').focus(), true)");
+  for (let i = 0; i < 400 && (await app.eval("document.activeElement.id")) !== "dzPickBtn"; i++) await app.key("Tab", { shift: true });
+  assert.equal(await app.eval("document.activeElement.id + '|' + document.activeElement.getAttribute('aria-label')"), "dzPickBtn|Ch\u1ecdn t\u1ec7p");
+  await app.key("Enter");
+  await app.key("Enter"); // the picker is still open
+  await app.until(async () => (await picks()) === 1, "asked");
+  await new Promise((r) => setTimeout(r, 600)); // answered
+  assert.equal(await picks(), 1);
+  assert.equal(await app.eval("document.activeElement.id"), "dzPickBtn");
+  await pick();
+  await app.until(async () => (await picks()) === 2, "double click");
+});
+
+test("the picker button fits in the tray at 100, 150 and 200 % zoom", async () => {
+  try {
+    for (const [width, height] of [[1366, 768], [911, 512], [683, 384]]) {
+      await app.page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      await app.open({ rows: 60 });
+      await app.mouse("mouseMoved", await app.center("#toggleDropzoneBtn")); // the floating tray
+      await app.until(() => app.eval(`(() => {
+        const box = (id) => document.getElementById(id).getBoundingClientRect();
+        const [b, title, del] = [box("dzPickBtn"), box("dzCount"), box("dzDeleteBtn")];
+        return title.right <= b.left && b.right <= del.left && del.right <= innerWidth && b.width >= 24 && b.height >= 24
+          && document.getElementById("dzPickBtn").contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2));
+      })()`), "in reach at " + width);
+    }
+  } finally {
+    await app.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  }
+});
