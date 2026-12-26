@@ -332,6 +332,17 @@ test("a month that cannot be read does not stand under the figures of the month 
   }
 });
 
+test("a first month that cannot be read shows dashes, not an empty strip", async () => {
+  await app.open({ actor: "mgr-1", rows: 40 });
+  await app.control({ faults: { reports: { status: 502, error_code: "server_unreachable" } } });
+  await app.click('#mainNav .sb-sub-btn[data-tab="reports"]');
+  await app.until(() => notice("reports-load"), "load notice");
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#repKpiStrip [data-kpi-val]')).map((n) => n.textContent)"), Array(4).fill("\u2014"));
+  await app.control({ faults: {} });
+  await refresh();
+  await app.until(async () => (await loadedMonth()) === "2026-12" && (await kpi("kpiOrders")) === "4", "read at last");
+});
+
 test("the panes of Reports and Catalog are saved in the shape the bridge takes and come back", async () => {
   await openReports();
   const saved = async () => (await fetch(app.base + "/local/api/ui-layout", { headers: { "X-PrintWork-Local-Token": "qa-csrf" } })).json();
