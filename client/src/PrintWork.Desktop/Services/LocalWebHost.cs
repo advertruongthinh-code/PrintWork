@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -163,6 +164,19 @@ namespace PrintWork.Desktop.Services
 
         /// <summary>A page connected its lifecycle stream: state events it missed while loading can be sent again.</summary>
         public event Action? StreamOpened;
+
+        /// <summary>A page is connected right now.</summary>
+        // shortcut: a closed Chrome window counts until a write to it fails (heartbeat 20 s), read lifecycle/close when that matters on Win7.
+        public bool HasOpenPage
+        {
+            get
+            {
+                lock (_windowsLock)
+                {
+                    return _windows.Values.Any(w => w.Stream is { IsClosed: false });
+                }
+            }
+        }
 
         public static IReadOnlyDictionary<string, byte[]> LoadEmbeddedWebFiles(Assembly assembly)
         {

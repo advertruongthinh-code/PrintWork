@@ -29,6 +29,8 @@ namespace PrintWork.Desktop.Services
         private IReadOnlyList<OrderListItemResponse> _boardRows = Array.Empty<OrderListItemResponse>();
         private Dictionary<long, OrderDetailResponse> _details = new();
         private long _boardGeneration;
+        /// <summary>The server's rows were read once in this session: later arrivals are news.</summary>
+        private bool _boardRead;
         private string? _workshopSession;
         private Guid _workshopDeployment;
         private string _workshopUser = string.Empty;
@@ -36,6 +38,13 @@ namespace PrintWork.Desktop.Services
         private volatile bool _offline;
         private volatile bool _waitingRoute;
         private volatile WorkshopWatcherState _watcher;
+
+        /// <summary>Orders to print that joined the board after its first load of the session, not the ones already there.</summary>
+        public event Action<IReadOnlyList<OrderListItemResponse>>? NewOrders;
+
+        internal static string NewOrdersText(ILocalizationProvider loc, IReadOnlyList<OrderListItemResponse> orders) => orders.Count == 1
+            ? loc.Format(LocalizationKeys.KanbanNewOrder, string.Join(" \u2014 ", new[] { orders[0].Code, orders[0].CustomerName }.Where(s => !string.IsNullOrWhiteSpace(s))))
+            : loc.Format(LocalizationKeys.KanbanNewOrders, orders.Count);
 
         private bool OwnsWorkshop
         {
@@ -95,7 +104,7 @@ namespace PrintWork.Desktop.Services
                         _legacyOutbox = _store.HasLegacyOfflineOutbox(actor.Username);
                         _boardRows = saved.Items ?? new List<OrderListItemResponse>();
                         _details = saved.CachedOrderDetails ?? new Dictionary<long, OrderDetailResponse>();
-                        _offline = _waitingRoute = false;
+                        _offline = _waitingRoute = _boardRead = false;
                         return;
                     }
                 }
@@ -252,6 +261,7 @@ namespace PrintWork.Desktop.Services
             {
                 return;
             }
+            var arrived = new List<OrderListItemResponse>();
             lock (_lock)
             {
                 // Current is gone once the workshop closed: late rows never reach the next operator.
@@ -260,6 +270,12 @@ namespace PrintWork.Desktop.Services
                     return;
                 }
                 _boardGeneration = snap.Generation;
+                if (_boardRead)
+                {
+                    var known = new HashSet<long>(_boardRows.Select(o => o.Id));
+                    arrived.AddRange(snap.Items.Where(o => o.Status == "pending" && o.PublishedAt is not null && !known.Contains(o.Id)));
+                }
+                _boardRead = true;
                 _boardRows = snap.Items;
                 var ids = new HashSet<long>(snap.Items.Select(o => o.Id));
                 foreach (long gone in _files.Keys.Where(id => !ids.Contains(id)).ToList())
@@ -276,6 +292,10 @@ namespace PrintWork.Desktop.Services
             _workshop!.UpdateObservedOrders(snap.Items
                 .Where(o => o.Status == "pending" && o.PublishedAt is not null && !string.IsNullOrWhiteSpace(o.FileRelPath))
                 .Select(o => new ObservedWorkshopOrder(o.Id, o.FileRelPath!, o.FileVersion, o.FileGeneration, o.PrinterId)).ToList());
+            if (arrived.Count != 0)
+            {
+                NewOrders?.Invoke(arrived);
+            }
         }
 
         private void SaveBoard()

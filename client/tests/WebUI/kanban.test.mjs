@@ -17,6 +17,9 @@ const act = (id, name) => '[data-act="' + name + '"][data-id="' + id + '"]';
 const tap = async (sel, mods) => { await app.eval("(document.querySelector(" + JSON.stringify(sel) + ").scrollIntoView({ block: 'center' }), new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))"); await app.click(sel, mods); };
 const writes = async (end) => (await app.control({})).writes.filter((w) => w.path.endsWith(end));
 const board = async (lane) => (await app.board()).rows.filter((r) => r.status === lane);
+const tr = (key, ...args) => app.eval("import('/js/core/store.js').then((m) => m.t(..." + JSON.stringify([key, ...args]) + "))");
+const nameOf = (r) => r.code + " \u2014 " + r.customer;
+const question = () => app.until(() => app.eval("(() => { const n = document.getElementById('pwConfirmModal'); return n.contains(document.activeElement) && n.textContent; })()"), "question");
 const toast = () => app.eval("document.getElementById('toastMsg').textContent");
 const inLane = (id, lane) => app.until(async () => (await cards(lane)).includes(id), id + " in " + lane);
 const confirmed = async () => {
@@ -287,6 +290,97 @@ test("a file that arrives moves the card and is said; an unreadable folder is no
   await app.until(() => text(card(b) + " .k-card-queue"), "state on the card");
   await tap(act(a, "file"));
   assert.equal((await writes("/smb/open")).length, 1);
+});
+
+test("a new order is told until it is closed or opened; several are one line with a count", async () => {
+  await app.openBoard({ rows: 400 });
+  const rows = (await board("ready")).filter((r) => !r.seenAt).slice(0, 3);
+  assert.equal(rows.length, 3);
+  const give = async (r, who) => app.control({ order: { id: r.id, performer_username: who }, workshop: true });
+  for (const r of rows) await give(r, "binh.tq");
+  await app.until(async () => !(await cards("ready")).some((id) => rows.some((r) => r.id === id)), "taken away");
+  assert.equal(await notice("new-orders"), null); // what was there at the start is no news, nor is an order that leaves
+  await give(rows[0], "an.nv");
+  assert.ok((await shows("new-orders")).includes(await tr("Kanban_NewOrder", nameOf(rows[0]))));
+  // It stays through later loads and on the calendar.
+  await app.control({ workshop: true });
+  await app.click('[data-tab="calendar"]');
+  await give(rows[1], "an.nv");
+  const both = await tr("Kanban_NewOrders", 2);
+  await app.until(async () => (await notice("new-orders") || "").includes(both), "two in one line");
+  assert.ok(rows.slice(0, 2).every((r) => r.code) && (await notice("new-orders")).includes(nameOf(rows[0])) && (await notice("new-orders")).includes(nameOf(rows[1])));
+  // Showing the card does not open the order.
+  await app.click('[data-notice="new-orders"] button');
+  const shown = Number(await app.until(() => app.eval("document.activeElement.dataset.oid"), "card in focus"));
+  assert.ok(rows.slice(0, 2).some((r) => r.id === shown));
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal((await writes("/seen")).length, 0);
+  assert.ok((await notice("new-orders")).includes(both));
+  await app.key("Enter");
+  const left = rows.slice(0, 2).find((r) => r.id !== shown);
+  const one = await tr("Kanban_NewOrder", nameOf(left));
+  await app.until(async () => (await notice("new-orders") || "").includes(one), "the opened order is off the line");
+  await app.until(async () => (await writes("/seen")).length === 1, "seen");
+  await app.click('[data-notice="new-orders"] button:last-child');
+  await gone("new-orders");
+  await give(rows[2], "an.nv");
+  assert.ok((await shows("new-orders")).includes(await tr("Kanban_NewOrder", nameOf(rows[2])))); // closed ones do not come back
+  await give(rows[2], "binh.tq");
+  await gone("new-orders");
+  assert.deepEqual(app.errors, []);
+});
+
+test("a new file version is told with code and customer until it is closed", async () => {
+  await app.openBoard({ rows: 60 });
+  const r = (await board("ready"))[0];
+  await app.control({ order: { id: r.id, file_version: r.file_version + 1 }, urgent: [r.id], event: "order_urgent_alert", data: { order_id: r.id, alert_kind: "file_replaced", event_id: 21 }, workshop: true });
+  assert.ok((await shows("alerts")).includes(nameOf(r) + ": " + await tr("Alert_file_replaced")));
+  assert.equal(await notice("new-orders"), null); // one line for one change
+  await app.click('[data-notice="alerts"] button:last-child');
+  await gone("alerts");
+  assert.equal((await writes("/seen")).length, 0);
+});
+
+test("the question names the one order it completes and counts several", async () => {
+  await app.openBoard({ rows: 60 });
+  const ids = await cards("ready");
+  const r = (await board("ready")).find((x) => x.id === ids[0]);
+  await tap(act(ids[0], "done"));
+  assert.ok((await question()).includes(await tr("Kanban_CompleteOneConfirm", nameOf(r))));
+  await app.key("Escape");
+  await tap(card(ids[0]) + " .k-card-material");
+  await tap(card(ids[1]) + " .k-card-material", { ctrl: true });
+  await app.click("#kanbanBulkDoneBtn");
+  assert.ok((await question()).includes(await tr("Kanban_CompleteConfirm", 2)));
+  await app.key("Escape");
+});
+
+test("a waiting card says it goes out by itself; an order cancelled meanwhile says so, other conflicts keep their reason", async () => {
+  await app.openBoard({ rows: 60 });
+  const [a, b] = await cards("ready");
+  await app.control({ offline: true });
+  await shows("nas");
+  for (const id of [a, b]) {
+    await tap(act(id, "done"));
+    await confirmed();
+    await app.until(() => text(card(id) + " .k-card-queue"), "waiting");
+  }
+  const line = async (id) => (await text(card(id) + " .k-card-queue")).replace(await text(card(id) + " .k-card-queue .badge"), "");
+  assert.equal(await line(a), await tr("Kanban_WillSend"));
+  await app.click('[data-notice="outbox"] button');
+  assert.ok((await app.until(() => text('[data-queue="' + a + '"]'), "queue")).includes(await tr("Kanban_WillSend")));
+  await app.key("Escape");
+  const r = (await app.board()).rows.find((x) => x.id === b);
+  await app.control({ order: { id: a, status: "cancelled" } });
+  await app.control({ order: { id: b, file_version: r.file_version + 1 } });
+  await app.control({ offline: false });
+  await inLane(a, "cancelled");
+  await tap(card(a) + " .k-card-material"); // brings the column on screen
+  assert.equal(await line(a), await tr("Kanban_CancelledByOffice"));
+  assert.equal(await line(b), await tr("Err_file_version_conflict"));
+  await app.click('[data-notice="outbox"] button');
+  assert.ok((await app.until(() => text('[data-queue="' + a + '"] .pw-danger'), "queue")).includes(await tr("Kanban_CancelledByOffice")));
+  assert.equal(await text('[data-queue="' + b + '"] .pw-danger'), await tr("Err_file_version_conflict"));
 });
 
 test("an alert the filter hides is still announced and can be brought back", async () => {

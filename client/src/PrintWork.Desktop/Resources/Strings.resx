@@ -806,6 +806,7 @@
   <data name="Kanban_KeyHelp" xml:space="preserve"><value>Phím mũi tên để đi giữa các thẻ, Enter để mở chi tiết, phím cách để chọn nhiều thẻ, Alt và mũi tên lên hoặc xuống để đổi chỗ thẻ ghim.</value></data>
   <data name="Kanban_PinMoved" xml:space="preserve"><value>Đã cập nhật thứ tự thẻ ghim</value></data>
   <data name="Kanban_CompleteConfirm" xml:space="preserve"><value>Hoàn thành {0} lệnh? Thợ in không thể hoàn tác.</value></data>
+  <data name="Kanban_CompleteOneConfirm" xml:space="preserve"><value>Hoàn thành lệnh {0}? Thợ in không thể hoàn tác.</value></data>
   <data name="Kanban_CompleteTip" xml:space="preserve"><value>Hoàn thành {0} lệnh</value></data>
   <data name="Kanban_CompletedToast" xml:space="preserve"><value>Đã hoàn thành {0} lệnh</value></data>
   <data name="Kanban_DismissShort" xml:space="preserve"><value>Đã kiểm tra</value></data>
@@ -813,6 +814,10 @@
   <data name="Kanban_ViewQueue" xml:space="preserve"><value>Xem hàng đợi</value></data>
   <data name="Kanban_QueueTitle" xml:space="preserve"><value>Hàng đợi hoàn thành trên máy này</value></data>
   <data name="Kanban_QueueEmpty" xml:space="preserve"><value>Hàng đợi trống.</value></data>
+  <data name="Kanban_WillSend" xml:space="preserve"><value>Sẽ tự gửi khi có mạng</value></data>
+  <data name="Kanban_CancelledByOffice" xml:space="preserve"><value>Văn phòng đã hủy lệnh này. Báo điều phối viên nếu đã in.</value></data>
+  <data name="Kanban_NewOrder" xml:space="preserve"><value>Lệnh mới: {0}</value></data>
+  <data name="Kanban_NewOrders" xml:space="preserve"><value>Có {0} lệnh mới</value></data>
   <data name="Kanban_AlertNotListed" xml:space="preserve"><value>Có {0} lệnh cảnh báo không còn trong danh sách của bạn.</value></data>
   <data name="Kanban_LoadFailed" xml:space="preserve"><value>Chưa tải được danh sách lệnh xưởng.</value></data>
   <data name="Kanban_WatcherFaulted" xml:space="preserve"><value>Chưa theo dõi được thư mục SanXuat trên DS918+. Trạng thái tệp có thể cập nhật chậm.</value></data>

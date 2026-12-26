@@ -368,6 +368,25 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task A_page_counts_as_open_while_its_stream_is_connected()
+        {
+            Session s = await LoadPageAsync();
+            Assert.False(_host.HasOpenPage);
+            using var client = new TcpClient("127.0.0.1", _host.Port);
+            NetworkStream stream = client.GetStream();
+            byte[] req = Encoding.ASCII.GetBytes("GET " + LocalWebHost.LifecycleStreamPath + "?window=" + s.Window + "&document=" + s.Document +
+                " HTTP/1.1\r\nHost: " + HostHeader + "\r\n" + s.CookieHeader + "\r\nSec-Fetch-Site: same-origin\r\n\r\n");
+            await stream.WriteAsync(req, 0, req.Length);
+            for (int i = 0; i < 100 && !_host.HasOpenPage; i++)
+            {
+                await Task.Delay(20);
+            }
+            Assert.True(_host.HasOpenPage);
+            _host.InvalidateAllDocuments();
+            Assert.False(_host.HasOpenPage);
+        }
+
+        [Fact]
         public async Task Dispose_closes_the_listener_and_open_connections()
         {
             using var idle = new TcpClient("127.0.0.1", _host.Port);

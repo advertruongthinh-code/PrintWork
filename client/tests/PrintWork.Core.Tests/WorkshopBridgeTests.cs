@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
+using PrintWork.Desktop.Resources;
 using PrintWork.Desktop.Services;
 using Xunit;
 
@@ -447,6 +448,7 @@ namespace PrintWork.Core.Tests
                 _ = windows.RunWindow(form, host.RegisterWindow(), () => Task.CompletedTask);
                 form.Close();
                 Assert.False(form.IsDisposed);
+                Assert.False(windows.OnScreen); // new orders go to the tray from here on
             }
             finally
             {
@@ -610,6 +612,53 @@ namespace PrintWork.Core.Tests
             await f.SendAsync("POST", "orders/2/seen", new { expected_file_version = 1 }, 200);
             Assert.Single(f.Http.Paths("POST /api/orders/2/seen"));
             Assert.False(Rows(await f.SendAsync("GET", "workshop/board", null, 200)).Single(r => Id(r) == 2).GetProperty("urgent").GetBoolean());
+        }
+
+        [Fact]
+        public async Task New_orders_are_told_once_and_never_for_what_was_there_at_sign_in()
+        {
+            using var f = new BridgeFixture();
+            f.SignIn("op-1");
+            var told = new List<List<long>>();
+            string text = string.Empty;
+            f.Bridge.NewOrders += list =>
+            {
+                told.Add(list.Select(o => o.Id).ToList());
+                text = OfficeBridge.NewOrdersText(DesktopLocalizationProvider.Instance, list);
+            };
+            await f.SendAsync("GET", "workshop/board", null, 200);
+            Assert.Empty(told);
+            async Task GiveAsync(string user, params long[] ids)
+            {
+                f.Data.Orders.Where(o => ids.Contains(o.Id)).ToList().ForEach(o =>
+                {
+                    o.PerformerUsername = user;
+                    o.Revision++;
+                });
+                f.ClearPushed();
+                await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed", OrderIds = ids.ToList() });
+                await BridgeFixture.WaitAsync(() => f.Pushed("local.refresh").Any(p => Text(p, "scope") == "workshop"), "refresh");
+            }
+
+            // 4 is over already: nothing to print. 2 was on the board and only changed.
+            await GiveAsync("an.nv", 2, 4, 7);
+            Assert.Equal(new long[] { 7 }, told.Single());
+            OrderListItemResponse order = f.Data.Orders.Single(o => o.Id == 7);
+            Assert.Contains(order.Code, text);
+            Assert.Contains(order.CustomerName!, text);
+
+            await GiveAsync("binh.tv", 7);
+            Assert.Single(told);
+            await GiveAsync("an.nv", 7);
+            Assert.Equal(2, told.Count);
+            Assert.Equal(DesktopLocalizationProvider.Instance.Format(LocalizationKeys.KanbanNewOrders, 2),
+                OfficeBridge.NewOrdersText(DesktopLocalizationProvider.Instance, new[] { order, order }));
+
+            // The next account starts without news as well.
+            f.ClearLogin();
+            f.SignIn("op-1");
+            await f.SendAsync("GET", "workshop/board", null, 200);
+            Assert.Equal(2, told.Count);
         }
 
         [Theory]

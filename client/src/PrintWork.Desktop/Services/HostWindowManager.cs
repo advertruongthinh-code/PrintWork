@@ -221,6 +221,9 @@ namespace PrintWork.Desktop.Services
             form.Location = new Point(area.X + (area.Width - form.Width) / 2, area.Y + (area.Height - form.Height) / 2);
         }
 
+        /// <summary>False while the window is hidden in the tray, minimized or closed: only the tray can tell the user something.</summary>
+        public bool OnScreen => _form is null ? _host.HasOpenPage : _form.Visible && _form.WindowState != FormWindowState.Minimized;
+
         public void Activate()
         {
             if (_form is null)

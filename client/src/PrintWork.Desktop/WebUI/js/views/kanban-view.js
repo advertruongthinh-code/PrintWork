@@ -1,6 +1,6 @@
 // "Xuong in": the board of the signed-in operator. Four columns, grouping, sorting, pins, completing by drag, button or keyboard, the offline
 // queue and its conflicts, and alerts the filter would hide (spec item 15). A card is done only once the server said so.
-import { API, $, t, el, ico, clear, call, errorText, store, loadBoard, badge, isOverdue, dueIso, fmtShort, fmtDateTime, time12, fmtAreaUnit, fmtDim, dimsMm, units, normalizeSearch } from "../core/store.js";
+import { API, $, t, el, ico, clear, call, errorText, store, loadBoard, badge, isOverdue, dueIso, fmtShort, fmtDateTime, time12, fmtAreaUnit, fmtDim, dimsMm, units, orderName, normalizeSearch } from "../core/store.js";
 import { requestConfirm, showToast, closePopover, popItem, popTitle, popSep } from "../core/confirm-modal.js";
 import { openMenu, announce } from "../core/popover-menu.js";
 import { setNotice, partialNotice } from "../core/notice-bar.js";
@@ -54,6 +54,7 @@ export function initKanban(app) {
   const busy = new Set(); // being completed
   const opened = new Map(); // order id -> revision whose detail the operator opened: its alert is dealt with
   const raised = new Set(); // alerts that arrived since the last load
+  let fresh = []; // ids of orders that arrived while this page is open, until opened, over or closed by the operator
   const cards = new Map(); // order id -> {sig, node}
   const limit = {}; // lane -> number of cards drawn
   const scrolled = new Set(); // lanes away from their top; setting scrollTop costs a layout even when it is 0
@@ -193,7 +194,7 @@ export function initKanban(app) {
     if (outbox) {
       const row = el("div", "k-card-queue" + (outbox.state === "conflict" ? " is-conflict" : ""));
       row.appendChild(el("span", "badge " + (outbox.state === "conflict" ? "badge-cancelled" : "badge-sync"), state));
-      const why = reasonText(outbox.last_error);
+      const why = queueText(r.id, outbox);
       if (why) row.appendChild(el("span", null, why));
       body.appendChild(row);
     } else if (r.status === "sync" && ["timed_out", "invalid_path", "unverified"].indexOf(r.file_state) >= 0) {
@@ -436,12 +437,18 @@ export function initKanban(app) {
     if (!res.ok) showToast(errorText(res));
   }
 
+  // Why a completion is still in the queue. An order the office cancelled leaves nothing to try again.
+  function queueText(id, { state, last_error: e }) {
+    if (state === "conflict") return (byId(id) || {}).status === "cancelled" ? t("Kanban_CancelledByOffice") : reasonText(e);
+    return !e || /^server_un/.test(e) ? t("Kanban_WillSend") : reasonText(e);
+  }
+
   // ---------- Complete ----------
   // The rows are taken as they are when the operator is asked: Core compares the revision with what the server has by then.
   async function complete(ids) {
     const list = ids.map(byId).filter(canComplete);
     if (!list.length || busy.size) return;
-    if (!(await requestConfirm({ message: t("Kanban_CompleteConfirm", list.length) })) || busy.size) return;
+    if (!(await requestConfirm({ message: list.length === 1 ? t("Kanban_CompleteOneConfirm", orderName(list[0])) : t("Kanban_CompleteConfirm", list.length) })) || busy.size) return;
     list.forEach((r) => busy.add(r.id));
     render();
     const got = new Map();
@@ -504,7 +511,8 @@ export function initKanban(app) {
       top.appendChild(el("span", "badge " + (conflict ? "badge-cancelled" : "badge-sync"), t(conflict ? "Status_offline_conflict" : "Status_offline_queued")));
       text.appendChild(top);
       text.appendChild(el("div", "num pw-muted", fmtDateTime(x.client_completed_at_ms)));
-      if (x.last_error) text.appendChild(el("div", conflict ? "pw-danger" : "pw-muted", reasonText(x.last_error)));
+      const why = queueText(x.order_id, x);
+      if (why) text.appendChild(el("div", conflict ? "pw-danger" : "pw-muted", why));
       line.appendChild(text);
       if (byId(x.order_id)) {
         const see = el("button", "btn", t("HiddenAlert_ViewNow"));
@@ -545,6 +553,14 @@ export function initKanban(app) {
       actions: [[t("HiddenAlert_ViewNow"), () => { opened.set(gone[0], null); app.pinInspector(); app.views.inspector.showFor([gone[0]]); render(); }]]
     } : null);
   }
+  function renderNew() {
+    const list = store.rows.filter((r) => fresh.indexOf(r.id) >= 0 && isWaiting(r));
+    fresh = list.map((r) => r.id);
+    setNotice("new-orders", list.length ? {
+      text: list.length === 1 ? t("Kanban_NewOrder", orderName(list[0])) : t("Kanban_NewOrders", list.length), detail: list.length === 1 ? "" : firstOf(list.map(orderName)),
+      actions: [[t("HiddenAlert_ViewNow"), async () => { await app.openTab("kanban"); if (byId(list[0].id)) reveal(byId(list[0].id)); }], [t("Btn_Close"), () => { fresh = []; renderNew(); }]]
+    } : null);
+  }
   // Brings the card on screen. The order counts as seen only when the operator opens its detail.
   function reveal(r) {
     const has = r[prefs.group_by] || t("Filter_BlankItem");
@@ -581,9 +597,12 @@ export function initKanban(app) {
       renderQueue();
       tellChanges();
     }
+    renderNew();
     render();
   });
   let seenLoad = null;
+  const isWaiting = (r) => r.status === "sync" || r.status === "ready";
+  const firstOf = (names) => names.slice(0, 3).join(", ") + (names.length > 3 ? " +" + (names.length - 3) : "");
   function tellChanges() {
     const was = before;
     before = new Map(store.rows.map((r) => [r.id, { status: r.status, queued: Boolean(r.outbox) && r.outbox.state === "pending_sync" }]));
@@ -591,8 +610,8 @@ export function initKanban(app) {
     const old = (r) => was.get(r.id) || {};
     const sent = store.rows.filter((r) => old(r).queued && r.status === "done" && !r.outbox);
     const ready = store.rows.filter((r) => old(r).status === "sync" && r.status === "ready");
-    const codes = ready.slice(0, 3).map((r) => r.code).join(", ") + (ready.length > 3 ? " +" + (ready.length - 3) : "");
-    const say = [sent.length ? t("Msg_OfflineSynced", sent.length) : "", ready.length ? codes + ": " + t("Kanban_FileReady") : ""].filter(Boolean).join(" ");
+    fresh = fresh.concat(store.rows.filter((r) => !was.has(r.id)).map((r) => r.id));
+    const say = [sent.length ? t("Msg_OfflineSynced", sent.length) : "", ready.length ? firstOf(ready.map((r) => r.code)) + ": " + t("Kanban_FileReady") : ""].filter(Boolean).join(" ");
     if (say) showToast(say);
     app.views.inspector.touched(store.rows.filter((r) => old(r).status && old(r).status !== r.status).map((r) => r.id));
   }
@@ -605,6 +624,8 @@ export function initKanban(app) {
   store.on("opened", (o) => {
     opened.set(o.id, o.revision);
     raised.delete(o.id);
+    fresh = fresh.filter((id) => id !== o.id);
+    renderNew();
     render();
   });
   ["units", "today"].forEach((evt) => store.on(evt, render));
@@ -698,7 +719,7 @@ export function initKanban(app) {
     const move = (ev) => {
       if (!ghost) {
         if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < DRAG_PX) return;
-        ghost = dragGhost(ids.length > 1 ? ids.map((x) => byId(x).code) : [[byId(id).code, byId(id).customer].filter(Boolean).join(" \u2014 ")]);
+        ghost = dragGhost(ids.length > 1 ? ids.map((x) => byId(x).code) : [orderName(byId(id))]);
         document.body.appendChild(ghost);
         document.body.classList.add("is-card-dragging");
         card.classList.add("dragging");

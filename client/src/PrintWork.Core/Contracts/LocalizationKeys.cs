@@ -111,11 +111,16 @@ namespace PrintWork.Core.Contracts
         public const string KanbanKeyHelp = "Kanban_KeyHelp";
         public const string KanbanPinMoved = "Kanban_PinMoved";
         public const string KanbanCompleteConfirm = "Kanban_CompleteConfirm";
+        public const string KanbanCompleteOneConfirm = "Kanban_CompleteOneConfirm";
         public const string KanbanCompleteTip = "Kanban_CompleteTip";
         public const string KanbanCompletedToast = "Kanban_CompletedToast";
         public const string KanbanDismissShort = "Kanban_DismissShort";
         public const string KanbanDismissConfirm = "Kanban_DismissConfirm";
         public const string KanbanViewQueue = "Kanban_ViewQueue";
+        public const string KanbanWillSend = "Kanban_WillSend";
+        public const string KanbanCancelledByOffice = "Kanban_CancelledByOffice";
+        public const string KanbanNewOrder = "Kanban_NewOrder";
+        public const string KanbanNewOrders = "Kanban_NewOrders";
         public const string KanbanQueueTitle = "Kanban_QueueTitle";
         public const string KanbanQueueEmpty = "Kanban_QueueEmpty";
         public const string KanbanAlertNotListed = "Kanban_AlertNotListed";
