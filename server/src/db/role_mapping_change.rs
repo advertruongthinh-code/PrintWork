@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::domain::{NetworkZone, now_ms};
+use crate::domain::{NetworkZone, RoleCode, now_ms};
 use crate::error::AppError;
 use crate::role_mapping::{
     MAX_FILE_BYTES, RoleMapping, RoleMappingFs, RoleMappingStore, SharedRoleMappingStore,
@@ -13,7 +13,8 @@ use crate::role_mapping::{
 
 use super::audit::insert_admin_audit_log;
 use super::sessions::{
-    require_active_session_tx, revoke_all_sessions_in_tx, touch_session_network_zone_tx,
+    parse_stored_session_sids, require_active_session_tx, revoke_session_stale_mapping_tx,
+    touch_session_network_zone_tx,
 };
 use super::{Db, SynchronousFullGuard};
 
@@ -69,8 +70,7 @@ pub struct RoleMappingCommitInput<'a> {
     pub new_hash: &'a str,
     pub old_json: &'a str,
     pub new_json: &'a str,
-    pub entry_count: usize,
-    pub hash_changed: bool,
+    pub new_mapping: &'a RoleMapping,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +79,43 @@ pub enum RoleMappingRecoveryOutcome {
     NoPendingIntentUnavailable,
     RolledBackToOld,
     RolledForwardToNew,
+}
+
+/// Re-resolves every open session against the new mapping from its stored SIDs. A session granted
+/// under the old mapping whose role is still the same moves to the new hash. Every other one is
+/// revoked, also when its row cannot be read; the revoked ids are returned.
+fn revoke_changed_sessions_tx(
+    tx: &Transaction<'_>,
+    input: &RoleMappingCommitInput<'_>,
+    now: i64,
+) -> Result<Vec<i64>, AppError> {
+    let open = {
+        let mut statement = tx.prepare(
+            "SELECT id, role_mapping_hash, role_code, ad_sids_json FROM sessions
+             WHERE revoked_at IS NULL AND expires_at > ?1 ORDER BY id",
+        )?;
+        statement
+            .query_map(params![now], |row| {
+                let text = |index| row.get::<_, Option<String>>(index).ok().flatten();
+                Ok((row.get::<_, i64>(0)?, text(1), text(2), text(3)))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let mut revoked = Vec::new();
+    for (id, hash, role, sids) in open {
+        let role = role.and_then(|raw| RoleCode::parse(&raw).ok());
+        let new_role = parse_stored_session_sids(sids.as_deref())
+            .and_then(|sids| input.new_mapping.resolve_role(&sids).ok());
+        if hash.as_deref() == Some(input.old_hash) && new_role.is_some() && new_role == role {
+            tx.execute(
+                "UPDATE sessions SET role_mapping_hash = ?1 WHERE id = ?2",
+                params![input.new_hash, id],
+            )?;
+        } else if revoke_session_stale_mapping_tx(tx, id, now)? {
+            revoked.push(id);
+        }
+    }
+    Ok(revoked)
 }
 
 impl Db {
@@ -163,7 +200,7 @@ impl Db {
             "role_mapping",
             input.operation_id,
             input.network_zone,
-            Some(input.entry_count as i64),
+            Some(input.new_mapping.entries().len() as i64),
             now,
         )?;
 
@@ -186,18 +223,12 @@ impl Db {
             ],
         )?;
 
-        let revoked_ids = if input.hash_changed {
-            revoke_all_sessions_in_tx(
-                &tx,
-                "system:role-mapping-change",
-                NetworkZone::OfficeLan,
-                Some(1),
-                now,
-            )?
+        let revoked_ids = if input.new_hash != input.old_hash {
+            revoke_changed_sessions_tx(&tx, input, now)?
         } else {
-            touch_session_network_zone_tx(&tx, input.actor_session_id, input.network_zone)?;
             Vec::new()
         };
+        touch_session_network_zone_tx(&tx, input.actor_session_id, input.network_zone)?;
 
         let updated = tx.execute(
             "UPDATE role_mapping_change SET phase = 'committed'
