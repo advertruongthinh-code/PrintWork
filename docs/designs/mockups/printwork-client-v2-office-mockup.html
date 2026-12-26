@@ -6467,7 +6467,7 @@
       showToast(`Kích thước vượt quá khổ tối đa (${prObj.maxWidthMm} mm) của máy ${prObj.name}`);
       return;
     }
-    if (!draft.material && (o.version > 0 || o.material)) {
+    if (!draft.material && o.version > 0) {
       showToast(whyEmptied(o.material));
       const matPick = edTr.querySelector('[data-edit-field="material"]');
       if (matPick) matPick.focus();
@@ -6864,7 +6864,8 @@
   const takesMaterial = (printer, material) => MATERIALS.some((m) => m.active && m.name === material && m.printers.includes(printer));
   const whyEmptied = (material) => MATERIALS.some((m) => m.name === material && !m.active) ? "Vật liệu này đã ngừng dùng. Hãy chọn vật liệu khác." : MATERIAL_UNFIT;
   const savedMaterial = (o) => (ORDERS.find((x) => x.id === o.id) || {}).material;
-  const materialEmptied = (o) => !o.material && (o.version > 0 || Boolean(savedMaterial(o)));
+  const materialEmptied = (o) => !o.material && o.version > 0; // a draft may be saved without one
+  const materialRefused = (o) => o.status === "draft" && Boolean(o.printer && o.material) && !takesMaterial(o.printer, o.material); // saved as it is, not published
   // What the server wants before it publishes: every one of these filled in, and a file.
   function missingToPublish(o) {
     return [[o.customer, "Khách hàng"], [o.performer, "Thợ in"], [o.received, "Ngày nhận"], [o.printer, "Máy in"], [o.material, "Vật liệu in"], [o.widthMm && o.heightMm, "Kích thước"], [o.qty, "Số lượng"], [o.relPath, "Tệp in"]]
@@ -9602,7 +9603,7 @@
             <span class="prop-label">Vật liệu in</span>
             ${ro ? `<span class="prop-val-static">${esc(o.material)}</span>` : `<button class="prop-val-btn" id="rpMaterialBtn" data-pop-trigger="1"><span>${esc(o.material)}</span>${ICON_CHEVRON}</button>`}
           </div>
-          ${need("Vật liệu in") || (!ro && materialEmptied(o) ? `<div class="prop-error">${whyEmptied(savedMaterial(o))}</div>` : "")}
+          ${need("Vật liệu in") || (!ro && materialEmptied(o) ? `<div class="prop-error">${whyEmptied(savedMaterial(o))}</div>` : state.panelToPublish && materialRefused(o) ? `<div class="prop-error">${whyEmptied(o.material)}</div>` : "")}
           <div class="prop-row prop-row-stack">
             <span class="prop-label">Kích thước &amp; SL</span>
             ${ro ? `<span class="prop-val-static num">${dispW} × ${dispH} ${state.displayDimUnit} · SL ${o.qty}</span>` : `
@@ -9786,7 +9787,7 @@
 
     if ($("rpPubBtn")) $("rpPubBtn").onclick = () => {
       if (widthErr || dueErr) return;
-      if (missingToPublish(o).length) {
+      if (missingToPublish(o).length || materialRefused(o)) {
         state.panelToPublish = true;
         state.panelTab = "info";
         renderInspector();
