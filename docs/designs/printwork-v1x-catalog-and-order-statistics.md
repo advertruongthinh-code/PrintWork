@@ -30,6 +30,15 @@ Chủ dự án duyệt ngày 2026-12-05. Phụ lục này cập nhật phần S7
 - Excel xuất theo ID được chọn giao với tập kết quả còn hợp lệ. Nếu chưa chọn dòng nào, xuất hết tập đã lọc kể cả ngoài trang đã tải. Nếu đã chọn nhưng không còn dòng hợp lệ, báo để người dùng chọn lại. Bảng và Excel dùng chung quyền truy cập, điều kiện lọc và quy tắc tìm kiếm trên toàn tập.
 - `GET /api/order-statistics?from=YYYY-MM-DD&through=YYYY-MM-DD` chỉ dành cho vai trò Văn phòng, dùng phân trang `limit`/`cursor` cùng cấu trúc trả về của danh sách lệnh, gồm cả `delivery_seq`, `last_dispatched_at` và `delivery_summary` của [giao lệnh ba mốc](printwork-v1x-delivery-milestones.md). Client tải đủ các trang trước khi cho xuất Excel. Các API danh sách lệnh và báo cáo tháng hiện có giữ hợp đồng riêng.
 
+## Loại bản chốt, số lệnh lệch và tự chốt (#210)
+
+- `monthly_reports.kind` là `manual` (người chốt) hoặc `auto` (máy chủ chốt). Các bản có trước Migration `0010` đều là `manual`.
+- Chỗ nào bật `has_post_finalize_changes` thì ghi lệnh vào `monthly_report_changes` trong cùng giao dịch, mỗi lệnh một dòng cho mỗi bản chốt bị ảnh hưởng. Bảng không khóa ngoại tới `orders`, nên không chặn việc xóa lệnh và lệnh bị xóa vẫn tính.
+- `GET /api/reports/monthly` và phản hồi chốt tháng trả thêm `kind` và `changed_orders` (số nguyên). `changed_orders` vắng mặt ở bản chốt đã có thay đổi từ trước Migration `0010` (`changes_tracked = 0`); client khi đó chỉ báo có thay đổi. `has_post_finalize_changes` giữ nguyên.
+- Máy chủ kiểm mỗi 30 giây. Từ 23:59 ngày 1 giờ Việt Nam, tháng liền trước chưa có bản chốt và có lệnh Hoàn thành thì được chốt. Kiểm và ghi trong một giao dịch `IMMEDIATE`. Lỗi được ghi log và thử lại ở lượt sau. Tên người tạo là `system:auto`, tài khoản AD không thể có dấu hai chấm.
+- Tháng trước trống lúc 23:59 ngày 1 thì chưa chốt. Nếu sau đó có lệnh được sửa thời điểm hoàn thành vào tháng đó khi nó vẫn là tháng liền trước, lượt kiểm kế tiếp sẽ chốt.
+- Tháng do máy chủ chốt cũng là tháng đã chốt: từ lúc đó chỉ Quản lý sửa được thời điểm hoàn thành của lệnh trong tháng.
+
 ## Lịch Tuần (#42) và nghiệm thu (#36)
 
 - Lịch Tuần tái sử dụng bố cục cột và nội dung thẻ Kanban. Khung ngoài phẳng, nội dung xếp theo độ rộng thực tế. Nếu hẹp, cuộn ngang riêng vùng lịch, panel chi tiết đứng yên. Từng ngày tự cuộn dọc, dùng ảo hóa độc lập.

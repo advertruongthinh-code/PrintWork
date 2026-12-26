@@ -178,6 +178,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cfg.nas_probe_interval_secs,
         cfg.v_cleanup_buffer_secs,
     );
+    let db_close = db.clone();
+    tokio::spawn(async move {
+        // Due at 23:59, so a pass every 30 seconds closes the month before midnight.
+        let mut tick = tokio::time::interval(Duration::from_secs(30));
+        loop {
+            tick.tick().await;
+            db_close.run_monthly_auto_close_pass(cfg.monthly_auto_close, now_ms());
+        }
+    });
 
     let state = AppState {
         db,

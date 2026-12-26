@@ -56,9 +56,11 @@ const SESSIONS_AD_SIDS_MIGRATION_SQL: &str =
     include_str!("../../migrations/0008_sessions_ad_sids.sql");
 const ORDER_DELIVERIES_MIGRATION_SQL: &str =
     include_str!("../../migrations/0009_order_deliveries.sql");
+const REPORT_CHANGES_MIGRATION_SQL: &str =
+    include_str!("../../migrations/0010_report_kind_and_changes.sql");
 
 /// Highest `PRAGMA user_version` set by the migrations in `server/migrations/`.
-pub const LATEST_SCHEMA_VERSION: i64 = 9;
+pub const LATEST_SCHEMA_VERSION: i64 = 10;
 
 #[derive(Debug, Clone)]
 pub struct PendingRecycleEntry {
@@ -171,6 +173,9 @@ impl Db {
         }
         if version < 9 {
             conn.execute_batch(ORDER_DELIVERIES_MIGRATION_SQL)?;
+        }
+        if version < 10 {
+            conn.execute_batch(REPORT_CHANGES_MIGRATION_SQL)?;
         }
         let dep_str = deployment_id.to_string();
         let existing: Option<String> = rusqlite::OptionalExtension::optional(conn.query_row(
@@ -1292,7 +1297,7 @@ mod tests {
                     )
                     .map_err(AppError::from)
                 });
-                assert_eq!(counts.ok(), Some((0, 9)));
+                assert_eq!(counts.ok(), Some((0, LATEST_SCHEMA_VERSION)));
             }
 
             let Ok(conn) = Connection::open(&db_path) else {
@@ -1335,7 +1340,7 @@ mod tests {
         );
         assert!(Db::open(&db_path).is_ok());
         let version = raw.query_row("PRAGMA user_version;", [], |r| r.get::<_, i64>(0));
-        assert_eq!(version.ok(), Some(9));
+        assert_eq!(version.ok(), Some(LATEST_SCHEMA_VERSION));
     }
 
     #[test]

@@ -714,6 +714,10 @@ async fn run_scenario() -> Contract {
         )
         .await;
     }
+    // A version that had changes before schema 10 started counting has no `changed_orders`.
+    c.sql("UPDATE monthly_reports SET has_post_finalize_changes = 1, changes_tracked = 0 WHERE revision_no = 1");
+    let uri = "/api/reports/monthly?year_month=2020-02";
+    c.call(&boss, "GET", uri, Value::Null).await;
     let latest = must(c.h.db.latest_order_event_id(), "latest event");
     let alerts =
         format!("/api/orders?limit=1&alert_after_event_id=0&alert_through_event_id={latest}");
