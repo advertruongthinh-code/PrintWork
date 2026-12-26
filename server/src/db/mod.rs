@@ -18,7 +18,7 @@ use rusqlite::{Connection, params};
 use crate::domain::is_valid_yyyy_mm_dd;
 use crate::error::{AppError, ErrorCode};
 
-pub use catalogs::{PrinterRecord, SimpleCatalogRecord};
+pub use catalogs::{AdminSettings, PrinterRecord, SimpleCatalogRecord};
 pub use deliveries::{
     DeliveryAckItem, DeliveryAckResult, DeliveryAckStatus, DeliveryMilestone, DeliveryRecord,
     is_unknown_device,
@@ -502,7 +502,7 @@ mod tests {
         };
         assert_eq!(days, 14);
         assert!(
-            db.set_file_retention_days(0, "admin", sid, NetworkZone::OfficeLan)
+            db.set_admin_settings(Some(0), None, "admin", sid, NetworkZone::OfficeLan)
                 .is_ok()
         );
         let Ok(updated) = db.get_file_retention_days() else {
@@ -998,14 +998,14 @@ mod tests {
             .is_ok()
         );
         assert!(
-            db.set_file_retention_days(7, "boss", sid, NetworkZone::ExternalInternet)
+            db.set_admin_settings(Some(7), None, "boss", sid, NetworkZone::ExternalInternet)
                 .is_ok()
         );
         assert!(
-            db.set_file_retention_days(7, "boss", sid, NetworkZone::ExternalInternet)
+            db.set_admin_settings(Some(7), None, "boss", sid, NetworkZone::ExternalInternet)
                 .is_ok()
         );
-        // First set_file_retention_days(7) changes 14 -> 7, second is a no-op.
+        // The first set_admin_settings(7) changes 14 -> 7, second is a no-op.
         let logs = db.list_admin_audit_logs().unwrap_or_default();
         assert_eq!(logs.len(), 4);
         assert_eq!(logs[0].action_type, "update_setting");

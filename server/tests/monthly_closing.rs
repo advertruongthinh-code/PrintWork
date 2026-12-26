@@ -63,6 +63,14 @@ async fn close(pc: &Pc<'_>, month: &str) -> Value {
     pc.ok("POST", &uri, None).await["report"].clone()
 }
 
+const SETTINGS: &str = "/api/admin/settings";
+
+async fn switch_auto_close(manager: &Pc<'_>, on: bool) {
+    let body = json!({ "monthly_auto_close": on });
+    let answer = manager.ok("PUT", SETTINGS, Some(body)).await;
+    assert_eq!(answer["monthly_auto_close"], on);
+}
+
 /// Changes one order through the API with its current revision; `batch/...` uses the batch endpoint.
 async fn change(pc: &Pc<'_>, id: i64, action: &str, extra: Value) {
     let current = pc.ok("GET", &format!("/api/orders/{id}"), None).await;
@@ -315,23 +323,23 @@ async fn the_server_closes_december_at_2359_on_january_1_exactly_once() {
     let next = seed_order(&h, Some(at("2021-01", 0)));
     let total = |h: &TestHarness| count_rows(h, "SELECT COUNT(*) FROM monthly_reports");
     let due = at("2021-01", DUE);
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    switch_auto_close(&boss, true).await;
 
-    h.db.run_monthly_auto_close_pass(true, due - MINUTE, &mut None);
-    h.db.run_monthly_auto_close_pass(true, due - 1, &mut None);
+    h.db.run_monthly_auto_close_pass(due - MINUTE, &mut None);
+    h.db.run_monthly_auto_close_pass(due - 1, &mut None);
     assert_eq!(total(&h), 0, "23:58");
-    h.db.run_monthly_auto_close_pass(false, due, &mut None);
-    assert_eq!(total(&h), 0, "switched off");
-    h.db.run_monthly_auto_close_pass(true, due, &mut None);
+    h.db.run_monthly_auto_close_pass(due, &mut None);
     assert_eq!(total(&h), 1, "23:59");
     // Repeated passes, a clock that jumps back and forth, and a restart.
     let passes = [due, due + 30_000, due - DAY / 2, due, due + 29 * DAY];
     for now in passes {
-        h.db.run_monthly_auto_close_pass(true, now, &mut None);
+        h.db.run_monthly_auto_close_pass(now, &mut None);
     }
     let path = h._root.path().join("printwork.db");
     h.db = must(Db::open_with_deployment(&path, h.deployment_id), "restart");
     for now in passes {
-        h.db.run_monthly_auto_close_pass(true, now, &mut None);
+        h.db.run_monthly_auto_close_pass(now, &mut None);
     }
     assert_eq!(total(&h), 1);
 
@@ -359,7 +367,7 @@ async fn the_server_closes_december_at_2359_on_january_1_exactly_once() {
         json!([[1, "auto", true, 1]])
     );
     assert_eq!(close(&boss, "2020-12").await["kind"], "manual");
-    h.db.run_monthly_auto_close_pass(true, due + DAY, &mut None);
+    h.db.run_monthly_auto_close_pass(due + DAY, &mut None);
     let versions = closings(&boss, "2020-12").await;
     assert_eq!(versions[0], json!([2, "manual", false, 0]));
     assert_eq!(versions[1][1], "auto");
@@ -383,11 +391,12 @@ async fn a_server_that_was_down_closes_only_the_month_before_the_current_one() {
     let h = TestHarness::new(0);
     h.seed_catalogs();
     let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    switch_auto_close(&boss, true).await;
     for month in ["2020-01", "2020-02", "2020-04"] {
         seed_order(&h, Some(at(month, DAY)));
     }
     let pass = |month: &str, offset: i64| {
-        h.db.run_monthly_auto_close_pass(true, at(month, offset), &mut None);
+        h.db.run_monthly_auto_close_pass(at(month, offset), &mut None);
     };
     // First start on 5 March: February only.
     pass("2020-03", 4 * DAY);
@@ -419,6 +428,8 @@ async fn a_server_that_was_down_closes_only_the_month_before_the_current_one() {
 async fn a_failing_automatic_closing_leaves_nothing_behind_and_is_logged_once_until_it_recovers() {
     let h = TestHarness::new(0);
     h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    switch_auto_close(&boss, true).await;
     seed_order(&h, Some(at("2020-02", DAY)));
     let total = "SELECT COUNT(*) FROM monthly_reports";
     let log_path = h._root.path().join("closing.log");
@@ -426,11 +437,12 @@ async fn a_failing_automatic_closing_leaves_nothing_behind_and_is_logged_once_un
         .with_ansi(false)
         .with_writer(must(std::fs::File::create(&log_path), "log"))
         .finish();
+    let read_log = || must(std::fs::read_to_string(&log_path), "read log");
+    let recovery = "had no error year_month=2020-02";
     tracing::subscriber::with_default(subscriber, || {
         let mut last_error = None;
-        let mut pass = || {
-            let now = at("2020-03", DUE);
-            h.db.run_monthly_auto_close_pass(true, now, &mut last_error);
+        let mut pass = |month: &str, offset: i64| {
+            h.db.run_monthly_auto_close_pass(at(month, offset), &mut last_error);
         };
         for failure in ["disk trouble", "other trouble"] {
             sql(
@@ -440,16 +452,179 @@ async fn a_failing_automatic_closing_leaves_nothing_behind_and_is_logged_once_un
                      BEGIN SELECT RAISE(ABORT, '{failure}'); END;"
                 ),
             );
-            (0..3).for_each(|_| pass());
+            (0..3).for_each(|_| pass("2020-03", DUE));
             assert_eq!(count_rows(&h, total), 0);
+            // Nothing is due yet on the next day 1: that is no recovery, February is still open.
+            pass("2020-04", 0);
+            assert!(!read_log().contains("had no error"));
             sql(&h, "DROP TRIGGER fail_items;");
         }
-        (0..3).for_each(|_| pass());
+        (0..3).for_each(|_| pass("2020-03", DUE));
     });
     assert_eq!(count_rows(&h, total), 1);
-    let log = must(std::fs::read_to_string(&log_path), "read log");
-    for message in ["disk trouble", "other trouble", "no longer fails"] {
+    let log = read_log();
+    for message in ["disk trouble", "other trouble", recovery] {
         assert_eq!(log.matches(message).count(), 1, "{message}: {log}");
+    }
+    assert_eq!(log.matches("error=2020-02: ").count(), 2, "{log}");
+}
+
+#[tokio::test]
+async fn automatic_closing_is_off_until_a_manager_switches_it_on() {
+    let h = TestHarness::new(0);
+    h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    seed_order(&h, Some(at("2020-02", DAY)));
+    let closed = || {
+        h.db.run_monthly_auto_close_pass(at("2020-03", DUE), &mut None);
+        count_rows(&h, "SELECT COUNT(*) FROM monthly_reports")
+    };
+    let state = async || {
+        let settings = boss.ok("GET", SETTINGS, None).await;
+        json!([
+            settings["file_retention_days"],
+            settings["monthly_auto_close"]
+        ])
+    };
+    let audit = || {
+        let rows = must(h.db.list_admin_audit_logs(), "audit");
+        rows.into_iter()
+            .filter(|row| row.action_type == "update_setting")
+            .map(|row| format!("{} {}", row.actor_username, row.target_id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(state().await, json!([14, false]));
+    assert_eq!(closed(), 0);
+
+    let switch_on = json!({ "monthly_auto_close": true });
+    for (username, device) in [("coord1", "PC-COORD"), ("in01", "PC-01")] {
+        let other = Pc::login(&h, username, device).await;
+        for (method, body) in [("GET", None), ("PUT", Some(switch_on.clone()))] {
+            let (status, answer) = other.send(method, SETTINGS, body).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{username} {method}");
+            assert_eq!(answer["error_code"], "forbidden_role");
+        }
+    }
+    // Refused as a whole: the valid field next to an invalid one is not saved either.
+    for body in [
+        json!({}),
+        json!({ "file_retention_days": null, "monthly_auto_close": null }),
+        json!({ "file_retention_days": 366, "monthly_auto_close": true }),
+    ] {
+        let (status, answer) = boss.send("PUT", SETTINGS, Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        assert_eq!(answer["error_code"], "validation_failed");
+    }
+    // An unchanged value writes nothing, and off is the value of a switch nobody has touched.
+    let unchanged = json!({ "file_retention_days": 14, "monthly_auto_close": false });
+    boss.ok("PUT", SETTINGS, Some(unchanged)).await;
+    assert_eq!(state().await, json!([14, false]));
+    assert!(audit().is_empty());
+    assert_eq!(closed(), 0);
+
+    boss.ok("PUT", SETTINGS, Some(switch_on.clone())).await;
+    boss.ok("PUT", SETTINGS, Some(switch_on)).await;
+    assert_eq!(state().await, json!([14, true]));
+    // An installed client sends its whole model, which does not know the switch.
+    let old_client = json!({ "file_retention_days": 30, "network_zone": null });
+    let answer = boss.ok("PUT", SETTINGS, Some(old_client)).await;
+    assert_eq!(answer["monthly_auto_close"], true);
+    assert_eq!(state().await, json!([30, true]));
+    assert_eq!(audit().len(), 2);
+
+    let both = json!({ "file_retention_days": 7, "monthly_auto_close": false });
+    boss.ok("PUT", SETTINGS, Some(both)).await;
+    assert_eq!(state().await, json!([7, false]));
+    assert_eq!(closed(), 0);
+    let mut rows = audit();
+    rows.sort();
+    let (days, switch) = ("boss file_retention_days", "boss monthly_auto_close");
+    assert_eq!(rows, [days, days, switch, switch]);
+}
+
+#[tokio::test]
+async fn the_switch_closes_the_previous_month_in_mid_month_and_survives_a_restart() {
+    let mut h = TestHarness::new(0);
+    h.seed_catalogs();
+    for month in ["2020-01", "2020-02", "2020-03", "2020-04"] {
+        seed_order(&h, Some(at(month, DAY)));
+    }
+    let closed = |h: &TestHarness, now: i64| {
+        h.db.run_monthly_auto_close_pass(now, &mut None);
+        count_rows(h, "SELECT COUNT(*) FROM monthly_reports")
+    };
+    assert_eq!(closed(&h, at("2020-03", 14 * DAY)), 0);
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    switch_auto_close(&boss, true).await;
+    assert_eq!(closed(&h, at("2020-03", 14 * DAY + 30_000)), 1);
+    let february = closings(&boss, "2020-02").await;
+    assert_eq!(february, json!([[1, "auto", false, 0]]));
+
+    let path = h._root.path().join("printwork.db");
+    h.db = must(Db::open_with_deployment(&path, h.deployment_id), "restart");
+    assert_eq!(closed(&h, at("2020-04", DUE)), 2);
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    switch_auto_close(&boss, false).await;
+    assert_eq!(closed(&h, at("2020-05", DUE)), 2);
+    assert_eq!(closings(&boss, "2020-03").await[0][1], "auto");
+}
+
+#[tokio::test]
+async fn a_month_closed_before_its_end_gets_a_full_automatic_version() {
+    let h = TestHarness::new(0);
+    h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    switch_auto_close(&boss, true).await;
+    let month_after = |month: &str| {
+        let (_, end) = must(vn_month_bounds_ms(month), month);
+        vn_year_month_from_ms(end)
+    };
+    // The month still running, and one closed before it has even begun.
+    let running = vn_year_month_from_ms(now_ms());
+    let ahead = month_after(&running);
+    for (month, early_orders) in [(&running, 1), (&ahead, 0)] {
+        for _ in 0..early_orders {
+            seed_order(&h, Some(at(month, 0)));
+        }
+        let early = close(&boss, month).await;
+        assert_eq!(early["total_orders"], early_orders);
+        seed_order(&h, Some(at(month, 27 * DAY)));
+        let next = month_after(month);
+        for offset in [DUE, DUE + 30_000, 9 * DAY] {
+            h.db.run_monthly_auto_close_pass(at(&next, offset), &mut None);
+        }
+        let versions = reports(&boss, month).await;
+        assert_eq!(versions.len(), 2, "{month}");
+        assert_eq!(versions[0]["kind"], "auto");
+        assert_eq!(versions[0]["revision_no"], 2);
+        assert_eq!(versions[0]["total_orders"], early_orders + 1);
+        let items = format!(
+            "SELECT COUNT(*) FROM monthly_report_items WHERE report_id = {}",
+            versions[0]["id"]
+        );
+        assert_eq!(count_rows(&h, &items), early_orders + 1);
+        // The early version is exactly as the person left it.
+        for field in ["id", "kind", "total_orders", "total_area_mm2", "created_at"] {
+            assert_eq!(versions[1][field], early[field], "{month} {field}");
+        }
+    }
+
+    // The end of the month itself is the first moment that counts as a full closing.
+    let end = at("2020-03", 0);
+    for (month_end_offset, expected) in [(-1, 2), (0, 1)] {
+        sql(
+            &h,
+            "DELETE FROM monthly_report_items; DELETE FROM monthly_reports;",
+        );
+        seed_order(&h, Some(at("2020-02", DAY)));
+        close(&boss, "2020-02").await;
+        let created = end + month_end_offset;
+        sql(
+            &h,
+            &format!("UPDATE monthly_reports SET created_at = {created}"),
+        );
+        h.db.run_monthly_auto_close_pass(at("2020-03", DUE), &mut None);
+        assert_eq!(reports(&boss, "2020-02").await.len(), expected);
     }
 }
 
@@ -458,6 +633,7 @@ async fn a_person_and_the_server_closing_together_never_make_two_first_versions(
     let h = TestHarness::new(0);
     h.seed_catalogs();
     let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    switch_auto_close(&boss, true).await;
     let session = count_rows(&h, "SELECT MAX(id) FROM sessions WHERE username = 'boss'");
     // A second connection, so that only the database lock keeps the two apart.
     let path = h._root.path().join("printwork.db");
@@ -470,7 +646,7 @@ async fn a_person_and_the_server_closing_together_never_make_two_first_versions(
         std::thread::scope(|threads| {
             threads.spawn(|| {
                 start.wait();
-                server.run_monthly_auto_close_pass(true, now, &mut None);
+                server.run_monthly_auto_close_pass(now, &mut None);
             });
             start.wait();
             let zone = NetworkZone::OfficeLan;

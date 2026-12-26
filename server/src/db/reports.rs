@@ -8,6 +8,7 @@ use serde::Serialize;
 use crate::domain::{ActorScope, NetworkZone, now_ms};
 use crate::error::{AppError, ErrorCode};
 
+use super::catalogs::read_admin_settings;
 use super::orders::OrderListQuery;
 use super::sessions::{require_active_session_tx, touch_session_network_zone_tx};
 use super::{Db, escape_like};
@@ -166,28 +167,24 @@ impl Db {
         Ok(detail)
     }
 
-    /// One pass of the automatic closing (`MONTHLY_AUTO_CLOSE`). The next pass tries a failure again;
+    /// One pass of the automatic closing. The next pass tries a failure again;
     /// `last_error` keeps a repeating one from being logged every time.
-    pub fn run_monthly_auto_close_pass(
-        &self,
-        enabled: bool,
-        now: i64,
-        last_error: &mut Option<String>,
-    ) {
-        if !enabled {
+    pub fn run_monthly_auto_close_pass(&self, now: i64, last_error: &mut Option<String>) {
+        // Nothing is due on day 1 before 23:59, so such a pass says nothing about an earlier failure.
+        let Ok(Some(year_month)) = crate::domain::vn_auto_close_month(now) else {
             return;
-        }
-        let error = match self.auto_finalize_monthly_report(now) {
+        };
+        let error = match self.auto_finalize_monthly_report(&year_month, now) {
             Ok(Some(report)) => {
                 tracing::info!(
-                    year_month = %report.year_month,
+                    %year_month,
                     total_orders = report.total_orders,
                     "monthly report closed automatically"
                 );
                 None
             }
             Ok(None) => None,
-            Err(err) => Some(err.to_string()),
+            Err(err) => Some(format!("{year_month}: {err}")),
         };
         if error == *last_error {
             return;
@@ -196,24 +193,29 @@ impl Db {
             Some(error) => {
                 tracing::warn!(%error, "automatic monthly closing failed, will retry")
             }
-            None => tracing::info!("automatic monthly closing no longer fails"),
+            None => tracing::info!(
+                %year_month,
+                "the last check of the automatic monthly closing had no error"
+            ),
         }
         *last_error = error;
     }
 
     fn auto_finalize_monthly_report(
         &self,
+        year_month: &str,
         now: i64,
     ) -> Result<Option<MonthlyReportRecord>, AppError> {
-        let Some(year_month) = crate::domain::vn_auto_close_month(now)? else {
-            return Ok(None);
-        };
-        let (start_ms, end_ms) = crate::domain::vn_month_bounds_ms(&year_month)?;
+        let (start_ms, end_ms) = crate::domain::vn_month_bounds_ms(year_month)?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if !read_admin_settings(&tx)?.monthly_auto_close {
+            return Ok(None);
+        }
+        // A version made before the month ended may miss orders, so it does not count.
         let closed: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM monthly_reports WHERE year_month = ?1)",
-            params![year_month],
+            "SELECT EXISTS(SELECT 1 FROM monthly_reports WHERE year_month = ?1 AND created_at >= ?2)",
+            params![year_month, end_ms],
             |row| row.get(0),
         )?;
         if closed {
@@ -223,7 +225,7 @@ impl Db {
         if items.is_empty() {
             return Ok(None);
         }
-        let detail = insert_monthly_report_tx(&tx, &year_month, None, items, now)?;
+        let detail = insert_monthly_report_tx(&tx, year_month, None, items, now)?;
         tx.commit()?;
         Ok(Some(detail.report))
     }

@@ -49,38 +49,60 @@ pub struct CatalogDeleteResult {
     pub id: i64,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct AdminSettings {
+    pub file_retention_days: i64,
+    /// Zone of the last `file_retention_days` change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_zone: Option<NetworkZone>,
+    /// Off until a manager switches it on.
+    pub monthly_auto_close: bool,
+}
+
+pub(super) fn read_admin_settings(conn: &Connection) -> Result<AdminSettings, AppError> {
+    let read = |key: &str| -> Result<Option<(String, Option<String>)>, rusqlite::Error> {
+        conn.query_row(
+            "SELECT value, network_zone FROM app_settings WHERE key = ?1",
+            params![key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+    };
+    let (days, zone) = read("file_retention_days")?.unzip();
+    Ok(AdminSettings {
+        file_retention_days: days
+            .and_then(|raw| raw.parse::<i64>().ok())
+            .unwrap_or(DEFAULT_RETENTION_DAYS)
+            .clamp(0, 365),
+        network_zone: zone.flatten().and_then(|s| NetworkZone::parse(&s).ok()),
+        monthly_auto_close: read("monthly_auto_close")?.is_some_and(|(value, _)| value == "true"),
+    })
+}
+
 impl Db {
     pub fn get_file_retention_days(&self) -> Result<i64, AppError> {
-        Ok(self.get_file_retention_setting()?.0)
+        Ok(self.get_admin_settings()?.file_retention_days)
     }
 
-    pub fn get_file_retention_setting(&self) -> Result<(i64, Option<NetworkZone>), AppError> {
-        let conn = self.lock()?;
-        let row: Option<(String, Option<String>)> = conn
-            .query_row(
-                "SELECT value, network_zone FROM app_settings WHERE key = 'file_retention_days'",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let (days, zone) = match row {
-            Some((raw, zone_str)) => (
-                raw.parse::<i64>().unwrap_or(DEFAULT_RETENTION_DAYS),
-                zone_str.as_deref().and_then(|s| NetworkZone::parse(s).ok()),
-            ),
-            None => (DEFAULT_RETENTION_DAYS, None),
-        };
-        Ok((days.clamp(0, 365), zone))
+    pub fn get_admin_settings(&self) -> Result<AdminSettings, AppError> {
+        read_admin_settings(&*self.lock()?)
     }
 
-    pub fn set_file_retention_days(
+    /// Changes only the settings given, all of them or none.
+    pub fn set_admin_settings(
         &self,
-        days: i64,
+        file_retention_days: Option<i64>,
+        monthly_auto_close: Option<bool>,
         actor_username: &str,
         actor_session_id: i64,
         zone: NetworkZone,
-    ) -> Result<(i64, Option<NetworkZone>), AppError> {
-        if !(0..=365).contains(&days) {
+    ) -> Result<AdminSettings, AppError> {
+        if file_retention_days.is_none() && monthly_auto_close.is_none() {
+            return Err(AppError::validation(
+                "file_retention_days or monthly_auto_close is required",
+            ));
+        }
+        if file_retention_days.is_some_and(|days| !(0..=365).contains(&days)) {
             return Err(AppError::validation(
                 "file_retention_days must be within 0..=365",
             ));
@@ -89,45 +111,50 @@ impl Db {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         require_active_session_tx(&tx, actor_session_id, now)?;
-        let existing: Option<(String, Option<String>)> = tx
-            .query_row(
-                "SELECT value, network_zone FROM app_settings WHERE key = 'file_retention_days'",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let val_str = days.to_string();
-        if let Some((cur_val, cur_zone)) = existing
-            && cur_val == val_str
+        let before = read_admin_settings(&tx)?;
+        let mut changes = Vec::new();
+        if let Some(days) = file_retention_days
+            && days != before.file_retention_days
         {
-            return Ok((
-                days,
-                cur_zone.as_deref().and_then(|s| NetworkZone::parse(s).ok()),
-            ));
+            changes.push(("file_retention_days", days.to_string()));
         }
-        tx.execute(
-            "INSERT INTO app_settings (key, value, updated_at, updated_by_username, network_zone)
-             VALUES ('file_retention_days', ?1, ?2, ?3, ?4)
-             ON CONFLICT(key) DO UPDATE SET
-               value = excluded.value,
-               updated_at = excluded.updated_at,
-               updated_by_username = excluded.updated_by_username,
-               network_zone = excluded.network_zone",
-            params![val_str, now, actor_username, zone.as_str()],
-        )?;
-        insert_admin_audit_log(
-            &tx,
-            actor_username,
-            "update_setting",
-            "app_setting",
-            "file_retention_days",
-            zone,
-            None,
-            now,
-        )?;
+        if let Some(enabled) = monthly_auto_close
+            && enabled != before.monthly_auto_close
+        {
+            changes.push(("monthly_auto_close", enabled.to_string()));
+        }
+        if changes.is_empty() {
+            return Ok(before);
+        }
+        for (key, value) in &changes {
+            tx.execute(
+                "INSERT INTO app_settings (key, value, updated_at, updated_by_username, network_zone)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(key) DO UPDATE SET
+                   value = excluded.value,
+                   updated_at = excluded.updated_at,
+                   updated_by_username = excluded.updated_by_username,
+                   network_zone = excluded.network_zone",
+                params![key, value, now, actor_username, zone.as_str()],
+            )?;
+            insert_admin_audit_log(
+                &tx,
+                actor_username,
+                "update_setting",
+                "app_setting",
+                key,
+                zone,
+                None,
+                now,
+            )?;
+        }
         touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
+        let after = read_admin_settings(&tx)?;
         tx.commit()?;
-        Ok((days, Some(zone)))
+        for (key, value) in &changes {
+            tracing::info!(key, value, username = actor_username, "setting changed");
+        }
+        Ok(after)
     }
 
     pub fn list_printers(&self) -> Result<Vec<PrinterRecord>, AppError> {

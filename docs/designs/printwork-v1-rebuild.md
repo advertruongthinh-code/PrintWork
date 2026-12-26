@@ -491,7 +491,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 | Báo cáo & Excel | `GET /api/reports/monthly`, `POST /api/reports/monthly/:year_month/finalize` | Quản lý, Điều phối viên | Xem theo `done_at` (`Asia/Ho_Chi_Minh`) và tạo bản chốt bất biến (`revision_no`); bản mới có `has_post_finalize_changes = 0`; mỗi bản có `kind` và `changed_orders` ([#210](printwork-v1x-catalog-and-order-statistics.md#loại-bản-chốt-số-lệnh-lệch-và-tự-chốt-210)) |
 | Báo cáo & Excel | `POST /api/reports/monthly/:id/xlsx`, `POST /api/exports/xlsx` | Quản lý, Điều phối viên | Client truyền `{ filters, labels: { sheet_summary, sheet_details, columns... } }` từ `Strings.resx` (Rust giữ fallback tiếng Anh thuần ASCII); stream `.xlsx` từ `$DATA_DIR/tmp` |
 | Quản trị | `GET /api/catalogs/:kind`, `POST /api/catalogs/:kind`, `PATCH /api/catalogs/:kind/:id`, `GET/PUT /api/catalogs/printers/:id/materials` | Mọi vai trò (`GET`), Quản lý (ghi) | Quản lý `printers`, `materials`, `post-processes` và ma trận tương thích `printer_materials` |
-| Quản trị | `GET /api/admin/settings`, `PUT /api/admin/settings` | Quản lý | Đọc và cập nhật `file_retention_days` (`0..365`, mặc định `14`; `0` = tắt dọn định kỳ) |
+| Quản trị | `GET /api/admin/settings`, `PUT /api/admin/settings` | Quản lý | Đọc và cập nhật `file_retention_days` (`0..365`, mặc định `14`; `0` = tắt dọn định kỳ) và `monthly_auto_close` (mặc định tắt); `PUT` chỉ đổi trường được gửi ([#210](printwork-v1x-catalog-and-order-statistics.md#loại-bản-chốt-số-lệnh-lệch-và-tự-chốt-210)) |
 | Quản trị | `GET /api/admin/sessions`, `POST /api/admin/sessions/:id/revoke`, `POST /api/admin/sessions/revoke-all` | Quản lý | Liệt kê phiên và thu hồi tức thì 2 chế độ (từng phiên hoặc toàn bộ) kèm đẩy `session_revoked` |
 | Quản trị | `GET /api/admin/diagnostics` | Quản lý | Trả phiên bản và định danh cụm, trạng thái dịch vụ ảnh và NAS, số kết nối SSE/WS và trạng thái cấu hình AD. |
 
@@ -609,13 +609,13 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 
 ##### 15. `server/src/main.rs` (`Create`)
 * **Loại / Phạm vi:** Điểm khởi chạy dịch vụ máy chủ.
-* **Thay đổi & Lý do:** Nạp cấu hình, tạo `$DATA_DIR/tmp`, mở `SQLite WAL`, kiểm tra/chạy migration (`PRAGMA user_version`), kiểm chứng `/updates/release-manifest.json`, quét `SanXuat` đồng bộ `order_sequences.last_seq`, dọn tệp `Dropzone` mồ côi dựa vào `orders.pending_dropzone_cleanup_path`, dọn tệp tạm `.pw_tmp_*` quá 1 giờ, khởi động các tác vụ nền (đối soát Dual-NAS trên RAM qua Tailscale, dọn `V(N)` tự phục hồi và dọn tệp `Dropzone` quá `file_retention_days` sang `SanXuat/#recycle`, dọn phiên hết hạn, tự chốt báo cáo tháng trước), và lắng nghe duy nhất `PUBLIC_LISTEN_ADDR` (`127.0.0.1:8080`) cho DSM Reverse Proxy.
+* **Thay đổi & Lý do:** Nạp cấu hình, tạo `$DATA_DIR/tmp`, mở `SQLite WAL`, kiểm tra/chạy migration (`PRAGMA user_version`), kiểm chứng `/updates/release-manifest.json`, quét `SanXuat` đồng bộ `order_sequences.last_seq`, dọn tệp `Dropzone` mồ côi dựa vào `orders.pending_dropzone_cleanup_path`, dọn tệp tạm `.pw_tmp_*` quá 1 giờ, khởi động các tác vụ nền (đối soát Dual-NAS trên RAM qua Tailscale, dọn `V(N)` tự phục hồi và dọn tệp `Dropzone` quá `file_retention_days` sang `SanXuat/#recycle`, dọn phiên hết hạn, tự chốt báo cáo tháng trước khi công tắc bật), và lắng nghe duy nhất `PUBLIC_LISTEN_ADDR` (`127.0.0.1:8080`) cho DSM Reverse Proxy.
 
 ##### 16. `server/src/config.rs` (`Create`)
 * **Loại / Phạm vi:** Nạp và kiểm chứng cấu hình môi trường.
 * **Thay đổi & Lý do:**
   * Biến bắt buộc: `PUBLIC_LISTEN_ADDR` (mặc định `127.0.0.1:8080`), `DATA_DIR`, `DROPZONE_DIR` (`/mnt/volume1/XuatFile`), `SANXUAT_DIR` (`/mnt/volume1/SanXuat`), `UPDATES_DIR`, `DS923_SMB_HOST` (mặc định `127.0.0.1`), `DS923_SMB_USERNAME` (`printwork-svc`), `DS923_SMB_SECRET_FILE`, `WORKSHOP_TAILSCALE_PROBE_TARGET` (`100.111.97.82`), `WORKSHOP_PROBE_USERNAME` (`printwork-probe`), `WORKSHOP_PROBE_SECRET_FILE`, `AD_REALM`, `AD_LDAP_URL` (`ldap://NAS.adver-tt.local:389`), `AD_BASE_DN`, `MIN_SUPPORTED_VERSION` (fallback khi chưa có manifest), `VERSION_FILE`.
-  * Biến có giá trị mặc định gồm `DROPZONE_STABLE_SECS=5`, `V_CLEANUP_BUFFER_SECS=120`, `NAS_PROBE_INTERVAL_SECS=15`, `NAS_PROBE_TIMEOUT_MS=2000` và `MONTHLY_AUTO_CLOSE=true` (chỉ nhận `true` hoặc `false`; `false` tắt việc máy chủ tự chốt báo cáo tháng). Từ v1.x, đặt `DEPLOYMENT_ID` bắt buộc bằng UUID v4 cấp cho cụm và giữ ổn định qua cập nhật thông thường.
+  * Biến có giá trị mặc định gồm `DROPZONE_STABLE_SECS=5`, `V_CLEANUP_BUFFER_SECS=120`, `NAS_PROBE_INTERVAL_SECS=15` và `NAS_PROBE_TIMEOUT_MS=2000`. Từ v1.x, đặt `DEPLOYMENT_ID` bắt buộc bằng UUID v4 cấp cho cụm và giữ ổn định qua cập nhật thông thường.
 
 ##### 17. `server/src/domain.rs` (`Create`)
 * **Loại / Phạm vi:** Kiểu dữ liệu và luật bất biến miền.
@@ -675,7 +675,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 
 ##### 29. `deploy/.env.example` (`Create`)
 * **Loại / Phạm vi:** Mẫu cấu hình triển khai (không chứa bí mật).
-* **Thay đổi & Lý do:** Liệt kê danh sách tên biến môi trường mẫu (`PUBLIC_LISTEN_ADDR`, `PRINTWORK_UID`, `PRINTWORK_GID`, `DROPZONE_DIR`, `SANXUAT_DIR`, `DROPZONE_STABLE_SECS`, `DS923_SMB_HOST`, `DS923_SMB_USERNAME`, `DS923_SMB_SECRET_FILE`, `WORKSHOP_TAILSCALE_PROBE_TARGET`, `WORKSHOP_PROBE_USERNAME`, `WORKSHOP_PROBE_SECRET_FILE`, `AD_REALM`, `AD_LDAP_URL`, `AD_BASE_DN`, `V_CLEANUP_BUFFER_SECS`, `NAS_PROBE_INTERVAL_SECS`, `NAS_PROBE_TIMEOUT_MS`, `MONTHLY_AUTO_CLOSE`, `EVENTS_TRANSPORT`, `MIN_SUPPORTED_VERSION`) cho môi trường `DS923+`.
+* **Thay đổi & Lý do:** Liệt kê danh sách tên biến môi trường mẫu (`PUBLIC_LISTEN_ADDR`, `PRINTWORK_UID`, `PRINTWORK_GID`, `DROPZONE_DIR`, `SANXUAT_DIR`, `DROPZONE_STABLE_SECS`, `DS923_SMB_HOST`, `DS923_SMB_USERNAME`, `DS923_SMB_SECRET_FILE`, `WORKSHOP_TAILSCALE_PROBE_TARGET`, `WORKSHOP_PROBE_USERNAME`, `WORKSHOP_PROBE_SECRET_FILE`, `AD_REALM`, `AD_LDAP_URL`, `AD_BASE_DN`, `V_CLEANUP_BUFFER_SECS`, `NAS_PROBE_INTERVAL_SECS`, `NAS_PROBE_TIMEOUT_MS`, `EVENTS_TRANSPORT`, `MIN_SUPPORTED_VERSION`) cho môi trường `DS923+`.
 
 ##### 30. `deploy/scripts/backup-sqlite.sh` (`Create`)
 * **Loại / Phạm vi:** Script sao lưu hằng ngày qua DSM Task Scheduler.

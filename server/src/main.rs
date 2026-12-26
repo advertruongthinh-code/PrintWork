@@ -179,8 +179,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cfg.v_cleanup_buffer_secs,
     );
     tracing::info!(
-        enabled = cfg.monthly_auto_close,
-        "automatic monthly closing"
+        enabled = db.get_admin_settings()?.monthly_auto_close,
+        "automatic monthly closing at start"
     );
     let db_close = db.clone();
     tokio::spawn(async move {
@@ -189,7 +189,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut tick = tokio::time::interval(Duration::from_secs(30));
         loop {
             tick.tick().await;
-            db_close.run_monthly_auto_close_pass(cfg.monthly_auto_close, now_ms(), &mut last_error);
+            db_close.run_monthly_auto_close_pass(now_ms(), &mut last_error);
         }
     });
 

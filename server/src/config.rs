@@ -43,7 +43,6 @@ pub struct AppConfig {
     pub thumbs_socket_path: Option<PathBuf>,
     pub thumbs_cache_dir: Option<PathBuf>,
     pub thumbs_cache_max_bytes: u64,
-    pub monthly_auto_close: bool,
 }
 
 impl AppConfig {
@@ -67,7 +66,7 @@ impl AppConfig {
             }
             _ => None,
         };
-        let tunnel_listen_addr = optional_env::<SocketAddr>("TUNNEL_LISTEN_ADDR")?;
+        let tunnel_listen_addr = optional_net_env::<SocketAddr>("TUNNEL_LISTEN_ADDR")?;
         if tunnel_listen_addr.is_some_and(|addr| addr != SocketAddr::from(([127, 0, 0, 1], 8081))) {
             return Err(AppError::validation(
                 "TUNNEL_LISTEN_ADDR must be 127.0.0.1:8081",
@@ -79,7 +78,7 @@ impl AppConfig {
         {
             return Err(AppError::validation("listener addresses must be distinct"));
         }
-        let workshop_proxy_ip = optional_env::<IpAddr>("WORKSHOP_PROXY_TAILSCALE_IP")?;
+        let workshop_proxy_ip = optional_net_env::<IpAddr>("WORKSHOP_PROXY_TAILSCALE_IP")?;
         if workshop_proxy_ip.is_some_and(|ip| {
             tailscale_listen_addr.is_none() || ip.is_unspecified() || ip.is_multicast()
         }) {
@@ -119,7 +118,6 @@ impl AppConfig {
         let thumbs_socket_path = optional_path_env("THUMBS_SOCKET_PATH");
         let thumbs_cache_dir = optional_path_env("THUMBS_CACHE_DIR");
         let thumbs_cache_max_bytes = parse_u64_env("THUMBS_CACHE_MAX_BYTES", 536_870_912)?;
-        let monthly_auto_close = optional_env::<bool>("MONTHLY_AUTO_CLOSE")?.unwrap_or(true);
 
         Ok(Self {
             public_listen_addr,
@@ -152,12 +150,11 @@ impl AppConfig {
             thumbs_socket_path,
             thumbs_cache_dir,
             thumbs_cache_max_bytes,
-            monthly_auto_close,
         })
     }
 }
 
-fn optional_env<T: FromStr>(name: &str) -> Result<Option<T>, AppError> {
+fn optional_net_env<T: FromStr>(name: &str) -> Result<Option<T>, AppError> {
     match env::var(name) {
         Ok(raw) if raw.trim().is_empty() => Ok(None),
         Ok(raw) => raw
@@ -457,12 +454,7 @@ mod tests {
                 env::set_var(k, v);
             }
         }
-        assert!(AppConfig::from_env().is_ok_and(|cfg| cfg.monthly_auto_close));
-        unsafe { env::set_var("MONTHLY_AUTO_CLOSE", "false") };
-        assert!(AppConfig::from_env().is_ok_and(|cfg| !cfg.monthly_auto_close));
-        unsafe { env::set_var("MONTHLY_AUTO_CLOSE", "off") };
-        assert!(AppConfig::from_env().is_err());
-        unsafe { env::remove_var("MONTHLY_AUTO_CLOSE") };
+        assert!(AppConfig::from_env().is_ok());
 
         unsafe { env::set_var("TUNNEL_LISTEN_ADDR", "127.0.0.1:9090") };
         assert!(AppConfig::from_env().is_err());
