@@ -472,7 +472,7 @@ namespace PrintWork.Core.Services
                     return await WithinAsync(TimeSpan.FromTicks(VersionTimeLimit.Ticks / 3), ct,
                         (limit, stalled) => UnlessAsync(stalled, ReadVersionFromAsync(active, limit.Token)));
                 }
-                catch (Exception ex) when (!ct.IsCancellationRequested && (ex is not ApiException || IsTransientNetworkOrGatewayError(ex)))
+                catch (Exception ex) when (!ct.IsCancellationRequested && (ex is not ApiException api || (int)api.StatusCode >= 500))
                 {
                     _configStore.LogWarning($"Version check left the active route: {ex.GetType().Name}");
                 }

@@ -67,9 +67,12 @@ namespace PrintWork.Core.Tests
         }
 
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task A_check_leaves_an_active_route_that_no_longer_answers_for_a_live_one_of_the_same_deployment(bool silent)
+        [InlineData("refused")]
+        [InlineData("silent")]
+        [InlineData("500")]
+        [InlineData("521")] // Cloudflare: the server behind it is down
+        [InlineData("530")] // Cloudflare: the tunnel is stopped
+        public async Task A_check_leaves_an_active_route_that_no_longer_answers_for_a_live_one_of_the_same_deployment(string down)
         {
             bool goodIsDown = false;
             var asked = new List<string>();
@@ -82,7 +85,9 @@ namespace PrintWork.Core.Tests
                 }
                 if (id == "fast" || (id == "good" && goodIsDown))
                 {
-                    return silent ? new TaskCompletionSource<HttpResponseMessage>().Task : throw new HttpRequestException("down");
+                    return down == "silent" ? new TaskCompletionSource<HttpResponseMessage>().Task
+                        : int.TryParse(down, out int code) ? Task.FromResult(new HttpResponseMessage((HttpStatusCode)code) { Content = new StringContent("error page") })
+                        : throw new HttpRequestException("down");
                 }
                 return Task.FromResult(StubHttpHandler.JsonResponse(HttpStatusCode.OK, path == "/api/health" ? "{\"deployment_id\":\"" + Deployment + "\"}" : Manifest("good")));
             });
@@ -100,6 +105,67 @@ namespace PrintWork.Core.Tests
 
             Assert.Equal("SoftUpdateAvailable stale", result.Status + " " + result.Manifest?.Endpoint?.Id);
             Assert.Equal("stale", api.Routes.State.ActiveDataEndpoint?.Id);
+        }
+
+        [Theory]
+        [InlineData("", true)]
+        [InlineData("", false)]
+        [InlineData("good", true)]
+        [InlineData("good", false)]
+        public async Task A_server_confirmed_for_another_deployment_neither_locks_nor_updates_this_one(string selected, bool wasActive)
+        {
+            bool down = !wasActive;
+            _store.SaveConfig(new ClientConfig { SelectedEndpointId = selected });
+            using ApiClient api = Api(path => path == "fast /api/version" ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, Manifest("stale")) : null,
+                id => id == "stale" || (id == "good" && down)); // "fast" asks for 9.0.0 at least
+            var updates = new UpdateService(api, _store);
+            int locks = 0;
+            updates.MandatoryUpdateRequired += (_, _) => locks++; // closes the workshop screen
+            await api.RefreshRoutesAsync();
+            Assert.Equal(wasActive ? "good" : null, api.Routes.State.ActiveDataEndpoint?.Id);
+            down = true;
+
+            Assert.Equal(UpdateEvaluationStatus.ManifestUnavailable, (await updates.CheckForUpdatesAsync()).Status);
+            Assert.False(updates.IsMandatoryLocked);
+            Assert.Equal(0, locks);
+
+            // The same under a lock of its own deployment: the gate must not take the package of the other one.
+            var backend = new CoreBridgeBackend(api, _store, updates, () => null, () => { }, () => new string[0]);
+            updates.MarkUpgradeRequired();
+            backend.StartUpdate();
+            for (int i = 0; i < 200 && backend.GetUpdateStatus().ErrorKey is null; i++)
+            {
+                await Task.Delay(25);
+            }
+            Assert.Equal("required Err_manifest_unavailable", backend.GetUpdateStatus().State + " " + backend.GetUpdateStatus().ErrorKey);
+            Assert.DoesNotContain(_asked, a => a.StartsWith("fast "));
+        }
+
+        [Fact]
+        public async Task A_first_start_finds_the_update_as_soon_as_its_server_is_confirmed()
+        {
+            _store.SaveUserEndpoints(new[] { new UserEndpointEntry { Id = "new", Label = "new", BaseUrl = "https://new.example.test" } });
+            _store.SaveConfig(new ClientConfig { SelectedEndpointId = "new" });
+            using var handler = new StubHttpHandler((r, _) => StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                r.RequestUri!.AbsolutePath == "/api/health" ? "{\"deployment_id\":\"" + Other + "\"}" : Manifest("stale")));
+            using var api = new ApiClient(_store, "1.0.0", handler, new ConfiguredEndpointCatalog(TrustedEndpointCatalog.Parse("{\"catalog_version\":1,\"endpoints\":[]}"), _store));
+            var updates = new UpdateService(api, _store);
+
+            Assert.Equal(UpdateEvaluationStatus.ManifestUnavailable, (await updates.CheckForUpdatesAsync()).Status);
+            Assert.NotNull(api.ConfirmDeployment(api.Routes.State.Probes.Single()));
+
+            Assert.Equal(UpdateEvaluationStatus.MandatoryUpdateRequired, (await updates.CheckForUpdatesAsync()).Status);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("stale")]
+        public async Task A_confirmed_route_whose_server_changed_its_deployment_id_still_brings_the_update(string selected)
+        {
+            _store.SaveConfig(new ClientConfig { SelectedEndpointId = selected });
+            using ApiClient api = Api(path => null, id => id != "stale");
+
+            Assert.Equal("stale", (await api.GetVersionAsync()).Endpoint?.Id);
         }
 
         [Theory]
