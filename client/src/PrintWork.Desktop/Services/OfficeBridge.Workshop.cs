@@ -158,6 +158,7 @@ namespace PrintWork.Desktop.Services
                 offline = snap is null && !_waitingRoute,
                 waiting_workshop_route = _waitingRoute || _workshop.IsWaitingWorkshopRoute,
                 watcher = _watcher.ToString().ToLowerInvariant(),
+                catalogs_unavailable = !CatalogsFresh,
                 rows = shown.Select(o =>
                 {
                     JsonObject row = JsonSerializer.SerializeToNode(ProjectRow(projector, o), LocalResponse.JsonOptions)!.AsObject();
@@ -368,9 +369,15 @@ namespace PrintWork.Desktop.Services
         private async Task<LocalResponse> WorkshopDetailAsync(Call c)
         {
             (OrderDetailResponse detail, bool offline) = await ReadWorkshopDetailAsync(c.Id, c.Ct).ConfigureAwait(false);
+            // Without a connection the page must not wait for a second dead request.
+            bool catalogs = offline ? CatalogsFresh : await TryCatalogsAsync(c.Ct).ConfigureAwait(false);
             RequireWorkshop(c);
             JsonObject json = JsonSerializer.SerializeToNode(detail, LocalResponse.JsonOptions)!.AsObject();
             json["row"] = JsonSerializer.SerializeToNode(ProjectRow(Projector(), OrderSnapshotStore.ToListItem(detail)), LocalResponse.JsonOptions);
+            if (!catalogs)
+            {
+                json["catalogs_unavailable"] = true;
+            }
             if (offline)
             {
                 json["offline"] = true;

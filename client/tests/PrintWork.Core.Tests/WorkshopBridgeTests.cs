@@ -1,7 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -641,6 +643,26 @@ namespace PrintWork.Core.Tests
             Assert.All(opened, t => Assert.StartsWith(@"\\192.168.1.10\SanXuat\", t.FullPath));
             Assert.Equal("file_version_conflict", await f.ErrorAsync("POST", "smb/open", new { order_id = 2, file_version = 7 }, 409));
             Assert.Equal("validation_failed", await f.ErrorAsync("POST", "smb/open", new { rel_path = "QA/poster-01.tif" }, 400));
+        }
+
+        [Fact]
+        public async Task Board_and_detail_say_when_the_catalogs_could_not_be_read()
+        {
+            using var f = new BridgeFixture();
+            bool down = true;
+            f.Reply = r => down && r.RequestUri.AbsolutePath.StartsWith("/api/catalogs/", StringComparison.Ordinal)
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.ServiceUnavailable, "{\"error_code\":\"internal_error\",\"message\":\"x\"}") : null;
+            static bool Unavailable(JsonElement e) => e.TryGetProperty("catalogs_unavailable", out JsonElement v) && v.GetBoolean();
+            f.SignIn("op-1");
+            Assert.True(Unavailable(await f.SendAsync("GET", "orders/2", null, 200)));
+            JsonElement board = await f.SendAsync("GET", "workshop/board", null, 200);
+            Assert.True(Unavailable(board));
+            Assert.NotEmpty(Rows(board));
+
+            // Opening an order reads them again, so its names are right without a board load.
+            down = false;
+            Assert.False(Unavailable(await f.SendAsync("GET", "orders/2", null, 200)));
+            Assert.False(Unavailable(await f.SendAsync("GET", "workshop/board", null, 200)));
         }
 
         [Fact]
