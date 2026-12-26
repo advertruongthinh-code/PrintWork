@@ -222,6 +222,8 @@ async function officeApi(req, res, path, url) {
       if (body.table_id ? !["orders", "report-items", "archive-orders"].includes(body.table_id) || !Array.isArray(patch.columns) || patch.kanban : patch.columns || !known.length || !known.every((k) => LAYOUT_KEYS[k](patch[k]))) {
         return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
       }
+      const slow = office.faults.slow_layout; // the first save only, as on a busy PC
+      if (slow) { delete office.faults.slow_layout; await new Promise((r) => setTimeout(r, slow.delay_ms)); }
       if (body.table_id) saved.tables[body.table_id] = patch; else known.forEach((k) => { saved[k] = patch[k]; });
       layouts.set(office.actor.username, saved);
     } else if (req.method === "DELETE") {
