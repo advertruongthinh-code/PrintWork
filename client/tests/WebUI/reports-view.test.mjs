@@ -215,6 +215,97 @@ test("Reports reads as the approved mockup: month text, labels, status column, n
   assert.deepEqual(await clipped("#repSnapTable"), []);
 });
 
+const reportHeads = () => app.eval("Array.from(document.querySelectorAll('#repItemsThead th[data-col-key]')).map((n) => n.dataset.colKey)");
+const reportCells = (key) => app.eval("Array.from(document.querySelectorAll('#repItemsTbody tr[data-row-idx] td[data-col-key=\"" + key + "\"]')).map((n) => n.textContent)");
+async function reportMenu(key, index) {
+  await app.eval("document.querySelector('#repItemsThead [data-cf-col=\"" + key + "\"]').scrollIntoView({ block: 'nearest', inline: 'center' })");
+  await app.click('#repItemsThead [data-cf-col="' + key + '"]');
+  await app.eval("document.querySelectorAll('#sharedPopover .gh-menu-item')[" + index + "].click()");
+}
+async function filterReport(query, count) {
+  await app.click("#repItemsSearch");
+  await app.type(query);
+  await app.key("Enter");
+  await app.until(async () => (await app.eval("document.getElementById('repItemsFilterBox').dataset.resultCount")) === String(count), query);
+}
+
+test("the report has file version and expected delivery where the mockup has them, and works on their values", async () => {
+  await openReports();
+  assert.deepEqual(await reportHeads(), ["code", "version", "customer", "status", "printer", "material", "performer", "area", "due", "doneAt", "zone"]);
+  const label = (key) => app.eval("document.querySelector('#repItemsThead th[data-col-key=\"" + key + "\"] .th-label').textContent");
+  assert.deepEqual([await label("version"), await label("due")], ["Phi\u00ean b\u1ea3n", "Giao d\u1ef1 ki\u1ebfn"]);
+  assert.deepEqual(await reportCells("version"), ["v1", "v3", "v1", "v2"]);
+  assert.deepEqual(await reportCells("due"), ["10/12 10:00 AM", "05/12 11:00 AM", "\u2014", "14/12 05:00 PM"]);
+
+  // As texts v10 comes before v2 and 05/01 of the next year before 05/12. Half past midnight in Vietnam is still the day before in UTC.
+  await app.control({ mutateReportLive: { year_month: "2026-12", addItem: {
+    order_id: 99, order_code: "PW-099", customer_name: "K", printer_name: "Mimaki JV100", quantity: 1, area_mm2: 1000000,
+    done_at: Date.parse("2026-12-16T11:00:00+07:00"), file_version: 10, expected_delivery_at: Date.parse("2027-01-05T00:30:00+07:00") / 1000
+  } } });
+  await refresh();
+  await app.until(async () => (await reportCells("version")).includes("v10"), "the new row");
+  await reportMenu("version", 1);
+  assert.deepEqual(await reportCells("version"), ["v10", "v3", "v2", "v1", "v1"]);
+  await app.click("#repItemsClearSorts");
+  await reportMenu("due", 0);
+  assert.deepEqual(await reportCells("due"), ["05/12 11:00 AM", "10/12 10:00 AM", "14/12 05:00 PM", "05/01 12:30 AM", "\u2014"]);
+  await app.click("#repItemsClearSorts");
+
+  for (const [query, ids] of [["phien_ban:v1", ["PW-015", "PW-005"]], ["giao_du_kien:2027-01-05", ["PW-099"]], ["giao_du_kien:>=2026-12-10", ["PW-099", "PW-015", "PW-004"]], ["no:giao_du_kien", ["PW-005"]]]) {
+    await filterReport(query, ids.length);
+    assert.deepEqual((await reportCells("code")).sort(), ids.slice().sort(), query);
+    await app.click("#repItemsSearchClear");
+  }
+  await reportMenu("version", 3);
+  assert.deepEqual((await app.eval("Array.from(document.querySelectorAll('#repItemsTbody .gh-group-title')).map((n) => n.textContent)")).sort(), ["v1", "v10", "v2", "v3"]);
+});
+
+test("a layout saved before the two columns existed still loads, and they can be hidden", async () => {
+  const put = (columns) => app.eval("import('/js/core/store.js').then((s) => s.call('PUT', s.API.uiLayout, " + JSON.stringify({ table_id: "report-items", patch: { columns } }) + ")).then((r) => r.ok)");
+  await openReports();
+  assert.equal(await put(["code", "customer", "area"].map((key) => ({ key, width: 150, visible: key !== "customer", frozen: key === "code" }))), true);
+  await openReports({ keepLayout: true });
+  const heads = await reportHeads();
+  assert.deepEqual(heads.slice(0, 2), ["code", "area"]);
+  assert.ok(heads.includes("version") && heads.includes("due") && !heads.includes("customer"), heads.join());
+  for (const key of ["version", "due"]) {
+    await app.click("#repItemsColsBtn");
+    await app.click('#sharedPopover [data-pcol="' + key + '"]');
+    await app.key("Escape");
+    assert.equal((await reportHeads()).includes(key), false, key);
+  }
+});
+
+test("an older server without the two fields leaves dashes and no false version to pick", async () => {
+  await openReports();
+  await app.click("#repPrevBtn"); // the harness answers this month as an older server
+  await app.until(async () => (await loadedMonth()) === "2026-11", "November");
+  assert.deepEqual([await reportCells("version"), await reportCells("due")], [["\u2014", "\u2014"], ["\u2014", "\u2014"]]);
+  assert.equal(await app.eval("document.querySelectorAll('[data-notice]').length"), 0);
+  await reportMenu("version", 2);
+  assert.doesNotMatch(await app.eval("document.getElementById('sharedPopover').textContent"), /v(null|undefined|0)/i);
+  await app.key("Escape");
+
+  // Next to rows that have both, a row without them counts as empty: last in either order, found by no:, in the group of blanks.
+  await app.control({ mutateReportLive: { year_month: "2026-12", addItem: { order_id: 98, order_code: "PW-098", quantity: 1, area_mm2: 1000000, done_at: Date.parse("2026-12-16T11:00:00+07:00") } } });
+  await app.click("#repNextBtn");
+  await app.until(async () => (await reportCells("code")).length === 5, "December");
+  for (const key of ["version", "due"]) {
+    for (const dir of [0, 1]) {
+      await reportMenu(key, dir);
+      assert.equal((await reportCells(key)).pop(), "\u2014", key + dir);
+      await app.click("#repItemsClearSorts");
+    }
+  }
+  for (const [query, codes] of [["no:phien_ban", ["PW-098"]], ["has:phien_ban", ["PW-004", "PW-005", "PW-009", "PW-015"]], ["no:giao_du_kien", ["PW-005", "PW-098"]], ["giao_du_kien:<2027-01-01", ["PW-004", "PW-009", "PW-015"]]]) {
+    await filterReport(query, codes.length);
+    assert.deepEqual((await reportCells("code")).sort(), codes, query);
+    await app.click("#repItemsSearchClear");
+  }
+  await reportMenu("version", 3);
+  assert.deepEqual((await app.eval("Array.from(document.querySelectorAll('#repItemsTbody .gh-group-count')).map((n) => n.textContent)")).sort(), ["1", "1", "1", "2"]);
+});
+
 test("the funnel of a snapshot column sorts and filters, and clears again", async () => {
   await openReports();
   const revs = () => app.eval("Array.from(document.querySelectorAll('#repSnapTbody tr[data-snap-id] td:first-child')).map((n) => n.textContent.trim())");

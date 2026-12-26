@@ -339,6 +339,7 @@ namespace PrintWork.Core.Services
             var columnList = new List<FilteredExportColumn>
             {
                 new FilteredExportColumn(loc.Get(LocalizationKeys.ColCode)),
+                new FilteredExportColumn(loc.Get(LocalizationKeys.ColFileVersion)),
                 new FilteredExportColumn(loc.Get(LocalizationKeys.ColDoneAt)),
                 new FilteredExportColumn(loc.Get(LocalizationKeys.ColPerformer)),
                 new FilteredExportColumn(loc.Get(LocalizationKeys.ColPrinter)),
@@ -347,6 +348,7 @@ namespace PrintWork.Core.Services
                 new FilteredExportColumn(loc.Get(LocalizationKeys.ColDimensions)),
                 new FilteredExportColumn(loc.Get(LocalizationKeys.ColQuantity), isNumeric: true),
                 new FilteredExportColumn(loc.Get(LocalizationKeys.ColAreaM2), isNumeric: true),
+                new FilteredExportColumn(loc.Get(LocalizationKeys.ColExpectedDelivery)),
             };
             if (includeZone)
             {
@@ -365,6 +367,7 @@ namespace PrintWork.Core.Services
                 var cells = new List<FilteredExportCell>
                 {
                     FilteredExportCell.Text(item.OrderCode),
+                    FilteredExportCell.Text(item.FileVersion is int version ? FormattableString.Invariant($"V{version}") : "\u2014"),
                     FilteredExportCell.Text(ViewModelHelpers.FormatDoneAt(item.DoneAt)),
                     FilteredExportCell.Text(item.PerformerDisplayName),
                     FilteredExportCell.Text(item.PrinterName),
@@ -373,6 +376,7 @@ namespace PrintWork.Core.Services
                     FilteredExportCell.Text(dims),
                     FilteredExportCell.Number(item.Quantity, isInteger: true),
                     FilteredExportCell.Number(item.AreaMm2 / 1_000_000m),
+                    FilteredExportCell.Text(item.ExpectedDeliveryAt is null ? "\u2014" : ClientXlsxExporter.FormatExpectedDelivery12h(item.ExpectedDeliveryAt)),
                 };
                 if (includeZone)
                 {

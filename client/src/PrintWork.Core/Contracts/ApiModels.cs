@@ -1363,6 +1363,14 @@ namespace PrintWork.Core.Contracts
         [JsonPropertyName("done_at")]
         public long DoneAt { get; set; }
 
+        /// <summary>Live items only: closed snapshots and older servers do not send it.</summary>
+        [JsonPropertyName("file_version")]
+        public int? FileVersion { get; set; }
+
+        /// <summary>Unix seconds as on orders; live items only, absent from older servers.</summary>
+        [JsonPropertyName("expected_delivery_at")]
+        public long? ExpectedDeliveryAt { get; set; }
+
         [JsonPropertyName("last_network_zone")]
         public string? LastNetworkZone { get; set; }
     }

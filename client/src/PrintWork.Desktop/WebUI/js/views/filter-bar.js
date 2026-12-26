@@ -69,7 +69,7 @@ export function createFilterBar(o) {
   function valueCounts(colKey) {
     const counts = new Map();
     o.rows().forEach((r) => {
-      const v = colKey === "version" ? "v" + r.version_sort : r[colKey];
+      const v = colKey === "version" && r.version_sort !== null ? "v" + r.version_sort : r[colKey];
       (Array.isArray(v) ? v : [v]).forEach((x) => { if (x !== null && x !== undefined && x !== "") counts.set(String(x), (counts.get(String(x)) || 0) + 1); });
     });
     return counts;
