@@ -244,7 +244,11 @@ function ask(cfg) {
       }
       return done({ reason_code: "custom", reason_text: input.value.trim() });
     };
-    const onBackdrop = (e) => { if (e.target === modal) done(null); };
+    const onBackdrop = (e) => {
+      if (e.target !== modal) return;
+      if (e.detail > 1) e.preventDefault(); // the second half of the double click that opened the question: keep the focus too
+      else done(null);
+    };
     modal.addEventListener("mousedown", onBackdrop);
     ok.addEventListener("click", submit);
     esc.addEventListener("click", () => done(null));

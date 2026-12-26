@@ -64,13 +64,79 @@ test("a second click on the draft button while the first one runs creates nothin
   assert.equal((await app.control({})).writes.filter((w) => w.path.endsWith("/batch-draft")).length, 1);
 });
 
+// n files that can become drafts, then `attached` ones that cannot.
+const fill = (n, attached = 0) => app.eval("import('/js/core/store.js').then((m) => (m.setTray(Array.from({ length: " + (n + attached) + " }, (_, i) => Object.assign({}, m.store.dropzone[0], { rel_path: '2026-12/F' + i + '.tif', state: i < " + n + " ? (i ? 'ready' : 'stale_gt_7d') : 'attached' }))), true))");
+const all = async () => { await app.eval("(document.getElementById('dzList').focus(), true)"); await app.key("a", { ctrl: true }); };
+const sent = async (end) => (await app.control({})).writes.filter((w) => w.path.endsWith(end));
+const asked = () => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)");
+const toast = () => app.eval("document.getElementById('toastMsg').textContent");
+const question = () => app.eval("document.getElementById('pwConfirmMsg').textContent");
+const draftSizes = async () => (await sent("/batch-draft")).map((w) => w.body.dropzone_rel_paths.length);
+const openTray = async () => { await app.open({ rows: 60 }); await app.click("#toggleDropzoneBtn"); };
+
+test("only files that can become drafts are counted, asked about and sent", async () => {
+  await openTray();
+  await fill(0, 3);
+  await all();
+  await app.click("#newOrderBtn");
+  await app.until(async () => (await toast()) === await app.eval("import('/js/core/store.js').then((m) => m.t('Msg_DropzoneNoSelectableFiles'))"), "told");
+  assert.deepEqual(await draftSizes(), []);
+  await fill(5, 3);
+  await all();
+  await app.click("#newOrderBtn"); // five: no question
+  await app.until(async () => (await draftSizes()).length === 1, "five sent");
+  await openTray();
+  await fill(100, 3);
+  await all();
+  await app.click("#newOrderBtn");
+  await app.until(asked, "question");
+  assert.match(await question(), /\b100\b/);
+  await app.click("#pwConfirmCard .btn-primary");
+  await app.until(async () => (await draftSizes()).length === 1, "a hundred sent");
+  assert.deepEqual(await draftSizes(), [100]);
+});
+
+test("files that leave the tray while the question is open are not sent", async () => {
+  await openTray();
+  await fill(8);
+  await all();
+  await app.click("#newOrderBtn");
+  await app.until(asked, "question");
+  await fill(6, 2);
+  await app.click("#pwConfirmCard .btn-primary");
+  await app.until(async () => (await draftSizes()).length === 1, "sent");
+  assert.deepEqual(await draftSizes(), [6]);
+});
+
+test("a removal that stops half way says how many files are already gone", async () => {
+  await openTray();
+  await fill(101);
+  await app.control({ faults: { remove_after: 1 }, dropzone: await app.eval("import('/js/core/store.js').then((m) => m.store.dropzone)") });
+  await all();
+  await app.click("#dzDeleteBtn");
+  await app.until(asked, "question");
+  await app.click("#pwConfirmCard .btn-danger");
+  const gone = "import('/js/core/store.js').then((m) => [m.t('Office_FilesRemoved', 100), m.t('Err_server_unavailable')])";
+  await app.until(async () => (await sent("/files/remove")).length === 2, "two parts");
+  const [removed, why] = await app.eval(gone);
+  await app.until(async () => { const s = await toast(); return s.includes(removed) && s.includes(why); }, "both told");
+});
+
+test("a double click on the draft button leaves the question open", async () => {
+  await openTray();
+  await fill(6);
+  await all();
+  const at = await app.center("#newOrderBtn");
+  await app.clickAt(at, undefined, 1);
+  await app.until(asked, "question");
+  await app.clickAt(at, undefined, 2);
+  assert.equal(await asked(), true);
+  await app.clickAt(at, undefined, 1); // a click of its own beside the card still closes it
+  await app.until(async () => !(await asked()), "closed");
+});
+
 test("more than 5 files are asked about first, more than 100 make no drafts and are removed in parts", async () => {
-  await app.open({ rows: 60 });
-  await app.click("#toggleDropzoneBtn");
-  const fill = (n) => app.eval("import('/js/core/store.js').then((m) => (m.setTray(Array.from({ length: " + n + " }, (_, i) => Object.assign({}, m.store.dropzone[0], { rel_path: '2026-12/F' + i + '.tif', state: 'ready' }))), true))");
-  const all = async () => { await app.eval("(document.getElementById('dzList').focus(), true)"); await app.key("a", { ctrl: true }); };
-  const sent = async (end) => (await app.control({})).writes.filter((w) => w.path.endsWith(end));
-  const asked = () => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)");
+  await openTray();
   await fill(6);
   await all();
   await app.click("#newOrderBtn");

@@ -171,7 +171,8 @@ export function openColumnPicker(ctx, anchor) {
     const up = () => end(true);
     const cancel = () => end(false);
     const onKey = (ev) => {
-      if (ev.key !== "Escape" || !ghost) return; // no drag yet: Escape closes the picker
+      if (ev.key !== "Escape") return;
+      if (!ghost) { cancel(); return; } // no drag yet: Escape closes the picker, and a later move starts nothing
       ev.preventDefault();
       ev.stopPropagation();
       cancel();
