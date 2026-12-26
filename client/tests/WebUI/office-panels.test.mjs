@@ -158,6 +158,28 @@ test("The coordinator gives a reason to complete and none to publish", async () 
   assert.equal(await page.eval("Boolean(" + q("#pwConfirmCard .confirm-reason-select, #pwConfirmCard [aria-haspopup]") + ")"), true);
   await press(page, "Escape");
   assert.equal((await writes()).length, 0);
+  await control({ fill_drafts: true });
+  await openRow("draft");
+  await clickSelector(page, "#rpFooter [data-act=publish]");
+  await waitFor(q("#toastMsg") + ".textContent.includes('PW-')", "published");
+  assert.equal(await page.eval(q("#pwConfirmModal") + ".classList.contains('hidden')"), true);
+  assert.deepEqual((await writes()).map((w) => w.path.split("/").pop()), ["publish"]);
+});
+
+test("An order that changes while the question is open is shown and asked about again", async () => {
+  await boot("coord-1");
+  const { id } = await openRow("ready");
+  await clickSelector(page, "#rpFooter [data-act=cancel]");
+  await dialogOpen();
+  await control({ order: { id, customer_name: "Khach moi" }, event: "orders_changed", data: { order_ids: [id] } });
+  await waitFor(q("#rpCustInput") + ".value === 'Khach moi'", "new state shown");
+  await press(page, "Enter");
+  await sleep(200);
+  assert.deepEqual(await writes(), []);
+  await dialogOpen();
+  await press(page, "Enter");
+  await waitFor("Boolean(" + q("#rpHeaderTitle .badge-cancelled") + ")", "cancelled");
+  assert.equal((await writes()).length, 1);
 });
 
 test("The panel speaks the mockup's words: file state, v0 of a draft, completion time, operators by name", async () => {
@@ -270,13 +292,16 @@ test("An order of an archive package is shown read-only from the package alone",
   assert.deepEqual([r.controls, r.footer, r.tabs], [0, true, 2]);
 });
 
-test("Reports show an order without anything that changes it", async () => {
+test("Reports and archives show an order without anything that changes it", async () => {
   await boot("mgr-1");
   const { id } = await openRow("done");
   assert.equal(await page.eval(q("#rpFooter") + ".classList.contains('hidden')"), false);
   const r = await asCaller("app.layout.tab = 'reports'; await panel.showFor([" + id + "]); await new Promise((d) => setTimeout(d, 200));"
     + " return [document.getElementById('rpFooter').classList.contains('hidden'), Boolean(document.getElementById('rpDoneAtBtn')), document.getElementById('rpOpenFileBtn').disabled];");
   assert.deepEqual(r, [true, false, false]);
+  // A live order that stayed on screen because its unsaved input was kept.
+  const kept = await asCaller("await panel.showFor([" + id + "]); await new Promise((d) => setTimeout(d, 200)); app.layout.tab = 'archives'; panel.shown(); return [document.getElementById('rpFooter').classList.contains('hidden'), Boolean(document.getElementById('rpDoneAtBtn'))];");
+  assert.deepEqual(kept, [true, false]);
 });
 
 test("The delivery date is set by keyboard and sent as UTC+7 seconds", async () => {

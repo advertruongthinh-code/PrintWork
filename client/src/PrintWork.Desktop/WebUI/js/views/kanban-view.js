@@ -339,7 +339,7 @@ export function initKanban(app) {
     const first = laneRows[LANES.find((key) => laneRows[key].length)];
     if (first && !preset) { // the board opens with its first card shown; the order does not count as seen for that
       preset = true;
-      if (!app.views.inspector.currentIds().length) select([first[0].id], first[0].id, { passive: true });
+      if (!app.views.inspector.currentIds().length) app.views.inspector.showFor([first[0].id], { passive: true }).then(renderSelection); // not in `selected`: it joins no batch
     }
     if (focus && !(at.isConnected && document.activeElement === at)) restoreFocus(focus);
   }
@@ -419,10 +419,10 @@ export function initKanban(app) {
   }
 
   // ---------- Selection and detail ----------
-  function select(ids, from, opts) {
+  function select(ids, from) {
     selected = new Set(ids);
     anchor = from;
-    app.views.inspector.showFor(ids, opts).then(renderSelection); // the operator may be asked about unsaved input first
+    app.views.inspector.showFor(ids).then(renderSelection); // the operator may be asked about unsaved input first
     renderSelection();
   }
   function pick(id, e) {

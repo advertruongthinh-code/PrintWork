@@ -1075,6 +1075,7 @@ namespace PrintWork.Core.Contracts
         public const string OfficeOpOr = "Office_OpOr";
         public const string OfficeOpenFileExt = "Office_OpenFileExt";
         public const string OfficeOrderRemoved = "Office_OrderRemoved";
+        public const string OfficeOrderChangedReview = "Office_OrderChangedReview";
         public const string OfficeOtherDate = "Office_OtherDate";
         public const string OfficeOverdue = "Office_Overdue";
         public const string OfficePathOutsideRoot = "Office_PathOutsideRoot";

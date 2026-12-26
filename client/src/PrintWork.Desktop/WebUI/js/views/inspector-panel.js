@@ -119,8 +119,8 @@ export function initInspector(app) {
   const dirtyKeys = () => (draft ? fields.changedKeys(KEYS, base, draft) : []);
   // Server rule (patch_order): only pending orders take field edits; a done order only takes its completion time.
   const canEdit = (d) => !locked() && isOffice() && d.order.status === "pending";
-  // Reports and archive packages show orders; nothing is changed from there.
-  const locked = () => Boolean(source.load) || app.layout.tab === "reports";
+  // Reports and archives show orders, also a live one kept on screen for its unsaved input; nothing is changed from there.
+  const locked = () => Boolean(source.load) || app.layout.tab === "reports" || app.layout.tab === "archives";
 
   function uncOf(o) {
     const r = roots();
@@ -792,6 +792,12 @@ export function initInspector(app) {
       // Owner's rule: publishing never asks, completing asks only who owes a reason. The rest asks everyone.
       const ok = action === "publish" || (action === "complete" && !opts.reason) ? {} : await requestConfirm({ message: askText(action, ord.code), danger: opts.danger, reasonGroup: opts.group, requireReason: Boolean(opts.reason) });
       if (!ok || !detail || detail.order.id !== ord.id) return;
+      if (detail.order.revision !== ord.revision) { // the answer was about an older state: ask about the one now on screen, if it still allows this
+        showToast(t("Office_OrderChangedReview", ord.code));
+        const now = $("rpFooter").querySelector('[data-act="' + action + '"]');
+        if (now) now.click();
+        return;
+      }
       // The workshop and the copy get what is on screen, so unsaved edits go in first.
       if ((action === "publish" || action === "duplicate") && dirtyKeys().length && !(await save())) return;
       const now = detail.order;

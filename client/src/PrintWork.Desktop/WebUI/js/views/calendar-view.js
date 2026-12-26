@@ -187,8 +187,9 @@ export function initCalendar(app) {
   }
 
   function renderWeek() {
-    const mon = mondayOf(sortedDates()[0] || store.todayIso);
-    $("calMonthLabel").textContent = t("Office_MonthYearFormat", +mon.slice(5, 7), +mon.slice(0, 4));
+    const named = sortedDates()[0] || store.todayIso; // a week over two months goes by the chosen day
+    const mon = mondayOf(named);
+    $("calMonthLabel").textContent = t("Office_MonthYearFormat", +named.slice(5, 7), +named.slice(0, 4));
     const week = [];
     for (let i = 0; i < 7; i++) week.push(addDays(mon, i));
     const q = normalizeSearch(query.trim());
@@ -263,7 +264,7 @@ export function initCalendar(app) {
     // Rebuilding the grid keeps the keyboard on the same day, order or filter.
     const at = document.activeElement;
     const mine = (n) => $("view-calendar").contains(n) || $("tb-calendar").contains(n);
-    const key = at && mine(at) ? ["iso", "oid", "calPr", "calSt"].filter((k) => at.dataset[k]).map((k) => "[data-" + k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()) + '="' + at.dataset[k] + '"]')[0] : null;
+    const key = at && mine(at) ? ["iso", "oid", "calPr", "calSt"].filter((k) => at.dataset[k]).map((k) => "[data-" + k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()) + '="' + CSS.escape(at.dataset[k]) + '"]')[0] : null;
     $("calSearchWrap").classList.toggle("hidden", !week);
     $("calStatusFilters").classList.toggle("hidden", !week);
     $("calMonthView").classList.toggle("hidden", week);
@@ -285,7 +286,9 @@ export function initCalendar(app) {
   }
 
   // Shows these orders in the inspector and marks them here; the user may keep an order with unsaved input instead.
+  // A load or a batch may end after the calendar was left: the selection belongs to another tab then.
   async function show(ids, opts) {
+    if (app.layout.tab !== "calendar") return;
     const was = selected().join();
     await app.views.inspector.showFor(ids, Object.assign({ rows }, opts));
     if (selected().join() !== was) render(); // a redraw on the second click would take the card away before its dblclick
@@ -325,6 +328,10 @@ export function initCalendar(app) {
     }
   });
   $("calAgendaTable").setAttribute("role", "grid"); // rows are selectable
+  // The first order of a day is selected without being opened: cleared before the table hears the press, the same row is news to changed().
+  $("agendaList").addEventListener("mousedown", (e) => {
+    if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.target.closest("tr[data-oid]")) picked.clear();
+  }, true);
   const batch = createBatchBar({
     bar: $("calBatchActions"), table: { get selected() { return Array.from(picked); }, select: (ids) => show(ids) }, wrap: $("agendaList"),
     rows: () => rows, anchor: $("calModeSeg"), reload: load, isManager: () => store.user.role === "manager", locked: () => false
@@ -414,8 +421,8 @@ export function initCalendar(app) {
     pickDays(rangeTo(to));
     grid.querySelector('[data-iso="' + to + '"]').focus();
   });
-  // With the agenda on screen its table hears Escape itself.
-  onEscape(() => { if (app.layout.tab === "calendar" && (pane.mode === "week" || pane.hidden === "second") && selected().length) show([]); });
+  // With one of the orders in the agenda its table hears Escape itself.
+  onEscape(() => { if ((pane.mode === "week" || pane.hidden === "second" || !picked.size) && selected().length) show([]); });
   // Enter or Space on a focused card works like a click; the agenda's table has its own keys.
   $("calWeekView").addEventListener("keydown", (e) => {
     if ((e.key !== "Enter" && e.key !== " ") || !e.target.dataset.oid) return;
