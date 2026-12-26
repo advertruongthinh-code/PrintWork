@@ -493,6 +493,7 @@ function openAccountMenu(btn, app) {
     closePopover();
     const res = await resetLayout();
     if (!res.ok) { showToast(errorText(res)); return; }
+    app.savedLayout = res.data; // for the views not opened yet
     applyShellLayout(res.data);
     store.emit("layout", res.data);
     showToast(t("Office_LayoutResetDone", user));
@@ -536,7 +537,7 @@ async function boot() {
   syncSidebar();
   initTooltips();
   initOverlayScrollbars();
-  const app = { layout, syncDocks, pinInspector, views, uncRoots: settings };
+  const app = { layout, syncDocks, pinInspector, toggleInspectorDock, views, uncRoots: settings };
   app.openTab = (tab, sub) => switchTab(app, tab, sub);
   app.openHelp = async () => {
     const from = document.activeElement; // the module may still be loading when the focus moves

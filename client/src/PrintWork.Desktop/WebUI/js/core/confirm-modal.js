@@ -300,7 +300,8 @@ function ask(cfg) {
     ok.addEventListener("click", submit);
     esc.addEventListener("click", () => done(null));
     bar.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && e.target !== esc) { e.preventDefault(); submit(); }
+      if (e.key === "Enter" && e.repeat) e.preventDefault(); // still held from the button that opened the question: not an answer
+      else if (e.key === "Enter" && e.target !== esc) { e.preventDefault(); submit(); }
       else if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();

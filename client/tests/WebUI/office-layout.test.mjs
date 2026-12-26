@@ -222,18 +222,37 @@ test("the account menu tells a changed layout from the default one and stores it
   assert.equal(await tag(), plain);
 });
 
+test("after a reset a view opened for the first time has the default layout too, its tables included", async () => {
+  await app.open({ rows: 60 });
+  const put = (body) => app.eval("import('/js/core/store.js').then((m) => m.call('PUT', m.API.uiLayout, " + JSON.stringify(body) + ")).then((r) => r.ok)");
+  assert.equal(await put({ patch: { reports_layout: { snap_open: true, split_dir: "right", snap_size: 333 } } }), true);
+  assert.equal(await put({ table_id: "report-snapshots", patch: { columns: [{ key: "rev", width: 311, visible: true, frozen: false }] } }), true);
+  await app.open({ rows: 60, keepLayout: true });
+  await app.click("#roleBtn");
+  await app.eval("(document.querySelectorAll('#sharedPopover .gh-menu-item')[1].click(), true)");
+  const done = await text("Office_LayoutResetDone", await app.eval("document.getElementById('roleUserName').textContent"));
+  await app.until(async () => (await app.eval("document.getElementById('toastMsg').textContent")) === done, "reset");
+  await app.click('#mainNav .sb-sub-btn[data-tab="reports"]');
+  await app.until(() => has("#repSnapPane"), "reports open");
+  await app.until(() => app.eval("document.querySelectorAll('#repSnapshotsTable col').length > 0"), "columns");
+  const seen = await app.eval("[document.getElementById('repSnapPane').offsetWidth, document.getElementById('repSnapPane').offsetHeight, Array.from(document.querySelectorAll('#repSnapshotsTable col')).map((c) => c.style.width)]");
+  assert.ok(seen[0] > seen[1], "the pane is back below: " + JSON.stringify(seen));
+  assert.equal(seen[2].includes("311px"), false);
+});
+
 test("tips show at once, not over a label in full view nor beside an open menu, and follow a click", async () => {
   await app.open({ rows: 60 });
   const tip = () => app.eval("(() => { const n = document.getElementById('pwTooltip'); return n.style.display === 'block' ? n.textContent : ''; })()");
   const over = async (selector) => { await app.mouse("mouseMoved", { x: 700, y: 500 }); await app.mouse("mouseMoved", await app.center(selector)); return tip(); };
   const dark = '#themeSeg [data-theme-mode="dark"]';
-  assert.equal(await over(dark), await text("Theme_Dark"));
+  const shows = async (selector, tipText) => app.until(async () => (await over(selector)) === tipText, "tip " + tipText); // a late scroll of the loading page hides a tip
+  await shows(dark, await text("Theme_Dark"));
   await app.click(dark);
   const inUse = await text("Office_ThemeInUseFormat", await text("Theme_Dark"));
   await app.until(async () => (await tip()) === inUse, "tip after the click");
   assert.equal(await over('#mainNav [data-tab="calendar"]'), "");
   await app.click("#sidebarToggleBtn");
-  assert.equal(await over('#mainNav [data-tab="calendar"]'), await text("Tab_Calendar"));
+  await shows('#mainNav [data-tab="calendar"]', await text("Tab_Calendar"));
   await app.click("#ordersScopeBtn");
   assert.equal(await over("#ordersColsBtn"), "", "a menu is open");
   await app.key("Escape");
