@@ -6509,7 +6509,7 @@
     requestConfirm({
       host: "orders",
       actionKey: "inline_edit_published",
-      reasonGroup: "edit",
+      reasonGroup: draft.printer !== (o.printer || "") ? "change_printer" : "edit",
       message: `Lưu thay đổi lệnh đã phát hành ${o.code}?`,
       danger: false,
       requireReason: true,
@@ -6859,10 +6859,10 @@
       .filter((x) => !x[0]).map((x) => x[1]);
   }
   // An order that is not cancelled yet is cancelled first and deleted in the same step.
-  function askSoftDelete(targets) {
+  function askSoftDelete(targets, batch) {
     const open = targets.filter((o) => o.status !== "cancelled").length;
-    const what = targets.length === 1 ? `Xóa lệnh ${targets[0].code}?` : `Xóa ${targets.length} lệnh đã chọn?`;
-    const first = !open ? "" : `${targets.length === 1 ? "Lệnh chưa hủy nên" : `${open} lệnh chưa hủy`} sẽ được hủy trước rồi xóa, và thẻ biến khỏi màn hình xưởng. `;
+    const what = !batch ? `Xóa lệnh ${targets[0].code}?` : `Xóa ${targets.length} lệnh đã chọn?`;
+    const first = !open ? "" : `${!batch ? "Lệnh chưa hủy nên" : `${open} lệnh chưa hủy`} sẽ được hủy trước rồi xóa, và thẻ biến khỏi màn hình xưởng. `;
     return `${what} ${first}Lệnh đã xóa không khôi phục được.`;
   }
 
@@ -7019,7 +7019,7 @@
         if (act === "soft_del") {
           const targets = list.filter((o) => o.status !== "draft");
           const held = list.filter((o) => o.status === "draft");
-          requestConfirm({ host: hostKey, actionKey: "batch_soft_del", reasonGroup: "cancel_delete", message: askSoftDelete(targets) + (held.length ? ` ${held.length} lệnh nháp đang chọn không bị xóa ở bước này.` : ""), danger: true, requireReason: isCoord, allowSuppress: false, onConfirm: () => {
+          requestConfirm({ host: hostKey, actionKey: "batch_soft_del", reasonGroup: "cancel_delete", message: askSoftDelete(targets, true) + (held.length ? ` ${held.length} lệnh nháp đang chọn không bị xóa ở bước này.` : ""), danger: true, requireReason: isCoord, allowSuppress: false, onConfirm: () => {
             targets.forEach((t) => { const idx = ORDERS.indexOf(t); if (idx >= 0) ORDERS.splice(idx, 1); state.selectedTableIds.delete(t.id); state.calSelectedIds.delete(t.id); });
             showToast(`Xóa mềm. Thành công ${targets.length} mục, lỗi ${held.length} mục.${held.length ? ` ${held.map((o) => o.code).join(", ")}: Chưa xóa: lệnh nháp dùng mục Xóa nháp` : ""}`); renderAll();
           }});
