@@ -270,6 +270,7 @@
   <data name="RightsDifference" xml:space="preserve"><value>{0} (trước: {1}, nay: {2})</value></data>
   <data name="RightsMore" xml:space="preserve"><value> và {0} mục khác</value></data>
   <data name="RightsNotCompared" xml:space="preserve"><value>Chưa đối chiếu được quyền với trước khi nâng cấp.</value></data>
+  <data name="RightsNotReported" xml:space="preserve"><value>Phiên bản PrintWork đang chạy không báo nó đang dùng quyền nào; Deployer chỉ đọc được tệp ánh xạ trên NAS.</value></data>
   <data name="RightsHeading" xml:space="preserve"><value>Quyền khác với trước khi nâng cấp:</value></data>
   <data name="RightsSame" xml:space="preserve"><value>Quyền không đổi so với trước khi nâng cấp.</value></data>
   <data name="NoRole" xml:space="preserve"><value>không có quyền</value></data>
@@ -292,6 +293,7 @@
   <data name="RightsFileInvalid" xml:space="preserve"><value>Tệp ánh xạ vai trò data/role-mapping.json trên NAS bị hỏng hoặc bị mất: chưa ai đăng nhập được cho tới khi sửa tệp này.</value></data>
   <data name="RightsFileInvalidRunning" xml:space="preserve"><value>Tệp ánh xạ vai trò data/role-mapping.json trên NAS bị hỏng hoặc bị mất. Đừng khởi động lại PrintWork trước khi sửa tệp này.</value></data>
   <data name="RightsFileRepair" xml:space="preserve"><value>Cách sửa: đăng nhập SSH vào NAS bằng tài khoản quản trị rồi chạy lệnh dưới đây để lấy lại bản lưu lúc trước khi nâng cấp. Quyền nào đổi sau lúc đó thì phải đổi lại. Nếu PrintWork đang chạy mà không ai đăng nhập được, khởi động lại printwork-server trong Container Manager. Xong thì bấm lại.</value></data>
+  <data name="RepairCommand" xml:space="preserve"><value>Lệnh lấy lại tệp ánh xạ vai trò</value></data>
   <data name="RightsFileRepairNoCopy" xml:space="preserve"><value>Lượt này chưa kịp lưu tệp đó: lấy lại tệp từ bản sao lưu của NAS. Nếu PrintWork đang chạy mà không ai đăng nhập được, khởi động lại printwork-server trong Container Manager. Xong thì bấm lại.</value></data>
   <data name="RunKeptDatabase" xml:space="preserve"><value>Lượt này đã thử quay về phiên bản cũ với dữ liệu sao lưu trước khi nâng cấp. Dữ liệu mới hơn, có cả lệnh tạo sau khi nâng cấp, được giữ trong tệp {0} trên NAS.</value></data>
   <data name="ConfigurationLost" xml:space="preserve"><value>Bản lưu cấu hình cũ bị hỏng nên không đặt lại được. Triển khai lại để ghi cấu hình mới.</value></data>

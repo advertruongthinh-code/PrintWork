@@ -19,9 +19,23 @@ namespace PrintWork.Deployer
     {
         private const int DefaultBackupRetention = 14;
         private string _dataFeedback = string.Empty;
+        private string _repairCommand = string.Empty;
         private string _lockFeedback = string.Empty;
 
-        public string DataFeedback { get => _dataFeedback; private set => SetProperty(ref _dataFeedback, value); }
+        public string DataFeedback
+        {
+            get => _dataFeedback;
+            internal set
+            {
+                // It belongs to the message it was shown with.
+                RepairCommand = string.Empty;
+                SetProperty(ref _dataFeedback, value);
+            }
+        }
+
+        /// <summary>The command DataFeedback talks about, on its own so that it can be copied; empty when there is none.</summary>
+        public string RepairCommand { get => _repairCommand; internal set => SetProperty(ref _repairCommand, value); }
+
         public string LockFeedback { get => _lockFeedback; private set => SetProperty(ref _lockFeedback, value); }
 
         private async Task<IReadOnlyList<BackupEntry>> ListBackupsAsync(CancellationToken ct)

@@ -325,9 +325,16 @@ namespace PrintWork.Deployer.Remote.Probe
 
                 bool dbOk = RequiredBool(root, "db_ok");
                 bool manifestOk = RequiredBool(root, "manifest_ok");
-                if (!root.TryGetProperty("role_mapping", out JsonElement rm) || rm.ValueKind != JsonValueKind.Object)
+                string? deploymentId = OptionalString(root, "deployment_id");
+                string? version = OptionalString(root, "server_version");
+                if (!root.TryGetProperty("role_mapping", out JsonElement rm))
                 {
-                    throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "health has no role_mapping");
+                    return new HealthSnapshot(dbOk, manifestOk, null, null, deploymentId, version);
+                }
+
+                if (rm.ValueKind != JsonValueKind.Object)
+                {
+                    throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "health has a malformed role_mapping");
                 }
 
                 bool loaded = RequiredBool(rm, "loaded");
@@ -338,8 +345,6 @@ namespace PrintWork.Deployer.Remote.Probe
                 }
 
                 string? hashPrefix = OptionalString(rm, "hash_prefix");
-                string? deploymentId = OptionalString(root, "deployment_id");
-                string? version = OptionalString(root, "server_version");
                 return new HealthSnapshot(dbOk, manifestOk, loaded, entries, deploymentId, version, hashPrefix);
             }
             catch (JsonException)

@@ -93,6 +93,9 @@ namespace PrintWork.Deployer.Remote.Tests
         /// <summary>The rights the server works with; null when it could not load any.</summary>
         public string? LoadedMapping { get; set; }
 
+        /// <summary>The server version whose health has no role_mapping at all, as v1.0.0.</summary>
+        public string? SilentVersion { get; set; }
+
         /// <summary>What the server says about its own database.</summary>
         public bool DbOk { get; set; } = true;
 
@@ -571,8 +574,8 @@ namespace PrintWork.Deployer.Remote.Tests
             switch (path)
             {
                 case "/api/health":
-                    body = "{\"db_ok\":" + (DbOk ? "true" : "false") + ",\"manifest_ok\":true,\"role_mapping\":{\"loaded\":" + (mapping is null ? "false" : "true") + ",\"entries\":" + count
-                        + ",\"hash_prefix\":\"" + (hash.Length > 0 ? hash.Substring(0, 8) : string.Empty) + "\"},\"deployment_id\":\"" + Db.Id + "\",\"server_version\":\"" + Container + "\"}";
+                    body = "{\"db_ok\":" + (DbOk ? "true" : "false") + ",\"manifest_ok\":true," + (Container == SilentVersion ? string.Empty : "\"role_mapping\":{\"loaded\":" + (mapping is null ? "false" : "true")
+                        + ",\"entries\":" + count + ",\"hash_prefix\":\"" + (hash.Length > 0 ? hash.Substring(0, 8) : string.Empty) + "\"},") + "\"deployment_id\":\"" + Db.Id + "\",\"server_version\":\"" + Container + "\"}";
                     break;
                 case "/api/auth/login" when LoginError is not null:
                     return Http(503, "{\"error_code\":\"" + LoginError + "\"}");

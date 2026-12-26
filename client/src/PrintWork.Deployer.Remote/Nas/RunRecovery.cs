@@ -61,6 +61,9 @@ namespace PrintWork.Deployer.Remote.Nas
         /// <summary>The running server has loaded other rights than the file holds, so the list above is not what is in use.</summary>
         public bool RightsNotLoaded { get; internal set; }
 
+        /// <summary>The previous version runs and does not report which rights it uses, so nobody can tell.</summary>
+        public bool RightsNotReported { get; internal set; }
+
         /// <summary>A login on the new version worked, in P7 or just now.</summary>
         public bool LoginProven { get; internal set; }
 
@@ -222,7 +225,8 @@ namespace PrintWork.Deployer.Remote.Nas
 
             // The rights the owner accepted stay readable in the journal.
             how += ";rights=" + (seen.RoleMappingRevision ?? "none")
-                + ";rights-differences=" + (seen.Rights is null ? "unknown" : seen.Rights.Count.ToString(CultureInfo.InvariantCulture));
+                + ";rights-differences=" + (seen.Rights is null ? "unknown" : seen.Rights.Count.ToString(CultureInfo.InvariantCulture))
+                + (seen.RightsNotReported ? ";rights-in-use=not-reported" : string.Empty);
             await keepAlive(ct).ConfigureAwait(false);
             await _journal.WriteCompletedAsync(run.Resolve(actor, how, _opts.UtcNow()), ct).ConfigureAwait(false);
         }
@@ -402,6 +406,7 @@ namespace PrintWork.Deployer.Remote.Nas
         private async Task CheckPreviousAsync(DeploymentJournalRecord run, RunInspection seen, bool mustAnswer, CancellationToken ct)
         {
             bool notLoaded = false;
+            bool notReported = false;
             if (run.PreviousVersion is null
                 || !await _shell.ExistsAsync(_layout.DatabaseFile, ct).ConfigureAwait(false)
                 || !string.Equals(await _backup.ContainerImageAsync(ct).ConfigureAwait(false), DeployOperations.ServerImage(run.PreviousVersion), StringComparison.Ordinal))
@@ -418,12 +423,14 @@ namespace PrintWork.Deployer.Remote.Nas
                 }
 
                 string? rights = (await ReadRoleMappingAsync(ct).ConfigureAwait(false)).Rights;
-                notLoaded = rights is null || !health.HasLoaded(rights);
+                notLoaded = rights is null || health.HasOtherRights(rights);
+                notReported = health.RoleMappingLoaded is null;
             }
 
             await CheckUnchangedAsync(DeployOperations.ServerImage(run.PreviousVersion), run.DeploymentId, run.SourceSchemaVersion, null,
                 mustBeStopped: false, DeployPhase.None, ct).ConfigureAwait(false);
             seen.RightsNotLoaded = notLoaded;
+            seen.RightsNotReported = notReported;
         }
 
         private async Task ResumeAsync(DeploymentJournalRecord run, RunInspection seen, Func<CancellationToken, Task> keepAlive, CancellationToken ct)
@@ -492,7 +499,7 @@ namespace PrintWork.Deployer.Remote.Nas
             HealthSnapshot health = await _probe.GetHealthAsync(NetworkZone.OfficeLan, ct).ConfigureAwait(false);
             string? rights = (await ReadRoleMappingAsync(ct).ConfigureAwait(false)).Rights;
             if (!run.StartRequested || run.DeploymentId is null || run.TargetSchemaVersion is null || !health.DbOk
-                || (rights is not null && !health.RoleMappingLoaded)
+                || health.RoleMappingLoaded is null || (rights is not null && health.RoleMappingLoaded == false)
                 || !string.Equals(health.Version, run.TargetVersion, StringComparison.Ordinal)
                 || !string.Equals(health.DeploymentId, run.DeploymentId, StringComparison.Ordinal))
             {
@@ -502,7 +509,7 @@ namespace PrintWork.Deployer.Remote.Nas
             await CheckUnchangedAsync(DeployOperations.ServerImage(run.TargetVersion), run.DeploymentId, run.TargetSchemaVersion, null,
                 mustBeStopped: false, DeployPhase.None, ct).ConfigureAwait(false);
             seen.NewVersionAnswered = true;
-            seen.RightsNotLoaded = rights is null || !health.HasLoaded(rights);
+            seen.RightsNotLoaded = rights is null || health.HasOtherRights(rights);
             if (run.CompletedPhase == "P7")
             {
                 seen.LoginProven = true;

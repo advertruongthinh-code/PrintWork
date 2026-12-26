@@ -12,7 +12,7 @@ namespace PrintWork.Deployer.Core.Tests
         private static HealthSnapshot H(
             bool db = true,
             bool manifest = true,
-            bool loaded = true,
+            bool? loaded = true,
             int? entries = 3,
             string? id = Id,
             string? version = "1.1.0",
@@ -40,9 +40,10 @@ namespace PrintWork.Deployer.Core.Tests
         [InlineData(false, true, true, 3, "db_ok")]
         [InlineData(true, false, true, 3, "manifest_ok")]
         [InlineData(true, true, false, 3, "role_mapping.loaded")]
+        [InlineData(true, true, null, 3, "role_mapping.loaded")]
         [InlineData(true, true, true, 2, "role_mapping.entries")]
         [InlineData(true, true, true, null, "role_mapping.entries")]
-        public void Each_field_of_an_upgrade_fails_on_its_own(bool db, bool manifest, bool loaded, int? entries, string expected)
+        public void Each_field_of_an_upgrade_fails_on_its_own(bool db, bool manifest, bool? loaded, int? entries, string expected)
         {
             Assert.Equal(new[] { expected }, Eval(H(db, manifest, loaded, entries)));
         }

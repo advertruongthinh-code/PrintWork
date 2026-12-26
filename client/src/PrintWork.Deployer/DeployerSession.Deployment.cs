@@ -205,7 +205,7 @@ namespace PrintWork.Deployer
             try
             {
                 string? file = await new NasShell(ssh, layout, _caps).ReadTextAsync(layout.RoleMappingFile, 1024 * 1024, ct);
-                return file is not null && !(await probe.GetHealthAsync(NetworkZone.OfficeLan, ct)).HasLoaded(RoleMappingFile.Parse(file).CanonicalHash());
+                return file is not null && (await probe.GetHealthAsync(NetworkZone.OfficeLan, ct)).HasOtherRights(RoleMappingFile.Parse(file).CanonicalHash());
             }
             catch (DeployerException)
             {

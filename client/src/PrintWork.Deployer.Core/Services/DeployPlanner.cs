@@ -468,7 +468,7 @@ namespace PrintWork.Deployer.Core.Services
             try
             {
                 HealthSnapshot health = await _probe.GetHealthAsync(zone, ct).ConfigureAwait(false);
-                if (!health.DbOk || !health.ManifestOk)
+                if (!health.DbOk || !health.ManifestOk || health.RoleMappingLoaded is null)
                 {
                     s.Warnings.Add(label + " health is not fully ok");
                 }
@@ -587,7 +587,7 @@ namespace PrintWork.Deployer.Core.Services
             }
 
             // The list describes the file. What counts is what the server loaded, and somebody may have changed the file since.
-            if (!(await _probe.GetHealthAsync(NetworkZone.OfficeLan, rt).ConfigureAwait(false)).HasLoaded(rights.CurrentHash))
+            if ((await _probe.GetHealthAsync(NetworkZone.OfficeLan, rt).ConfigureAwait(false)).HasOtherRights(rights.CurrentHash))
             {
                 s.Warnings.Add("the server has loaded other rights than role-mapping.json on the NAS holds");
             }

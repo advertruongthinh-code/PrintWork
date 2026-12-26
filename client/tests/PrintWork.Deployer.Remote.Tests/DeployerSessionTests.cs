@@ -474,8 +474,48 @@ namespace PrintWork.Deployer.Remote.Tests
             _answer = true;
             await session.ResolveRunAsync();
             Assert.Contains(changed, Assert.Single(_asked).Facts);
+            Assert.DoesNotContain(Resources.LocExtension.Get("RightsNotReported"), _asked[0].Facts);
             Assert.False(session.HasPendingRun, session.DataFeedback);
             Assert.True(_nas.Running);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task An_old_version_that_reports_no_rights_can_be_closed_on_and_the_owner_reads_that_it_does_not(bool died)
+        {
+            string line = Resources.LocExtension.Get("RightsNotReported");
+            _nas.SilentVersion = "1.0.0";
+            using DeployerSession session = Open();
+            await ConnectAsync(session);
+            bool dead = false;
+            _nas.Intercept = (index, after) =>
+            {
+                if (dead || (!after && _nas.Commands[index].Args.FirstOrDefault() == "load"))
+                {
+                    dead = died;
+                    _nas.Put(StatefulNas.Mapping, ManagerEdit, "0640");
+                    throw new DeployerException(died ? DeployerErrorCode.ConnectionFailed : DeployerErrorCode.StepFailed, "failed");
+                }
+            };
+            await DeployAsync(session);
+            Assert.Equal(!died, _nas.Running);
+            Restart();
+            await ConnectAsync(session);
+            Assert.Equal(died ? Resources.LocExtension.Format("PendingRunDown", "1.1.0", "NAS")
+                : Resources.LocExtension.Format("PendingRun", "1.1.0", "NAS") + " " + Resources.LocExtension.Format("PendingRunRights", ProductionBecameManager) + " " + line,
+                session.PendingRunWarning);
+
+            // A server that is down cannot be asked before it runs again: then the closing message says it.
+            _answer = true;
+            await session.ResolveRunAsync();
+            IReadOnlyList<string> facts = Assert.Single(_asked).Facts;
+            Assert.Contains(ProductionBecameManager, facts);
+            Assert.Equal(!died, facts.Contains(line));
+            Assert.Equal(Resources.LocExtension.Get("ResolveRunDone") + " " + line, session.DataFeedback);
+            Assert.False(session.HasPendingRun);
+            Assert.True(_nas.Running);
+            Assert.Contains(" run-resolved rights-in-use=not-reported\n", Log, StringComparison.Ordinal);
         }
 
         [Theory]
@@ -509,11 +549,12 @@ namespace PrintWork.Deployer.Remote.Tests
 
             // The command that is shown puts back the rights the server was stopped with.
             string copy = StatefulNas.State + "/" + _nas.Journals().Single().SnapshotFolder + "/role-mapping.json";
-            Assert.Equal(invalid + " " + Resources.LocExtension.Get("RightsFileRepair") + "\nsudo install -m 0640 -o 1026 -g 100 " + copy + " " + StatefulNas.Mapping, session.DataFeedback);
+            Assert.Equal(invalid + " " + Resources.LocExtension.Get("RightsFileRepair"), session.DataFeedback);
+            Assert.Equal("sudo install -m 0640 -o 1026 -g 100 " + copy + " " + StatefulNas.Mapping, session.RepairCommand);
             _nas.Put(StatefulNas.Mapping, _nas.Text(copy)!, "0640");
             await session.ResolveRunAsync();
             Assert.False(session.HasPendingRun, session.DataFeedback);
-            Assert.Equal(StatefulNas.DefaultMapping, _nas.LoadedMapping);
+            Assert.Equal((StatefulNas.DefaultMapping, string.Empty), (_nas.LoadedMapping, session.RepairCommand));
         }
 
         [Fact]
@@ -594,10 +635,13 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task An_upgrade_that_will_put_edited_rights_into_effect_says_so_first_and_goes_on(bool edited)
+        [InlineData(false, null, false)]
+        [InlineData(true, null, true)]
+        [InlineData(true, "1.0.0", false)]
+        public async Task An_upgrade_that_will_put_edited_rights_into_effect_says_so_first_and_goes_on(bool edited, string? silent, bool told)
         {
+            // An old version that does not report its rights gives nothing to compare, so nothing is claimed.
+            _nas.SilentVersion = silent;
             if (edited)
             {
                 _nas.Put(StatefulNas.Mapping, ManagerEdit, "0640");
@@ -608,7 +652,7 @@ namespace PrintWork.Deployer.Remote.Tests
             await DeployAsync(session);
             Assert.Equal(DeployOutcome.KeptNewVersion, session.Review.Result!.Outcome);
             int notice = Log.IndexOf(" INFO RightsTakeEffect\n", StringComparison.Ordinal);
-            Assert.Equal(edited, notice >= 0 && notice < Log.IndexOf(" INFO P1\n", StringComparison.Ordinal));
+            Assert.Equal(told, notice >= 0 && notice < Log.IndexOf(" INFO P1\n", StringComparison.Ordinal));
         }
 
         [Fact]

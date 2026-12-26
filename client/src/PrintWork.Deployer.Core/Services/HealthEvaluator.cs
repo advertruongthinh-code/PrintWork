@@ -35,7 +35,7 @@ namespace PrintWork.Deployer.Core.Services
                 failed.Add("manifest_ok");
             }
 
-            if (!health.RoleMappingLoaded)
+            if (health.RoleMappingLoaded != true)
             {
                 failed.Add("role_mapping.loaded");
             }

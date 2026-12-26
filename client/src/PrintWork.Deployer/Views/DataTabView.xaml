@@ -59,5 +59,21 @@
                     Visibility="{Binding HighRiskEnabled, Converter={StaticResource BooleanVisibility}}" />
         </WrapPanel>
         <TextBlock Text="{Binding DataFeedback}" Style="{StaticResource Feedback}" />
+        <TextBox Text="{Binding RepairCommand, Mode=OneWay}"
+                 IsReadOnly="True"
+                 FontFamily="Cascadia Code, Consolas"
+                 TextWrapping="Wrap"
+                 Margin="0,8,0,0"
+                 AutomationProperties.Name="{res:Loc RepairCommand}">
+            <TextBox.Style>
+                <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                    <Style.Triggers>
+                        <Trigger Property="Text" Value="">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBox.Style>
+        </TextBox>
     </StackPanel>
 </UserControl>

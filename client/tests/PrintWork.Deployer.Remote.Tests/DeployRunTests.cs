@@ -186,9 +186,13 @@ namespace PrintWork.Deployer.Remote.Tests
         [InlineData(10, 9)]
         [InlineData(6, 8)]
         [InlineData(6, 9)]
+        [InlineData(4, 8)]
         public async Task A_database_without_a_supported_path_to_the_package_keeps_its_old_server(int oldSchema, int packageSchema)
         {
             World w = NewWorld(oldSchema, packageSchema);
+
+            // As the real v1.0.0: schema 4, and nothing about rights in its health.
+            w.Nas.SilentVersion = oldSchema < 6 ? "1.0.0" : null;
             DeployResult r = await w.DeployAsync();
             Assert.Equal((DeployOutcome.Failed, DeployPhase.P3, DeployerErrorCode.ManifestInvalid), (r.Outcome, r.LastPhase, r.Code));
             Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
@@ -768,6 +772,70 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Null(w.Unfinished());
         }
 
+        // ---- an old version that does not report its rights (v1.0.0) ----------------------------------------
+
+        private const string NotReported = ";rights-in-use=not-reported";
+
+        [Fact]
+        public async Task A_run_is_closed_on_an_old_version_that_reports_no_rights_and_the_journal_says_so()
+        {
+            World w = NewWorld();
+            w.Nas.SilentVersion = "1.0.0";
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (!after && w.Nas.Commands[index].Args.FirstOrDefault() == "load")
+                {
+                    w.Nas.Put(StatefulNas.Mapping, StatefulNas.DefaultMapping.Replace("\"operator\"", "\"manager\""), "0640");
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "load failed");
+                }
+            };
+            DeployResult r = await w.DeployAsync();
+            Assert.Contains("rights differ for Production Dept.: operator before, manager now", r.Warnings);
+            Assert.DoesNotContain(r.Warnings, x => x.Contains("the server has loaded other rights"));
+
+            w.Restart();
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal((RunResolution.ResumePrevious, false), (seen.Way, seen.RightsNotLoaded));
+            await w.ResolveAsync(seen);
+            Assert.EndsWith(";rights-differences=1" + NotReported, w.Nas.Journals().Single().Resolution, StringComparison.Ordinal);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task A_restart_or_a_return_to_an_old_version_that_reports_no_rights_closes_the_run(bool back)
+        {
+            World w = back ? BrokenWorld() : await StoppedWorldAsync("config");
+            w.Nas.SilentVersion = "1.0.0";
+            if (back)
+            {
+                await w.DeployAsync();
+                w.Restart();
+            }
+
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal(back ? RunResolution.ReturnToPrevious : RunResolution.ResumePrevious, seen.Way);
+            await w.ResolveAsync(seen);
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+            Assert.EndsWith(";rights-differences=0" + NotReported, w.Nas.Journals().Single().Resolution, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task A_new_version_that_reports_no_rights_never_passes_and_is_never_kept()
+        {
+            World w = NewWorld();
+            w.Nas.SilentVersion = "1.1.0";
+            DeployResult r = await w.DeployAsync();
+            Assert.Equal(DeployOutcome.Failed, r.Outcome);
+            Assert.NotEqual("P7", w.Unfinished()!.CompletedPhase);
+            w.Restart();
+            Assert.Equal(RunResolution.ReturnToPrevious, (await w.InspectAsync()).Way);
+
+            // Not even when nobody could tell which rights it should have.
+            w.Nas.Put(StatefulNas.Mapping, "{ broken", "0640");
+            Assert.NotEqual(RunResolution.KeepNewVersion, (await w.InspectAsync()).Way);
+        }
+
         // ---- a new version that does not work ---------------------------------------------------------------
 
         // The new version migrates, takes an order and then never answers.
@@ -1167,10 +1235,13 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal(RunResolution.KeepNewVersion, (await w.InspectAsync()).Way);
         }
 
-        [Fact]
-        public async Task An_old_version_somebody_brought_back_before_the_confirmation_is_not_overwritten()
+        [Theory]
+        [InlineData(null)]
+        [InlineData("1.0.0")]
+        public async Task An_old_version_somebody_brought_back_before_the_confirmation_is_not_overwritten(string? silent)
         {
             World w = BrokenWorld();
+            w.Nas.SilentVersion = silent;
             await w.DeployAsync();
             w.Restart();
             RunInspection seen = await w.InspectAsync();

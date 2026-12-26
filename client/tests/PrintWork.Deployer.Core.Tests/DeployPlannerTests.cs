@@ -709,13 +709,15 @@ namespace PrintWork.Deployer.Core.Tests
             Assert.DoesNotContain("hash differs", r.Message, StringComparison.Ordinal);
         }
 
-        [Fact]
-        public async Task Workshop_and_external_zones_only_warn()
+        [Theory]
+        [InlineData(false, true)]
+        [InlineData(true, null)]
+        public async Task Workshop_and_external_zones_only_warn(bool db, bool? rights)
         {
             var s = new Scenario();
             s.Ops.OtherZoneHealth = zone => zone == NetworkZone.WorkshopLan
                 ? throw new InvalidOperationException("no route")
-                : new HealthSnapshot(false, true, true, null, null, null);
+                : new HealthSnapshot(db, true, rights, null, null, null);
             DeployResult r = await s.Run(Req(workshop: true, external: true));
             Assert.Equal(DeployOutcome.Succeeded, r.Outcome);
             Assert.Contains("workshop_lan could not be checked", r.Warnings);

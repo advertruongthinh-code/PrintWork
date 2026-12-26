@@ -9,7 +9,7 @@ namespace PrintWork.Deployer.Core.Contracts
         public HealthSnapshot(
             bool dbOk,
             bool manifestOk,
-            bool roleMappingLoaded,
+            bool? roleMappingLoaded,
             int? roleMappingEntries,
             string? deploymentId,
             string? version,
@@ -28,7 +28,8 @@ namespace PrintWork.Deployer.Core.Contracts
 
         public bool ManifestOk { get; }
 
-        public bool RoleMappingLoaded { get; }
+        /// <summary>null: a version before role_mapping was in health (v1.0.0). Only a previous version may be that old.</summary>
+        public bool? RoleMappingLoaded { get; }
 
         public int? RoleMappingEntries { get; }
 
@@ -39,9 +40,9 @@ namespace PrintWork.Deployer.Core.Contracts
         /// <summary>First 8 lowercase hex characters of the server's loaded role-mapping canonical hash (office_lan only).</summary>
         public string? RoleMappingHashPrefix { get; }
 
-        /// <summary>True when the server says that it has loaded the role mapping with this canonical hash.</summary>
-        public bool HasLoaded(string canonicalHash) =>
-            !string.IsNullOrEmpty(RoleMappingHashPrefix) && canonicalHash.StartsWith(RoleMappingHashPrefix, StringComparison.Ordinal);
+        /// <summary>True when the server reports its rights and does not say that they are the ones with this canonical hash.</summary>
+        public bool HasOtherRights(string canonicalHash) => RoleMappingLoaded is not null
+            && (string.IsNullOrEmpty(RoleMappingHashPrefix) || !canonicalHash.StartsWith(RoleMappingHashPrefix, StringComparison.Ordinal));
     }
 
     /// <summary>The role-mapping.json on the NAS against the one captured at P3.</summary>

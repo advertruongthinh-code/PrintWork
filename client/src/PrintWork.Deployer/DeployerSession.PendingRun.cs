@@ -94,10 +94,12 @@ namespace PrintWork.Deployer
                 EnvSettings owner = await ReadInstalledOwnerAsync(ssh, layout, token);
                 RunRecovery recovery = MakeRecovery(ssh, layout, run, owner);
                 RunInspection seen = await recovery.InspectAsync(run, Roles.Canary, token);
-                string repair = seen.RightsFileInvalid ? DescribeRepair(layout, run, owner) : string.Empty;
+                string command = seen.RightsFileInvalid ? MakeRepairCommand(layout, run, owner) : string.Empty;
+                string repair = LocExtension.Get(command.Length > 0 ? "RightsFileRepair" : "RightsFileRepairNoCopy");
                 if (seen.RightsFileInvalid && (seen.RightsNotLoaded || seen.Way is RunResolution.ResumePrevious or RunResolution.ReturnToPrevious))
                 {
                     DataFeedback = LocExtension.Get(seen.RightsNotLoaded ? "RightsFileInvalidRunning" : "RightsFileInvalid") + " " + repair;
+                    RepairCommand = command;
                     return;
                 }
 
@@ -107,7 +109,7 @@ namespace PrintWork.Deployer
                     return;
                 }
 
-                bool? Choose(string way) => Ask(LocExtension.Format("ResolveRun_" + way, run.PreviousVersion ?? string.Empty, run.TargetVersion), DescribeRun(run, seen, repair).ToArray());
+                bool? Choose(string way) => Ask(LocExtension.Format("ResolveRun_" + way, run.PreviousVersion ?? string.Empty, run.TargetVersion), DescribeRun(run, seen, (repair + "\n" + command).TrimEnd()).ToArray());
                 bool? answer = Choose(seen.Way.ToString());
                 if (answer == false && seen.Alternative is RunResolution other)
                 {
@@ -132,9 +134,12 @@ namespace PrintWork.Deployer
                     throw;
                 }
 
-                await WriteDataLogAsync(ssh, layout, "run-resolved");
-                await FinishResolveAsync(ssh, layout, seen.Way == RunResolution.KeepNewVersion || seen.Way == RunResolution.RetryInstall
-                    ? LocExtension.Format("ResolveRunDone_" + seen.Way, run.TargetVersion) : LocExtension.Get("ResolveRunDone"), token);
+                await WriteDataLogAsync(ssh, layout, "run-resolved" + (seen.RightsNotReported ? " rights-in-use=not-reported" : string.Empty));
+                string done = seen.Way == RunResolution.KeepNewVersion || seen.Way == RunResolution.RetryInstall
+                    ? LocExtension.Format("ResolveRunDone_" + seen.Way, run.TargetVersion) : LocExtension.Get("ResolveRunDone");
+
+                // Again, because an old version that was down could not be asked before the question was shown.
+                await FinishResolveAsync(ssh, layout, done + (seen.RightsNotReported ? " " + LocExtension.Get("RightsNotReported") : string.Empty), token);
             }, ct, target);
         }, text => DataFeedback = text);
 
@@ -184,12 +189,12 @@ namespace PrintWork.Deployer
             }
         }
 
-        // How to get a missing or broken role-mapping.json back. The copy of P3 is root's, so File Station cannot reach it.
-        private static string DescribeRepair(NasLayout layout, DeploymentJournalRecord run, EnvSettings owner) =>
+        // Gets a missing or broken role-mapping.json back; empty when the run saved no copy. The copy of P3 is root's, so File Station cannot reach it.
+        private static string MakeRepairCommand(NasLayout layout, DeploymentJournalRecord run, EnvSettings owner) =>
             run.Mode == "Upgrade" && run.SnapshotFolder is string stamp
-                ? LocExtension.Get("RightsFileRepair") + "\nsudo install -m 0640 -o " + owner.PrintworkUid.ToString(CultureInfo.InvariantCulture)
+                ? "sudo install -m 0640 -o " + owner.PrintworkUid.ToString(CultureInfo.InvariantCulture)
                     + " -g " + owner.PrintworkGid.ToString(CultureInfo.InvariantCulture) + " " + layout.StateFolder(stamp) + "/role-mapping.json " + layout.RoleMappingFile
-                : LocExtension.Get("RightsFileRepairNoCopy");
+                : string.Empty;
 
         /// <summary>The lines under the question: what the owner decides on first, what only support needs last.</summary>
         internal static IEnumerable<string> DescribeRun(DeploymentJournalRecord run, RunInspection seen, string repair)
@@ -237,6 +242,11 @@ namespace PrintWork.Deployer
                     {
                         yield return DescribeRight(d);
                     }
+                }
+
+                if (seen.RightsNotReported)
+                {
+                    yield return LocExtension.Get("RightsNotReported");
                 }
 
                 yield return string.Empty;
@@ -301,6 +311,11 @@ namespace PrintWork.Deployer
                 text += " " + LocExtension.Get("RightsNotCompared");
             }
 
+            if (serving is { RoleMappingLoaded: null })
+            {
+                text += " " + LocExtension.Get("RightsNotReported");
+            }
+
             SavePendingRun(nas, text);
         }
 
@@ -313,7 +328,7 @@ namespace PrintWork.Deployer
                 return run.PreviousVersion is not null && inFile is null ? " " + LocExtension.Get("RightsFileInvalid") : string.Empty;
             }
 
-            if (inFile is null || !serving.HasLoaded(inFile))
+            if (inFile is null || serving.HasOtherRights(inFile))
             {
                 return " " + LocExtension.Get(inFile is null ? "RightsFileInvalidRunning" : "PendingRunRightsNotLoaded");
             }

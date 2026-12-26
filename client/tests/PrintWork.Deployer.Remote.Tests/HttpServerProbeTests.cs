@@ -82,13 +82,26 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Null(s.DeploymentId);
         }
 
+        [Fact]
+        public async Task A_version_from_before_role_mapping_was_reported_answers_without_it()
+        {
+            // The fields of v1.0.0.
+            const string json = "{\"status\":\"ok\",\"db_ok\":true,\"manifest_ok\":true,\"manifest_error\":null,\"nas_probe_last_run_at\":null,\"server_version\":\"1.0.0\",\"deployment_id\":\"dep-1\"}";
+            HealthSnapshot s = await Probe(new FakeHandler((_, __) => FakeHandler.Json(json))).GetHealthAsync(NetworkZone.OfficeLan, CancellationToken.None);
+            Assert.Equal((true, "1.0.0", "dep-1"), (s.DbOk, s.Version, s.DeploymentId));
+            Assert.Null(s.RoleMappingLoaded);
+        }
+
         [Theory]
         [InlineData("not json")]
         [InlineData("[]")]
         [InlineData("{}")]
         [InlineData("\"text\"")]
         [InlineData("{\"db_ok\":\"yes\",\"manifest_ok\":true,\"role_mapping\":{\"loaded\":true}}")]
-        [InlineData("{\"db_ok\":true,\"manifest_ok\":true}")]
+        [InlineData("{\"manifest_ok\":true}")]
+        [InlineData("{\"db_ok\":true,\"manifest_ok\":true,\"role_mapping\":null}")]
+        [InlineData("{\"db_ok\":true,\"manifest_ok\":true,\"role_mapping\":[]}")]
+        [InlineData("{\"db_ok\":true,\"manifest_ok\":true,\"role_mapping\":{\"loaded\":null}}")]
         [InlineData("{\"db_ok\":true,\"manifest_ok\":true,\"role_mapping\":{}}")]
         public async Task A_health_answer_with_missing_or_wrong_fields_fails_instead_of_guessing(string json)
         {
