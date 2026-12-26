@@ -24,7 +24,8 @@ const LAZY_VIEWS = {
   catalog: () => import("./catalog-admin-view.js").then((m) => m.initCatalogAdmin),
   help: () => import("./help-view.js").then((m) => m.initHelp)
 };
-const NO_INSPECTOR = ["catalog", "archives"]; // archives shows its packages' own details
+// Archives has the detail panel only inside an open package.
+const hasInspectorNow = () => layout.tab !== "catalog" && (layout.tab !== "archives" || Boolean(views.archives && views.archives.packageOpen()));
 
 const ROLE_KEYS = { manager: "Role_manager", coordinator: "Role_coordinator", operator: "Role_operator" };
 
@@ -213,7 +214,7 @@ function syncDocks() {
   const dzBtn = $("toggleDropzoneBtn");
   dzBtn.classList.toggle("active", layout.dropzoneDocked);
   dzBtn.dataset.tip = t(layout.dropzoneDocked ? "Office_UnpinDropzone" : "Office_PinDropzone");
-  const hasInspector = NO_INSPECTOR.indexOf(layout.tab) < 0;
+  const hasInspector = hasInspectorNow();
   document.querySelectorAll(".toolbar [data-inspector-toggle]").forEach((b) => {
     const shown = layout.inspectorDocked || (Boolean(wide) && layout.inspectorFloatOpen);
     b.classList.toggle("active", shown);
@@ -579,9 +580,7 @@ async function boot() {
     else if (e.ctrlKey && k === "d" && layout.tab === "orders") { e.preventDefault(); views.dropzone.toggleDock(); }
     else if (e.ctrlKey && k === ".") {
       e.preventDefault();
-      const own = layout.tab === "archives" ? document.querySelector("#archInspectorToggle:not(.hidden)") : null;
-      if (own) own.click();
-      else if (NO_INSPECTOR.indexOf(layout.tab) < 0) toggleInspectorDock();
+      if (hasInspectorNow()) toggleInspectorDock();
     }
     else if (e.key === "F1") { e.preventDefault(); app.openHelp(); }
     else if (e.key === "Escape" && !e.defaultPrevented && (popoverOpen() || $("pwWin11Cal").classList.contains("open"))) {
