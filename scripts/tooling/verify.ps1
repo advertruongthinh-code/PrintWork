@@ -503,7 +503,7 @@ try {
         }
       }
     }
-    # The embedded Web UI in a headless Chrome or Edge (CHROME_PATH overrides); a missing browser fails, it never skips.
+    # The embedded Web UI in a headless Chrome (PW_QA_CHROME picks it); a missing browser fails, it never skips.
     # After the build: built-desktop.test.mjs drives the PrintWork.Desktop.exe that was just built and fails without it.
     $webUiTests = @(Get-ChildItem -LiteralPath (Join-Path $root 'client/tests/WebUI') -Filter '*.test.mjs' | Sort-Object Name | ForEach-Object { $_.FullName })
     $receiptTool = Join-Path $PSScriptRoot 'webui-receipt.mjs'

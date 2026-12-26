@@ -65,7 +65,7 @@ function Get-PrintWorkDesktopFingerprint {
     [string]$RepoRoot
   )
 
-  return Get-PrintWorkUiFingerprint -RepoRoot $RepoRoot -Project "PrintWork.Desktop"
+  return Get-PrintWorkUiFingerprint -RepoRoot $RepoRoot -Project "PrintWork.Desktop" -IncludeWebUiCapture
 }
 
 function Get-PrintWorkDeployerFingerprint {
@@ -81,7 +81,7 @@ function Get-PrintWorkDeployerSmokeFiles {
 }
 
 function Get-PrintWorkUiFingerprint {
-  param([string]$RepoRoot, [string]$Project, [switch]$IncludeDesktopThemes)
+  param([string]$RepoRoot, [string]$Project, [switch]$IncludeDesktopThemes, [switch]$IncludeWebUiCapture)
 
   $projectRoot = Join-Path (Join-Path $RepoRoot 'client/src') $Project
   if (-not (Test-Path -LiteralPath $projectRoot)) {
@@ -102,6 +102,15 @@ function Get-PrintWorkUiFingerprint {
       $file = Join-Path $RepoRoot ('client/src/PrintWork.Desktop/Themes/' + $palette)
       if (Test-Path -LiteralPath $file -PathType Leaf) {
         $files += Get-Item -LiteralPath $file
+      }
+    }
+  }
+  if ($IncludeWebUiCapture) {
+    # The sample data and the capture scripts decide what the Web UI pictures show; the *.test.mjs suites do not.
+    foreach ($dir in @('client/tests/WebUI', 'client/tests/fixtures')) {
+      $full = Join-Path $RepoRoot $dir
+      if (Test-Path -LiteralPath $full) {
+        $files += @(Get-ChildItem -LiteralPath $full -Recurse -File | Where-Object { $_.Extension -in @('.mjs', '.json') -and $_.Name -notlike '*.test.mjs' })
       }
     }
   }
