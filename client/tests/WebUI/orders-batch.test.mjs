@@ -86,6 +86,7 @@ test("assign an operator by typing an account; change printer lists the active p
   assert.deepEqual([sent.body.performer_username, sent.body.performer_display_name, sent.body.reason_code], ["tho.moi", "tho.moi", null]);
   await app.key("Escape");
   await pick("ready");
+  await app.until(() => app.eval("!document.getElementById('ordBatchPrinterBtn').disabled"), "first batch done");
   await app.click("#ordBatchPrinterBtn");
   assert.equal(await app.eval("document.querySelectorAll('#sharedPopover [data-pick]').length"), 4);
   await app.click('#sharedPopover [data-pick="4"]');

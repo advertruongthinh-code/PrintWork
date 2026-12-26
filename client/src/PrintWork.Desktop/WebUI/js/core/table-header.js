@@ -288,15 +288,28 @@ export function createHeader(o, tb) {
       targets.forEach((x) => { x.c.width = Math.max(MIN_W, Math.round(x.w + ev.clientX - e.clientX)); });
       tb.changed(false);
     };
-    const onUp = () => {
+    const stop = () => {
       rz.classList.remove("active");
       document.body.classList.remove("is-col-resizing");
       document.removeEventListener("mousemove", onMove);
       document.removeEventListener("mouseup", onUp);
+      document.removeEventListener("keydown", onKey, true);
+    };
+    const onUp = () => {
+      stop();
       o.onLayout();
+    };
+    const onKey = (ev) => {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      stop();
+      targets.forEach((x) => { x.c.width = x.w; });
+      tb.changed(false);
     };
     document.addEventListener("mousemove", onMove);
     document.addEventListener("mouseup", onUp);
+    document.addEventListener("keydown", onKey, true);
   });
   o.thead.addEventListener("dblclick", (e) => {
     const rz = e.target.closest("[data-col-resize]");

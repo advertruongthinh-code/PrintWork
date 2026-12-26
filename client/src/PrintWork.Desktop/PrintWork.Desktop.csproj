@@ -42,6 +42,7 @@
     <EmbeddedResource Include="Resources\help-docs.json" LogicalName="PrintWork.Desktop.Resources.help-docs.json" />
     <!-- LocalWebHost serves these by logical name WebUI/<relative path>; lane files are picked up by the glob. -->
     <EmbeddedResource Include="WebUI\**\*" LogicalName="WebUI/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\printwork.ico" LogicalName="WebUI/favicon.ico" />
     <!-- Synthetic QA fixture from Lat 0 item 6; never served as a static web resource. -->
     <EmbeddedResource Include="..\..\tests\fixtures\gh-filter-orders-fixture.json" LogicalName="PrintWork.Qa.OrdersFixture.json" Condition="Exists('..\..\tests\fixtures\gh-filter-orders-fixture.json')" />
   </ItemGroup>

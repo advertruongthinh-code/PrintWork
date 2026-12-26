@@ -70,7 +70,8 @@ export function openPopover(anchor, content, opts) {
   pop.classList.add("open");
   popAnchor = anchor;
   popOnClose = o.onClose || null;
-  if (o.focus) setTimeout(() => { const n = pop.querySelector(".pop-item.active") || focusables(pop)[0]; if (n) n.focus(); }, 0);
+  // On a busy PC the timer can fire after the user already went to a field of the popover.
+  if (o.focus) setTimeout(() => { if (pop.contains(document.activeElement)) return; const n = pop.querySelector(".pop-item.active") || focusables(pop)[0]; if (n) n.focus(); }, 0);
   if (anchor && o.markAnchor !== false) anchor.classList.add("is-open");
   if (o.place) {
     o.place(pop);
