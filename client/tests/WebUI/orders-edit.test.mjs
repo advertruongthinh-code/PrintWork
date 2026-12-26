@@ -3,6 +3,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { openOffice } from "./office-page.mjs";
 
+const MATERIAL_UNFIT = "V\u1eadt li\u1ec7u n\u00e0y kh\u00f4ng t\u01b0\u01a1ng th\u00edch v\u1edbi m\u00e1y in \u0111\u00e3 ch\u1ecdn.";
 let app;
 before(async () => { app = await openOffice(); });
 after(async () => { if (app) await app.close(); });
@@ -189,4 +190,41 @@ test("printer and material change in the order the server accepts, and both edit
     };
   })()`);
   assert.deepEqual(out, { printerFirst: ["change-printer", "7"], sizeFirst: ["7", "change-printer"], bad: ["customer", "due", "qty", "material"], stale: true });
+});
+
+test("a new printer keeps a material it takes and empties one it does not; the user chooses again before the save", async () => {
+  await app.open({ rows: 60 });
+  const row = await draftOnScreen();
+  await app.control({ order: { id: row.id, printer_name: "Mimaki JV100", material_name: "Backlit", width_mm: 1000 } });
+  const text = (field) => app.eval("document.querySelector('tr.row-editing [data-edit-field=\"" + field + "\"]').textContent");
+  const choose = async (field, id) => { await app.click('tr.row-editing [data-edit-field="' + field + '"]'); await app.click('#sharedPopover [data-pick="' + id + '"]'); };
+  await edit(row.id, "printer");
+  await choose("printer", 3);
+  assert.equal(await text("material"), "Backlit");
+  await choose("printer", 1); // Taimes T5 cannot take it
+  assert.equal(await text("material"), "");
+  assert.equal(await app.eval("document.getElementById('toastMsg').textContent"), MATERIAL_UNFIT);
+  await app.click('tr.row-editing [data-edit-field="customer"]');
+  await app.key("Enter"); // the server would keep the old material, so nothing is sent
+  await app.until(() => app.eval("Boolean(document.activeElement) && document.activeElement.dataset.editField === 'material'"), "led to the material");
+  assert.deepEqual(await writes(), []);
+  await choose("material", 2);
+  await app.click('tr.row-editing [data-edit-field="customer"]');
+  await app.key("Enter");
+  const sent = await app.until(async () => { const w = await writes(); return w.length ? w : null; }, "saved");
+  assert.deepEqual(sent.map((w) => [w.method, w.body.printer_id, w.body.material_id]), [["PATCH", 1, 2]]);
+});
+
+test("a draft that never had a material is saved without one when its printer changes", async () => {
+  await app.open({ rows: 60 });
+  const row = await draftOnScreen();
+  await app.control({ order: { id: row.id, printer_name: "Roland VG3", material_name: null } });
+  await edit(row.id, "printer");
+  await app.click('tr.row-editing [data-edit-field="printer"]');
+  await app.click('#sharedPopover [data-pick="1"]');
+  await app.click('tr.row-editing [data-edit-field="customer"]');
+  await app.key("Enter");
+  const sent = await app.until(async () => { const w = await writes(); return w.length ? w : null; }, "saved");
+  assert.equal(sent[0].body.printer_id, 1);
+  assert.equal("material_id" in sent[0].body, false);
 });

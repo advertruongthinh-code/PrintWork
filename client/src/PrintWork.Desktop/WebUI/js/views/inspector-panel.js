@@ -683,11 +683,12 @@ export function initInspector(app) {
     const keys = dirtyKeys();
     if (!keys.length || saving || conflict) return false;
     const p = problems();
-    const first = p.path || p.due || p.done || p.size || p.material;
+    const first = p.path || p.due || p.done || p.size;
     if (first) { showToast(first); return false; }
-    if (p.customer) {
-      showToast(p.customer);
-      if ($("rpCustInput")) $("rpCustInput").focus();
+    if (p.customer || p.material) {
+      showToast(p.customer || p.material);
+      const control = $(p.customer ? "rpCustInput" : "rpMaterialBtn");
+      if (control) control.focus();
       return false;
     }
     const id = detail.order.id;
@@ -854,7 +855,10 @@ export function initInspector(app) {
     }
     if ($("rpAreaReadout")) $("rpAreaReadout").textContent = areaText();
     const p = problems(toPublish && draft.status === "draft");
-    if (!toPublish) p.customer = p.material = ""; // told by the toast of Save
+    if (!toPublish) { // told by the toast of Save, except a material the new printer has emptied
+      p.customer = "";
+      if (draft.material) p.material = "";
+    }
     MARKS.forEach(([id, key, control]) => {
       const msg = p[key] || "";
       const n = $(id);

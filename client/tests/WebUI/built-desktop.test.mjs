@@ -168,9 +168,12 @@ test("a file of the tray becomes a draft in the default view and is filled in an
     await page.type(text);
   }
   const chosen = (button) => page.until("document.activeElement.id === '" + button + "' && document.activeElement.querySelector('.pw-ellipsis').textContent !== '\u2014'");
-  await page.click("#rpPrinterBtn"); // brings its first material along
+  await page.click("#rpPrinterBtn");
   await page.click("#sharedPopover .pop-item");
   await chosen("rpPrinterBtn");
+  await page.click("#rpMaterialBtn");
+  await page.click("#sharedPopover .pop-item");
+  await chosen("rpMaterialBtn");
   await page.click("#rpPerformerBtn");
   await page.click("#sharedPopover .pop-item");
   await chosen("rpPerformerBtn");
