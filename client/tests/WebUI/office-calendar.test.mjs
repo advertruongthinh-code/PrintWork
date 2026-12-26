@@ -283,3 +283,22 @@ test("a printer name may hold a quote", async () => {
   assert.ok((await app.eval("document.activeElement.dataset.calPr || ''")).includes('"')); // focus stays on the same printer
   assert.deepEqual(app.errors, []);
 });
+
+test("a click right after a drag over the days counts, also while the page is busy", async () => {
+  await openMonth();
+  const all = await days();
+  const [from, to, next] = [await app.center(day(all[7])), await app.center(day(all[9])), await app.center(day(all[3]))];
+  await app.mouse("mouseMoved", from);
+  await app.mouse("mousePressed", from);
+  await app.mouse("mouseMoved", to);
+  assert.deepEqual(await daysOn(), all.slice(7, 10));
+  // The page works for a while when the button goes up, so the next press is waiting before any timer runs.
+  await app.eval("(window.addEventListener('mouseup', () => { for (const end = performance.now() + 400; performance.now() < end;); }, { once: true }), true)");
+  await Promise.all([app.mouse("mouseReleased", to), app.mouse("mousePressed", next), app.mouse("mouseReleased", next)]);
+  assert.deepEqual(await daysOn(), [all[3]]);
+  // A day pressed by keyboard after a drag counts as well.
+  await app.drag(from, to);
+  await app.eval("(document.querySelector('" + day(all[4]) + "').focus(), true)");
+  await app.key("Enter");
+  assert.deepEqual(await daysOn(), [all[4]]);
+});

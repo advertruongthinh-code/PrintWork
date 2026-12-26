@@ -359,10 +359,10 @@ export function initCalendar(app) {
     return shown.filter((d) => d >= a && d <= z);
   }
   const toggled = (list) => { const out = new Set(dates); list.forEach((d) => { if (!out.delete(d)) out.add(d); }); return out; };
-  let dragged = false;
+  let dragged = false; // until the next press: a timer would run after a quick click that waits on a busy page
   grid.addEventListener("click", (e) => {
     const b = e.target.closest(".cal-day[data-iso]");
-    if (!b || dragged) return;
+    if (!b || (dragged && e.detail)) return; // the click that ends the drag is not one; a key press (detail 0) always is
     const iso = b.dataset.iso;
     const more = e.ctrlKey || e.metaKey;
     if (e.shiftKey) { pickDays((more ? Array.from(dates) : []).concat(rangeTo(iso))); return; }
@@ -372,6 +372,7 @@ export function initCalendar(app) {
   });
   grid.parentNode.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
+    dragged = false;
     const box = $("marqueeBox");
     const base = dates;
     let active = false;
@@ -398,8 +399,7 @@ export function initCalendar(app) {
       box.style.setProperty("display", "none");
       if (!active) return;
       if (hits.length) dateAnchor = hits[hits.length - 1];
-      dragged = true; // the click that ends the drag is not one
-      setTimeout(() => { dragged = false; }, 0);
+      dragged = true;
     };
     document.addEventListener("mousemove", move);
     document.addEventListener("mouseup", up);
