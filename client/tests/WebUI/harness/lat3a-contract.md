@@ -168,6 +168,7 @@ Trước khi cho sửa, trang nên cảnh báo khi phiên hiện tại đã quá
 | --- | --- | --- |
 | `local.refresh` | `{scope, generation}`; `scope` thêm `workshop`, `reports` | đọc lại `GET workshop/board` hoặc `GET reports/monthly` |
 | `local.outbox` | `{pending, conflicts}` | cập nhật dải hàng đợi |
+| `local.tray_added` | `{added, items}` | chọn sẵn tệp vừa thả vào cửa sổ này |
 | `local.nas_status` | `{ds923, ds918, error}`: `online`, `offline`, `unknown`; `error` là `deployment_mismatch` hoặc null | `ds918` có giá trị ở phiên Xưởng |
 | `order_urgent_alert` | tên trường máy chủ | thông báo; không ghi đã xem |
 | `catalog.updated`, `orders_changed`, `order_deleted`, `session_revoked` | như Lát 2 | như Lát 2 |

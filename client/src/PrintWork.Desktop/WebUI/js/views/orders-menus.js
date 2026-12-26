@@ -256,7 +256,7 @@ export function openPicker(anchor, options, o) {
   openMenu(anchor, nodes, { minWidth: Math.max(152, Math.round(anchor.offsetWidth)), alignRight: o.alignRight, label: o.label, role: o.free ? "dialog" : "menu", arrows: true, focus: o.free ? "input" : ".active" });
 }
 
-// No route lists operators, so the choices are the operators of the loaded orders; any other AD account can be typed.
+// No route lists operators, so the choices are the operators of the loaded orders. Only the row editor also takes a typed AD account.
 // more: rows of a view beside the table, whose operators the loaded period may lack.
 export function performerOptions(more = []) {
   const seen = new Map();

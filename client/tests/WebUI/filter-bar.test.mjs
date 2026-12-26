@@ -68,6 +68,19 @@ for (const v of VIEWS) {
     assert.notEqual(await active(), v.id + "Search");
   });
 
+  test(v.name + ": Tab completes a value, it never swaps a typed condition for another one", async () => {
+    await v.open();
+    const tabbed = async (text) => {
+      await app.eval("(document.getElementById('" + v.id + "Search').value = '', true)");
+      await type(v, text);
+      await app.key("Tab");
+      return value(v);
+    };
+    for (const text of ["dien_tich:>5", "dien_tich:5", "dien_tich:1..5", "-dien_tich:>5", "khach_hang:li", "khong_co:2", "vat_lieu:zzz"]) assert.equal(await tabbed(text), text);
+    assert.equal(await tabbed("may_in:" + v.printer.slice(0, 2)), 'may_in:="' + v.printer + '" ');
+    assert.equal(await tabbed("dien_tich:>="), "dien_tich:>=15 ");
+  });
+
   test(v.name + ": a refused query names the error and stays not applied until it is fixed or dropped", async () => {
     await v.open();
     await type(v, 'may_in:"' + v.printer + '"');
@@ -191,4 +204,33 @@ test("the form of a condition stays open after Apply, and the next Apply changes
   for (const x of ["Roland VG3", "Taimes T5"]) await app.click('#sharedPopover [data-ce-chk="' + x + '"]');
   await app.click(apply); // nothing left to filter by
   assert.deepEqual([await chips(), await app.eval("document.getElementById('sharedPopover').classList.contains('open')")], [[], true]);
+});
+
+test("orders: Tab leaves the condition of a hidden column as typed", async () => {
+  await VIEWS[0].open();
+  const hidden = await app.eval("import('/js/gh-filter-engine.js').then((m) => { const on = new Set(Array.from(document.querySelectorAll('#ordersThead th[data-col-key]'), (n) => n.dataset.colKey)); return m.ORDER_FILTER_FIELDS.filter((f) => !on.has(f.colKey)).map((f) => f.token); })");
+  assert.ok(hidden.includes("so_luong") && hidden.includes("ngay_nhan") && hidden.includes("ghi_chu"));
+  for (const text of ["so_luong:2", "ngay_nhan:2026-12-16", "ghi_chu:gap"]) {
+    await app.eval("(document.getElementById('ordersSearch').value = '', true)");
+    await type(VIEWS[0], text);
+    await app.key("Tab");
+    assert.equal(await value(VIEWS[0]), text);
+  }
+});
+
+test("orders: a refused chip formula replaced by the form of the column does not keep the bar locked", async () => {
+  const v = VIEWS[0];
+  await v.open();
+  await type(v, "dien_tich:>0");
+  await app.key("Enter");
+  await app.dblclick("#ordersFilterChips .gh-fchip");
+  await app.key("a", { ctrl: true });
+  await app.type("dien_tich:abc");
+  await app.key("Enter");
+  assert.equal(await refused(v), true);
+  // Any other change of the conditions redraws the chips over the open formula.
+  await app.eval("import('/js/core/store.js').then((m) => { m.store.emit('today'); return true; })");
+  await app.until(() => app.eval("!document.querySelector('.gh-fchip-inline-edit')"), "chips");
+  await app.until(() => app.eval("Boolean(document.getElementById('ordersTableWrap').dataset.loadedScope)"), "loaded");
+  assert.deepEqual([await refused(v), await app.eval("document.getElementById('ordersFilterBox').classList.contains('is-error')"), await app.eval("document.getElementById('exportOrdersBtn').disabled")], [false, false, false]);
 });

@@ -1021,6 +1021,7 @@ namespace PrintWork.Core.Contracts
         public const string OfficeDowThu = "Office_Dow_Thu";
         public const string OfficeDowTue = "Office_Dow_Tue";
         public const string OfficeDowWed = "Office_Dow_Wed";
+        public const string OfficeDraftCreated = "Office_DraftCreated";
         public const string OfficeDraftsCreated = "Office_DraftsCreated";
         public const string OfficeDropzoneTitle = "Office_DropzoneTitle";
         public const string OfficeDueBeforeReceived = "Office_DueBeforeReceived";
@@ -1299,6 +1300,9 @@ namespace PrintWork.Core.Contracts
 
         public static string ErrorKey(string errorCode) => "Err_" + errorCode;
         public static string RoleKey(string roleCode) => "Role_" + roleCode;
+        /// <summary>Client only, see WebOrderProjector: a draft without a file.</summary>
+        public const string NasAwaitingFile = "Nas_awaiting_file";
+
         public static string NasStateKey(string nasState) => "Nas_" + nasState;
         public static string ReasonKey(string reasonCode) => "Reason_" + reasonCode;
         public static string OrderStatusKey(string status) => "Status_" + status;

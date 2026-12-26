@@ -396,6 +396,7 @@ export function createTable(o) {
     live.forEach((ent) => { if (ent.row) markSelected(ent); });
     o.onSelect(Array.from(sel), anchor, Boolean(liveDrag));
   }
+  const selectAll = () => select(items.filter(isRow).map(o.rowId), anchor); // the rows of a folded group are not in sight
   const idsBetween = (a, b) => items.slice(Math.min(a, b), Math.max(a, b) + 1).filter(isRow).map(o.rowId);
   const toggled = (id) => (sel.has(id) ? Array.from(sel).filter((x) => x !== id) : Array.from(sel).concat([id]));
   function clearCols() {
@@ -610,7 +611,7 @@ export function createTable(o) {
     } else if (e.key === "ArrowLeft") moveColCursor(-1);
     else if (e.key === "ArrowRight") moveColCursor(1);
     else if (e.key === " " && item) select(mod ? toggled(cursor.id) : [cursor.id], cursor.id);
-    else if (mod && e.key.toLowerCase() === "a") select(items.filter(isRow).map(o.rowId), anchor);
+    else if (mod && e.key.toLowerCase() === "a") selectAll();
     else if ((e.key === "Enter" || e.key === "F2") && item && isRow(item)) o.onOpen(item, cursor.col);
     else if (e.key === "Escape" && (sel.size || header.colSel.size)) {
       clearCols();
@@ -786,6 +787,7 @@ export function createTable(o) {
     get view() { return view; },
     get selected() { return Array.from(sel); },
     select,
+    selectAll,
     clearCols,
     scrollToId(id) {
       const i = indexOfId(id);

@@ -82,20 +82,16 @@ export function initDropzone(app) {
     });
   }
 
-  // Files that came in after the first list are picked and told, however they got there (dialog or dropped on the window).
-  let known = null;
-  function onTray() {
-    const paths = store.dropzone.map((f) => f.rel_path);
-    const fresh = known ? paths.filter((p) => !known.has(p)) : [];
-    known = new Set(paths);
-    if (!fresh.length) { render(); return; }
+  // The answer to the dialog or to a drop on this window: its files are picked and told. The tray is shared, so files of others are only drawn.
+  function received({ added = [], items }) {
+    if (!added.length) { setTray(items); return; }
     animateFlip(listEl, () => {
-      fresh.forEach((p) => sel.add(p));
-      render();
+      added.forEach((p) => sel.add(p));
+      setTray(items);
     });
     btn.classList.add("dz-drop-success");
     setTimeout(() => btn.classList.remove("dz-drop-success"), 700);
-    showToast(t("Office_FilesReceived", fresh.length));
+    showToast(t("Office_FilesReceived", added.length));
   }
 
   // Dragging a box over the tray picks the files it touches (mockup: from 6 px on).
@@ -108,11 +104,13 @@ export function initDropzone(app) {
       const [x, y] = [Math.min(e.clientX, ev.clientX), Math.min(e.clientY, ev.clientY)];
       const [w, h] = [Math.abs(ev.clientX - e.clientX), Math.abs(ev.clientY - e.clientY)];
       Object.entries({ display: "block", left: x + "px", top: y + "px", width: w + "px", height: h + "px" }).forEach(([k, v]) => box.style.setProperty(k, v));
-      sel.clear();
-      listEl.querySelectorAll(".dz-item").forEach((n) => {
+      const hit = Array.from(listEl.querySelectorAll(".dz-item")).filter((n) => {
         const r = n.getBoundingClientRect();
-        if (r.right >= x && r.left <= x + w && r.bottom >= y && r.top <= y + h) sel.add(n.dataset.dz);
-      });
+        return r.right >= x && r.left <= x + w && r.bottom >= y && r.top <= y + h;
+      }).map((n) => n.dataset.dz);
+      if (hit.length === sel.size && hit.every((p) => sel.has(p))) return;
+      sel.clear();
+      hit.forEach((p) => sel.add(p));
       render();
     };
     const onUp = () => {
@@ -200,7 +198,7 @@ export function initDropzone(app) {
     const res = await call("POST", API.dropzonePick);
     picking = false;
     if (!res.ok) { showToast(errorText(res)); return; }
-    if (Array.isArray(res.data.items)) setTray(res.data.items);
+    if (Array.isArray(res.data.items)) received(res.data);
     const refused = res.data.rejected || [];
     setNotice("tray", refused.length ? {
       tab: "orders", danger: true, text: t("Office_PickRejected", refused.length),
@@ -234,7 +232,11 @@ export function initDropzone(app) {
     drafting = false;
     draftBtn.removeAttribute("aria-busy");
     if (!res.ok) { showToast(errorText(res)); return; }
-    if (empty) { app.views.orders.showNew([res.data.order.id]); return; }
+    if (empty) {
+      showToast(t("Office_DraftCreated", res.data.order.code));
+      app.views.orders.showNew([res.data.order.id]);
+      return;
+    }
     sel.clear();
     await loadDropzone();
     showToast(t("Office_DraftsCreated", res.data.items.length));
@@ -268,7 +270,8 @@ export function initDropzone(app) {
   drawer.addEventListener("mouseenter", () => { if (!layout.dropzoneDocked) clearTimeout(hideTimer); });
   drawer.addEventListener("mouseleave", scheduleClose);
 
-  store.on("dropzone", onTray);
+  store.on("dropzone", render);
+  store.on("local.tray_added", received);
   store.on("today", render);
   render();
   return { render, toggleDock, selected: () => Array.from(sel), clear: () => { if (sel.size) { sel.clear(); render(); } } };

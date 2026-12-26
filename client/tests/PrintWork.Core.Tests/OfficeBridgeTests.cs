@@ -388,11 +388,13 @@ namespace PrintWork.Core.Tests
             JsonElement created = await SendAsync("POST", "orders", new { received_date = "2026-12-16" }, 201);
             JsonElement row = created.GetProperty("row");
             Assert.False(row.TryGetProperty("path_source_type", out JsonElement source) && source.ValueKind != JsonValueKind.Null);
+            Assert.Equal("awaiting_file", row.GetProperty("ds923").GetString());
             Assert.DoesNotContain("file_rel_path", Assert.Single(_http.Bodies("POST /api/orders")));
             string path = "orders/" + Id(row);
             await SendAsync("POST", path + "/publish", new { expected_revision = Revision(row) }, 400);
             JsonElement attached = await SendAsync("PATCH", path, new { expected_revision = Revision(row), manual_file_rel_path = "2026-12-16/a.tif" }, 200);
             Assert.Equal("manual", attached.GetProperty("row").GetProperty("path_source_type").GetString());
+            Assert.NotEqual("awaiting_file", attached.GetProperty("row").GetProperty("ds923").GetString());
         }
 
         [Fact]
@@ -700,14 +702,19 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public async Task Dropped_files_are_staged_by_the_host_and_the_page_gets_no_path()
+        public async Task Dropped_files_are_staged_by_the_host_and_the_page_hears_only_their_tray_names()
         {
             string root = _store.LoadConfig().OfficeDropzoneUncRoot;
             StageDropzoneFilesResponse staged = (await _bridge.DropAsync(new[] { root + @"\2026\a.tif", @"C:\Users\qa\private.tif" }))!;
             Assert.Equal(new[] { "2026/a.tif" }, staged.Added);
             Assert.Equal("private.tif", Assert.Single(staged.Rejected).RelPath);
             await WaitForPushAsync("local.refresh", scope: "dropzone");
-            Assert.All(_pushed, p => Assert.DoesNotContain(".tif", p.Data.GetRawText()));
+            // The tray is shared: the page picks the files of its own drop, so it has to hear which ones they are.
+            (string Name, JsonElement Data) own = Assert.Single(_pushed, p => p.Name == "local.tray_added");
+            Assert.Equal("2026/a.tif", Assert.Single(own.Data.GetProperty("added").EnumerateArray()).GetString());
+            Assert.Contains(own.Data.GetProperty("items").EnumerateArray(), f => f.GetProperty("rel_path").GetString() == "2026/a.tif");
+            Assert.All(_pushed, p => Assert.DoesNotContain("private", p.Data.GetRawText()));
+            Assert.All(_pushed, p => Assert.DoesNotContain("\\\\", p.Data.GetRawText()));
 
             _http.Clear();
             SignIn("operator");

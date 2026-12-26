@@ -1105,7 +1105,7 @@ namespace PrintWork.Desktop.Services
         }
 
         /// <summary>
-        /// Files dropped on the Web window: the host hands their paths here, the page only hears that the tray changed.
+        /// Files dropped on the Web window: the host hands their paths here, the page hears which files of the tray are its own.
         /// Null when nobody from the Office is signed in any more.
         /// </summary>
         public async Task<StageDropzoneFilesResponse?> DropAsync(IReadOnlyList<string> files, CancellationToken ct = default)
@@ -1115,7 +1115,12 @@ namespace PrintWork.Desktop.Services
                 return null;
             }
             string session = _session;
-            return await StageLocalFilesAsync(files, _store.LoadConfig().OfficeDropzoneUncRoot, () => HasOfficeSession && _session == session, ct).ConfigureAwait(false);
+            StageDropzoneFilesResponse staged = await StageLocalFilesAsync(files, _store.LoadConfig().OfficeDropzoneUncRoot, () => HasOfficeSession && _session == session, ct).ConfigureAwait(false);
+            if (staged.Added.Count != 0)
+            {
+                Push?.Invoke("local.tray_added", new { added = staged.Added, items = staged.Items });
+            }
+            return staged;
         }
 
         private async Task<StageDropzoneFilesResponse> StageLocalFilesAsync(

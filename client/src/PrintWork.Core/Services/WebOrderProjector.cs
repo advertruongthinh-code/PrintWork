@@ -46,6 +46,7 @@ namespace PrintWork.Core.Services
 
         public WebOrderRow Project(OrderListItemResponse src)
         {
+            string status = StatusGroup(src, src.NasStatus.Ds918);
             bool draft = src.PublishedAt is null || src.FileVersion < 1;
             string? receivedIso = null;
             string? receivedText = null;
@@ -67,7 +68,7 @@ namespace PrintWork.Core.Services
                 Version = draft ? null : $"V{src.FileVersion}",
                 VersionSort = draft ? 0 : src.FileVersion,
                 Customer = Blank(src.CustomerName),
-                Status = StatusGroup(src, src.NasStatus.Ds918),
+                Status = status,
                 Printer = Blank(src.PrinterName) ?? Blank(src.PrinterCode),
                 Material = Blank(src.MaterialName),
                 Performer = Blank(src.PerformerDisplayName) ?? Blank(src.PerformerUsername),
@@ -90,7 +91,8 @@ namespace PrintWork.Core.Services
                         : $"#{id}")
                     .ToList(),
                 Assignee = Blank(src.AssigneeDisplayName) ?? Blank(src.AssigneeUsername),
-                Ds923 = src.NasStatus.Ds923,
+                // The server has no state for a draft without a file; the name is the client's own.
+                Ds923 = src.PathSourceType is null && status == "draft" ? "awaiting_file" : src.NasStatus.Ds923,
                 Ds918 = src.NasStatus.Ds918,
                 Note = Blank(src.Notes),
                 PerformerUsername = src.PerformerUsername,
