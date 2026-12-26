@@ -243,6 +243,11 @@ namespace PrintWork.Desktop.Services
             {
                 List<long> ids = (ev.OrderIds ?? new List<long>()).Concat(ev.OrderId is long one ? new[] { one } : Array.Empty<long>())
                     .Distinct().ToList();
+                if (ids.Count != 0)
+                {
+                    // A month still loading may have been read before this change; CheckReportAsync only sees a finished one.
+                    _reports.NoteServerChange();
+                }
                 switch (ev.Type)
                 {
                     case "stream_ready":
