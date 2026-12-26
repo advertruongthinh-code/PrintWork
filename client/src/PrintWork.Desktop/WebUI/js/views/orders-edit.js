@@ -243,7 +243,7 @@ export function createRowEditor(ctx) {
     });
     if (left.length < changed.length) ctx.onSaved(s.id);
     if (res) await failed(s, left, reason, res, left.length < changed.length);
-    else showToast(t("Office_Saved", s.code));
+    else showToast(t("Office_RowSaved", s.code));
   }
   async function failed(s, changed, reason, res, partly) {
     if (res.status === 409 && res.data.error_code === "revision_conflict") { await conflict(s, changed, reason); return; }

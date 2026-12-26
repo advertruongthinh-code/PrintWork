@@ -621,8 +621,13 @@ export function createTable(o) {
   }
   o.wrap.addEventListener("keydown", onKey);
   // The ring sits on the box around the table: inside it the sticky header and columns would cover it.
-  o.wrap.addEventListener("focus", () => o.wrap.parentNode.classList.toggle("kbd-focus", o.wrap.matches(":focus-visible")));
-  o.wrap.addEventListener("blur", () => o.wrap.parentNode.classList.remove("kbd-focus"));
+  // A mouse click hands the focus over by script, and coming from a text field that still counts as :focus-visible.
+  const ring = o.wrap.parentNode.classList;
+  let byMouse = false;
+  document.addEventListener("mousedown", () => { byMouse = true; ring.remove("kbd-focus"); }, true);
+  document.addEventListener("keydown", () => { byMouse = false; }, true);
+  o.wrap.addEventListener("focus", () => ring.toggle("kbd-focus", !byMouse && o.wrap.matches(":focus-visible")));
+  o.wrap.addEventListener("blur", () => ring.remove("kbd-focus"));
 
   o.thead.addEventListener("click", (e) => {
     const b = e.target.closest("button");
@@ -781,6 +786,7 @@ export function createTable(o) {
     get view() { return view; },
     get selected() { return Array.from(sel); },
     select,
+    clearCols,
     scrollToId(id) {
       const i = indexOfId(id);
       if (i >= 0) setScroll(Math.max(0, top(i) - size.h / 2));

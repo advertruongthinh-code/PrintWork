@@ -2,6 +2,7 @@
 import { $, t, el, ico, clear, store, units, areaUnitText } from "../core/store.js";
 import { closePopover, popoverOpen, popItem, popTitle, popSep, showToast } from "../core/confirm-modal.js";
 import { openMenu, menuItem, glyph } from "../core/popover-menu.js";
+import { animateFlip } from "../core/flip.js";
 import { normalizeVietnamese } from "../gh-filter-engine.js";
 
 const GROUPABLE = new Set(["status", "version", "printer", "material", "performer", "assignee", "zone", "customer", "ds923", "ds918", "received"]);
@@ -76,7 +77,7 @@ export function openColumnPicker(ctx, anchor) {
     ctx.cols.forEach((c, i) => {
       if (i && !c.frozen && ctx.cols[i - 1].frozen) list.appendChild(popSep());
       const row = el("div", "col-pick-row" + (c.key === dragKey ? " dnd-placeholder" : ""));
-      row.dataset.pcolRow = c.key;
+      row.dataset.pcolRow = row.dataset.flipKey = c.key;
       const grip = el("span", "col-pick-grip");
       grip.dataset.tip = t("Office_DragReorder");
       grip.appendChild(glyph("grip", 13, 3));
@@ -143,13 +144,13 @@ export function openColumnPicker(ctx, anchor) {
       ghost.style.setProperty("top", ev.clientY - (e.clientY - r.top) + "px");
       const over = Array.from(list.querySelectorAll(".col-pick-row")).find((n) => {
         const b = n.getBoundingClientRect();
-        return ev.clientY >= b.top && ev.clientY <= b.bottom;
+        return ev.clientY >= b.top && ev.clientY <= b.bottom && !n.getAnimations().some((a) => !(a instanceof CSSTransition)); // a sliding row would swap straight back
       });
       if (!over || over.dataset.pcolRow === key) return;
       const b = over.getBoundingClientRect();
       if (swap(key, over.dataset.pcolRow, ev.clientY >= b.top + b.height / 2)) {
         ctx.table.render();
-        draw(null, key);
+        animateFlip(list, () => draw(null, key));
       }
     };
     const before = ctx.cols.slice();

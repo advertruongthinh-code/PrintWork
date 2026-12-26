@@ -33,6 +33,7 @@ for (const n of [0, 199, 200, 201, 1999, 2000, 2001]) {
       assert.equal(await app.eval("document.getElementById('exportOrdersBtn').disabled"), true); // cut off at 2,000: export stays locked
       return;
     }
+    await app.key("Escape"); // the page opens with its first order selected
     await app.menu("customer", 0);
     await app.menu("area", 1);
     // Walk the whole table once and read every row off the screen.
@@ -91,6 +92,7 @@ test("a contiguous block of columns drags together, with stacked cards; Escape c
   await app.mouse("mouseMoved", { x: to.x + 10, y: to.y });
   await app.mouse("mouseMoved", { x: to.x - 40, y: to.y });
   await app.mouse("mouseReleased", { x: to.x - 40, y: to.y });
+  assert.ok(await app.eval("document.getAnimations().some((a) => !(a instanceof CSSTransition) && a.effect.target.matches('#ordersThead th'))"), "the heads slide to their place");
   assert.deepEqual((await heads()).slice(0, 4), ["code", "customer", "status", "version"]);
   assert.equal(await app.eval("Boolean(document.querySelector('.dnd-col-ghost, .col-drop-indicator'))"), false);
 });
@@ -220,8 +222,10 @@ test("a chip names the stored value of a field by its label and keeps the key in
     const shown = await app.until(chip, "chip of " + query);
     if (label) assert.equal(shown, label);
     assert.ok(!shown.includes(key), query + " shows " + shown);
+    assert.equal(await app.eval("document.querySelectorAll('#ordersFilterChips .gh-fchip-vals .gh-ac-dot').length"), query.startsWith("trang_thai") ? key.split(",").length : 0);
     await app.dblclick("#ordersFilterChips .gh-fchip");
-    assert.equal(await app.eval("document.getElementById('ordersSearch').value"), query);
+    assert.equal(await app.eval("document.querySelector('.gh-fchip-inline-edit').value"), query);
+    await app.key("Escape");
     await app.click("#ordersSearchClear");
   }
 });
@@ -316,4 +320,95 @@ test("a picked suggestion filters by exactly that value, brackets and longer nam
   };
   assert.deepEqual(await chosen("HP(", "HP(2)"), [ids[0]]);
   assert.deepEqual(await chosen("Dec", "Decal 30"), [ids[1]]);
+});
+
+const T = (key, ...args) => app.eval("import('/js/core/store.js').then((m) => m.t(" + [key, ...args].map((x) => JSON.stringify(x)).join() + "))");
+const todayIso = () => app.eval("import('/js/core/store.js').then((m) => m.store.todayIso)");
+
+test("the page opens with its first order selected and in the detail panel, once", async () => {
+  await app.page.navigate(app.base + "/office/office2000-coord-1/?theme=light&rows=200");
+  const first = await app.until(() => app.eval("(() => { const n = document.querySelector('#ordersTbody tr.selected'); return n && n.dataset.rowIdx + ':' + n.querySelector('.cell-code').textContent; })()"), "first row");
+  assert.match(first, /^0:/);
+  await app.until(async () => (await app.eval("document.getElementById('rightPanel').textContent")).includes(first.slice(2)), "its detail");
+  assert.equal(await selectedCount(), 1);
+  await app.key("Escape");
+  await app.click("#ordersScopeBtn");
+  await app.click('#sharedPopover [data-scope="all_server"]');
+  await app.until(() => app.eval(WRAP + ".dataset.loadedScope === 'all_server'"), "all");
+  assert.equal(await selectedCount(), 0); // another period picks nothing by itself
+});
+
+test("the period menu counts what it holds, names each period short and takes two dates in any order", async () => {
+  await app.open({ rows: 200 });
+  const label = () => app.eval("document.getElementById('ordersScopeLabel').textContent");
+  assert.equal(await label(), await T("Office_Scope_AllServer"));
+  await app.click("#ordersScopeBtn");
+  const items = await app.eval("Array.from(document.querySelectorAll('#sharedPopover [data-scope]'), (n) => [n.dataset.scope, (n.querySelector('.pop-item-desc') || {}).textContent || '', Number(n.querySelector('.pop-item-count').textContent)])");
+  const today = await todayIso(); // 2026-12-16
+  assert.deepEqual(items.map((x) => [x[0], x[1]]), [["today", "16/12/2026"], ["current_week", "14/12 \u2013 20/12"], ["current_month", "01/12 \u2013 31/12/2026"],
+    ["current_quarter", await T("Office_QuarterFormat", 4, 2026)], ["all_server", ""]]);
+  const day = (ms) => new Date(ms + 7 * 3600e3).toISOString().slice(0, 10);
+  const rows = (await app.orders()).rows.map((r) => (r.status === "done" ? r.doneAt_sort && day(r.doneAt_sort) : r.received_sort));
+  assert.deepEqual([items[0][2], items[1][2], items[4][2]], [rows.filter((d) => d === today).length, rows.filter((d) => d && d >= "2026-12-14" && d <= "2026-12-20").length, 200]);
+  await app.click('#sharedPopover [data-scope="current_week"]');
+  await app.until(() => app.eval(WRAP + ".dataset.loadedScope === 'current_week'"), "week");
+  assert.equal(await app.eval("document.getElementById('ordersFilterBox').dataset.resultCount"), String(items[1][2])); // the count was right
+  await app.click("#ordersScopeBtn");
+  // A period that is not on screen as a whole has no count to show.
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#sharedPopover [data-scope]'), (n) => Boolean(n.querySelector('.pop-item-count')))"), [true, true, false, false, false]);
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#sharedPopover .pw-date-btn'), (n) => n.textContent)"), ["14/12/2026", "20/12/2026"]);
+  // From after through: the two dates change places.
+  await app.click("#sharedPopover .pw-date-btn");
+  await app.eval("(Array.from(document.querySelectorAll('#pwWin11Cal button')).find((b) => b.textContent.trim() === '25').click(), true)");
+  assert.equal(await app.eval("document.querySelector('#sharedPopover .pw-date-btn').textContent"), "25/12/2026");
+  await app.click("#sharedPopover .pw-scope-range .btn-primary");
+  await app.until(() => app.eval(WRAP + ".dataset.loadedScope === 'custom'"), "custom");
+  assert.equal(await label(), "20/12\u201325/12");
+});
+
+test("the table shows delivery as a short day with its hour, and the received day short", async () => {
+  await app.open({ rows: 60 });
+  await app.click("#ordersColsBtn");
+  await app.click('#sharedPopover [data-pcol="received"]');
+  await app.key("Escape");
+  const cells = (key) => app.eval("Array.from(document.querySelectorAll('#ordersTbody td[data-col-key=\"" + key + "\"]'), (n) => n.textContent).filter((x) => x && x !== '\u2014')");
+  const [due, received] = [await cells("due"), await cells("received")];
+  assert.ok(due.length && due.every((x) => /^\d\d\/\d\d \d\d:\d\d [AP]M$/.test(x)), due[0]);
+  assert.ok(received.length && received.every((x) => /^\d\d\/\d\d$/.test(x)), received[0]);
+});
+
+test("the detail panel follows the box while it is drawn", async () => {
+  await app.open({ rows: 60 });
+  await app.key("Escape");
+  const a = await app.center('#ordersTbody tr[data-row-idx="3"] td[data-col-key="customer"]');
+  await app.mouse("mousePressed", a);
+  await app.mouse("mouseMoved", { x: a.x + 30, y: a.y + 78 });
+  await app.until(async () => (await app.eval("document.getElementById('rightPanel').textContent")).includes(await T("Batch_SelectedCountFormat", 3)), "three in the panel before the button is let go");
+  await app.mouse("mouseReleased", { x: a.x + 30, y: a.y + 78 });
+});
+
+test("the list of columns slides while a row is dragged", async () => {
+  await app.open({ rows: 60 });
+  await app.click("#ordersColsBtn");
+  const row = (key) => app.center('#sharedPopover [data-pcol-row="' + key + '"]');
+  const [from, to] = [await row("status"), await row("customer")];
+  await app.mouse("mousePressed", from);
+  await app.mouse("mouseMoved", { x: from.x, y: from.y - 8 });
+  await app.mouse("mouseMoved", { x: to.x, y: to.top + 3 });
+  assert.ok(await app.eval("document.getAnimations().some((a) => !(a instanceof CSSTransition) && a.effect.target.matches('.col-pick-row'))"));
+  await app.mouse("mouseReleased", { x: to.x, y: to.top + 3 });
+  assert.deepEqual((await heads()).slice(0, 4), ["code", "version", "status", "customer"]);
+});
+
+test("an export says how many orders it holds", async () => {
+  await app.open({ rows: 60 });
+  await app.eval("(() => { const f = window.fetch; window.fetch = (u, o) => (String(u).includes('exports/xlsx') ? Promise.resolve(new Response('{\"saved\":true}', { status: 200, headers: { 'Content-Type': 'application/json' } })) : f(u, o)); return true; })()");
+  const toast = (text) => app.until(async () => (await app.eval("document.getElementById('toastMsg').textContent")) === text, text);
+  await app.key("Escape");
+  await app.click("#exportOrdersBtn");
+  await toast(await T("Office_ExportedRows", 60));
+  await app.click('#ordersTbody tr[data-row-idx="1"] td[data-col-key="customer"]');
+  await app.click('#ordersTbody tr[data-row-idx="3"] td[data-col-key="customer"]', { shift: true });
+  await app.click("#exportOrdersBtn");
+  await toast(await T("Office_ExportedPicked", 3));
 });

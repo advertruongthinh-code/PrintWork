@@ -1,4 +1,5 @@
-// Batch actions on the right of the Orders bottom bar (mockup renderOrderBatchGroup): one confirm, chunks of 50, a result per row.
+// Batch actions on the right of the Orders bottom bar (mockup renderOrderBatchGroup): chunks of 50, a result per row.
+// Publish and Complete run at once (a coordinator still gives a reason to complete); the others ask first.
 // Only rows the server confirmed lose their selection; refused rows and rows without an answer stay selected.
 import { API, $, t, el, ico, clear, call, errorText, store, fmtDateTime } from "../core/store.js";
 import { missingToPublish } from "../core/order-fields.js";
@@ -138,7 +139,7 @@ export function createBatchBar(ctx) {
       return b;
     };
     openMenu(btn, [
-      item(t("Btn_Complete"), rows.filter(open), "complete", { group: "complete" }),
+      item(t("Btn_Complete"), rows.filter(open), "complete", { group: "complete", ask: false }),
       item(t("Btn_Reopen"), rows.filter((r) => r.status === "done"), "reopen", { group: "reopen" }),
       item(t("Batch_Duplicate"), rows, "duplicate", {}),
       popSep(),
@@ -186,9 +187,9 @@ export function createBatchBar(ctx) {
     };
     const drafts = rows.filter((r) => r.status === "draft");
     const live = rows.filter(editable);
-    mk("ordBatchPublishBtn", " btn-primary", "send-16", t("Btn_Publish"), t("Office_BatchPublishTip"), drafts, () => run("publish", t("Btn_Publish"), drafts, { ask: true }));
+    mk("ordBatchPublishBtn", " btn-primary", "send-16", t("Btn_Publish"), t("Office_BatchPublishTip"), drafts, () => run("publish", t("Btn_Publish"), drafts, {}));
     mk("ordBatchPerformerBtn", "", "user-16", t("Office_BatchPerformer"), t("Office_BatchPerformerTip"), live, (b) => openPicker(b, performerOptions(), {
-      alignRight: true, label: t("Office_BatchPerformerTip"), free: t("Office_OtherPerformer"),
+      alignRight: true, label: t("Office_BatchPerformerTip"),
       onPick: (x) => run("patch-fields", t("Office_BatchPerformer"), live, {
         ask: true, group: "edit", message: t("Office_BatchPerformerConfirm", x.label, live.length), fields: { performer_username: x.value, performer_display_name: x.label }
       })

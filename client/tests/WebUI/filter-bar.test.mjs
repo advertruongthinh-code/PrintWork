@@ -54,9 +54,15 @@ for (const v of VIEWS) {
     assert.equal(await count(v), all);
   });
 
-  test(v.name + ": Tab closes the suggestions and moves on", async () => {
+  test(v.name + ": Tab takes the suggestion for the word being typed, then moves on", async () => {
     await v.open();
     await type(v, "may");
+    await app.key("Tab");
+    assert.deepEqual([await value(v), await active()], ["may_in:", v.id + "Search"]);
+    await app.eval("(document.getElementById('" + v.id + "Search').value = '', true)");
+    await app.key("Backspace"); // nothing typed: the list shows everything and Tab leaves the field
+    await app.key("Home");
+    assert.equal(await attr(v.id + "Search", "aria-expanded"), "true");
     await app.key("Tab");
     assert.deepEqual([await attr(v.id + "Search", "aria-expanded"), await app.eval("document.getElementById('sharedPopover').classList.contains('open')")], ["false", false]);
     assert.notEqual(await active(), v.id + "Search");
@@ -113,4 +119,76 @@ test("archives: a refused query belongs to its package, the list and the other p
   assert.deepEqual([await refused(v), await value(v)], [false, ""]);
   await app.click('#archTabsBar [data-arch-tab="arc-a"]');
   assert.deepEqual([await refused(v), await value(v)], [true, "dien_tich:abc"]);
+});
+
+for (const v of VIEWS.slice(0, 2)) {
+  test(v.name + ": the bar grows with the opened filter box, and shuts again", async () => {
+    await v.open();
+    const at = () => app.eval("(() => { const box = document.getElementById('" + v.id + "FilterBox'); const bar = box.closest('.toolbar, .rep-pane-bar'); const [a, b] = [box.getBoundingClientRect(), bar.getBoundingClientRect()]; const x = document.getElementById('" + v.id + "FilterExpandBtn'); return { bar: Math.round(b.height), fits: a.top >= b.top && a.bottom <= b.bottom, tip: x.dataset.tip, open: x.getAttribute('aria-expanded') }; })()");
+    const shut = await at();
+    await type(v, "dien_tich:>0 may_in:* vat_lieu:* khach_hang:* ma_lenh:* trang_thai:draft,ready,done,sync,cancelled");
+    await app.key("Enter");
+    await app.click("#" + v.id + "FilterExpandBtn");
+    const open = await at();
+    assert.ok(open.bar > shut.bar + 20 && open.fits, JSON.stringify(open));
+    assert.deepEqual([open.open, await active()], ["true", v.id + "Search"]);
+    assert.notEqual(open.tip, shut.tip);
+    await app.key("Escape");
+    await app.click("#" + v.id + "FilterExpandBtn");
+    assert.deepEqual(await at(), shut);
+  });
+}
+
+const rowsOf = () => app.eval("Array.from(document.querySelectorAll('#sharedPopover .gh-ac-row'), (n) => n.textContent)");
+test("two conditions side by side show the AND between them, which turns into OR", async () => {
+  const v = VIEWS[0];
+  await v.open();
+  await type(v, "trang_thai:draft trang_thai:ready");
+  await app.key("Enter");
+  const op = "#ordersFilterChips .gh-fchip-op";
+  assert.equal(await app.eval("document.querySelector('" + op + "').textContent"), "AND");
+  assert.equal(await count(v), "0");
+  await app.click(op);
+  assert.equal(await app.eval("document.querySelector('" + op + "').textContent"), "OR");
+  assert.ok(Number(await count(v)) > 0);
+  await app.click("#ordersFilterChips .gh-fchip-x"); // the operator leaves with its chip
+  assert.equal(await app.eval("document.querySelectorAll('" + op + "').length"), 0);
+});
+
+test("suggestions open under the word being typed, with the numbers in words and a way to the form", async () => {
+  const v = VIEWS[0];
+  await v.open();
+  const left = () => app.eval("Math.round(document.getElementById('sharedPopover').getBoundingClientRect().left)");
+  await app.click("#ordersSearch");
+  const start = await left();
+  await app.type("may_in:* dien_tich:");
+  assert.ok((await left()) > start + 60, "moved with the caret");
+  const rows = await rowsOf();
+  assert.equal(rows.length, 10); // no:, has: and eight presets
+  assert.ok(rows.some((x) => x.endsWith("*..15")) && rows.some((x) => x.endsWith("20..*")));
+  await app.key("Home"); // the list follows the caret
+  assert.ok((await left()) <= start + 1);
+  await app.click("#ordersSearchClear");
+  await app.type("dien_tich:");
+  await app.click("#sharedPopover .ce-op-pill");
+  assert.equal(await app.eval("document.getElementById('sharedPopover').getAttribute('role')"), "dialog");
+  assert.equal(await value(v), "");
+});
+
+test("the form of a condition stays open after Apply, and the next Apply changes the same condition", async () => {
+  const v = VIEWS[0];
+  await v.open();
+  await app.menuItem("printer", "funnel");
+  const chips = () => app.eval("Array.from(document.querySelectorAll('#ordersFilterChips [data-chip-idx]'), (n) => n.textContent)");
+  const apply = '#sharedPopover [data-ce="apply"]';
+  await app.click('#sharedPopover [data-ce-chk="Roland VG3"]');
+  await app.click(apply);
+  assert.deepEqual([(await chips()).length, await app.eval("document.activeElement.dataset.ce")], [1, "apply"]);
+  await app.click('#sharedPopover [data-ce-chk="Taimes T5"]');
+  await app.click(apply);
+  const two = await chips();
+  assert.ok(two.length === 1 && two[0].includes("Roland VG3") && two[0].includes("Taimes T5"), two.join());
+  for (const x of ["Roland VG3", "Taimes T5"]) await app.click('#sharedPopover [data-ce-chk="' + x + '"]');
+  await app.click(apply); // nothing left to filter by
+  assert.deepEqual([await chips(), await app.eval("document.getElementById('sharedPopover').classList.contains('open')")], [[], true]);
 });

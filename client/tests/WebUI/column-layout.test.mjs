@@ -182,6 +182,7 @@ test("the new row of Catalog follows its columns when they are moved and resized
   const [code, name] = [await at("p_code"), await at("p_name")];
   assert.ok(code.box[0] < name.box[0]);
   await app.drag(name, { x: code.x - 20, y: code.y });
+  await app.eval("Promise.all(document.getAnimations().map((a) => a.finished)).then(() => true)"); // the heads slide
   const moved = await at("p_name");
   assert.ok(moved.box[0] < (await at("p_code")).box[0]);
   await app.drag({ x: moved.right - 1, y: moved.y }, { x: moved.right + 39, y: moved.y });

@@ -37,8 +37,7 @@ test("publish goes out in chunks of 50 and clears the selection", async () => {
   await fillDrafts();
   await pick("draft");
   assert.equal(await selected(), 120);
-  await app.click("#ordBatchPublishBtn");
-  await confirmDialog();
+  await app.click("#ordBatchPublishBtn"); // no question
   const sent = await sentBatches(3);
   assert.deepEqual(sent.map((w) => [w.path.split("/").pop(), w.body.items.length]), [["publish", 50], ["publish", 50], ["publish", 20]]);
   await app.until(async () => (await selected()) === 0, "selection cleared");
@@ -61,29 +60,38 @@ test("complete: a 200 with a conflict inside keeps just that row selected and na
   assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr.selected')).map((tr) => Number(tr.dataset.id))"), [mine[3].id]);
 });
 
+test("a manager completes a batch at once", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  await pick("ready");
+  await state("complete");
+  const [sent] = await sentBatches(1);
+  assert.deepEqual([sent.path.split("/").pop(), sent.body.reason_code], ["complete", null]);
+  assert.equal(await app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden')"), true);
+});
+
 test("no answer: nothing more is sent and the rows stay selected", async () => {
   await app.open({ rows: 600 });
   await fillDrafts();
   await pick("draft");
   await app.control({ faults: { batch: 2 } }); // the second batch request fails
-  await app.click("#ordBatchPublishBtn");
-  await confirmDialog();
+  await app.click("#ordBatchPublishBtn"); // no question
   await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result=\"pending\"]').length === 70"), "pending rows");
   assert.equal((await batches()).length, 2);
   assert.equal(await selected(), 70);
 });
 
-test("assign an operator by typing an account; change printer lists the active printers", async () => {
+test("assign an operator from the list; change printer lists the active printers", async () => {
   await app.open({ rows: 60, actor: "mgr-1" });
   await fillDrafts();
   await pick("draft");
   await app.click("#ordBatchPerformerBtn");
-  await app.type("tho.moi");
-  await app.key("Enter");
+  assert.equal(await app.eval("Boolean(document.querySelector('#sharedPopover input'))"), false); // a plain list, as in the mockup
+  const pickedName = await app.eval("(() => { const b = document.querySelector('#sharedPopover [data-pick]'); return [b.dataset.pick, b.textContent]; })()");
+  await app.click("#sharedPopover [data-pick]");
   await confirmDialog();
   const [sent] = await sentBatches(1);
   assert.equal(sent.path.split("/").pop(), "patch-fields");
-  assert.deepEqual([sent.body.performer_username, sent.body.performer_display_name, sent.body.reason_code], ["tho.moi", "tho.moi", null]);
+  assert.deepEqual([sent.body.performer_username, sent.body.performer_display_name, sent.body.reason_code], [...pickedName, null]);
   await app.key("Escape");
   await pick("ready");
   await app.until(() => app.eval("!document.getElementById('ordBatchPrinterBtn').disabled"), "first batch done");
@@ -170,8 +178,7 @@ test("after a reload the batch bar sends the revisions now on screen", async () 
   const one = (await rows()).find((r) => r.status === "draft");
   await app.control({ order: { id: one.id, customer_name: "Khach moi doi" }, event: "local.refresh", data: { scope: "orders", generation: 99 } });
   await app.until(() => app.eval("document.getElementById('ordersTbody').textContent.includes('Khach moi doi')"), "reloaded");
-  await app.click("#ordBatchPublishBtn");
-  await confirmDialog();
+  await app.click("#ordBatchPublishBtn"); // no question
   const [sent] = await sentBatches(1);
   assert.equal(sent.body.items.find((i) => i.id === one.id).expected_revision, one.revision + 1);
   await app.until(async () => (await selected()) === 0, "all published");

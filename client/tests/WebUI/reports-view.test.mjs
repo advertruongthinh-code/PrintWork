@@ -187,6 +187,9 @@ test("mid-session 403 permission loss clears report rows and shows notice", asyn
 
 test("Reports reads as the approved mockup: month text, labels, status column, no locks, nothing cut off", async () => {
   await openReports();
+  await app.click('#mainNav [data-tab="orders"]'); // the page opens with its first order in the panel
+  await app.key("Escape");
+  await app.click('#mainNav .sb-sub-btn[data-tab="reports"]');
   const r = await app.eval(`({
     live: document.getElementById('repLiveLabel').textContent,
     kpis: Array.from(document.querySelectorAll('#repKpiStrip .kpi-lbl')).map((n) => n.textContent),
