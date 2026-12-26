@@ -223,11 +223,10 @@ async function officeApi(req, res, path, url) {
   if (path === "/local/api/orders" && req.method === "GET") return send(res, 200, listResponse(office.orders, true));
   if (path === "/local/api/ui-layout") {
     const account = office.actor.username; // a slow save can end after the sign-out
-    const body = req.method === "PUT" ? await readBody(req) : null; // read first: a page served meanwhile makes this save a late one
     // Kept per account across page loads, as LocalConfigStore does.
-    const saved = layouts.get(account) || { display_dim_unit: "mm", display_area_unit: "m2", ...PANE_DEFAULTS, tables: {} };
+    let saved = layouts.get(account) || { display_dim_unit: "mm", display_area_unit: "m2", ...PANE_DEFAULTS, tables: {} };
     if (req.method === "PUT") {
-      if (req.headers["x-printwork-document"] !== documentId()) return send(res, 409, { error_code: "stale_window", message: "Err_stale_window" });
+      const body = await readBody(req);
       const patch = body.patch || {};
       const known = Object.keys(patch).filter((k) => LAYOUT_KEYS[k]);
       if (body.table_id ? !TABLE_IDS.includes(body.table_id) || !Array.isArray(patch.columns) || patch.kanban : patch.columns || !known.length || !known.every((k) => LAYOUT_KEYS[k](patch[k]))) {
@@ -235,6 +234,9 @@ async function officeApi(req, res, path, url) {
       }
       const slow = office.faults.slow_layout; // the first save only, as on a busy PC
       if (slow) { delete office.faults.slow_layout; await new Promise((r) => setTimeout(r, slow.delay_ms)); }
+      // Checked after every wait: a save that hung must not land in the page, and the test, that came next.
+      if (req.headers["x-printwork-document"] !== documentId()) return send(res, 409, { error_code: "stale_window", message: "Err_stale_window" });
+      saved = layouts.get(account) || saved; // another save may have ended meanwhile
       if (body.table_id) saved.tables[body.table_id] = patch; else known.forEach((k) => { saved[k] = patch[k]; });
       layouts.set(account, saved);
     } else if (req.method === "DELETE") {
