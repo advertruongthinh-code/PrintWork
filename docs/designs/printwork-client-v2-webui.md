@@ -631,6 +631,7 @@ Lát 0 là việc mức Nặng theo `AGENTS.md` §4: lập kế hoạch rủi ro
 | Đổi máy in và gán thợ in theo lô | mục 13 | Đã duyệt 2026-12-25: hỏi xác nhận với mọi vai trò qua `#pwConfirmModal`, nêu số lệnh và giá trị mới | Không chặn |
 | Độ tương phản chữ ở trang Văn phòng | mục 13 | Đã duyệt 2026-12-25: chữ có nội dung (ngày, nhãn trường, tên khách, dòng phụ, chữ gợi ý) dùng `--ink-secondary` để đạt 4,5:1 ở Sáng và Tối; giữ nguyên giá trị `--ink-muted` cho biểu tượng, viền và mục bị khóa. Ở Tối, nút xác nhận đỏ dùng chữ `--btn-primary-ink`, diện tích và nhãn loại tệp dùng `--navy-text`. Mẫu Office đổi cùng lúc | Không chặn |
 | Nút chọn tệp ở Khay nhập file in | mục 13 | Đã duyệt 2026-12-26: nút biểu tượng `Chọn tệp` ở đầu Khay, cạnh nút Gỡ tệp, mở cùng hộp chọn tệp như nhấn đúp vào vùng trống; dùng được bằng phím Tab và Enter, mỗi lúc chỉ mở một hộp; nhấn đúp giữ nguyên | Không chặn |
+| Màu xanh riêng cho chữ ở trang Văn phòng | mục 13 | Đã duyệt 2026-12-26: chữ xanh (chip lọc máy in ở Lịch giao, giá trị lọc, số thứ tự xếp, gia công và máy in đang chọn, hôm nay ở hộp lịch) dùng `--blue-text` `#1B62B5` ở Sáng, `#6AABF1` ở Tối, đạt 4,5:1 cả khi trỏ chuột và khi chọn. Nút, nền tô, viền, biểu tượng và viền tiêu điểm giữ `--focus-blue`. Chữ trắng trên ô ngày, ô tháng đang chọn (4,13:1) và chữ số trên huy hiệu chưa đổi | Không chặn |
 | `--qa --mock` thiếu `--qa-actor` mở trang Đăng nhập | mục 6 | đang mở trang Đăng nhập, chờ duyệt | Không chặn |
 
 #### Lát 0 · Dữ liệu, quyền và kiểm thử
