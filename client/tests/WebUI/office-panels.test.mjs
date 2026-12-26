@@ -236,6 +236,13 @@ test("The delivery date is set by keyboard and sent as UTC+7 seconds", async () 
   await saved();
   const [d, m, y] = shown.slice(0, 10).split("/");
   assert.equal((await writes())[0].body.expected_delivery_at, Date.parse(y + "-" + m + "-" + d + "T00:00:00+07:00") / 1000);
+  // Taken away again: the last entry of the popover.
+  await clickSelector(page, "#rpDueBtn");
+  await inPopover();
+  await page.eval("(Array.from(document.querySelectorAll('#sharedPopover .pop-item')).pop().click(), true)");
+  await clickSelector(page, "#rpSaveBtn");
+  await waitFor("fetch('/qa/control', { method: 'POST', body: '{}' }).then((r) => r.json()).then((r) => r.writes.filter((w) => w.method === 'PATCH').length === 2)", "second save");
+  assert.equal((await writes()).filter((w) => w.method === "PATCH")[1].body.expected_delivery_at, null);
 });
 
 test("Calendar keeps the selected order and places orders on their UTC+7 day", async () => {

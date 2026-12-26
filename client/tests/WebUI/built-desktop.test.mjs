@@ -3,7 +3,8 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { launch, startDesktop } from "./harness/browser.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url));
@@ -200,4 +201,65 @@ test("signing out shows the sign-in page and closes the bridge", async () => {
     return [reply.status, (await reply.json()).error_code];
   });
   assert.deepEqual(res, [401, "session_expired"]);
+});
+
+// ---------- Lat 3a: the board of an operator and the screens of a manager, each on an exe of its own ----------
+async function as(actor, ready, run) {
+  const own = await launch(() => startDesktop(actor));
+  try {
+    const at = await own.open(own.host.bootUrl, { width: 1440, height: 900, ready });
+    await run(at, own.host);
+  } finally {
+    await own.close();
+  }
+}
+// Help is part of the program: it must open without asking anything outside this PC, and nothing may have failed until then.
+async function helpOpens(at, host, chapter) {
+  await at.key("F1");
+  await at.until("document.querySelector('.pw-help-list .active') && document.getElementById('helpPage').textContent.length > 200");
+  assert.equal(await at.run(() => document.querySelector(".pw-help-list .active").dataset.chapter), chapter);
+  await at.key("Escape");
+  assert.deepEqual(at.log.requests.filter((u) => /^(https?|wss?):/.test(u) && new URL(u).origin !== host.origin), []);
+  assert.ok(at.log.requests.some((u) => u.includes("/local/api/help")));
+  assert.deepEqual(at.log.errors, []);
+}
+
+test("an operator sees the workshop board, completes one order and opens the help", async () => {
+  await as("op-1", "document.documentElement.dataset.pwBooted === '1' && document.querySelector('[data-col=\"ready\"] .k-card')", async (at, host) => {
+    const { done, id } = await at.run(() => ({
+      done: document.querySelectorAll('[data-col="done"] .k-card').length,
+      id: document.querySelector('[data-col="ready"] [data-act="done"]:not(:disabled)').dataset.id
+    }));
+    await at.run((i) => document.querySelector('.k-card[data-oid="' + i + '"]').scrollIntoView({ block: "center" }), id);
+    await at.click('[data-act="done"][data-id="' + id + '"]');
+    await at.click("#pwConfirmCard .confirm-btns .btn:last-child");
+    await at.until("document.querySelector('[data-col=\"done\"] .k-card[data-oid=\"" + id + "\"]')");
+    assert.equal(await at.run(() => document.querySelectorAll('[data-col="done"] .k-card').length), done + 1);
+    const order = await at.run(async (i) => (await (await import("/js/core/store.js")).call("GET", "/local/api/orders/" + i)).data.order, id);
+    assert.ok(order.done_at);
+    await helpOpens(at, host, "workshop-print");
+  });
+});
+
+test("a manager finds Reports, Catalog, AD mapping, Sessions and Archives filled, and a column moved right before closing is on disk", async () => {
+  await as("mgr-1", BOOTED, async (at, host) => {
+    for (const [tab, sub, row] of [["reports", null, "#repItemsTbody tr[data-row-idx]"], ["catalog", null, "#prTbody tr[data-pr-id]"], ["catalog", "ad_mapping", "tr[data-ad-key]"],
+      ["catalog", "sessions", "tr[data-ses-id]"], ["archives", null, "#archListTbody tr:not(.pw-empty-row)"]]) {
+      await at.click('#mainNav [data-tab="' + tab + '"]' + (sub ? '[data-sub="' + sub + '"]' : ""));
+      await at.until("Array.from(document.querySelectorAll(" + JSON.stringify(row) + ")).some((n) => n.offsetParent && n.textContent.trim())");
+    }
+    await at.click('#mainNav [data-tab="orders"]');
+    await helpOpens(at, host, "office-orders");
+    const heads = () => at.run(() => Array.from(document.querySelectorAll("#ordersThead th[data-col-key]"), (n) => n.dataset.colKey));
+    const label = (key) => at.run((k) => { const r = document.querySelector('#ordersThead th[data-col-key="' + k + '"] .th-label').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, key);
+    const to = await label("version");
+    await at.drag(await label("status"), { x: to.x - 40, y: to.y });
+    const want = await heads();
+    assert.deepEqual(want.slice(0, 3), ["code", "status", "version"]);
+    await at.close(); // no pause: the save still waits its 160 ms
+    const files = () => readdirSync(host.temp, { recursive: true }).filter((f) => /ui_prefs_[^\\/]+\.json$/.test(f));
+    const onDisk = () => files().map((f) => JSON.parse(readFileSync(join(host.temp, f), "utf8")).tables).find((x) => x && x.orders);
+    for (let i = 0; i < 60 && !onDisk(); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(onDisk().orders.columns.filter((c) => c.visible).map((c) => c.key), want);
+  });
 });
