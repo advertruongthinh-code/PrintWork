@@ -1168,6 +1168,27 @@ namespace PrintWork.Core.Contracts
         public const string OfficeLogoutDirty = "Office_LogoutDirty";
         public const string OfficeStreamLost = "Office_StreamLost";
         public const string OfficeExportEmpty = "Office_ExportEmpty";
+        public const string OfficePublishFile = "Office_PublishFile";
+        public const string OfficePublishIncomplete = "Office_PublishIncomplete";
+        public const string OfficePublishMissing = "Office_PublishMissing";
+        public const string OfficePublishReceived = "Office_PublishReceived";
+        public const string OfficePublishRequired = "Office_PublishRequired";
+        public const string OfficePublishSkipped = "Office_PublishSkipped";
+        public const string OfficeExportFilterError = "Office_ExportFilterError";
+        public const string OfficeFilterNotApplied = "Office_FilterNotApplied";
+        public const string OfficeDupWaiting = "Office_DupWaiting";
+        public const string OfficeCatalogsDown = "Office_CatalogsDown";
+        public const string OfficePickRejected = "Office_PickRejected";
+        public const string OfficePickWhyDirectoryNotAllowed = "Office_PickWhy_directory_not_allowed";
+        public const string OfficePickWhyForbiddenSystemSegment = "Office_PickWhy_forbidden_system_segment";
+        public const string OfficePickWhyInvalidPath = "Office_PickWhy_invalid_path";
+        public const string OfficePickWhyNotFound = "Office_PickWhy_not_found";
+        public const string OfficePickWhyOutsideXuatFile = "Office_PickWhy_outside_xuat_file";
+        public const string OfficePickWhyUnsupportedExtension = "Office_PickWhy_unsupported_extension";
+        public const string OfficeAgendaSort = "Office_AgendaSort";
+        public const string OfficeSuggestCount = "Office_SuggestCount";
+        public const string OfficeCalendarFilter = "Office_CalendarFilter";
+        public const string OfficeCalendarFilterClear = "Office_CalendarFilterClear";
         public const string SettingsUncInvalid = "Settings_UncInvalid";
 
         public static string NetworkZoneKey(string? zone) => zone switch

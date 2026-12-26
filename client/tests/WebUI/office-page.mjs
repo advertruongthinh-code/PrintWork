@@ -6,7 +6,7 @@ import { launchChrome } from "./cdp-client.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const CODES = { Enter: 13, Escape: 27, Tab: 9, " ": 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34, F1: 112, F2: 113 };
+const CODES = { Enter: 13, Escape: 27, Tab: 9, " ": 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34, F1: 112, F2: 113, Delete: 46 };
 
 export async function openOffice() {
   const harness = spawn(process.execPath, [join(here, "harness", "serve.mjs"), "0"], { stdio: ["ignore", "pipe", "inherit"] });

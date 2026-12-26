@@ -297,3 +297,23 @@ test("the server's image covers the drawing; without one the drawing stays", asy
   await app.until(async () => (await app.control({})).writes.some((w) => w.path.includes("v=broken")), "image request");
   assert.equal(await app.eval("Boolean(document.querySelector('#rpPreviewBox svg')) && !document.querySelector('#rpPreviewBox .rp-preview-img:not(.hidden)')"), true);
 });
+
+test("a picked suggestion filters by exactly that value, brackets and longer names included", async () => {
+  await app.open({ rows: 60 });
+  const ids = (await app.orders()).rows.slice(0, 3).map((r) => r.id);
+  for (const [i, printer] of [[0, "HP(2)"], [1, "Decal 30"], [2, "Decal 300"]]) await app.control({ order: { id: ids[i], printer_name: printer }, event: "local.refresh", data: { scope: "orders", generation: 30 + i } });
+  await app.until(() => app.eval("import('/js/core/store.js').then(({ store }) => store.rows.some((r) => r.printer === 'Decal 300'))"), "reloaded");
+  const chosen = async (typed, label) => {
+    await app.click("#ordersSearch");
+    await app.type("may_in:" + typed);
+    await app.until(() => app.eval("Array.from(document.querySelectorAll('#sharedPopover .gh-ac-row')).some((n) => n.textContent.startsWith(" + JSON.stringify(label) + "))"), label);
+    await app.eval("(Array.from(document.querySelectorAll('#sharedPopover .gh-ac-row')).find((n) => n.querySelector('.gh-ac-left').textContent === " + JSON.stringify(label) + ").click(), true)");
+    await app.key("Enter");
+    const shown = await visibleIds();
+    assert.equal(await app.eval("document.getElementById('ordersFilterBox').dataset.errorCode || null"), null);
+    await app.click("#ordersSearchClear");
+    return shown;
+  };
+  assert.deepEqual(await chosen("HP(", "HP(2)"), [ids[0]]);
+  assert.deepEqual(await chosen("Dec", "Decal 30"), [ids[1]]);
+});

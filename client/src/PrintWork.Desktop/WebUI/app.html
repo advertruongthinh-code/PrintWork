@@ -90,7 +90,7 @@
         <div class="gh-filter-box" id="ordersFilterBox" data-pop-trigger="1">
           <div class="gh-filter-chips-scroll" id="ordersFilterChipsScroll">
             <span id="ordersFilterChips" class="pw-contents"></span>
-            <input id="ordersSearch" class="gh-filter-chip-input" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="Office_FilterPlaceholder" data-i18n-aria-label="Office_FilterPlaceholder">
+            <input id="ordersSearch" class="gh-filter-chip-input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sharedPopover" autocomplete="off" spellcheck="false" data-i18n-placeholder="Office_FilterPlaceholder" data-i18n-aria-label="Office_FilterPlaceholder">
           </div>
           <div class="gh-bar-actions">
             <button type="button" class="gh-bar-clear-btn hidden" id="ordersClearSorts" data-icon="arrow-up-down" data-icon-size="13" data-i18n-tip="Office_ClearSorts" data-i18n-aria-label="Office_ClearSorts"></button>
@@ -99,7 +99,7 @@
           </div>
         </div>
         <div class="toolbar-group">
-          <button type="button" class="btn w-orders-scope" id="ordersScopeBtn" data-pop-trigger="1" data-i18n-tip="Office_Scope">
+          <button type="button" class="btn w-orders-scope" id="ordersScopeBtn" data-pop-trigger="1" aria-haspopup="true" aria-expanded="false" data-i18n-tip="Office_Scope">
             <span class="pw-scope-lead"><span class="pw-ink-secondary" data-icon="calendar" data-icon-size="13"></span><span id="ordersScopeLabel" class="pw-ellipsis"></span></span>
             <span class="pw-ink-muted" data-icon="chevron-down" data-icon-size="12"></span>
           </button>
@@ -119,6 +119,7 @@
             <button type="button" class="date-nav-step" id="calNextBtn" data-icon="chevron-right" data-icon-size="13" data-i18n-tip="Calendar_NextPeriod" data-i18n-aria-label="Calendar_NextPeriod"></button>
           </div>
           <span class="badge badge-sync hidden" id="calIncomplete" data-i18n="Office_Incomplete"></span>
+          <button type="button" class="gh-fchip hidden" id="calPrinterChip"><span class="gh-fchip-vals" id="calPrinterChipText"></span><span class="gh-fchip-x" data-icon="x" data-icon-size="11" data-icon-stroke="2"></span></button>
         </div>
         <div class="search-box pw-search-flex hidden" id="calSearchWrap">
           <span class="pw-ink-muted" data-icon="search-16" data-icon-size="13" data-icon-stroke="1.6"></span>

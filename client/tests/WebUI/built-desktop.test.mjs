@@ -96,6 +96,13 @@ test("an inline edit against a changed order shows both versions and keeps the c
 
 test("a batch publishes the selected drafts and clears the selection", async () => {
   const c = expected("status-draft");
+  // The fixture's drafts have gaps, and the page only sends complete ones.
+  for (const id of c.expected_ids) {
+    const { order } = (await api("GET", "orders/" + id)).data;
+    const fill = { performer_username: "an.nv", performer_display_name: "An", received_date: order.received_date || fixture.todayIso };
+    assert.equal((await api("PATCH", "orders/" + id, Object.assign({ expected_revision: order.revision }, fill))).status, 200);
+  }
+  await settled();
   await filter(c.query);
   await count(c.expected_ids.length);
   await page.run(() => document.getElementById("ordersTableWrap").focus());
@@ -107,6 +114,21 @@ test("a batch publishes the selected drafts and clears the selection", async () 
   await page.until("document.getElementById('exportOrdersBadge').textContent === '0'");
   const { rows } = (await api("GET", "orders")).data;
   assert.deepEqual(c.expected_ids.map((id) => rows.find((r) => r.id === id).version_sort), c.expected_ids.map(() => 1));
+  await filter("");
+});
+
+test("only cancelled orders can be soft-deleted: the panel offers it there alone, and the bridge refuses it elsewhere", async () => {
+  const { rows } = (await api("GET", "orders")).data;
+  for (const status of ["ready", "done", "cancelled"]) {
+    const row = rows.find((r) => r.status === status);
+    await filter("ma_lenh:=" + row.code);
+    await page.click('#ordersTbody tr[data-id="' + row.id + '"] td[data-col-key="code"]');
+    await page.until("document.getElementById('rpFooter') && document.getElementById('rpHeaderTitle').textContent.includes('" + row.code + "')");
+    assert.equal(await page.run(() => Boolean(document.querySelector('#rpFooter [data-act="soft-delete"]'))), status === "cancelled", status);
+    if (status === "cancelled") continue;
+    const res = await api("POST", "orders/" + row.id + "/soft-delete", { expected_revision: row.revision, reason_code: "duplicate_order", reason_text: null });
+    assert.deepEqual([res.ok, res.data.error_code], [false, "order_immutable_in_status"]);
+  }
   await filter("");
 });
 

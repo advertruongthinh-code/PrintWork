@@ -49,6 +49,7 @@
     --drop-glow: rgba(37, 125, 224, 0.18);
 
     --brand-navy: #1B365D;
+    --navy-text: #1B365D; /* navy for text; on dark the brand navy has 2.57:1 */
     --brand-navy-hover: #142947;
     --brand-orange: #C24E0E;
     --brand-orange-bg: rgba(194, 78, 14, 0.10);
@@ -142,6 +143,7 @@
     --tooltip-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 2px 8px rgba(0, 0, 0, 0.30);
 
     --brand-navy: #2D5A9E;
+    --navy-text: #6aabf1;
     --brand-navy-hover: #3669B5;
     --brand-orange: #F0803C;
     --brand-orange-bg: rgba(240, 128, 60, 0.15);
@@ -314,7 +316,7 @@
   }
   .sb-nav-left { display: inline-flex; align-items: center; gap: 9px; min-width: 0; overflow: hidden; }
   .sb-nav-left svg { flex-shrink: 0; }
-  .sb-kbd-hint { font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted); flex-shrink: 0; }
+  .sb-kbd-hint { font-family: var(--font-mono); font-size: 11px; color: var(--ink-secondary); flex-shrink: 0; }
   .sb-nav-btn:hover { background: var(--fill-ghost-hover); color: var(--ink-primary); }
   .sb-nav-btn.active { background: var(--fill-sidebar-selected); color: var(--ink-primary); font-weight: 550; }
   .sb-tree-group { display: flex; flex-direction: column; width: 100%; }
@@ -388,7 +390,7 @@
   }
   .sb-user-meta { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
   .sb-user-name { font-size: 12.5px; font-weight: 600; color: var(--ink-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sb-user-role { font-size: 11px; color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sb-user-role { font-size: 11px; color: var(--ink-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .app-main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100%; overflow: hidden; background: var(--bg-canvas); }
 
   .brand { display: flex; align-items: center; gap: 6px; min-width: 0; flex-shrink: 0; }
@@ -410,7 +412,7 @@
   .btn:disabled { opacity: 0.40; cursor: not-allowed; }
   .btn-primary { background: var(--btn-primary-bg); box-shadow: none; color: var(--btn-primary-ink); font-weight: 550; }
   .btn-primary:hover:not(:disabled) { background: var(--btn-primary-hover); }
-  .btn-danger { background: var(--danger); box-shadow: none; color: #FFFFFF; }
+  .btn-danger { background: var(--danger); box-shadow: none; color: var(--btn-primary-ink); }
   .btn-danger:hover:not(:disabled) { opacity: 0.9; }
   .btn-danger-ghost { color: var(--danger); background: var(--danger-bg); box-shadow: none; }
   .btn-danger-ghost:hover:not(:disabled) { filter: brightness(1.06); }
@@ -541,7 +543,7 @@
   }
   .cal-st-btn:hover { background: var(--fill-ghost-hover); color: var(--ink-primary); }
   .cal-st-btn.active { background: var(--seg-thumb); color: var(--ink-primary); font-weight: 600; box-shadow: var(--thumb-shadow); }
-  .cal-st-cnt { font-size: 11px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+  .cal-st-cnt { font-size: 11px; color: var(--ink-secondary); font-variant-numeric: tabular-nums; }
   .cal-st-btn.active .cal-st-cnt { color: var(--ink-secondary); }
 
   /* 3-Mode Adaptive Buttons: Icon+Text -> Icon-Only | Text-Only -> Icon-Only */
@@ -589,7 +591,7 @@
   }
   .search-box:focus-within { box-shadow: inset 0 0 0 1px var(--focus-blue); background: var(--bg-canvas); }
   .search-box input { border: none; background: transparent; outline: none; width: 100%; min-width: 0; font-size: 12.5px; text-overflow: ellipsis; }
-  .search-box input::placeholder { color: var(--ink-muted); }
+  .search-box input::placeholder { color: var(--ink-secondary); }
 
   .gh-filter-box {
     flex: 1 1 0; min-width: 120px; max-width: none; height: 30px; border-radius: 8px; background: var(--bg-input);
@@ -607,7 +609,7 @@
     flex: 1 0 110px; min-width: 100px; height: 24px; border: none; background: transparent; outline: none; padding: 0 2px;
     font-family: var(--font-mono); font-size: 12px; line-height: 24px; color: var(--ink-primary); caret-color: var(--focus-blue);
   }
-  .gh-filter-chip-input::placeholder { font-family: var(--font-sans); font-size: 12.5px; color: var(--ink-muted); }
+  .gh-filter-chip-input::placeholder { font-family: var(--font-sans); font-size: 12.5px; color: var(--ink-secondary); }
   .gh-fchip {
     display: inline-flex; align-items: center; height: 22px; border-radius: 6px;
     border: 1px solid var(--border-control); background: var(--bg-canvas);
@@ -674,7 +676,7 @@
   .ce-mode-left { display: inline-flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; }
   .ce-mode-left svg { color: var(--ink-muted); flex-shrink: 0; }
   .ce-mode-row.active .ce-mode-left svg { color: var(--focus-blue); }
-  .ce-mode-var { font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted); flex-shrink: 0; }
+  .ce-mode-var { font-family: var(--font-mono); font-size: 11px; color: var(--ink-secondary); flex-shrink: 0; }
   .ce-mode-row.active .ce-mode-var { color: var(--focus-blue); }
   .gh-bar-actions { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; align-self: flex-start; height: 24px; }
   .gh-filter-box.is-expanded {
@@ -760,14 +762,14 @@
     display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
   }
   .w11-nav-btn:hover { background: var(--fill-ghost-hover); color: var(--ink-primary); }
-  .w11-dow { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-bottom: 4px; text-align: center; font-size: 11px; font-weight: 600; color: var(--ink-muted); }
+  .w11-dow { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-bottom: 4px; text-align: center; font-size: 11px; font-weight: 600; color: var(--ink-secondary); }
   .w11-grid-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
   .w11-day {
     width: 30px; height: 30px; margin: 0 auto; border: none; border-radius: 8px; background: transparent; color: var(--ink-primary);
     font-family: var(--font-mono); font-size: 12px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
   }
   .w11-day:hover { background: var(--fill-ghost-hover); }
-  .w11-day.other-month { color: var(--ink-muted); opacity: 0.45; }
+  .w11-day.other-month { color: var(--ink-secondary); }
   .w11-day.is-today { box-shadow: inset 0 0 0 1.5px var(--focus-blue); color: var(--focus-blue); font-weight: 650; }
   .w11-day.is-selected { background: var(--focus-blue); color: #fff; font-weight: 650; box-shadow: none; }
   .w11-grid-my { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 4px 0; }
@@ -776,7 +778,7 @@
     font-family: inherit; font-size: 12px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
   }
   .w11-my-btn:hover { background: var(--fill-ghost-hover); }
-  .w11-my-btn.other-month { color: var(--ink-muted); opacity: 0.45; }
+  .w11-my-btn.other-month { color: var(--ink-secondary); }
   .w11-my-btn.is-current { box-shadow: inset 0 0 0 1.5px var(--focus-blue); color: var(--focus-blue); font-weight: 650; }
   .w11-my-btn.is-selected { background: var(--focus-blue); color: #fff; font-weight: 650; box-shadow: none; }
   .w11-my-btn.is-disabled,
@@ -1168,7 +1170,7 @@
     background: var(--fill-ghost-selected); color: var(--ink-secondary); font-size: 11.5px; font-weight: 600;
     display: inline-flex; align-items: center; justify-content: center;
   }
-  .gh-group-desc { font-size: 12.5px; font-weight: 400; color: var(--ink-muted); }
+  .gh-group-desc { font-size: 12.5px; font-weight: 400; color: var(--ink-secondary); }
   .gh-group-chev { transition: transform 140ms var(--ease-snap); }
   .gh-group-row.collapsed .gh-group-chev { transform: rotate(-90deg); }
   .col-resizer { position: absolute; top: 0; right: -7px; bottom: 0; width: 14px; cursor: col-resize; z-index: 8; }
@@ -1203,13 +1205,13 @@
   .pw-table tbody td.align-right { text-align: right; }
 
   .cell-code { font-weight: 650; color: var(--ink-primary); }
-  .cell-ver { font-size: 11px; color: var(--ink-muted); font-weight: 500; margin-left: 5px; }
+  .cell-ver { font-size: 11px; color: var(--ink-secondary); font-weight: 500; margin-left: 5px; }
   .cell-primary { font-weight: 500; color: var(--ink-primary); }
   .cell-secondary { color: var(--ink-secondary); }
-  .cell-muted { color: var(--ink-muted); }
+  .cell-muted { color: var(--ink-secondary); }
   .cell-overdue { color: var(--danger); font-weight: 600; }
 
-  .new-record-row td { color: var(--ink-muted); background: var(--bg-sidebar); }
+  .new-record-row td { color: var(--ink-secondary); background: var(--bg-sidebar); }
   .inline-cell-input {
     width: 100%; height: 26px; border: 1px solid transparent; border-radius: 4px; background: transparent;
     padding: 0 6px; font-size: 12.5px; outline: none;
@@ -1272,7 +1274,7 @@
   .cal-grid-wrap { width: 268px; padding: 10px 12px; flex-shrink: 0; overflow-y: auto; user-select: none; }
   .cal-layout.is-horizontal .cal-grid-wrap { width: auto; padding: 10px 12px 12px 12px; overflow-y: visible; }
   .cal-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-bottom: 4px; }
-  .cal-weekday { text-align: center; font-size: 11px; font-weight: 600; color: var(--ink-muted); padding: 2px 0; }
+  .cal-weekday { text-align: center; font-size: 11px; font-weight: 600; color: var(--ink-secondary); padding: 2px 0; }
   .cal-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
   .cal-day {
     height: 28px; border-radius: 8px; border: 1px solid transparent; background: var(--bg-canvas);
@@ -1303,11 +1305,11 @@
   .day-sum-title { font-size: 13px; font-weight: 650; color: var(--ink-primary); }
   .sum-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .sum-stat-box { padding: 8px 10px; border-radius: 6px; background: var(--bg-canvas); border: 1px solid var(--border-hairline); }
-  .sum-stat-label { font-size: 11px; color: var(--ink-muted); margin-bottom: 2px; }
+  .sum-stat-label { font-size: 11px; color: var(--ink-secondary); margin-bottom: 2px; }
   .sum-stat-val { font-size: 16px; font-weight: 650; color: var(--ink-primary); }
   .progress-track { height: 4px; border-radius: 2px; background: var(--bg-input); overflow: hidden; }
   .progress-fill { height: 100%; background: var(--success); border-radius: 2px; }
-  .sum-section-title { font-size: 11.5px; font-weight: 600; color: var(--ink-muted); margin-bottom: 4px; }
+  .sum-section-title { font-size: 11.5px; font-weight: 600; color: var(--ink-secondary); margin-bottom: 4px; }
   .filter-list { display: flex; flex-direction: column; gap: 2px; }
   .filter-row {
     height: 26px; padding: 0 8px; border-radius: 6px; border: none; background: transparent;
@@ -1317,7 +1319,7 @@
   .filter-row:hover { background: var(--bg-hover); }
   .filter-row.active { background: var(--sel-bg); color: var(--focus-blue); font-weight: 600; }
   .filter-row-left { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .filter-row-right { font-size: 12px; color: var(--ink-muted); white-space: nowrap; flex-shrink: 0; }
+  .filter-row-right { font-size: 12px; color: var(--ink-secondary); white-space: nowrap; flex-shrink: 0; }
 
   .cal-agenda { flex: 1; min-width: 320px; min-height: 168px; display: flex; flex-direction: column; background: var(--bg-canvas); overflow: hidden; }
   .agenda-list { flex: 1; min-height: 0; overflow: auto; }
@@ -1351,7 +1353,7 @@
   .week-item .k-card-specs-line { justify-content: space-between; }
   .week-item-meta {
     margin-top: 7px; display: flex; align-items: center; justify-content: space-between; gap: 6px;
-    font-size: 12px; color: var(--ink-muted); min-width: 0;
+    font-size: 12px; color: var(--ink-secondary); min-width: 0;
   }
 
   /* Tab 3: Flush v1 Kanban */
@@ -1363,7 +1365,7 @@
   .kanban-col.drop-invalid { outline: 2px solid var(--danger); outline-offset: -2px; background: rgba(180, 35, 24, 0.06); }
   .kanban-col-head { height: 47px; min-height: 47px; padding: 0 10px 0 12px; background: var(--bg-sidebar); border-bottom: none; box-shadow: inset 0 -1px 0 var(--border-line); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .kanban-col-title { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .col-count { font-size: 11.5px; font-weight: 600; color: var(--ink-muted); background: var(--bg-input); padding: 1px 7px; border-radius: 9999px; }
+  .col-count { font-size: 11.5px; font-weight: 600; color: var(--ink-secondary); background: var(--bg-input); padding: 1px 7px; border-radius: 9999px; }
   .kanban-collapsed-label { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 12px; font-weight: 600; color: var(--ink-secondary); white-space: nowrap; margin-top: 10px; }
   .kanban-col-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
   .kanban-group { display: flex; flex-direction: column; gap: 8px; margin-bottom: 0; flex-shrink: 0; }
@@ -1379,7 +1381,7 @@
   .kanban-group-left { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
   .kanban-group-chevron { flex-shrink: 0; transition: transform 140ms ease; color: var(--ink-muted); }
   .kanban-group.collapsed .kanban-group-chevron { transform: rotate(-90deg); }
-  .kanban-group-count { font-size: 12px; font-weight: 500; color: var(--ink-muted); flex-shrink: 0; }
+  .kanban-group-count { font-size: 12px; font-weight: 500; color: var(--ink-secondary); flex-shrink: 0; }
   .kanban-group-meta { font-size: 11.5px; font-weight: 550; color: var(--ink-secondary); white-space: nowrap; flex-shrink: 0; }
   .kanban-group-body {
     margin: 0; padding: 0; border-left: none;
@@ -1423,7 +1425,7 @@
   .k-card-finishes { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
   .k-finish-badge { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 9999px; background: var(--sel-bg); color: var(--brand-navy); border: 1px solid rgba(27, 54, 93, 0.14); font-size: 11px; font-weight: 500; line-height: 1.25; }
   html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); color: #93C5FD; border-color: rgba(147, 197, 253, 0.22); }
-  .k-card-ref { margin-top: 8px; display: flex; align-items: center; font-size: 12px; color: var(--ink-muted); min-width: 0; }
+  .k-card-ref { margin-top: 8px; display: flex; align-items: center; font-size: 12px; color: var(--ink-secondary); min-width: 0; }
   .k-card-cust { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .k-card-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
   .k-card-actions .btn { height: 30px; font-size: 12px; line-height: 1.35; width: 100%; border-color: transparent; background: var(--bg-canvas); }
@@ -1444,7 +1446,7 @@
   .rep-monthly-toolbar.hidden { display: none !important; }
   .report-kpi-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 8px; border-bottom: 1px solid var(--border-hairline); background: var(--bg-sidebar); }
   .kpi-box { padding: 8px 10px; border-radius: 6px; background: var(--bg-canvas); border: 1px solid var(--border-hairline); }
-  .kpi-lbl { font-size: 11px; color: var(--ink-muted); }
+  .kpi-lbl { font-size: 11px; color: var(--ink-secondary); }
   .kpi-val { font-size: 15px; font-weight: 650; margin-top: 2px; }
   .arch-tabs-bar {
     display: flex; align-items: center; gap: 3px; flex: 1 1 0; min-width: 0;
@@ -1480,7 +1482,7 @@
   .arch-tab:hover .arch-tab-ico { opacity: 1; }
   .arch-tab-ro {
     display: inline-flex; align-items: center; justify-content: center;
-    width: 15px; height: 15px; flex-shrink: 0; color: var(--ink-muted);
+    width: 15px; height: 15px; flex-shrink: 0; color: var(--ink-secondary);
   }
   .arch-tab.active .arch-tab-ro { color: var(--focus-blue); }
   .arch-tab-label {
@@ -1546,12 +1548,13 @@
   }
   .rp-hero-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 2px 0 8px 0; border-bottom: 1px solid var(--border-hairline); margin-bottom: 4px; }
   .rp-hero-cust { flex: 1; min-width: 0; font-size: 15px; font-weight: 650; border: 1px solid transparent; border-radius: 4px; background: transparent; padding: 3px 6px; margin-left: -6px; outline: none; }
+  .rp-hero-cust::placeholder, .rp-note::placeholder { color: var(--ink-secondary); }
   .rp-hero-cust:hover:not([readonly]) { background: var(--bg-input); }
   .rp-hero-cust:focus:not([readonly]) { background: var(--bg-canvas); border-color: var(--focus-blue); }
 
   .rp-section-sep { height: 1px; background: var(--border-hairline); margin: 6px 0; }
   .prop-row { display: grid; grid-template-columns: 102px 1fr; align-items: center; min-height: 30px; gap: 8px; }
-  .prop-label { font-size: 12px; color: var(--ink-muted); white-space: nowrap; }
+  .prop-label { font-size: 12px; color: var(--ink-secondary); white-space: nowrap; }
   .prop-val-btn, .prop-val-input {
     width: 100%; height: 28px; padding: 0 7px; border-radius: 5px; border: 1px solid transparent; background: transparent;
     color: var(--ink-primary); font-family: inherit; font-size: 12.5px; text-align: left;
@@ -1563,7 +1566,7 @@
   .prop-val-btn:disabled { cursor: default; opacity: 1; }
   .prop-val-static { padding: 0 7px; font-size: 12.5px; color: var(--ink-primary); }
   .dim-grid { display: grid; grid-template-columns: 1fr 1fr auto 52px; gap: 4px; align-items: center; }
-  .dim-unit-static { font-size: 11.5px; color: var(--ink-muted); padding: 0 3px; white-space: nowrap; }
+  .dim-unit-static { font-size: 11.5px; color: var(--ink-secondary); padding: 0 3px; white-space: nowrap; }
   .rp-batch-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; width: 100%; }
   .rp-batch-grid .btn { width: 100%; height: 32px; justify-content: center; line-height: 1.35; }
   .dim-input { width: 100%; height: 26px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--border-hairline); background: var(--bg-canvas); font-size: 12px; text-align: right; outline: none; }
@@ -1611,11 +1614,11 @@
     background-image: linear-gradient(var(--bg-hover), var(--bg-hover));
   }
   .rp-tab-btn:focus-visible::before { box-shadow: 0 0 0 2px var(--focus-blue); }
-  .rp-tab-cnt { font-size: 12px; color: var(--ink-muted); font-weight: 450; }
+  .rp-tab-cnt { font-size: 12px; color: var(--ink-secondary); font-weight: 450; }
   .rp-tab-btn.active .rp-tab-cnt { color: var(--ink-secondary); }
   .rp-hist-section { display: flex; flex-direction: column; gap: 6px; }
   .rp-hist-sec-title {
-    font-size: 11px; font-weight: 600; color: var(--ink-muted);
+    font-size: 11px; font-weight: 600; color: var(--ink-secondary);
     text-transform: uppercase; letter-spacing: 0.03em; padding: 2px 0;
   }
   .rp-hist-list { display: flex; flex-direction: column; gap: 6px; }
@@ -1624,7 +1627,7 @@
     padding: 7px 10px; border-radius: 8px;
     background: var(--bg-subtle); border: 1px solid var(--border-hairline);
   }
-  .rp-hist-empty { font-size: 12px; color: var(--ink-muted); padding: 6px 2px; }
+  .rp-hist-empty { font-size: 12px; color: var(--ink-secondary); padding: 6px 2px; }
 
   .rp-footer { border-top: 1px solid var(--border-hairline); background: var(--bg-sidebar); padding: 8px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
   .rp-footer-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
@@ -1654,13 +1657,14 @@
   /* Popovers & GitHub Column/Suggestions Menus (14px radius, CDS v2) */
   .popover { position: fixed; z-index: 80; min-width: 196px; padding: 6px; border-radius: 14px; background: var(--bg-popover); border: none; box-shadow: var(--shadow-popover); display: none; }
   .popover.open { display: block; }
-  .pop-title { font-size: 11px; font-weight: 600; color: var(--ink-muted); padding: 4px 10px; }
+  .pop-title { font-size: 11px; font-weight: 600; color: var(--ink-secondary); padding: 4px 10px; }
   .pop-item { width: 100%; min-height: 28px; padding: 4px 10px; border-radius: 8px; border: none; background: transparent; color: var(--ink-primary); font-family: inherit; font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; text-align: left; }
   .pop-item:hover:not(:disabled) { background: var(--fill-ghost-hover); }
   .pop-item:disabled { opacity: 0.40; cursor: not-allowed; }
   .pop-item.active { background: var(--fill-ghost-selected); color: var(--ink-primary); font-weight: 600; }
+  .pop-item.active .pop-user-sub { color: var(--ink-primary); }
   .pop-sep { height: 1px; background: var(--border-line-muted); margin: 4px 8px; }
-  .pop-user-sub { font-size: 11px; color: var(--ink-muted); font-weight: 400; }
+  .pop-user-sub { font-size: 11px; color: var(--ink-secondary); font-weight: 400; }
   .pop-tag {
     font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 9999px;
     background: var(--sel-bg); color: var(--focus-blue); white-space: nowrap; flex-shrink: 0;
@@ -4189,7 +4193,7 @@
         <label class="cf-val-row">
           <input type="checkbox" data-cfv="${esc(v)}" ${tempSelected.has(v) ? "checked" : ""} />
           <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(v)}</span>
-          <span class="num" style="color:var(--ink-muted);">(${counts.get(v)})</span>
+          <span class="num" style="color:var(--ink-secondary);">(${counts.get(v)})</span>
         </label>
       `).join("");
       $("cfList").querySelectorAll("[data-cfv]").forEach((cb) => {
@@ -4297,7 +4301,7 @@
         <div class="pop-sep"></div>
         <div class="pop-title" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
           <span>Bố cục giao diện</span>
-          <span id="uiLayoutStatusBadge" class="pop-tag" style="${customized ? "" : "background:var(--bg-input);color:var(--ink-muted);"}">${customized ? "Đã tùy chỉnh" : "Mặc định"}</span>
+          <span id="uiLayoutStatusBadge" class="pop-tag" style="${customized ? "" : "background:var(--bg-input);color:var(--ink-secondary);"}">${customized ? "Đã tùy chỉnh" : "Mặc định"}</span>
         </div>
         <button type="button" class="gh-menu-item" id="saveUiLayoutBtn">
           <span class="gh-menu-left">${saveIco}<span>Lưu bố cục hiện tại</span></span>
@@ -5288,8 +5292,8 @@
             ${distinct.map((v) => {
               const chk = selectedSet.has(stripAccents(v));
               const dot = fm.colKey === "status" ? `<span class="gh-ac-dot" style="width:8px;height:8px;background:${statusDotColorVar(v)};"></span>` : "";
-              return `<label class="cf-val-row"><input type="checkbox" data-ce-chk="${esc(v)}" ${chk ? "checked" : ""} />${dot}<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(v)}</span><span class="num" style="color:var(--ink-muted);">(${counts.get(v)})</span></label>`;
-            }).join("") || `<div style="padding:6px;font-size:12px;color:var(--ink-muted);">Không có giá trị.</div>`}
+              return `<label class="cf-val-row"><input type="checkbox" data-ce-chk="${esc(v)}" ${chk ? "checked" : ""} />${dot}<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(v)}</span><span class="num" style="color:var(--ink-secondary);">(${counts.get(v)})</span></label>`;
+            }).join("") || `<div style="padding:6px;font-size:12px;color:var(--ink-secondary);">Không có giá trị.</div>`}
           </div>
         `;
       } else if (fm.valueType === "number") {
@@ -5303,7 +5307,7 @@
           ${draftExpr === ".." ? `
             <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:6px;align-items:center;">
               <input type="text" class="cf-input num" id="ceNumA" value="${esc(r1 || "0")}" placeholder="Từ" />
-              <span style="color:var(--ink-muted);">..</span>
+              <span style="color:var(--ink-secondary);">..</span>
               <input type="text" class="cf-input num" id="ceNumB" value="${esc(r2 || "20")}" placeholder="Đến" />
             </div>
           ` : `<input type="text" class="cf-input num" id="ceNumA" value="${esc(curStr || "10")}" placeholder="Giá trị..." />`}
@@ -5369,7 +5373,7 @@
         <div class="cf-wrap" style="width:296px;">
           <div class="pop-title" style="padding:0 2px 4px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border-hairline);margin-bottom:4px;">
             <span class="ce-head-title"><span style="width:14px;height:14px;display:inline-flex;color:var(--focus-blue);">${fm.icon}</span><span>Lọc: ${esc(fm.label)}</span></span>
-            <span class="mono" style="font-size:10.5px;color:var(--ink-muted);">${fm.token}</span>
+            <span class="mono" style="font-size:10.5px;color:var(--ink-secondary);">${fm.token}</span>
           </div>
           ${modRows}
           ${valUi}
@@ -5646,7 +5650,7 @@
             const dotHtml = fm.colKey === "status"
               ? `<span class="gh-ac-dot" style="background:${statusDotColorVar(v)};"></span>`
               : (fm.icon || "");
-            return `<button type="button" class="gh-ac-row" data-ac-i="${idx}"><span class="gh-ac-left">${dotHtml}<span>${esc(v)}</span></span><span class="num" style="font-size:11.5px;color:var(--ink-muted);">${counts.get(v)}</span></button>`;
+            return `<button type="button" class="gh-ac-row" data-ac-i="${idx}"><span class="gh-ac-left">${dotHtml}<span>${esc(v)}</span></span><span class="num" style="font-size:11.5px;color:var(--ink-secondary);">${counts.get(v)}</span></button>`;
           }).join("");
           if (vals.length && matchedPresets.length) {
             pinnedRowsHtml = presetRows;
@@ -5665,7 +5669,7 @@
           const maxH = pinnedRowsHtml ? 180 : 240;
           bodyHtml += `<div class="gh-ac-scroll" style="max-height:${maxH}px;overflow-y:auto;">${scrollRowsHtml}</div>`;
         }
-        if (!bodyHtml) bodyHtml = `<div style="padding:8px 12px;font-size:12px;color:var(--ink-muted);">Enter để lọc "${esc(partialRaw)}"</div>`;
+        if (!bodyHtml) bodyHtml = `<div style="padding:8px 12px;font-size:12px;color:var(--ink-secondary);">Enter để lọc "${esc(partialRaw)}"</div>`;
 
         const visualBtnLbl = fm.valueType === "date" ? "Chọn lịch..." : fm.showValueList ? "Chọn nhiều..." : "Tùy chỉnh...";
         openPopover(boxEl, `
@@ -5735,7 +5739,7 @@
       itemsHtml += `<div class="gh-ac-scroll" style="max-height:${maxH}px;overflow-y:auto;">${fieldsHtml}</div>`;
     }
     if (!matchedFields.length && !matchedOps.length && !isExclude && partialNorm) {
-      itemsHtml = `<div style="padding:8px 12px;font-size:12px;color:var(--ink-muted);">Enter để lọc "${esc(partialWord)}"</div>`;
+      itemsHtml = `<div style="padding:8px 12px;font-size:12px;color:var(--ink-secondary);">Enter để lọc "${esc(partialWord)}"</div>`;
     }
 
     openPopover(boxEl, itemsHtml);
@@ -5919,11 +5923,11 @@
     $("dzList").innerHTML = DROPZONE_FILES.length ? DROPZONE_FILES.map((f) => `
       <div class="dz-item ${state.dzSelectedIds.has(f.id) ? "selected" : ""}" data-dz="${f.id}">
         <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(f.name)}</div>
-        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--ink-muted);">
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--ink-secondary);">
           <span>${esc(f.age)}</span><span class="num">${f.mtime}</span>
         </div>
       </div>
-    `).join("") : `<div class="dz-empty" style="padding:18px 10px;text-align:center;color:var(--ink-muted);font-size:12px;">Khay nhập file in trống.</div>`;
+    `).join("") : `<div class="dz-empty" style="padding:18px 10px;text-align:center;color:var(--ink-secondary);font-size:12px;">Khay nhập file in trống.</div>`;
   }
 
   function acceptDroppedFiles(fileList) {
@@ -6504,7 +6508,7 @@
           const mul = dimDivisor();
           const wDisp = Math.round((o.widthMm / mul) * 100) / 100;
           const hDisp = Math.round((o.heightMm / mul) * 100) / 100;
-          return `<td ${tdAttr}><div style="display:flex;align-items:center;gap:4px;"><input type="number" step="any" min="0.01" class="inline-edit-inp num" data-edit-field="widthMm" value="${esc(String(wDisp))}" style="min-width:0;" /><span style="color:var(--ink-muted);font-size:11px;">x</span><input type="number" step="any" min="0.01" class="inline-edit-inp num" data-edit-field="heightMm" value="${esc(String(hDisp))}" style="min-width:0;" /></div></td>`;
+          return `<td ${tdAttr}><div style="display:flex;align-items:center;gap:4px;"><input type="number" step="any" min="0.01" class="inline-edit-inp num" data-edit-field="widthMm" value="${esc(String(wDisp))}" style="min-width:0;" /><span style="color:var(--ink-secondary);font-size:11px;">x</span><input type="number" step="any" min="0.01" class="inline-edit-inp num" data-edit-field="heightMm" value="${esc(String(hDisp))}" style="min-width:0;" /></div></td>`;
         }
         if (c.key === "qty") return `<td ${tdAttr}><input type="number" min="1" class="inline-edit-inp num" data-edit-field="qty" value="${esc(String(o.qty ?? 1))}" /></td>`;
         if (c.key === "due") return `<td ${tdAttr}>${renderDateBtnHtml("inlineEditDue", o.dueDate || TODAY, "Giao dự kiến", 'data-edit-field="dueDate" data-allow-clear="1" style="height:26px;font-size:12px;"')}</td>`;
@@ -6639,7 +6643,7 @@
 
     const colSpanAll = visCols.length + 1;
     if (!rows.length) {
-      tbodyEl.innerHTML = `<tr><td colspan="${colSpanAll}" style="text-align:center;padding:24px;color:var(--ink-muted);">Không có lệnh phù hợp.</td></tr>`;
+      tbodyEl.innerHTML = `<tr><td colspan="${colSpanAll}" style="text-align:center;padding:24px;color:var(--ink-secondary);">Không có lệnh phù hợp.</td></tr>`;
     } else if (groupByCol) {
       const groups = new Map();
       rows.forEach((o) => {
@@ -7006,9 +7010,9 @@
           <button type="button" class="pop-item ${state.ordersScope === o.k ? "active" : ""}" data-ord-scope="${o.k}">
             <span style="display:flex;flex-direction:column;gap:1px;">
               <span>${o.l}</span>
-              ${o.desc ? `<span style="font-size:11px;font-weight:400;color:var(--ink-muted);">${o.desc}</span>` : ""}
+              ${o.desc ? `<span style="font-size:11px;font-weight:400;color:var(--ink-secondary);">${o.desc}</span>` : ""}
             </span>
-            <span class="num" style="font-size:11.5px;color:var(--ink-muted);">${getScopeOrders(o.k).length}</span>
+            <span class="num" style="font-size:11.5px;color:var(--ink-secondary);">${getScopeOrders(o.k).length}</span>
           </button>
         `).join("")}
         <div class="pop-sep"></div>
@@ -7402,7 +7406,7 @@
           <div class="sum-stat-box"><div class="sum-stat-label">Chưa in</div><div class="sum-stat-val num">${unprintedM2.toFixed(1)} m²</div></div>
         </div>
         <div>
-          <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-muted);margin-bottom:4px;"><span>Tiến độ hoàn thành</span><span class="num">${pct}%</span></div>
+          <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-secondary);margin-bottom:4px;"><span>Tiến độ hoàn thành</span><span class="num">${pct}%</span></div>
           <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
         </div>
       </div>
@@ -7461,7 +7465,7 @@
         }).join("")}
         <td class="gh-fill-spacer"></td>
       </tr>
-    `).join("") : `<tr><td colspan="${aCols.length + 1}" style="text-align:center;padding:24px 12px;color:var(--ink-muted);">${isMultiDates ? "Không có đơn phù hợp trong các ngày đã chọn." : "Không có đơn phù hợp trong ngày này."}</td></tr>`;
+    `).join("") : `<tr><td colspan="${aCols.length + 1}" style="text-align:center;padding:24px 12px;color:var(--ink-secondary);">${isMultiDates ? "Không có đơn phù hợp trong các ngày đã chọn." : "Không có đơn phù hợp trong ngày này."}</td></tr>`;
     renderCalendarBatchBar();
   }
 
@@ -7828,7 +7832,7 @@
           `;
         }).join("");
       }
-      if (!colOrders.length) bodyHtml = `<div style="padding:20px 8px;text-align:center;color:var(--ink-muted);font-size:12px;">Không có lệnh phù hợp.</div>`;
+      if (!colOrders.length) bodyHtml = `<div style="padding:20px 8px;text-align:center;color:var(--ink-secondary);font-size:12px;">Không có lệnh phù hợp.</div>`;
 
       return `
         <div class="kanban-col" data-col="${col.key}">
@@ -8164,7 +8168,7 @@
       if (c.key === "orders") return `<td class="align-right num">${r.orders}</td>`;
       if (c.key === "area") return `<td class="align-right num">${formatAreaNum(r.areaM2 * 1_000_000)}</td>`;
       return `<td><span class="badge ${r.tone === "done" ? "badge-done" : "badge-sync"}"><span class="badge-dot"></span><span>${r.div}</span></span></td>`;
-    }).join("")}<td class="gh-fill-spacer"></td></tr>`).join("") : `<tr><td colspan="${state.repSnapCols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-muted);">Không có bản chốt phù hợp.</td></tr>`;
+    }).join("")}<td class="gh-fill-spacer"></td></tr>`).join("") : `<tr><td colspan="${state.repSnapCols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-secondary);">Không có bản chốt phù hợp.</td></tr>`;
 
     renderOrdersQueryTable(ORDERS_VIEWS.repItems);
     setIconBadge("repExportIcoWrap", "repExportBadge", state.repItemSelectedIds.size);
@@ -8328,7 +8332,7 @@
         if (c.key === "area") return `<td class="align-right num">${formatAreaNum(a.areaM2 * 1_000_000)}</td>`;
         return `<td><span class="badge badge-done"><span class="badge-dot"></span><span>${a.sha}</span></span></td>`;
       }).join("")}<td class="gh-fill-spacer"></td></tr>
-    `).join("") : `<tr><td colspan="${lCols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-muted);">Không có gói lưu trữ phù hợp.</td></tr>`;
+    `).join("") : `<tr><td colspan="${lCols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-secondary);">Không có gói lưu trữ phù hợp.</td></tr>`;
 
     const archBatchEl = $("archBatchActions");
     if (archBatchEl) {
@@ -8567,9 +8571,9 @@
             <button type="button" class="pop-item ${isAct ? "active" : ""}" data-arch-preset="${p.k}">
               <span style="display:flex;flex-direction:column;gap:1px;">
                 <span>${esc(p.l)}</span>
-                <span style="font-size:11px;font-weight:400;color:var(--ink-muted);">${esc(p.desc)}</span>
+                <span style="font-size:11px;font-weight:400;color:var(--ink-secondary);">${esc(p.desc)}</span>
               </span>
-              <span class="num" style="font-size:11.5px;color:var(--ink-muted);">${esc(rightText)}</span>
+              <span class="num" style="font-size:11.5px;color:var(--ink-secondary);">${esc(rightText)}</span>
             </button>
           `;
         }).join("")}
@@ -8664,7 +8668,7 @@
               if (editingMatId === m.id && canEdit) {
                 return `<div class="cf-val-row" style="gap:4px;"><input type="text" class="cf-input" id="pcRenameInp" value="${esc(m.name)}" style="height:24px;flex:1;" /><button type="button" class="btn btn-primary" id="pcRenameSave" style="height:24px;padding:0 8px;font-size:11px;">Lưu</button></div>`;
               }
-              const inactiveMark = !m.active ? ` <span style="color:var(--ink-muted);font-size:11px;">(Ngừng dùng)</span>` : "";
+              const inactiveMark = !m.active ? ` <span style="color:var(--ink-secondary);font-size:11px;">(Ngừng dùng)</span>` : "";
               const rowActs = canEdit ? `
                 <span style="display:inline-flex;align-items:center;gap:2px;flex-shrink:0;">
                   <button type="button" class="btn-icon" data-pc-edit="${m.id}" style="width:22px;height:22px;" title="Đổi tên">${pencilIco}</button>
@@ -8672,7 +8676,7 @@
                 </span>
               ` : "";
               return `<div class="cf-val-row" style="justify-content:space-between;gap:6px;"><label style="display:flex;align-items:center;gap:6px;flex:1;min-width:0;cursor:pointer;"><input type="checkbox" data-pc-chk="${m.id}" ${chk ? "checked" : ""} ${!canEdit ? "disabled" : ""} /><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.name)}${inactiveMark}</span></label>${rowActs}</div>`;
-            }).join("") || `<div style="padding:8px;font-size:12px;color:var(--ink-muted);">Không tìm thấy vật liệu.</div>`}
+            }).join("") || `<div style="padding:8px;font-size:12px;color:var(--ink-secondary);">Không tìm thấy vật liệu.</div>`}
           </div>
           ${canEdit ? `
             <div style="display:flex;gap:4px;margin-top:2px;">
@@ -8815,7 +8819,7 @@
           }).join("")}<td class="gh-fill-spacer"></td>
         </tr>
       `;
-    }).join("") : `<tr><td colspan="${cols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-muted);">Không có máy in phù hợp.</td></tr>`) + newPrRowHtml;
+    }).join("") : `<tr><td colspan="${cols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-secondary);">Không có máy in phù hợp.</td></tr>`) + newPrRowHtml;
 
     const selPr = state.prSelectedIds.size;
     $("prBatchBar").classList.toggle("hidden", !canEdit || selPr < 1);
@@ -8852,7 +8856,7 @@
           <td class="gh-fill-spacer"></td>
         </tr>
       `;
-    }).join("") : `<tr><td colspan="${cols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-muted);">Không có gia công phù hợp.</td></tr>`) + newPpRowHtml;
+    }).join("") : `<tr><td colspan="${cols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-secondary);">Không có gia công phù hợp.</td></tr>`) + newPpRowHtml;
 
     const selPp = state.ppSelectedIds.size;
     $("ppBatchBar").classList.toggle("hidden", !canEdit || selPp < 1);
@@ -8943,7 +8947,7 @@
             return `<td class="num cell-muted">${esc(s.expires)}</td>`;
           }).join("")}<td class="gh-fill-spacer"></td>
         </tr>
-      `).join("") : `<tr><td colspan="${cols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-muted);">Không có phiên hoạt động phù hợp.</td></tr>`;
+      `).join("") : `<tr><td colspan="${cols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-secondary);">Không có phiên hoạt động phù hợp.</td></tr>`;
       const selSes = state.catSelectedIds.size;
       const revocableCount = SYSTEM_SESSIONS.filter((s) => state.catSelectedIds.has(s.id) && !s.current).length;
       $("catBatchBar").classList.toggle("hidden", selSes < 1);
@@ -9349,8 +9353,8 @@
 
     const o = state.panelDraft;
     if (!o) {
-      hdrTitle.innerHTML = `<span class="rp-code" style="color:var(--ink-muted);">Chi tiết lệnh</span>`;
-      body.innerHTML = `<div style="padding:32px 16px;text-align:center;color:var(--ink-muted);">Chọn một lệnh để xem chi tiết.</div>`;
+      hdrTitle.innerHTML = `<span class="rp-code" style="color:var(--ink-secondary);">Chi tiết lệnh</span>`;
+      body.innerHTML = `<div style="padding:32px 16px;text-align:center;color:var(--ink-secondary);">Chọn một lệnh để xem chi tiết.</div>`;
       return;
     }
 
@@ -9393,7 +9397,7 @@
               <text x="${(artW / 2).toFixed(1)}" y="${(artH / 2 + 14).toFixed(1)}" text-anchor="middle" fill="var(--ink-secondary)" font-size="11" font-family="var(--font-mono)">${dispW} × ${dispH} ${state.displayDimUnit} · SL ${o.qty}</text>
             </g>
           </svg>
-          <span class="mono" style="position:absolute;top:8px;right:8px;padding:2px 6px;border-radius:4px;background:var(--bg-canvas);border:1px solid var(--border-hairline);font-size:10.5px;font-weight:700;color:var(--brand-navy);">${esc(ext)}</span>
+          <span class="mono" style="position:absolute;top:8px;right:8px;padding:2px 6px;border-radius:4px;background:var(--bg-canvas);border:1px solid var(--border-hairline);font-size:10.5px;font-weight:700;color:var(--navy-text);">${esc(ext)}</span>
         </div>
         <div class="rp-sync-row">
           <span class="badge ${o.ds923 === "Có tệp" ? "badge-done" : "badge-draft"}"><span class="badge-dot"></span><span>DS923+: ${esc(o.ds923)}</span></span>
@@ -9445,7 +9449,7 @@
         <div class="rp-body">
           <div class="rp-hero-row">
             ${ro ? `<span style="font-size:15px;font-weight:650;">${esc(o.customer)}</span>` : `<input class="rp-hero-cust" id="rpCustInput" type="text" value="${esc(o.customer)}" placeholder="Tên khách hàng..." />`}
-            <span class="num" id="rpAreaReadout" style="font-size:15px;font-weight:700;color:var(--brand-navy);white-space:nowrap;">${formatArea(areaMm2)}</span>
+            <span class="num" id="rpAreaReadout" style="font-size:15px;font-weight:700;color:var(--navy-text);white-space:nowrap;">${formatArea(areaMm2)}</span>
           </div>
 
           <div class="prop-row">
@@ -9455,7 +9459,7 @@
           ${dueErr ? `<div class="prop-error">${dueErr}</div>` : ""}
           <div class="prop-row">
             <span class="prop-label">Ngày nhận</span>
-            <span class="prop-val-static num" style="color:var(--ink-muted);">${formatDateVN(o.received)}</span>
+            <span class="prop-val-static num" style="color:var(--ink-secondary);">${formatDateVN(o.received)}</span>
           </div>
           ${o.status === "done" ? `
           <div class="prop-row">
@@ -9491,7 +9495,7 @@
               ${FINISHES.filter((f) => !ro || o.finishes.includes(f.name)).map((f) => {
                 const on = o.finishes.includes(f.name);
                 return `<button type="button" class="pp-chip ${on ? "active" : ""} ${ro ? "ro" : ""}" data-pp="${esc(f.name)}" ${ro ? "disabled" : ""}>${esc(f.name)}</button>`;
-              }).join("") || `<span class="prop-val-static" style="color:var(--ink-muted);">Không có</span>`}
+              }).join("") || `<span class="prop-val-static" style="color:var(--ink-secondary);">Không có</span>`}
             </div>
           </div>
 
@@ -9503,7 +9507,7 @@
           </div>
           <div class="prop-row">
             <span class="prop-label">Phụ trách</span>
-            <span class="prop-val-static" style="color:var(--ink-muted);">${esc(o.assignee)}</span>
+            <span class="prop-val-static" style="color:var(--ink-secondary);">${esc(o.assignee)}</span>
           </div>
           ${state.role === "manager" ? `<div class="prop-row"><span class="prop-label">Nguồn thao tác</span><span class="prop-val-static" style="font-size:12px;color:var(--ink-secondary);">${esc(ZONE_LABEL[o.zone] || o.zone)}</span></div>` : ""}
           <div class="prop-row" style="align-items:start;">

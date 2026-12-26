@@ -1,0 +1,11 @@
+{
+  "endpoint": "GET /api/auth/me",
+  "response": {
+    "device_id": "string",
+    "display_name": "string",
+    "expires_at": "integer",
+    "role_code": "string",
+    "session_id": "integer",
+    "username": "string"
+  }
+}

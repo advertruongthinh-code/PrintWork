@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"node (Join-Path (git rev-parse --show-toplevel) 'scripts/tooling/pre-tool-guard.mjs') --provider codex\"",
+            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"node (Join-Path (git rev-parse --show-toplevel) 'scripts/tooling/pre-tool-guard.mjs') --provider codex --require-config\"",
             "timeout": 15
           }
         ]

@@ -1172,6 +1172,27 @@
   <data name="Office_LogoutDirty" xml:space="preserve"><value>Có thay đổi chưa lưu. Bỏ thay đổi và đăng xuất?</value></data>
   <data name="Office_StreamLost" xml:space="preserve"><value>Mất liên lạc với PrintWork trên máy này, đang nối lại. Dữ liệu có thể đã cũ.</value></data>
   <data name="Office_ExportEmpty" xml:space="preserve"><value>Bảng không có lệnh nào để xuất Excel.</value></data>
+  <data name="Office_PublishFile" xml:space="preserve"><value>Cần gắn tệp in trước khi phát hành.</value></data>
+  <data name="Office_PublishIncomplete" xml:space="preserve"><value>Lệnh {0} chưa đủ thông tin để phát hành, chưa gửi gì.</value></data>
+  <data name="Office_PublishMissing" xml:space="preserve"><value>Chưa gửi, còn thiếu: {0}</value></data>
+  <data name="Office_PublishReceived" xml:space="preserve"><value>Cần có ngày nhận trước khi phát hành. Sửa ở cột Ngày nhận trong bảng lệnh.</value></data>
+  <data name="Office_PublishRequired" xml:space="preserve"><value>Cần có {0} trước khi phát hành.</value></data>
+  <data name="Office_PublishSkipped" xml:space="preserve"><value>{0} lệnh khác còn thiếu thông tin và sẽ không được gửi.</value></data>
+  <data name="Office_ExportFilterError" xml:space="preserve"><value>Bộ lọc đang gõ có lỗi nên chưa áp dụng. Sửa hoặc xóa điều kiện rồi xuất Excel.</value></data>
+  <data name="Office_FilterNotApplied" xml:space="preserve"><value>Bộ lọc này chưa áp dụng, bảng vẫn theo điều kiện trước. Xuất Excel và thao tác hàng loạt tạm khóa.</value></data>
+  <data name="Office_DupWaiting" xml:space="preserve"><value>chưa có kết quả nhân bản, xem dòng báo trên bảng.</value></data>
+  <data name="Office_CatalogsDown" xml:space="preserve"><value>Chưa đọc được danh mục máy in, vật liệu và gia công nên bảng có thể thiếu tên.</value></data>
+  <data name="Office_PickRejected" xml:space="preserve"><value>{0} tệp không vào được khay</value></data>
+  <data name="Office_PickWhy_directory_not_allowed" xml:space="preserve"><value>là thư mục, chỉ nhận tệp</value></data>
+  <data name="Office_PickWhy_forbidden_system_segment" xml:space="preserve"><value>nằm trong thư mục hệ thống</value></data>
+  <data name="Office_PickWhy_invalid_path" xml:space="preserve"><value>tên hoặc đường dẫn không hợp lệ</value></data>
+  <data name="Office_PickWhy_not_found" xml:space="preserve"><value>không còn trong XuatFile</value></data>
+  <data name="Office_PickWhy_outside_xuat_file" xml:space="preserve"><value>nằm ngoài XuatFile</value></data>
+  <data name="Office_PickWhy_unsupported_extension" xml:space="preserve"><value>không phải tệp in được hỗ trợ</value></data>
+  <data name="Office_AgendaSort" xml:space="preserve"><value>Sắp xếp theo {0}</value></data>
+  <data name="Office_SuggestCount" xml:space="preserve"><value>{0} gợi ý. Dùng phím mũi tên để chọn.</value></data>
+  <data name="Office_CalendarFilter" xml:space="preserve"><value>Đang lọc: {0}</value></data>
+  <data name="Office_CalendarFilterClear" xml:space="preserve"><value>Bỏ lọc máy in {0}</value></data>
   <data name="Err_file_missing" xml:space="preserve"><value>Không tìm thấy tệp tại đường dẫn đã lưu.</value></data>
   <data name="Err_smb_unreachable" xml:space="preserve"><value>Chưa mở được thư mục mạng. Kiểm tra kết nối tới NAS rồi thử lại.</value></data>
   <data name="Err_export_write_failed" xml:space="preserve"><value>Chưa lưu được tệp Excel. Đóng tệp nếu đang mở hoặc chọn nơi lưu khác.</value></data>

@@ -49,7 +49,7 @@ async function setInput(id, text) {
   await typeText(page, text);
 }
 const saveDisabled = () => page.eval(q("#rpSaveBtn") + ".disabled");
-const dialogOpen = () => waitFor("!" + q("#pwConfirmModal") + ".classList.contains('hidden')", "dialog");
+const dialogOpen = () => waitFor(q("#pwConfirmModal") + ".contains(document.activeElement)", "dialog");
 async function saveWithReason() {
   await clickSelector(page, "#rpSaveBtn");
   await dialogOpen();

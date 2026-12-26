@@ -347,7 +347,7 @@ export function createAdminMock(fixture, office, url) {
     }
 
     // ----- Catalogs -----
-    if (path === "/local/api/catalogs" && req.method === "GET") {
+    if (path === "/local/api/catalogs" && req.method === "GET" && !office.faults.catalogs) {
       return send(res, 200, state.catalogs);
     }
 

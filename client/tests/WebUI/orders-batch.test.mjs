@@ -10,7 +10,7 @@ after(async () => { if (app) await app.close(); });
 const rows = async () => (await app.orders()).rows;
 const batches = async () => (await app.control({})).writes.filter((w) => w.path.includes("/batch/"));
 const confirmDialog = async () => {
-  await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "confirm");
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "confirm");
   await app.click("#pwConfirmCard .btn-primary, #pwConfirmCard .btn-danger");
 };
 const sentBatches = (n) => app.until(async () => { const b = await batches(); return b.length === n ? b : null; }, n + " batch requests");
@@ -25,10 +25,16 @@ const pick = async (status) => {
   await app.key("ArrowDown");
   await app.key("a", { ctrl: true });
 };
+// The generated drafts have no operator, so the server would refuse to publish them.
+const fillDrafts = async () => {
+  await app.control({ fill_drafts: true, event: "local.refresh", data: { scope: "orders", generation: 40 } });
+  await app.until(() => app.eval("import('/js/core/store.js').then(({ store }) => store.rows.some((r) => r.status === 'draft' && r.performer === 'An'))"), "drafts filled");
+};
 const state = async (action) => { await app.click("#ordBatchStateBtn"); await app.click('#sharedPopover [data-batch="' + action + '"]'); };
 
 test("publish goes out in chunks of 50 and clears the selection", async () => {
   await app.open({ rows: 600 });
+  await fillDrafts();
   await pick("draft");
   assert.equal(await selected(), 120);
   await app.click("#ordBatchPublishBtn");
@@ -57,6 +63,7 @@ test("complete: a 200 with a conflict inside keeps just that row selected and na
 
 test("no answer: nothing more is sent and the rows stay selected", async () => {
   await app.open({ rows: 600 });
+  await fillDrafts();
   await pick("draft");
   await app.control({ faults: { batch: 2 } }); // the second batch request fails
   await app.click("#ordBatchPublishBtn");
@@ -68,10 +75,12 @@ test("no answer: nothing more is sent and the rows stay selected", async () => {
 
 test("assign an operator by typing an account; change printer lists the active printers", async () => {
   await app.open({ rows: 60, actor: "mgr-1" });
+  await fillDrafts();
   await pick("draft");
   await app.click("#ordBatchPerformerBtn");
   await app.type("tho.moi");
   await app.key("Enter");
+  await confirmDialog();
   const [sent] = await sentBatches(1);
   assert.equal(sent.path.split("/").pop(), "patch-fields");
   assert.deepEqual([sent.body.performer_username, sent.body.performer_display_name, sent.body.reason_code], ["tho.moi", "tho.moi", null]);
@@ -80,12 +89,13 @@ test("assign an operator by typing an account; change printer lists the active p
   await app.click("#ordBatchPrinterBtn");
   assert.equal(await app.eval("document.querySelectorAll('#sharedPopover [data-pick]').length"), 4);
   await app.click('#sharedPopover [data-pick="4"]');
+  await confirmDialog();
   assert.equal((await sentBatches(2))[1].body.printer_id, 4);
 });
 
 test("duplicate, cancel, soft delete and delete drafts reach their own routes", async () => {
   await app.open({ rows: 60 });
-  for (const [status, action, delta] of [["draft", "duplicate", 12], ["ready", "cancel", 0], ["done", "soft-delete", -12], ["draft", "delete-drafts", -24]]) {
+  for (const [status, action, delta] of [["draft", "duplicate", 12], ["ready", "cancel", 0], ["cancelled", "soft-delete", -24], ["draft", "delete-drafts", -24]]) {
     const count = (await rows()).length;
     const n = (await batches()).length;
     await pick(status);
@@ -115,6 +125,7 @@ test("duplicate batches without a result show above the table; only an uncertain
 
 test("duplicating orders of a waiting batch needs a second, explicit yes", async () => {
   await app.open({ rows: 60 });
+  await fillDrafts();
   await pick("draft");
   const n = (await rows()).length;
   await app.control({ duplicates: [batchOf("op-1", "pending", [(await rows()).find((r) => r.status === "draft").id])] });
@@ -124,7 +135,7 @@ test("duplicating orders of a waiting batch needs a second, explicit yes", async
     await state("duplicate");
     const first = await app.until(message, "first question");
     await app.click("#pwConfirmCard .btn-primary");
-    await app.until(async () => { const m = await message(); return m && m !== first; }, "second question");
+    await app.until(async () => { const m = await message(); return m && m !== first && app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"); }, "second question");
     assert.equal((await batches()).length, before + 1);
     if (!yes) {
       await app.key("Escape");
@@ -153,6 +164,7 @@ test("a replayed batch names the orders that failed and why; a refused one gives
 
 test("after a reload the batch bar sends the revisions now on screen", async () => {
   await app.open({ rows: 60 });
+  await fillDrafts();
   await pick("draft");
   const one = (await rows()).find((r) => r.status === "draft");
   await app.control({ order: { id: one.id, customer_name: "Khach moi doi" }, event: "local.refresh", data: { scope: "orders", generation: 99 } });
@@ -168,6 +180,7 @@ test("an unreadable list of waiting batches is shown and keeps duplicating close
   await app.open({ rows: 60 });
   await app.control({ faults: { unreadable: true }, event: "duplicates", data: { succeeded: [], failed: [], last_error: "duplicate_pending_unreadable" } });
   await app.until(() => app.eval("Boolean(document.querySelector('[data-notice=dup-unreadable]'))"), "unreadable");
+  await fillDrafts();
   await pick("draft");
   const closed = async () => { await app.click("#ordBatchStateBtn"); const off = await app.eval("document.querySelector('#sharedPopover [data-batch=duplicate]').disabled"); await app.key("Escape"); return off; };
   assert.equal(await closed(), true);
@@ -175,4 +188,13 @@ test("an unreadable list of waiting batches is shown and keeps duplicating close
   await app.click("[data-notice=dup-unreadable] button");
   await app.until(() => app.eval("!document.querySelector('[data-notice=dup-unreadable]')"), "readable");
   assert.equal(await closed(), false);
+});
+
+test("a reload leaves the buttons of the batch bar in place", async () => {
+  await app.open({ rows: 60 });
+  await pick("ready");
+  await app.eval("(window.qaButton = document.getElementById('ordBatchStateBtn'), true)");
+  await app.control({ order: { id: (await rows()).find((r) => r.status === "ready").id, customer_name: "Khach moi doi" }, event: "local.refresh", data: { scope: "orders", generation: 91 } });
+  await app.until(() => app.eval("document.getElementById('ordersTbody').textContent.includes('Khach moi doi')"), "reloaded");
+  assert.equal(await app.eval("window.qaButton === document.getElementById('ordBatchStateBtn')"), true);
 });

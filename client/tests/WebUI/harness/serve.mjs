@@ -101,7 +101,7 @@ function resetOffice(dataset, actorId, theme, url) {
     orders: dataset === "fixture" ? fixture.orders.map((o) => Object.assign({}, o)) : office2000.map((o) => Object.assign({}, o)),
     today: dataset === "fixture" ? fixture.todayIso : "2026-12-16",
     generation: 1,
-    faults: {},
+    faults: { catalogs: Boolean(url) && url.searchParams.has("catalogsDown") },
     duplicates: [],
     update: url && url.searchParams.has("update") ? { state: url.searchParams.get("update"), min_supported_version: "0.9.0", latest_version: "0.9.2", can_retry: true } : {},
     writes: [],
@@ -129,7 +129,9 @@ function listResponse(orders, all) {
   });
   const unsynced = Boolean(office.faults.unsynced);
   const complete = !truncated && !unsynced;
-  return { load_id: complete ? (all ? "orders-" : "order-statistics-") + office.generation : null, generation: office.generation, complete, truncated, unsynced, rows };
+  const names = office.faults.catalogs ? { catalogs_unavailable: true } : {};
+  if (office.faults.catalogs) rows.forEach((r) => Object.assign(r, { printer: null, material: null, finishes: [] }));
+  return { ...names, load_id: complete ? (all ? "orders-" : "order-statistics-") + office.generation : null, generation: office.generation, complete, truncated, unsynced, rows };
 }
 const push = (event, data) => streams.forEach((s) => s.write("event: " + event + "\ndata: " + JSON.stringify(data || {}) + "\n\n"));
 const ALERT_KIND = { reopen: "order_reopened", cancel: "order_cancelled", "change-printer": "printer_changed", "replace-file": "file_replaced" };
@@ -150,7 +152,7 @@ function announce(ids, action, batch) {
   loud.forEach((id) => push("order_urgent_alert", { order_id: id, alert_kind: ALERT_KIND[action], event_id: id * 100 + office.generation, target_username: null }));
   say("orders_changed", ids.filter((id) => !loud.includes(id)));
 }
-const reply = (o) => Object.assign(detailFor(o), { row: listResponse([o]).rows[0] });
+const reply = (o) => Object.assign(detailFor(o), office.faults.catalogs ? { catalogs_unavailable: true } : {}, { row: listResponse([o]).rows[0] });
 // Period rule of spec section 7: done by done_at day, other statuses by received_date (UTC+7).
 function inPeriod(o, from, through) {
   const day = o.status === "done" && o.done_at ? new Date(o.done_at + 7 * 3600000).toISOString().slice(0, 10) : o.received_date;
@@ -234,12 +236,17 @@ async function officeApi(req, res, path, url) {
     if (adminHandled !== null) return adminHandled;
   }
   if (path === "/local/api/catalogs") {
+    if (office.faults.catalogs) return send(res, 503, { error_code: "server_unavailable", message: "Err_server_unavailable" });
     const names = office.dataset === "fixture" ? null : { printers: OFFICE_PRINTERS, materials: OFFICE_MATERIALS, post_processes: OFFICE_POST };
     if (!names) return send(res, 200, fixture.catalogs);
     const mk = (list, p) => list.map((name, i) => ({ id: i + 1, name, active: true, read_token: p + (i + 1), delete_action: "archived" }));
     return send(res, 200, { printers: mk(names.printers, "qa-p").map((p, i) => Object.assign(p, { max_width_mm: PRINTER_WIDTH_MM[i] })), materials: mk(names.materials, "qa-m"), post_processes: mk(names.post_processes, "qa-pp"), printer_materials: PRINTER_MATERIALS });
   }
-  if (path === "/local/api/dropzone/files" && req.method === "GET") return send(res, 200, { items: office.dropzone });
+  if (path === "/local/api/dropzone/files" && req.method === "GET") {
+    const items = office.dropzone; // read before the delay, so a delayed answer is really an old one
+    if (office.faults.tray) await new Promise((r) => setTimeout(r, office.faults.tray.delay_ms));
+    return send(res, 200, { items });
+  }
   if (path === "/local/api/dropzone/files/remove") {
     const body = await readBody(req);
     const drop = new Set(Array.isArray(body.rel_paths) ? body.rel_paths : []);
@@ -248,7 +255,7 @@ async function officeApi(req, res, path, url) {
     push("local.refresh", { scope: "dropzone", generation: ++office.generation });
     return send(res, 200, { removed, skipped_attached: Array.from(drop).filter((p) => !removed.includes(p)), items: office.dropzone });
   }
-  if (path === "/local/api/dropzone/pick") return send(res, 204, "");
+  if (path === "/local/api/dropzone/pick") return office.picked ? send(res, 200, Object.assign({ added: [], already_present: [], items: office.dropzone }, office.picked)) : send(res, 204, "");
   if (path === "/local/api/smb/open") {
     office.writes.push({ method: req.method, path, body: await readBody(req) });
     return send(res, 204, "");
@@ -260,6 +267,7 @@ async function officeApi(req, res, path, url) {
   if (path === "/local/api/orders/batch-draft") {
     const body = await readBody(req);
     office.writes.push({ method: req.method, path, body });
+    if (office.faults.draft) await new Promise((r) => setTimeout(r, office.faults.draft.delay_ms));
     if (!Array.isArray(body.dropzone_rel_paths) || !body.common) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
     const items = body.dropzone_rel_paths.map((rel) => {
       const id = Math.max(...office.orders.map((o) => o.id)) + 1;
@@ -294,10 +302,11 @@ async function officeApi(req, res, path, url) {
     return send(res, 200, out);
   }
   const detail = /^\/local\/api\/orders\/(\d+)(?:\/([a-z-]+))?$/.exec(path);
-  if (detail && req.method !== "GET" && detail[2] !== "seen") {
+  if (detail && req.method !== "GET") {
     const o = office.orders.find((x) => x.id === Number(detail[1]));
     const body = await readBody(req);
     office.writes.push({ method: req.method, path, body });
+    if (detail[2] === "seen") return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" }); // operators only, as the server
     const save = office.faults.save; // {status, error_code, times, delay_ms} for single-order writes
     if (save && save.delay_ms) await new Promise((r) => setTimeout(r, save.delay_ms));
     if (save && save.status && save.times-- > 0) return send(res, save.status, { error_code: save.error_code, message: "Err_" + save.error_code });
@@ -321,7 +330,7 @@ async function officeApi(req, res, path, url) {
     const o = found && JSON.parse(JSON.stringify(found));
     if (fault.delay_ms) await new Promise((r) => setTimeout(r, fault.delay_ms));
     if (fault.status) return send(res, fault.status, { error_code: fault.error_code, message: "Err_" + fault.error_code });
-    return o ? send(res, 200, detailFor(o)) : send(res, 404, { error_code: "not_found", message: "Err_not_found" });
+    return o ? send(res, 200, reply(o)) : send(res, 404, { error_code: "not_found", message: "Err_not_found" });
   }
   const seen = /^\/local\/api\/orders\/(\d+)\/seen$/.exec(path);
   if (seen) {
@@ -345,7 +354,7 @@ async function workshopApi(req, res, path) {
     office.loads.push(path);
     const load = office.faults.load;
     if (load && load.status && load.times-- > 0) return send(res, load.status, { error_code: load.error_code, message: "Err_" + load.error_code });
-    return send(res, 200, workshop.board(office));
+    return send(res, 200, Object.assign(workshop.board(office), { catalogs_unavailable: office.faults.catalogs }));
   }
   if (path === "/local/api/workshop/outbox") return send(res, 200, workshop.outbox(office));
   const gone = /^\/local\/api\/workshop\/outbox\/(\d+)\/dismiss$/.exec(path);
@@ -451,6 +460,10 @@ const server = http.createServer(async (req, res) => {
       const o = office.orders.find((x) => x.id === c.order.id);
       Object.assign(o, c.order, { revision: (o.revision || 1) + 1 });
     }
+    if (c.catalogs_down !== undefined) office.faults.catalogs = c.catalogs_down;
+    if (c.fill_drafts) office.orders.filter((o) => !o.published_at).forEach((o) => { // ready to publish; the generated drafts have no operator
+      Object.assign(o, { performer_username: "an.nv", performer_display_name: "An", received_date: o.received_date || office.today });
+    });
     if (c.faults) office.faults = c.faults;
     if (c.urgent) office.urgent = new Set(c.urgent); // ids
     if (c.offline === true) office.saved = JSON.parse(JSON.stringify(office.orders));
@@ -462,6 +475,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (c.workshop) tellWorkshop(); // the server or the file watcher changed something
     if (c.update) office.update = c.update; // fields over GET update/status
+    if (c.picked) office.picked = c.picked; // {rejected: [{rel_path, reason}]}: what the file dialog leads to
     if (c.duplicates) office.duplicates = c.duplicates;
     if (c.event === "session_revoked") office.signedOut = true;
     if (c.signed_out) Object.assign(office, { signedOut: true, noPage: true }); // the first load after it brings nothing

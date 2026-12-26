@@ -1,6 +1,7 @@
 // "Khay nhap file in": 164 px bottom tray, pinned or hover-peek, multi-select, remove, batch draft from selection.
-import { API, $, t, el, clear, call, errorText, store, loadDropzone, isoFromMs, time12, fmtShort } from "../core/store.js";
+import { API, $, t, el, clear, call, errorText, store, setTray, loadDropzone, isoFromMs, time12, fmtShort } from "../core/store.js";
 import { showToast, requestConfirm } from "../core/confirm-modal.js";
+import { setNotice } from "../core/notice-bar.js";
 
 const STATE_LABEL = {
   ready: () => t("Dropzone_ready"),
@@ -8,6 +9,15 @@ const STATE_LABEL = {
   attached: () => t("Dropzone_attached"),
   stale_gt_7d: () => t("Dropzone_stale_gt_7d"),
   missing: () => t("Dropzone_missing")
+};
+
+// Why Core or the server kept a picked file out of the tray.
+const REFUSED = {
+  directory_not_allowed: () => t("Office_PickWhy_directory_not_allowed"),
+  outside_xuat_file: () => t("Office_PickWhy_outside_xuat_file"),
+  forbidden_system_segment: () => t("Office_PickWhy_forbidden_system_segment"),
+  unsupported_extension: () => t("Office_PickWhy_unsupported_extension"),
+  not_found: () => t("Office_PickWhy_not_found")
 };
 
 export function initDropzone(app) {
@@ -123,7 +133,7 @@ export function initDropzone(app) {
     const res = await call("POST", API.dropzoneRemove, { rel_paths: paths });
     if (!res.ok) { showToast(errorText(res)); return; }
     sel.clear();
-    if (Array.isArray(res.data.items)) { store.dropzone = res.data.items; render(); } else await loadDropzone();
+    if (Array.isArray(res.data.items)) setTray(res.data.items); else await loadDropzone();
     // Files attached to a draft stay in the tray (skipped_attached).
     const removed = Array.isArray(res.data.removed) ? res.data.removed.length : paths.length;
     showToast(removed ? t("Office_FilesRemoved", removed) : t("Dropzone_attached"));
@@ -134,14 +144,23 @@ export function initDropzone(app) {
   async function pick() {
     const res = await call("POST", API.dropzonePick);
     if (!res.ok) { showToast(errorText(res)); return; }
-    if (Array.isArray(res.data.items)) { store.dropzone = res.data.items; render(); }
+    if (Array.isArray(res.data.items)) setTray(res.data.items);
+    const refused = res.data.rejected || [];
+    setNotice("tray", refused.length ? {
+      tab: "orders", danger: true, text: t("Office_PickRejected", refused.length),
+      detail: refused.map((f) => baseName(f.rel_path) + ": " + (REFUSED[f.reason] || (() => t("Office_PickWhy_invalid_path")))()).join(" \u00b7 "),
+      actions: [[t("Btn_Close"), () => setNotice("tray", null)]]
+    } : null);
   }
   $("dzList").addEventListener("dblclick", (e) => { if (!e.target.closest(".dz-item")) pick(); });
 
-  $("newOrderBtn").addEventListener("click", async () => {
+  const draftBtn = $("newOrderBtn");
+  draftBtn.addEventListener("click", async () => {
     if (!sel.size) { showToast(t("Office_SelectTrayFiles")); return; }
     const paths = Array.from(sel);
+    draftBtn.disabled = true; // a second click would ask for the same drafts again
     const res = await call("POST", API.batchDraft, { dropzone_rel_paths: paths, common: {} });
+    draftBtn.disabled = false;
     if (!res.ok) { showToast(errorText(res)); return; }
     sel.clear();
     await loadDropzone();

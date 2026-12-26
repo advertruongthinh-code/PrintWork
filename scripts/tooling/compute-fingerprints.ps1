@@ -132,6 +132,7 @@ function Get-PrintWorkVerifyFingerprint {
     (Join-Path (Join-Path $RepoRoot 'tests') 'tooling'),
     (Join-Path (Join-Path $RepoRoot '.agents') 'hooks'),
     (Join-Path $RepoRoot '.githooks'),
+    (Join-Path $RepoRoot 'contracts'),
     (Join-Path $RepoRoot 'installer')
   )
 

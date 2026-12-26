@@ -3,6 +3,7 @@ import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, lo
 import { createTable } from "../core/table-controller.js";
 import { openPopover, closePopover, popoverOpen, popItem, popTitle, popSep, showToast } from "../core/confirm-modal.js";
 import { setNotice, partialNotice } from "../core/notice-bar.js";
+import { openMenu, announce } from "../core/popover-menu.js";
 import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import { ORDER_FILTER_FIELDS, compile, serialize } from "../gh-filter-engine.js";
@@ -112,7 +113,7 @@ export function initOrders(app) {
     onSaved: (id) => app.views.inspector.touched([id]), // the row itself came with the answer
     onStale: (id) => { reload(); app.views.inspector.touched([id]); }
   });
-  const batch = createBatchBar({ bar: $("ordersBatchActions"), table, wrap, reload, isManager });
+  const batch = createBatchBar({ bar: $("ordersBatchActions"), table, wrap, reload, isManager, locked: () => notApplied });
   const menus = {
     table, cols, wrap, label: (c) => colLabel(c.key),
     openFilter: (col, btn) => openColumnFilter(col, btn),
@@ -266,6 +267,15 @@ export function initOrders(app) {
     line.appendChild(el("span", null, t("Office_FilterErrAt", msg, offset + 1)));
     openPopover(box, line, { minWidth: box.offsetWidth, markAnchor: false });
   }
+  // From a refused query until it is fixed or dropped the table still shows the condition before it: nothing may leave on it.
+  let notApplied = false;
+  function setNotApplied(on) {
+    if (on === notApplied) return;
+    notApplied = on;
+    setNotice("orders-filter", on ? { tab: "orders", danger: true, text: t("Office_FilterNotApplied") } : null);
+    syncExportBadge();
+    batch.render(selected);
+  }
   function clearFilterError() {
     box.classList.remove("is-error");
     delete box.dataset.errorCode;
@@ -275,7 +285,7 @@ export function initOrders(app) {
   // Commits the typed text: whole query (chips + input) recompiles; error offset is reported within the input.
   function commitInput() {
     const typed = input.value.trim();
-    if (!typed) { closePopover(); return; }
+    if (!typed) { setNotApplied(false); closePopover(); return; }
     const head = serialize(tokens);
     const res = compileFilter(head ? head + " " + typed : typed);
     if (!res.ok) {
@@ -283,9 +293,11 @@ export function initOrders(app) {
       const raw = input.value;
       const lead = raw.length - raw.trimStart().length;
       showFilterError(res.code, Math.max(0, res.offset - base + lead));
+      setNotApplied(true);
       return;
     }
     clearFilterError();
+    setNotApplied(false);
     input.value = "";
     closePopover();
     setTokens(res.tokens);
@@ -381,6 +393,9 @@ export function initOrders(app) {
     const b = el("button", "gh-ac-row");
     b.type = "button";
     b.dataset.acI = String(acActions.length);
+    b.id = "ordersAc" + acActions.length;
+    b.setAttribute("role", "option");
+    b.tabIndex = -1; // the input keeps the focus and names the current row
     acActions.push(act);
     const left = el("span", "gh-ac-left");
     if (iconNode) left.appendChild(iconNode);
@@ -422,7 +437,7 @@ export function initOrders(app) {
     acIdx = -1;
     const nodes = [];
     const mSpec = cur.match(/^(no|has):(\S*)$/i);
-    const mVal = cur.match(/^(-?)([a-z0-9_]+):((?:(?:"[^"]*"|[^\s,]+)\s*,\s*)*)("[^"]*|[^\s",]*)$/i);
+    const mVal = cur.match(/^(-?)([a-z0-9_]+):((?:(?:=?"[^"]*"|[^\s,]+)\s*,\s*)*)("[^"]*|[^\s",]*)$/i);
     if (mSpec) {
       const mod = mSpec[1].toLowerCase();
       const p = norm(mSpec[2]);
@@ -436,9 +451,10 @@ export function initOrders(app) {
       const f = fields.find((x) => x.token === mVal[2].toLowerCase());
       const prevRaw = mVal[3] || "";
       const partial = norm((mVal[4] || "").replace(/^"/, ""));
-      const prev = new Set(prevRaw.split(",").map((x) => norm(x.replace(/"/g, "").trim())).filter(Boolean));
-      const quote = (v) => (/[\s,"]/.test(v) ? "\"" + v.replace(/"/g, "\\\"") + "\"" : v);
-      const pick = (v, space) => replace((neg ? "-" : "") + f.token + ":" + prevRaw + quote(v) + (space === false ? "" : " "));
+      const prev = new Set(prevRaw.split(",").map((x) => norm(x.replace(/["=]/g, "").trim())).filter(Boolean));
+      // A name is picked whole: "Decal 30" must not bring "Decal 300", and brackets need the quotes. Keys and versions are whole already.
+      const exact = (v) => (labels[f.colKey] || f.colKey === "version" ? v : "=\"" + v.replace(/[\\"]/g, "\\$&") + "\"");
+      const pick = (v, space) => replace((neg ? "-" : "") + f.token + ":" + prevRaw + v + (space === false ? "" : " "));
       const presets = [];
       if (f.meRoles && store.user && f.meRoles.indexOf(store.user.role) >= 0) presets.push([ico("user-check", 15), t("Office_Me", store.user.display_name || store.user.username), "@me", () => pick("@me")]);
       if (f.valueType === "date") {
@@ -463,7 +479,7 @@ export function initOrders(app) {
       const shownPresets = presets.filter((p) => !partial || norm(p[1]).includes(partial) || String(p[2]).toLowerCase().includes(partial));
       const title = popTitle((neg ? t("Office_Exclude") + " \u00b7 " : "") + colLabel(f.colKey));
       nodes.push(title);
-      const valRows = vals.map((v) => acRow(f.colKey === "status" ? dot(v) : ico("f-" + f.colKey, 15), valueLabel(f.colKey, v), null, () => pick(v), counts.get(v)));
+      const valRows = vals.map((v) => acRow(f.colKey === "status" ? dot(v) : ico("f-" + f.colKey, 15), valueLabel(f.colKey, v), null, () => pick(exact(v)), counts.get(v)));
       const presetRows = shownPresets.map((p) => acRow(p[0], p[1], p[2], p[3]));
       if (presetRows.length && valRows.length) {
         const pinned = el("div", "gh-ac-pinned");
@@ -499,8 +515,16 @@ export function initOrders(app) {
       if (sc.childNodes.length) nodes.push(sc);
       else if (cur) nodes.push(el("div", "pw-ac-hint", t("Office_EnterToFilter", cur)));
     }
+    const pop = $("sharedPopover");
     openPopover(box, nodes, {
       markAnchor: false,
+      onClose: () => {
+        delete pop.dataset.popKind;
+        pop.removeAttribute("role");
+        pop.removeAttribute("aria-label");
+        input.setAttribute("aria-expanded", "false");
+        input.removeAttribute("aria-activedescendant");
+      },
       place: (pop) => {
         const r = box.getBoundingClientRect();
         pop.style.setProperty("min-width", "296px");
@@ -508,13 +532,19 @@ export function initOrders(app) {
         pop.style.setProperty("top", r.bottom + 4 + "px");
       }
     });
-    $("sharedPopover").dataset.popKind = "filter-ac";
+    pop.dataset.popKind = "filter-ac";
+    pop.setAttribute("role", "listbox");
+    pop.setAttribute("aria-label", t("Office_FilterPlaceholder"));
+    input.setAttribute("aria-expanded", "true");
+    announce(t("Office_SuggestCount", acActions.length));
   }
   function setAcFocus(i) {
     const rowsEls = $("sharedPopover").querySelectorAll(".gh-ac-row");
     if (!rowsEls.length) return;
     acIdx = (i + rowsEls.length) % rowsEls.length;
     rowsEls.forEach((n, k) => n.classList.toggle("is-focus", k === acIdx));
+    rowsEls.forEach((n, k) => n.setAttribute("aria-selected", String(k === acIdx)));
+    input.setAttribute("aria-activedescendant", rowsEls[acIdx].id);
     rowsEls[acIdx].scrollIntoView({ block: "nearest" });
   }
   const acOpen = () => popoverOpen() && $("sharedPopover").dataset.popKind === "filter-ac";
@@ -522,6 +552,7 @@ export function initOrders(app) {
   input.addEventListener("focus", () => { if (!popoverOpen()) openSuggestions(); });
   input.addEventListener("input", () => {
     clearFilterError();
+    if (!input.value) setNotApplied(false);
     $("ordersSearchClear").classList.toggle("hidden", !tokens.length && !input.value);
     openSuggestions();
   });
@@ -538,13 +569,14 @@ export function initOrders(app) {
       } else if (e.key === "Enter") {
         e.preventDefault();
         commitInput();
-      }
+      } else if (acOpen()) closePopover(); // Tab goes on to the next control
     } else if (e.key === "Escape") {
       // Esc cancels the uncommitted text and hands focus back to the table.
       e.preventDefault();
       e.stopPropagation();
       input.value = "";
       clearFilterError();
+      setNotApplied(false);
       closePopover();
       $("ordersSearchClear").classList.toggle("hidden", !tokens.length);
       $("ordersTableWrap").focus({ preventScroll: true });
@@ -563,6 +595,7 @@ export function initOrders(app) {
     e.stopPropagation();
     input.value = "";
     clearFilterError();
+    setNotApplied(false);
     closePopover();
     setTokens([]);
   });
@@ -611,8 +644,8 @@ export function initOrders(app) {
   }
   $("ordersScopeBtn").addEventListener("click", (e) => {
     e.stopPropagation();
-    if (popoverOpen()) { closePopover(); return; }
     const btn = e.currentTarget;
+    if (btn.classList.contains("is-open")) { closePopover(); return; }
     const items = [popTitle(t("Office_Scope"))];
     SCOPES.forEach((s) => {
       const b = scopeBounds(s, store.todayIso, null);
@@ -633,7 +666,7 @@ export function initOrders(app) {
       d.setAttribute("aria-label", t(labelKey));
       d.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        openCalendar(d, range[key], (iso) => { if (iso) { range[key] = iso; d.textContent = fmtDate(iso); } }, { todayIso: store.todayIso });
+        openCalendar(d, range[key], (iso) => { if (iso) { range[key] = iso; d.textContent = fmtDate(iso); } }, { todayIso: store.todayIso, focus: true });
       });
       return d;
     };
@@ -651,7 +684,7 @@ export function initOrders(app) {
     });
     row.appendChild(apply);
     items.push(row);
-    openPopover(btn, items, { minWidth: 280, alignRight: true });
+    openMenu(btn, items, { minWidth: 280, alignRight: true, role: "dialog", arrows: true, label: t("Office_Scope"), focus: ".pop-item.active" });
   });
 
   // ---------- Export ----------
@@ -661,8 +694,8 @@ export function initOrders(app) {
     badgeEl.textContent = String(n);
     badgeEl.classList.toggle("hidden", n <= 0);
     const btn = $("exportOrdersBtn");
-    btn.disabled = !store.loadId || !table.view.length;
-    btn.dataset.tip = t(store.loadId ? (table.view.length ? "Office_ExportTip" : "Office_ExportEmpty") : store.truncated ? "Office_ExportTruncated" : "Office_ExportUnsynced");
+    btn.disabled = notApplied || !store.loadId || !table.view.length;
+    btn.dataset.tip = t(notApplied ? "Office_ExportFilterError" : store.loadId ? (table.view.length ? "Office_ExportTip" : "Office_ExportEmpty") : store.truncated ? "Office_ExportTruncated" : "Office_ExportUnsynced");
   }
   $("exportOrdersBtn").addEventListener("click", async () => {
     const view = table.view;
@@ -736,6 +769,9 @@ export function initOrders(app) {
   return {
     render: () => table.render(),
     reload,
+    applyLayout,
+    unsaved: editor.unsaved,
+    duplicateOne: batch.duplicateOne,
     duplicatesReplayed: batch.replayed,
     selectedIds: () => selected.slice(),
     table

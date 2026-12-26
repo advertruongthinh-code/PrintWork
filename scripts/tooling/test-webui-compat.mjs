@@ -34,6 +34,12 @@ const REQUIRED_BY_STAGE = {
     'client/tests/WebUI/office-panels.test.mjs',
     'client/tests/WebUI/office-states.test.mjs',
     'client/tests/WebUI/office-layout.test.mjs',
+    'client/tests/WebUI/office-actions.test.mjs',
+    'client/tests/WebUI/office-tray.test.mjs',
+    'client/tests/WebUI/office-keyboard.test.mjs',
+    'client/tests/WebUI/office-calendar.test.mjs',
+    'client/tests/WebUI/office-contrast.test.mjs',
+    'client/tests/WebUI/built-desktop.test.mjs',
     'client/tests/WebUI/required-cases.json',
   ],
   '3a': [

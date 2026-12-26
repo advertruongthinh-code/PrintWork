@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node ../scripts/tooling/pre-tool-guard.mjs",
+            "command": "node ../scripts/tooling/pre-tool-guard.mjs --require-config",
             "timeout": 15
           }
         ]

@@ -1,0 +1,17 @@
+{
+  "endpoint": "GET /api/health",
+  "response": {
+    "db_ok": "boolean",
+    "deployment_id": "string",
+    "manifest_error|null": "string",
+    "manifest_ok": "boolean",
+    "nas_probe_last_run_at|null": "integer",
+    "role_mapping": {
+      "entries?": "integer",
+      "hash_prefix?": "string",
+      "loaded": "boolean"
+    },
+    "server_version": "string",
+    "status": "string"
+  }
+}
