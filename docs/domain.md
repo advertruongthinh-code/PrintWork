@@ -87,7 +87,8 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 ## Sửa lệnh và version
 
 - Nháp: sửa mọi trường trừ người phụ trách; không bắt lý do, không tạo version.
-- Từ lúc phát hành: sửa mọi trường, bắt buộc lý do, trừ quản lý; hệ thống lưu `order_versions` trước khi ghi đè.
+- Đã phát hành và Chưa hoàn thành: sửa mọi trường, bắt buộc lý do, trừ quản lý; hệ thống lưu `order_versions` trước khi ghi đè.
+- Hoàn thành: phải Mở lại trước rồi mới sửa; riêng Thời điểm hoàn thành sửa được ngay như trên.
 - Đã hủy: không sửa.
 
 ## Xóa lệnh
