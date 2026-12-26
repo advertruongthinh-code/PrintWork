@@ -80,7 +80,7 @@ Lấy `objectSid` trên DS923+ bằng SSH (cần `sudo`, và PATH của SSH khô
 - Chưa hoàn thành đã phát hành sang Hoàn thành: nhân viên in không cần lý do; role khác cần lý do, trừ quản lý.
 - Hoàn thành về Chưa hoàn thành: nhân viên văn phòng, bắt buộc lý do, trừ quản lý.
 - Chưa hoàn thành hoặc Hoàn thành sang Đã hủy: nhân viên văn phòng, bắt buộc lý do, trừ quản lý.
-- Đã hủy là dead end: không chuyển đi đâu, không sửa, chỉ xóa.
+- Đã hủy là dead end: không chuyển đi đâu, không sửa, chỉ xóa. Lệnh chưa hủy được xóa thẳng, xem mục Xóa lệnh.
 
 Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server ghi đè **Thời điểm hoàn thành** (`done_at`). Khi mở lại hoặc hủy, giữ mốc để tra cứu. Lệnh đang Hoàn thành mới được sửa mốc theo quyền, lý do và quy tắc chốt tháng. UI và Excel dùng ngày giờ 12h AM/PM theo giờ Việt Nam. Chi tiết và các quy tắc mới cho Danh mục, Thống kê và Lịch Tuần nằm trong [phụ lục S7–S8 đã duyệt](designs/printwork-v1x-catalog-and-order-statistics.md).
 
@@ -93,7 +93,12 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 ## Xóa lệnh
 
 - Lệnh nháp chưa phát hành (`v0`, `file_version = 0`, `published_at IS NULL`): Quản lý sản xuất hoặc Điều phối viên có thể xóa trực tiếp (`DELETE /api/orders/{id}?expected_revision=N`) mà không cần lý do. Hệ thống xóa cứng khỏi `orders` (giải phóng tệp Dropzone đang gắn nếu có), giữ nguyên `order_sequences`, ghi nhật ký `deletion_audit_log` (ảnh chụp JSON chi tiết lệnh, `reason = NULL`) và phát sự kiện `order_deleted` chỉ tới Văn phòng.
-- Lệnh đã phát hành (`v1+`) hoặc Đã hủy sau phát hành: chỉ nhân viên văn phòng xóa được; nhân viên in không có quyền; xóa bắt buộc lý do và giữ lại ảnh chụp báo cáo tháng đã chốt.
+- Lệnh đã phát hành ở cả ba trạng thái: chỉ nhân viên văn phòng xóa được, một lệnh hoặc hàng loạt; nhân viên in không có quyền; bắt buộc lý do, trừ quản lý. Nháp đã hủy cũng xóa theo đường này; nháp chưa hủy bị từ chối và dùng đường xóa nháp ở trên.
+- Xóa lệnh chưa hủy thì hệ thống hủy trước rồi xóa trong cùng một bước: nhật ký có đủ `cancelled` và `soft_deleted` cùng lý do, `revision` tăng 2 (lệnh đã hủy sẵn tăng 1), tệp PrintWork đã đưa vào `SanXuat` được chuyển vào thùng rác như khi hủy, trừ tệp lệnh khác còn dùng.
+- Thẻ lệnh biến khỏi màn hình xưởng, nhân viên in phụ trách nhận cảnh báo "Lệnh đã bị hủy". Máy mất kết nối mà PrintWork vẫn mở nhận cảnh báo đó khi nối lại, dù lệnh đã xóa; các cảnh báo cũ khác của lệnh đã xóa không gửi lại. Lệnh đã hủy từ trước rồi mới xóa thì không báo thêm lần nữa.
+- Nhân viên in bấm Hoàn thành lúc mất mạng cho lệnh vừa bị xóa: server trả xung đột `409 offline_complete_conflict`, lệnh vẫn là đã xóa và máy xưởng không gửi lại.
+- Không có chức năng khôi phục lệnh đã xóa. Dữ liệu và nhật ký của lệnh vẫn nằm trong database để tra cứu.
+- Báo cáo tháng đã chốt giữ nguyên ảnh chụp và được đánh dấu có thay đổi sau chốt; tháng chưa chốt không còn tính lệnh đã xóa.
 
 ## Đóng sổ
 
@@ -124,7 +129,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 - Kiểm tra phía server cho mọi thao tác có lý do, cả endpoint đơn lẻ và `/api/orders/batch/*` (dùng chung một hàm `validate_reason`):
   - `manager_override` chỉ dành cho vai trò Quản lý sản xuất; vai trò khác gửi mã này nhận `403 forbidden_role`. Quản lý không gửi mã thì hệ thống tự ghi `manager_override`.
   - Mã `custom` bắt buộc có `reason_text` với ít nhất 5 ký tự chữ hoặc số sau khi cắt khoảng trắng đầu cuối; chuỗi chỉ gồm dấu câu như `.....` bị `400 validation_failed`.
-  - Mỗi thao tác chỉ nhận nhóm mã của nó (cộng `custom` và `manager_override`): sửa lệnh (`customer_file_updated`, `print_defect_reprint`, `printer_maintenance_switch`, `printer_load_balance`, `data_entry_correction`), thay tệp (`customer_file_updated`, `print_defect_reprint`, `data_entry_correction`), đổi máy in (`printer_maintenance_switch`, `printer_load_balance`, `data_entry_correction`), hoàn thành (`late_completion_cover`, `data_entry_correction`), mở lại (`print_defect_reprint`, `customer_file_updated`, `data_entry_correction`), hủy và xóa lệnh đã hủy (`customer_cancelled`, `duplicate_order`, `data_entry_correction`). Mã sai nhóm trả `400 validation_failed`.
+  - Mỗi thao tác chỉ nhận nhóm mã của nó (cộng `custom` và `manager_override`): sửa lệnh (`customer_file_updated`, `print_defect_reprint`, `printer_maintenance_switch`, `printer_load_balance`, `data_entry_correction`), thay tệp (`customer_file_updated`, `print_defect_reprint`, `data_entry_correction`), đổi máy in (`printer_maintenance_switch`, `printer_load_balance`, `data_entry_correction`), hoàn thành (`late_completion_cover`, `data_entry_correction`), mở lại (`print_defect_reprint`, `customer_file_updated`, `data_entry_correction`), hủy và xóa lệnh (`customer_cancelled`, `duplicate_order`, `data_entry_correction`). Mã sai nhóm trả `400 validation_failed`.
 
 ## Danh mục máy in, vật liệu và gia công
 
