@@ -584,6 +584,16 @@
   }
   .seg-btn.icon-only { width: 25px; padding: 0; }
   .seg-btn.active { background: var(--seg-thumb); color: var(--ink-primary); box-shadow: var(--thumb-shadow); }
+  .card-mode-seg { border-radius: 7px; background: var(--border-hairline); box-shadow: none; }
+  .card-mode-seg .seg-btn { padding: 0 10px; border-radius: 5px; font-size: 13px; font-weight: 400; }
+  .card-mode-seg .seg-btn.active { font-weight: 600; }
+  /* Narrow window with a wide sidebar: the drawings give way, every word and the search box stay. */
+  @container (max-width: 735px) {
+    .w-kanban-group { width: 144px; }
+    .date-nav-mid.sort-nav-mid { min-width: 132px; }
+    :is(.w-kanban-group, .sort-nav-mid) .date-nav-mid-lead > :first-child { display: none; }
+    .card-mode-seg .seg-btn { padding: 0 8px; }
+  }
 
   /* Unified GitHub-style Filter Bar + Legacy Search Box */
   .search-box {
@@ -1379,7 +1389,7 @@
   .kanban-col.drop-valid { outline: 2px solid var(--focus-blue); outline-offset: -2px; background: rgba(37, 125, 224, 0.06); }
   .kanban-col.drop-invalid { outline: 2px solid var(--danger); outline-offset: -2px; background: rgba(180, 35, 24, 0.06); }
   .kanban-col-head { height: 47px; min-height: 47px; padding: 0 10px 0 12px; background: var(--bg-sidebar); border-bottom: none; box-shadow: inset 0 -1px 0 var(--border-line); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .kanban-col-title { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kanban-col-title { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .col-count { font-size: 11.5px; font-weight: 600; color: var(--ink-secondary); background: var(--bg-input); padding: 1px 7px; border-radius: 9999px; }
   .kanban-collapsed-label { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 12px; font-weight: 600; color: var(--ink-secondary); white-space: nowrap; margin-top: 10px; }
   .kanban-col-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
@@ -1388,7 +1398,7 @@
   .kanban-group-hdr {
     width: 100%; height: 28px; padding: 0 6px; border-radius: 7px;
     border: none; background: transparent;
-    color: var(--ink-primary); font-family: inherit; font-size: 12.5px; font-weight: 600;
+    color: var(--ink-primary); font-family: inherit; font-size: 13.5px; font-weight: 600;
     display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; text-align: left;
     transition: background-color 120ms var(--ease-snap), color 120ms var(--ease-snap);
   }
@@ -1415,9 +1425,9 @@
   .k-card.selected { background: var(--sel-bg); border-color: var(--focus-blue); }
   .k-card.dragging { opacity: 0.45; }
   .k-card-header {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 5px 10px; background: #E9E9E7; border-bottom: 1px solid var(--border-hairline); color: var(--ink-primary);
-    font-size: 11.5px; font-weight: 600; min-width: 0;
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    padding: 5px 6px 5px 10px; background: #E9E9E7; border-bottom: 1px solid var(--border-hairline); color: var(--ink-primary);
+    font-size: 12.5px; font-weight: 600; min-width: 0;
   }
   .k-card[draggable="true"] .k-card-header { cursor: grab; user-select: none; }
   .k-card[draggable="true"] .k-card-header:active { cursor: grabbing; }
@@ -1427,12 +1437,17 @@
   html[data-theme="dark"] .k-card.selected .k-card-header { background: rgba(75, 150, 235, 0.18); color: #BFDBFE; }
   .k-card-header.overdue { background: rgba(180, 35, 24, 0.09); color: var(--danger); font-weight: 600; }
   html[data-theme="dark"] .k-card-header.overdue { background: rgba(248, 113, 113, 0.14); color: #FCA5A5; }
-  .k-card-due-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .k-card-header-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-  .k-card-area { font-size: 11.5px; font-weight: 700; color: var(--ink-primary); white-space: nowrap; }
+  .k-card.selected .k-card-header.overdue { background: rgba(180, 35, 24, 0.14); color: var(--danger); }
+  html[data-theme="dark"] .k-card.selected .k-card-header.overdue { background: rgba(248, 113, 113, 0.2); color: #FCA5A5; }
+  /* The area drops under the time when both do not fit in one line. */
+  .k-card-lead { flex: 1; min-width: 0; margin-right: -4px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 4px; }
+  .k-card-due-text { white-space: nowrap; }
+  .k-card-name { display: none; font-size: 13.5px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+  .k-card-header-right { display: flex; align-items: center; flex-shrink: 0; }
+  .k-card-area { font-size: 12.5px; font-weight: 700; color: var(--ink-primary); white-space: nowrap; }
   .k-card-header.overdue .k-card-area { color: var(--danger); }
   html[data-theme="dark"] .k-card-header.overdue .k-card-area { color: #FCA5A5; }
-  .k-card-body { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 0; }
+  .k-card-body { padding: 9px 11px 11px; display: flex; flex-direction: column; gap: 0; }
   .k-card-prod { display: flex; flex-direction: column; gap: 3px; }
   .k-card-spec-primary { color: var(--ink-primary); font-weight: 650; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .k-card-material { font-size: 12px; font-weight: 600; color: var(--ink-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1440,12 +1455,15 @@
   .k-card-finishes { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
   .k-finish-badge { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 9999px; background: var(--sel-bg); color: var(--brand-navy); border: 1px solid rgba(27, 54, 93, 0.14); font-size: 11px; font-weight: 500; line-height: 1.25; }
   html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); color: #93C5FD; border-color: rgba(147, 197, 253, 0.22); }
-  .k-card-ref { margin-top: 8px; display: flex; align-items: center; font-size: 12px; color: var(--ink-secondary); min-width: 0; }
+  .k-card-ref { margin-top: 8px; display: flex; align-items: center; font-size: 13.5px; color: var(--ink-secondary); min-width: 0; }
   .k-card-cust { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .k-card-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
-  .k-card-actions .btn { height: 30px; font-size: 12px; line-height: 1.35; width: 100%; border-color: transparent; background: var(--bg-canvas); }
+  .k-card-actions .btn { height: 36px; padding: 0 4px; gap: 4px; font-size: 13.5px; line-height: 1.35; width: 100%; border-color: transparent; background: var(--bg-canvas); }
   .k-card-actions .btn-success-ghost { background: var(--success-bg); color: var(--success); }
-  .pin-btn { width: 20px; height: 20px; border: none; background: transparent; color: var(--ink-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 4px; padding: 0; opacity: 0.35; flex-shrink: 0; }
+  .pin-btn, .mode-btn { width: 24px; height: 24px; border: none; background: transparent; color: var(--ink-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 4px; padding: 0; flex-shrink: 0; }
+  .pin-btn { opacity: 0.35; }
+  .mode-btn { color: var(--ink-secondary); }
+  .k-card:not([data-mode="header"]) .mode-btn svg { transform: rotate(180deg); }
   .k-card:hover .pin-btn, .pin-btn.pinned { opacity: 1; }
   .pin-btn.pinned { color: var(--brand-orange); }
   .k-card.pin-drop-before { box-shadow: inset 0 2px 0 var(--brand-orange); }
@@ -1453,8 +1471,27 @@
 
   @container (min-width: 340px) {
     .k-card-actions { display: flex; justify-content: flex-end; gap: 6px; }
-    .k-card-actions .btn { width: 106px; }
+    .k-card-actions .btn { width: 124px; }
   }
+
+  /* Medium text of the workshop card; the week calendar uses the same classes at its own sizes. */
+  .k-card .k-card-spec-primary { font-size: 14.5px; }
+  .k-card .k-card-material, .k-card .k-card-specs-line { font-size: 14px; }
+  .k-card .k-finish-badge { font-size: 12.5px; }
+  .k-card .k-card-spec-primary, .k-card .k-card-material, .k-card .k-card-cust { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+
+  /* Three kinds of card: full (above), compact, header */
+  .k-card:not([data-mode="full"]) .k-card-lead { margin-right: 0; }
+  .k-card:not([data-mode="full"]) .k-card-name { display: block; }
+  .k-card:not([data-mode="full"]) :is(.k-card-due-text, .k-card-area, .k-card-finishes, .k-card-ref) { display: none; }
+  .k-card[data-mode="compact"] .k-card-body { padding: 6px 11px 9px; }
+  .k-card[data-mode="compact"] .k-card-prod { flex-flow: row wrap; gap: 0 8px; line-height: 1.35; }
+  .k-card[data-mode="compact"] .k-card-spec-primary { font-size: 14px; font-weight: 700; }
+  .k-card[data-mode="compact"] .k-card-specs-line { flex-basis: 100%; }
+  .k-card[data-mode="compact"] .k-card-actions { margin-top: 6px; }
+  .k-card[data-mode="header"] .k-card-header { border-bottom: none; }
+  .k-card[data-mode="header"] .k-card-body { padding: 0; }
+  .k-card[data-mode="header"] :is(.k-card-prod, .k-card-actions) { display: none; }
 
   /* Tab 5: Reports & Monthly Packaging */
   .rep-monthly-toolbar { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0; }
@@ -1955,6 +1992,11 @@
           <button type="button" class="date-nav-step" id="kanbanSortDirBtn" data-tip="Thứ tự: Giảm dần" aria-label="Đổi thứ tự sắp xếp">
             <svg id="kanbanSortDirIcon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3v10M4.5 9.5L8 13l3.5-3.5"/></svg>
           </button>
+        </div>
+        <div class="seg-group card-mode-seg" id="kanbanCardModeSeg" role="radiogroup" aria-label="Kiểu thẻ">
+          <button type="button" class="seg-btn" role="radio" data-card-mode="full">Đầy đủ</button>
+          <button type="button" class="seg-btn" role="radio" data-card-mode="compact">Gọn</button>
+          <button type="button" class="seg-btn" role="radio" data-card-mode="header">Tiêu đề</button>
         </div>
       </div>
       <div class="search-box" style="flex:1 1 0;min-width:96px;width:auto;">
@@ -2566,6 +2608,8 @@
     kanbanSelectedIds: new Set(),
     kanbanSelectedCol: null,
     kanbanPinned: ["o5", "o1"],
+    kanbanCardMode: "full", // full | compact | header
+    kanbanCardModes: {}, // order id -> its own kind, until the board changes its kind
     repSub: "monthly", // monthly | archive
     repMonth: "2026-12",
     repSnapColFilters: {},
@@ -2749,6 +2793,7 @@
       kanbanSort: ["updated", "due", "area"].includes(s.kanbanSort) ? s.kanbanSort : "updated",
       kanbanSortDir: s.kanbanSortDir === "asc" ? "asc" : "desc",
       kanbanCollapsed: Array.isArray(s.kanbanCollapsed) ? [...new Set(s.kanbanCollapsed)].sort() : [],
+      kanbanCardMode: ["full", "compact", "header"].includes(s.kanbanCardMode) ? s.kanbanCardMode : "full",
       panelLayout: (() => {
         const calLeftHidden = normBool(pl.calLeftHidden, false);
         const calAgendaHidden = normBool(pl.calAgendaHidden, false) && !calLeftHidden;
@@ -2851,6 +2896,7 @@
     });
     return {
       ...core,
+      kanbanCardModes: { ...state.kanbanCardModes }, // kept, but no customized layout by itself
       prefs: {
         themeMode: state.themeMode,
         displayDimUnit: state.displayDimUnit,
@@ -2904,6 +2950,7 @@
     if ($("kanbanGroupLabel")) $("kanbanGroupLabel").textContent = `Nhóm: ${groupShort[state.kanbanGroup] || "Không"}`;
     if ($("kanbanSortLabel")) $("kanbanSortLabel").textContent = `Xếp: ${sortLabels[state.kanbanSort] || "Cập nhật mới"}`;
     if (typeof updateKanbanSortDirUi === "function") updateKanbanSortDirUi();
+    syncKanbanCardModes();
   }
 
   function syncCalModeSegUi() {
@@ -2952,6 +2999,8 @@
       state.kanbanSort = core.kanbanSort;
       state.kanbanSortDir = core.kanbanSortDir;
       state.kanbanCollapsed = new Set(core.kanbanCollapsed);
+      state.kanbanCardMode = core.kanbanCardMode;
+      state.kanbanCardModes = { ...(saved && saved.kanbanCardModes) };
       state.panelLayout = cloneJson(core.panelLayout);
       applyOrdersCols(core.ordersCols, "ordersCols");
       applyColWidths(state.calAgendaCols, core.calAgendaCols);
@@ -7977,6 +8026,40 @@
     };
   }
 
+  function kanbanModeOf(id) { return state.kanbanCardModes[id] || state.kanbanCardMode; }
+  function kanbanNextMode(mode) { return { full: "compact", compact: "header", header: "full" }[mode]; }
+  function kanbanModeTip(id) {
+    const o = ORDERS.find((x) => x.id === id);
+    return `Chuyển sang kiểu ${{ full: "Đầy đủ", compact: "Gọn", header: "Tiêu đề" }[kanbanNextMode(kanbanModeOf(id))]}: ${o.code}`;
+  }
+  // The kind is an attribute of the card, so changing it redraws nothing: the scroll position and the focus stay.
+  function syncKanbanCardModes() {
+    document.querySelectorAll("#kanbanCardModeSeg [data-card-mode]").forEach((b) => {
+      const on = b.dataset.cardMode === state.kanbanCardMode;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", String(on));
+      b.tabIndex = on ? 0 : -1;
+    });
+    document.querySelectorAll("#kanbanBoard .k-card").forEach((c) => {
+      const btn = c.querySelector(".mode-btn"), tip = kanbanModeTip(c.dataset.oid);
+      c.dataset.mode = kanbanModeOf(c.dataset.oid);
+      btn.setAttribute("data-tip", tip);
+      btn.setAttribute("aria-label", tip);
+    });
+  }
+  function setKanbanCardMode(mode) {
+    const kept = [...document.querySelectorAll("#kanbanBoard .kanban-col-body")].map((box) => {
+      const top = box.getBoundingClientRect().top;
+      const card = [...box.querySelectorAll(".k-card")].find((c) => c.getBoundingClientRect().bottom > top);
+      return { box, card, y: card && Math.max(top, card.getBoundingClientRect().top) };
+    });
+    state.kanbanCardMode = mode;
+    state.kanbanCardModes = {};
+    syncKanbanCardModes();
+    kept.forEach(({ box, card, y }) => { if (card && box.scrollTop) box.scrollTop += card.getBoundingClientRect().top - y; });
+    scheduleSaveUserLayout();
+  }
+
   function renderKanbanCard(o, col, isBulk) {
     const sel = state.kanbanSelectedIds.has(o.id) || state.selectedOrderId === o.id;
     const pinned = state.kanbanPinned.includes(o.id);
@@ -7993,13 +8076,19 @@
       </div>
     ` : "";
     return `
-      <div class="k-card ${sel ? "selected" : ""}" data-oid="${o.id}" data-col="${col.key}" data-pinned="${pinned ? "1" : "0"}" draggable="${col.draggable || pinned}">
+      <div class="k-card ${sel ? "selected" : ""}" data-oid="${o.id}" data-col="${col.key}" data-pinned="${pinned ? "1" : "0"}" data-mode="${kanbanModeOf(o.id)}" draggable="${col.draggable || pinned}">
         <div class="k-card-header ${isOverdue(o) ? "overdue" : ""}">
-          <span class="k-card-due-text num">${dueText || "Chưa đặt hạn"}</span>
-          <div class="k-card-header-right">
+          <div class="k-card-lead">
+            <span class="k-card-due-text num">${dueText || "Chưa đặt hạn"}</span>
             <span class="k-card-area num">${areaText}</span>
+            <span class="k-card-name">${esc(o.customer)}</span>
+          </div>
+          <div class="k-card-header-right">
             <button class="pin-btn ${pinned ? "pinned" : ""}" data-pin="${o.id}" data-tip="${pinned ? "Bỏ ghim" : "Ghim lên đầu"}">
               <svg width="12" height="12" viewBox="0 0 16 16" fill="${pinned ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.5"><path d="M5.5 2.5h5l-.8 4.2 2 2v1.3H8.6V14l-.6.8-.6-.8V10H4.3V8.7l2-2-.8-4.2z"/></svg>
+            </button>
+            <button type="button" class="mode-btn" data-card-step="${o.id}" data-tip="${esc(kanbanModeTip(o.id))}" aria-label="${esc(kanbanModeTip(o.id))}">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
             </button>
           </div>
         </div>
@@ -8040,6 +8129,16 @@
     if (colEl) { state.kanbanCollapsed.delete(colEl.dataset.col); renderKanban(); scheduleSaveUserLayout(); return; }
     const colBtn = e.target.closest("[data-collapse]");
     if (colBtn) { state.kanbanCollapsed.add(colBtn.dataset.collapse); renderKanban(); scheduleSaveUserLayout(); return; }
+    const modeBtn = e.target.closest("[data-card-step]");
+    if (modeBtn) {
+      e.stopPropagation();
+      const id = modeBtn.dataset.cardStep, next = kanbanNextMode(kanbanModeOf(id));
+      delete state.kanbanCardModes[id];
+      if (next !== state.kanbanCardMode) state.kanbanCardModes[id] = next;
+      syncKanbanCardModes();
+      scheduleSaveUserLayout();
+      return;
+    }
     const pinBtn = e.target.closest("[data-pin]");
     if (pinBtn) {
       e.stopPropagation();
@@ -8223,6 +8322,16 @@
       scheduleSaveUserLayout();
     });
   };
+  $("kanbanCardModeSeg").addEventListener("click", (e) => { const b = e.target.closest("[data-card-mode]"); if (b) setKanbanCardMode(b.dataset.cardMode); });
+  $("kanbanCardModeSeg").addEventListener("keydown", (e) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const all = [...e.currentTarget.children];
+    const b = all[(all.indexOf(e.target) + step + all.length) % all.length];
+    b.focus();
+    setKanbanCardMode(b.dataset.cardMode);
+  });
   $("kanbanSearch").oninput = (e) => { state.kanbanQuery = e.target.value; $("kanbanSearchClear").classList.toggle("hidden", !state.kanbanQuery); renderKanban(); };
   $("kanbanSearchClear").onclick = () => { state.kanbanQuery = ""; $("kanbanSearch").value = ""; $("kanbanSearchClear").classList.add("hidden"); renderKanban(); };
 
