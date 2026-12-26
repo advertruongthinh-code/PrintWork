@@ -52,6 +52,9 @@ namespace PrintWork.Core.Tests
             Assert.Equal("not_finalized", Text(month, "reconciliation"));
             Assert.Equal(23.9, Items(month, "printer_area").Sum(b => b.GetProperty("area_m2").GetDouble()), 3);
             Assert.All(Items(month, "live_items"), i => Assert.False(i.TryGetProperty("last_network_zone", out _)));
+            Assert.Equal(new long[] { 1, 3, 1, 2 }, Items(month, "live_items").Select(i => i.GetProperty("file_version").GetInt64()));
+            Assert.Equal(new long?[] { 1796871600, 1796443200, null, 1797242400 },
+                Items(month, "live_items").Select(i => i.TryGetProperty("expected_delivery_at", out JsonElement due) && due.ValueKind == JsonValueKind.Number ? due.GetInt64() : (long?)null));
 
             JsonElement previous = await MonthAsync(f, "2026-11");
             Assert.Equal(new long[] { 2, 1 }, Items(previous, "reports").Select(r => r.GetProperty("revision_no").GetInt64()));

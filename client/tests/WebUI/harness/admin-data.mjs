@@ -68,8 +68,11 @@ export function createAdminMock(fixture, office, url) {
   };
 
   // Monthly reports: 2026-12 has live items + 2 snapshots (Rev 1 divergent, Rev 2 matched — tests owner's latest-only rule),
-  // 2026-11 has 1 divergent snapshot + 2 items, 2026-10 is empty (0 items, 0 snapshots).
-  const decItems = (fixture.monthly && fixture.monthly.live_items ? fixture.monthly.live_items : []).map((x) => Object.assign({}, x));
+  // 2026-11 has 1 divergent snapshot + 2 items without file_version and expected_delivery_at, as an older server sends them, 2026-10 is empty (0 items, 0 snapshots).
+  const decItems = (fixture.monthly && fixture.monthly.live_items ? fixture.monthly.live_items : []).map((x) => {
+    const o = fixture.orders.find((y) => y.id === x.order_id);
+    return Object.assign({ file_version: o.file_version, expected_delivery_at: o.expected_delivery_at }, x);
+  });
   const decArea = decItems.reduce((s, i) => s + (Number(i.area_mm2) || 0), 0);
   const months = {
     "2026-12": {
@@ -326,7 +329,7 @@ export function createAdminMock(fixture, office, url) {
       else m.reports.unshift(report);
       state.activeReportLoadId = null;
       if (ff && ff.status) return send(res, ff.status, { error_code: ff.error_code, message: "Err_" + ff.error_code });
-      return send(res, 201, { report, items: m.live_items });
+      return send(res, 201, { report, items: m.live_items.map(({ file_version, expected_delivery_at, ...rest }) => rest) }); // a closed month keeps neither
     }
 
     const snapExp = /^\/local\/api\/reports\/monthly\/(\d+)\/xlsx$/.exec(path);
