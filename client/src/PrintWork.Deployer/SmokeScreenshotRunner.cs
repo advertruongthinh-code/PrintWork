@@ -122,7 +122,7 @@ namespace PrintWork.Deployer
                 string invalid = LocExtension.Get("RightsFileInvalid");
                 session.PendingRunWarning = LocExtension.Format("PendingRunDown", "1.1.0", "nas-office.example.test") + " " + invalid;
                 session.DataFeedback = invalid + " " + LocExtension.Get("RightsFileRepair");
-                session.RepairCommand = "sudo install -m 0640 -o 1026 -g 100 /volume1/docker/printwork/deploy-state/20261225T140000Z/role-mapping.json /volume1/docker/printwork/data/role-mapping.json";
+                session.RepairCommand = "sudo install -T -m 0640 -o 1026 -g 100 /volume1/docker/printwork/deploy-state/20261225T140000Z/role-mapping.json /volume1/docker/printwork/data/role-mapping.json";
                 screen = 5;
             }
             else if (screen == 5)

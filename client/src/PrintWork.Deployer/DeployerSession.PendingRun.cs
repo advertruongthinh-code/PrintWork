@@ -192,7 +192,7 @@ namespace PrintWork.Deployer
         // Gets a missing or broken role-mapping.json back; empty when the run saved no copy. The copy of P3 is root's, so File Station cannot reach it.
         private static string MakeRepairCommand(NasLayout layout, DeploymentJournalRecord run, EnvSettings owner) =>
             run.Mode == "Upgrade" && run.SnapshotFolder is string stamp
-                ? "sudo install -m 0640 -o " + owner.PrintworkUid.ToString(CultureInfo.InvariantCulture)
+                ? "sudo install -T -m 0640 -o " + owner.PrintworkUid.ToString(CultureInfo.InvariantCulture)
                     + " -g " + owner.PrintworkGid.ToString(CultureInfo.InvariantCulture) + " " + layout.StateFolder(stamp) + "/role-mapping.json " + layout.RoleMappingFile
                 : string.Empty;
 

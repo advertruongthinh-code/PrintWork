@@ -550,7 +550,7 @@ namespace PrintWork.Deployer.Remote.Tests
             // The command that is shown puts back the rights the server was stopped with.
             string copy = StatefulNas.State + "/" + _nas.Journals().Single().SnapshotFolder + "/role-mapping.json";
             Assert.Equal(invalid + " " + Resources.LocExtension.Get("RightsFileRepair"), session.DataFeedback);
-            Assert.Equal("sudo install -m 0640 -o 1026 -g 100 " + copy + " " + StatefulNas.Mapping, session.RepairCommand);
+            Assert.Equal("sudo install -T -m 0640 -o 1026 -g 100 " + copy + " " + StatefulNas.Mapping, session.RepairCommand);
             _nas.Put(StatefulNas.Mapping, _nas.Text(copy)!, "0640");
             await session.ResolveRunAsync();
             Assert.False(session.HasPendingRun, session.DataFeedback);
