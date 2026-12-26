@@ -16,6 +16,8 @@ export async function openOffice() {
   });
   const chrome = await launchChrome(1440, 900);
   const page = await chrome.newPage();
+  // A click aims at where its target is now: no transition may be moving it (harness/browser.mjs does the same).
+  await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   const errors = [];
   page.on("Runtime.exceptionThrown", (p) => errors.push(p.exceptionDetails.exception ? p.exceptionDetails.exception.description : p.exceptionDetails.text));
   const bits = (m) => (m && m.alt ? 1 : 0) + (m && m.ctrl ? 2 : 0) + (m && m.shift ? 8 : 0);
