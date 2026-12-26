@@ -640,6 +640,9 @@ html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-
 #repItemsTableWrap,
 #archTableWrap { contain: layout paint; }
 
+#prTable tbody tr:focus-visible, #ppTable tbody tr:focus-visible, #catTable tbody tr:focus-visible,
+#archListTable tbody tr:focus-visible, #repSnapshotsTable tbody tr:focus-visible { outline: 2px solid var(--focus-blue); outline-offset: -2px; }
+
 /* Column filter popover of the small tables (simple-table.js) */
 .cf-title { padding: 0; }
 .cf-sort-row { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }

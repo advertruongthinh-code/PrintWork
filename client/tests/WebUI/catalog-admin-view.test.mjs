@@ -968,3 +968,112 @@ test("a printer with many materials keeps the funnel of that column on screen", 
   assert.ok(box[0] <= box[1], box.join());
   assert.ok(box[2] > 3);
 });
+
+test("a double click writes once: retiring and renaming a material, restoring, a new printer, a new finish, the matrix", async () => {
+  await openCompat();
+  await app.control({ faults: { catalogDelay: 150 } });
+  await app.dblclick('#pcList [data-pc-toggle]');
+  await app.until(() => app.eval("document.getElementById('toastMsg').textContent.length > 0"), "retired");
+  await new Promise((r) => setTimeout(r, 400)); // a second write would have been answered
+  assert.equal((await sent("PATCH", "/materials/")).length, 1);
+  assert.equal(await panel(), "");
+
+  await app.click("[data-pc-edit]");
+  await app.eval("(document.getElementById('pcRenameInp').value = 'Decal X', true)");
+  await app.eval("(document.getElementById('pcRenameSave').click(), document.getElementById('pcRenameSave').click(), true)");
+  await app.until(() => app.eval("document.getElementById('pcList').textContent.includes('Decal X')"), "renamed");
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal((await sent("PATCH", "/materials/")).length, 2);
+  await app.click("#pcList [data-pc-chk]");
+  await app.eval("(document.getElementById('pcSaveBtn').click(), document.getElementById('pcSaveBtn').click(), true)");
+  await app.until(() => app.eval("!document.getElementById('sharedPopover').classList.contains('open')"), "matrix saved");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal((await sent("PUT", "/materials")).length, 1);
+  assert.equal(await panel(), "");
+
+  const twice = (id) => app.eval("['a', 'b'].forEach(() => document.getElementById('" + id + "').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))");
+  await app.eval("(document.getElementById('prNewCode').value = 'TWICE', document.getElementById('prNewName').value = 'Twice', document.getElementById('prNewWidth').value = '1600', true)");
+  await twice("prNewWidth");
+  await app.eval("(document.getElementById('ppNewName').value = 'Twice', true)");
+  await twice("ppNewName");
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal((await sent("POST", "/catalogs/printers")).length, 1);
+  assert.equal((await sent("POST", "/catalogs/post-processes")).length, 1);
+
+  // A retired printer is restored with one request.
+  await app.control({ mutateCatalog: { kind: "printers", id: 2, active: false }, event: "catalog.updated" });
+  await app.until(() => app.eval("document.querySelector('#prTbody tr[data-pr-id=\"2\"] .badge-ready') === null"), "retired by another user");
+  await app.click('#prTbody tr[data-pr-id="2"] td:first-child');
+  await app.eval("(document.getElementById('prBatchRestoreBtn').click(), document.getElementById('prBatchRestoreBtn').click(), true)");
+  await new Promise((r) => setTimeout(r, 700));
+  assert.equal((await sent("PATCH", "/printers/2")).length, 1);
+  assert.equal(await panel(), "");
+});
+
+test("the second half of a double click does not retire the material that moved up", async () => {
+  await openCompat(); // the answer comes between the two clicks
+  const names = () => app.eval("Array.from(document.querySelectorAll('#pcList [data-pc-toggle]')).map((n) => n.dataset.pcToggle)");
+  const was = await names();
+  const at = await app.center('#pcList [data-pc-toggle]');
+  await app.clickAt(at, null, 1);
+  await app.until(async () => (await names()).length === was.length - 1, "retired and gone from the list");
+  await app.clickAt(at, null, 2);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(await names(), was.slice(1));
+});
+
+test("a double click on Save of the AD mapping asks once, and Save works again after each way out", async () => {
+  await openCatalog("mgr-1", "ad_mapping");
+  await app.click("#adNewSid");
+  await app.type("S-1-5-21-1111111111-2222222222-3333333333-1999");
+  await app.key("Enter");
+  await app.eval("(document.getElementById('adSaveBtn').click(), document.getElementById('adSaveBtn').click(), true)");
+  await confirmText();
+  await app.click("#pwConfirmCard .btn:not(.btn-danger)");
+  await new Promise((r) => setTimeout(r, 200)); // the second question would open now
+  assert.equal(await app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden')"), true);
+  await app.control({ faults: { roleMappingDrift: true } });
+  await app.click("#adSaveBtn");
+  await confirmText();
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => (await sent("PUT", "/role-mapping")).length === 1, "sent after the cancelled one");
+});
+
+test("one row of each small table takes Tab, arrows go to the others, Space and Enter pick", async () => {
+  await openCatalog("mgr-1", "catalogs");
+  const stops = (body) => app.eval("Array.from(document.querySelectorAll('#" + body + " tr:not(.new-record-row)')).map((n) => n.tabIndex)");
+  const focused = () => app.eval("document.activeElement.tagName + ' ' + (document.activeElement.sectionRowIndex)");
+  for (const [body, sub] of [["prTbody"], ["ppTbody"], ["catTbody", "sessions"], ["catTbody", "ad_mapping"]]) {
+    if (sub) await app.click('#mainNav .sb-sub-btn[data-sub="' + sub + '"]');
+    const attr = sub === "sessions" ? "[data-ses-id]" : sub ? "[data-ad-key]" : "";
+    await app.until(() => app.eval("document.querySelectorAll('#" + body + " tr" + attr + "').length > 0"), body);
+    const all = await stops(body);
+    assert.deepEqual(all, all.map((x, i) => (i ? -1 : 0)), body + " " + sub);
+    await app.eval("(document.querySelector('#" + body + " tr').focus(), true)");
+    await app.key("End");
+    assert.equal(await focused(), "TR " + (all.length - 1));
+    assert.deepEqual(await stops(body), all.map((x, i) => (i === all.length - 1 ? 0 : -1)));
+    await app.key("Home");
+    assert.equal(await focused(), "TR 0");
+    if (all.length > 1) { await app.key("ArrowDown"); assert.equal(await focused(), "TR 1"); await app.key("ArrowUp"); }
+    await app.key(" ");
+    assert.equal(await app.eval("document.querySelectorAll('#" + body + " tr[aria-selected=\"true\"]').length"), 1);
+    await app.key(" ");
+    assert.equal(await app.eval("document.querySelectorAll('#" + body + " tr[aria-selected=\"true\"]').length"), 0);
+    await app.key("Enter");
+    assert.equal(await app.eval("document.querySelectorAll('#" + body + " tr[aria-selected=\"true\"]').length"), 1);
+  }
+});
+
+test("a batch that stops half way says what was done and why it stopped", async () => {
+  await openCatalog("coord-1", "catalogs");
+  await app.click('#ppTbody tr:nth-child(1) td:last-child');
+  await app.click('#ppTbody tr:nth-child(2) td:last-child', { ctrl: true });
+  await app.control({ faults: { catalogDeleteFailsFrom: 2 } });
+  await app.click("#ppBatchDelBtn");
+  await confirmText();
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => (await sent("DELETE", "/post-processes")).length === 2, "both sent");
+  const said = await app.until(async () => { const x = await app.eval("document.getElementById('toastMsg').textContent"); return x.includes("1 m\u1ee5c") && x; }, "result");
+  assert.ok(said.length > "\u0110\u00e3 x\u1eed l\u00fd 1 m\u1ee5c danh m\u1ee5c. ".length, said);
+});
