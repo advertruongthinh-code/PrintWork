@@ -57,7 +57,9 @@ function hold() { held = new Promise((resolve) => { release = () => { held = nul
 const CERT = { subject: "CN=ds923.adver-tt.local", issuer: "CN=ADVER-TT-CA, DC=adver-tt, DC=local", not_before: "2026-01-05T00:00:00Z", not_after: "2027-01-05T00:00:00Z", fingerprint: "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07", previous_fingerprint: null };
 const PINNED = "9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6";
 
-const loginPage = () => readFileSync(join(webui, "login.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="fedcba9876543210fedcba9876543210">');
+// The host resolves "auto" from Windows; here the page is left to do it.
+const themed = (html) => (settings.theme_mode === "auto" ? html : html.replace("<html", '<html data-theme="' + settings.theme_mode + '"'));
+const loginPage = () => themed(readFileSync(join(webui, "login.html"), "utf8")).replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="fedcba9876543210fedcba9876543210">');
 function resetScenario(name, theme) {
   scenario = name;
   release();
@@ -525,7 +527,7 @@ const server = http.createServer(async (req, res) => {
     if (url.searchParams.has("rows")) office.orders = generateOffice2000(undefined, undefined, Number(url.searchParams.get("rows")));
     if (office.actor.role === "operator") workshop.giveWork(office, Number(url.searchParams.get("cards")));
     if (/^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("today") || "")) office.today = url.searchParams.get("today");
-    const html = readFileSync(join(webui, "app.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="' + documentId() + '">' + (url.searchParams.has("clock") ? "" : '\n<meta name="pw-today" content="' + office.today + '">'));
+    const html = themed(readFileSync(join(webui, "app.html"), "utf8")).replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="' + documentId() + '">' + (url.searchParams.has("clock") ? "" : '\n<meta name="pw-today" content="' + office.today + '">'));
     return send(res, 200, html, MIME[".html"]);
   }
   const ui = /^\/ui\/([a-z-]+)\/$/.exec(path);

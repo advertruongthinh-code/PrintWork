@@ -162,6 +162,9 @@ namespace PrintWork.Desktop.Services
         public bool QaPages { get; set; }
         public DateTime? QaToday { get; set; }
 
+        /// <summary>The saved theme, resolved. Pages carry it from their first byte, before their script can ask for the settings.</summary>
+        public Func<bool> DarkTheme { get; set; } = () => false;
+
         /// <summary>A page connected its lifecycle stream: state events it missed while loading can be sent again.</summary>
         public event Action? StreamOpened;
 
@@ -676,7 +679,7 @@ namespace PrintWork.Desktop.Services
                 "<meta name=\"pw-document\" content=\"" + documentId + "\">" +
                 (QaPages ? "<meta name=\"pw-qa\" content=\"1\">" : string.Empty) +
                 (QaToday is DateTime day ? "<meta name=\"pw-today\" content=\"" + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "\">" : string.Empty);
-            text = text.Insert(head + "<head>".Length, metas);
+            text = text.Insert(head + "<head>".Length, metas).Replace("<html", "<html data-theme=\"" + (DarkTheme() ? "dark" : "light") + "\"");
             return new LocalResponse(200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(text));
         }
 
