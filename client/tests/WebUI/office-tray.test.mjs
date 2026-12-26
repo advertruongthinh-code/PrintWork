@@ -40,12 +40,26 @@ test("an old tray answer does not bring a removed file back", async () => {
   assert.ok(first);
 });
 
+test("a draft from the tray is received today, so the default week shows it", async () => {
+  await app.open({ rows: 60 });
+  await app.click("#ordersScopeBtn");
+  await app.click('#sharedPopover [data-scope="current_week"]');
+  await app.until(() => app.eval("document.getElementById('ordersTableWrap').dataset.loadedScope === 'current_week'"), "week");
+  const before = new Set((await app.orders()).rows.map((r) => r.id));
+  await app.click("#newOrderBtn");
+  const draft = await app.until(async () => (await app.orders()).rows.find((r) => !before.has(r.id)), "draft");
+  await app.until(() => app.eval("Boolean(document.querySelector('#ordersTbody tr[data-id=\"" + draft.id + "\"]'))"), "its row in the week");
+  assert.equal(draft.received_sort, await app.eval("import('/js/core/store.js').then((m) => m.store.todayIso)"));
+});
+
 test("a second click on the draft button while the first one runs creates nothing", async () => {
   await app.open({ rows: 60 });
   await app.control({ faults: { draft: { delay_ms: 500 } } });
-  await app.click("#newOrderBtn");
+  await app.eval("(document.getElementById('newOrderBtn').focus(), true)");
+  await app.key("Enter");
   await app.click("#newOrderBtn");
   await app.until(async () => (await app.orders()).rows.length === 61, "one draft");
-  await app.until(() => app.eval("!document.getElementById('newOrderBtn').disabled"), "button back");
+  await app.until(() => app.eval("document.getElementById('newOrderBtn').getAttribute('aria-busy') === null && document.getElementById('newOrderBadge').textContent === '0'"), "button back");
+  assert.equal(await app.eval("document.activeElement.id"), "newOrderBtn"); // the keyboard stays where it was
   assert.equal((await app.control({})).writes.filter((w) => w.path.endsWith("/batch-draft")).length, 1);
 });

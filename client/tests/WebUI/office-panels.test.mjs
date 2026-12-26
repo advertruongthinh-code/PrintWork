@@ -294,7 +294,7 @@ test("The tray opens at the mockup height with its first ready file selected and
   await clickSelector(page, "#newOrderBtn");
   await waitFor(q("#dzList") + ".textContent.includes('\u0110\u00e3 g\u1eafn nh\u00e1p')", "file attached");
   const w = await writes();
-  assert.deepEqual(w[0].body, { dropzone_rel_paths: ["2026-11/OldFile_Poster_Cu.tif"], common: {} });
+  assert.deepEqual(w[0].body, { dropzone_rel_paths: ["2026-11/OldFile_Poster_Cu.tif"], common: { received_date: await page.eval("import('/js/core/store.js').then((m) => m.store.todayIso)") } });
   await waitFor("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).some((tr) => tr.dataset.id === '2001')", "draft in the table");
 });
 

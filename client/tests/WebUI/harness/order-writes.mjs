@@ -54,7 +54,7 @@ export function writeOrder(o, action, body, role) {
     if (!pending) return fail(422, "order_immutable_in_status");
     if (published && body.printer_id !== undefined) return fail(422, "printer_change_forbidden_after_publish");
     if (!fits(body.printer_id || printerId, body.material_id || materialId)) return fail(422, "material_incompatible");
-    const map = { customer_name: "customer_name", expected_delivery_at: "expected_delivery_at", width_mm: "width_mm", height_mm: "length_mm", quantity: "quantity", notes: "note", performer_username: "performer_username", performer_display_name: "performer_display_name", manual_file_rel_path: "file_rel_path" };
+    const map = { customer_name: "customer_name", received_date: "received_date", expected_delivery_at: "expected_delivery_at", width_mm: "width_mm", height_mm: "length_mm", quantity: "quantity", notes: "note", performer_username: "performer_username", performer_display_name: "performer_display_name", manual_file_rel_path: "file_rel_path" };
     Object.keys(map).forEach((k) => { if (body[k] !== undefined) o[map[k]] = body[k]; });
     if (body.printer_id) o.printer_name = OFFICE_PRINTERS[body.printer_id - 1];
     if (body.material_id) o.material_name = OFFICE_MATERIALS[body.material_id - 1];

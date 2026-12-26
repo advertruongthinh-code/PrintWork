@@ -1145,7 +1145,6 @@
   <data name="Office_PublishFile" xml:space="preserve"><value>Cần gắn tệp in trước khi phát hành.</value></data>
   <data name="Office_PublishIncomplete" xml:space="preserve"><value>Lệnh {0} chưa đủ thông tin để phát hành, chưa gửi gì.</value></data>
   <data name="Office_PublishMissing" xml:space="preserve"><value>Chưa gửi, còn thiếu: {0}</value></data>
-  <data name="Office_PublishReceived" xml:space="preserve"><value>Cần có ngày nhận trước khi phát hành. Sửa ở cột Ngày nhận trong bảng lệnh.</value></data>
   <data name="Office_PublishRequired" xml:space="preserve"><value>Cần có {0} trước khi phát hành.</value></data>
   <data name="Office_PublishSkipped" xml:space="preserve"><value>{0} lệnh khác còn thiếu thông tin và sẽ không được gửi.</value></data>
   <data name="Office_ExportFilterError" xml:space="preserve"><value>Bộ lọc đang gõ có lỗi nên chưa áp dụng. Sửa hoặc xóa điều kiện rồi xuất Excel.</value></data>

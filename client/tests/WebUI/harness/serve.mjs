@@ -222,7 +222,7 @@ async function officeApi(req, res, path, url) {
     if (!Array.isArray(body.dropzone_rel_paths) || !body.common) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
     const items = body.dropzone_rel_paths.map((rel) => {
       const id = Math.max(...office.orders.map((o) => o.id)) + 1;
-      const o = { id, order_code: "PW-2026-" + String(id).padStart(6, "0"), status: "pending", published_at: null, file_version: 0, revision: 1, received_date: office.today, assignee_username: office.actor.username, assignee_display_name: office.actor.display_name, dropzone_rel_path: rel, ds923_status: "in_dropzone", ds918_status: "probe_unavailable", created_at: Date.parse(office.today + "T09:00:00+07:00") };
+      const o = { id, order_code: "PW-2026-" + String(id).padStart(6, "0"), status: "pending", published_at: null, file_version: 0, revision: 1, received_date: body.common.received_date || null, assignee_username: office.actor.username, assignee_display_name: office.actor.display_name, dropzone_rel_path: rel, ds923_status: "in_dropzone", ds918_status: "probe_unavailable", created_at: Date.parse(office.today + "T09:00:00+07:00") };
       office.orders.unshift(o);
       Object.assign(office.dropzone.find((f) => f.rel_path === rel) || {}, { state: "attached", attached_order_code: o.order_code });
       return detailFor(o);

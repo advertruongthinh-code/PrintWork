@@ -209,3 +209,35 @@ test("every button of the order fits in the panel with its whole text", async ()
     assert.deepEqual(cut, [], status);
   }
 });
+
+test("an old draft without a received date gets one in the panel, under the rules of the other fields", async () => {
+  await app.open({ rows: 60 });
+  const all = await rows();
+  const row = all.find((r) => r.status === "draft" && r.printer !== "Mimaki JV100");
+  await app.control({ fill_drafts: true });
+  await app.control({ order: { id: row.id, received_date: null, expected_delivery_at: null, printer_name: "HP Latex 365", material_name: "Canvas" } });
+  await openOrder(row);
+  await app.click('#rpFooter [data-act="publish"]');
+  assert.deepEqual(Object.keys(await errors()), ["rpReceivedErr"]);
+  assert.equal(await app.eval("document.activeElement.id"), "rpReceivedBtn");
+  await app.key("Enter");
+  await app.until(() => app.eval("document.getElementById('pwWin11Cal').contains(document.activeElement)"), "calendar");
+  await app.key("Enter"); // the day it opens on is today
+  await app.until(() => app.eval("document.activeElement.id === 'rpReceivedBtn'"), "picked");
+  assert.deepEqual(await errors(), {});
+  // Somebody else saved the order meanwhile: both versions are shown, and mine goes in on the new revision.
+  await app.control({ order: { id: row.id, note: "ghi chu moi" } });
+  await app.click("#rpSaveBtn");
+  await app.until(() => app.eval("Boolean(document.getElementById('rpKeepMine'))"), "conflict");
+  await app.click("#rpKeepMine");
+  await app.click("#rpSaveBtn");
+  const today = await app.eval("import('/js/core/store.js').then((m) => m.store.todayIso)");
+  await app.until(async () => (await rows()).find((r) => r.id === row.id).received_sort === today, "saved");
+  const sent = (await writes()).filter((w) => w.method === "PATCH");
+  assert.deepEqual(sent.map((w) => w.body.received_date), [today, today]);
+  assert.ok(sent[1].body.expected_revision > sent[0].body.expected_revision);
+  assert.equal("notes" in sent[1].body, false);
+  // Closed orders show the date only.
+  await openOrder(all.find((r) => r.status === "done"));
+  assert.equal(await app.eval("document.getElementById('rpReceivedBtn')"), null);
+});

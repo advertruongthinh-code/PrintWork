@@ -9459,7 +9459,7 @@
           ${dueErr ? `<div class="prop-error">${dueErr}</div>` : ""}
           <div class="prop-row">
             <span class="prop-label">Ngày nhận</span>
-            <span class="prop-val-static num" style="color:var(--ink-secondary);">${formatDateVN(o.received)}</span>
+            ${ro ? `<span class="prop-val-static num" style="color:var(--ink-secondary);">${formatDateVN(o.received)}</span>` : `<button class="prop-val-btn num" id="rpReceivedBtn"><span>${formatDateVN(o.received)}</span>${ICON_CHEVRON}</button>`}
           </div>
           ${o.status === "done" ? `
           <div class="prop-row">
@@ -9603,6 +9603,7 @@
         openPopover($("rpPerformerBtn"), PERFORMERS.map((p) => `<button class="pop-item ${o.performer === p.display ? "active" : ""}" data-val="${esc(p.display)}"><span>${esc(p.display)}</span></button>`).join(""));
         pop.querySelectorAll("[data-val]").forEach((b) => b.onclick = () => { o.performer = b.dataset.val; state.panelDirty = true; closePopover(); renderInspector(); });
       };
+      if ($("rpReceivedBtn")) $("rpReceivedBtn").onclick = () => openWin11Calendar($("rpReceivedBtn"), o.received || "", (iso) => { o.received = iso; state.panelDirty = true; renderInspector(); });
       if ($("rpDueBtn")) $("rpDueBtn").onclick = () => {
         const dates = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"];
         const times = ["09:00 AM", "10:15 AM", "02:30 PM", "04:15 PM", "05:00 PM"];

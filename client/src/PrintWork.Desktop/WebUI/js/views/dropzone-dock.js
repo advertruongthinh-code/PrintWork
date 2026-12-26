@@ -155,12 +155,17 @@ export function initDropzone(app) {
   $("dzList").addEventListener("dblclick", (e) => { if (!e.target.closest(".dz-item")) pick(); });
 
   const draftBtn = $("newOrderBtn");
+  let drafting = false; // a second click would ask for the same drafts again; a disabled button would drop the keyboard focus
   draftBtn.addEventListener("click", async () => {
+    if (drafting) return;
     if (!sel.size) { showToast(t("Office_SelectTrayFiles")); return; }
     const paths = Array.from(sel);
-    draftBtn.disabled = true; // a second click would ask for the same drafts again
-    const res = await call("POST", API.batchDraft, { dropzone_rel_paths: paths, common: {} });
-    draftBtn.disabled = false;
+    drafting = true;
+    draftBtn.setAttribute("aria-busy", "true");
+    // Without a received date the draft is in no period, so the default week would not show it.
+    const res = await call("POST", API.batchDraft, { dropzone_rel_paths: paths, common: { received_date: store.todayIso } });
+    drafting = false;
+    draftBtn.removeAttribute("aria-busy");
     if (!res.ok) { showToast(errorText(res)); return; }
     sel.clear();
     await loadDropzone();
