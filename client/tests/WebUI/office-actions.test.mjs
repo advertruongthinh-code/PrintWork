@@ -42,7 +42,7 @@ test("the panel offers soft delete for every published order and a cancelled dra
   await app.click("#ordersSearchClear");
   await selectAll();
   await app.click("#ordBatchStateBtn");
-  assert.equal(await app.eval("document.querySelector('#sharedPopover [data-batch=\"soft-delete\"] .pop-item-count').textContent"), String(all.filter((r) => r.status === "cancelled").length + 1));
+  assert.equal(await app.eval("document.querySelector('#sharedPopover [data-batch=\"soft-delete\"] .pop-item-count').textContent"), String(all.filter((r) => r.status !== "draft").length + 1));
   await app.key("Escape");
   // The server wants a reason for every soft delete, a cancelled draft included.
   await filter("ma_lenh:=" + draft.code + " OR ma_lenh:=" + all.find((r) => r.status === "cancelled").code);

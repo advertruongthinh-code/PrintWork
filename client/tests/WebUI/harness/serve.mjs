@@ -220,7 +220,8 @@ async function officeApi(req, res, path, url) {
     office.loads.push(path + url.search);
     return send(res, 200, workshop.help(helpDocs, url.searchParams.get("screen"), role));
   }
-  if (path === "/local/api/orders" && req.method === "GET") return send(res, 200, listResponse(office.orders, true));
+  // faults.stale: so many loads still answer from before the newest order, as Core does right after a create.
+  if (path === "/local/api/orders" && req.method === "GET") return send(res, 200, listResponse(office.faults.stale > 0 && office.faults.stale-- ? office.orders.slice(1) : office.orders, true));
   if (path === "/local/api/ui-layout") {
     const account = office.actor.username; // a slow save can end after the sign-out
     // Kept per account across page loads, as LocalConfigStore does.

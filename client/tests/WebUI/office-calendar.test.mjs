@@ -134,6 +134,34 @@ test("the agenda picks several orders: the panel and the batch bar follow, and W
   assert.equal(await bar(), false);
 });
 
+test("the bar of the agenda deletes published orders that are not cancelled, an operator has no such bar", async () => {
+  await openMonth({ actor: "mgr-1" });
+  const all = (await app.orders()).rows;
+  const ids = (await oids()).filter((id) => ["ready", "sync", "done"].includes(all.find((r) => String(r.id) === id).status)).slice(0, 2);
+  assert.equal(ids.length, 2);
+  await app.click('#calAgendaTbody [data-oid="' + ids[0] + '"]');
+  await app.click('#calAgendaTbody [data-oid="' + ids[1] + '"]', { ctrl: true });
+  await app.click("#calBatchActions #ordBatchStateBtn");
+  await app.click('#sharedPopover [data-batch="soft-delete"]');
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "question");
+  assert.equal(await app.eval("document.getElementById('pwConfirmMsg').textContent"), await app.eval("import('/js/core/store.js').then((m) => m.t('Office_AskSoftDeleteManyOpenFormat', 2, 2))"));
+  await app.click("#pwConfirmCard .btn-danger");
+  const sent = await app.until(async () => (await app.control({})).writes.find((w) => w.path.endsWith("/batch/soft-delete")), "sent");
+  assert.deepEqual([sent.body.cancel_first, sent.body.items.map((i) => String(i.id)).sort()], [true, ids.slice().sort()]);
+  await app.until(async () => !(await oids()).some((id) => ids.includes(id)), "gone from the agenda");
+
+  await app.openBoard({ rows: 400 });
+  await app.click('[data-tab="calendar"]');
+  await app.click('[data-cal-mode="month"]');
+  const month = await days();
+  await app.click(day(month[0]));
+  await app.click(day(month[month.length - 1]), { shift: true });
+  const mine = await app.until(async () => { const n = await oids(); return n.length > 1 && n; }, "agenda");
+  await app.click('#calAgendaTbody [data-oid="' + mine[0] + '"]');
+  await app.click('#calAgendaTbody [data-oid="' + mine[1] + '"]', { ctrl: true });
+  assert.equal(await app.eval("document.querySelectorAll('#ordBatchStateBtn').length"), 0);
+});
+
 test("days are chosen by drag box, range and arrows, and the selection moves to their orders", async () => {
   await openMonth();
   const all = await days();

@@ -276,11 +276,11 @@ namespace PrintWork.Desktop.Services
             bool cancelFirst = action == "soft-delete" && published && (bool?)body["cancel_first"] == true;
             if (!(Rules[action].Allowed(order) || cancelFirst) || (published && (bool?)body["draft_only"] == true))
             {
-                throw new BridgeException(409, "order_immutable_in_status");
+                throw new BridgeException(422, "order_immutable_in_status");
             }
             if (action == "patch" && published && body["printer_id"] is not null)
             {
-                throw new BridgeException(409, "printer_change_forbidden_after_publish");
+                throw new BridgeException(422, "printer_change_forbidden_after_publish");
             }
             if (published && Rules[action].Reason == Reason.WhenPublished)
             {

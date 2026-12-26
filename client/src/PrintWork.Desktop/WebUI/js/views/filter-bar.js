@@ -63,6 +63,7 @@ export function createFilterBar(o) {
   let tokens = [];
   let acActions = [];
   let acIdx = -1;
+  let acTab = 0; // the row Tab takes, -1 when none completes the typed word
 
   // Distinct filter values of one field with their row counts (raw keys, as the filter engine compares them).
   function valueCounts(colKey) {
@@ -147,22 +148,21 @@ export function createFilterBar(o) {
   }
 
   // Double click on a chip: its formula in place of the chip. Enter or leaving it saves, Esc puts the chip back, an empty formula drops it.
-  let chipInput = null;
+  let chipInput = null; // {field, was: the bar was not applied before it opened}
   function editChipText(idx, chip) {
     closePopover();
-    const was = notApplied;
     const field = el("input", "gh-fchip-inline-edit");
     field.type = "text";
     field.spellcheck = false;
     field.value = serialize([tokens[idx]]);
     field.setAttribute("aria-label", t("Office_ChipTextTip"));
     field.style.setProperty("width", Math.max(150, Math.min(340, chip.getBoundingClientRect().width + 44)) + "px");
-    chipInput = field;
+    chipInput = { field, was: notApplied };
     chip.replaceWith(field);
     field.focus();
     field.select();
     const done = (save, byKey) => {
-      if (chipInput !== field) return;
+      if (!chipInput || chipInput.field !== field) return;
       const text = field.value.trim();
       const res = save && text ? compileFilter(text) : null;
       if (res && !res.ok) {
@@ -170,9 +170,7 @@ export function createFilterBar(o) {
         showFilterError(res.code, res.offset);
         return;
       }
-      chipInput = null;
-      clearFilterError();
-      setNotApplied(was);
+      closeChipInput();
       closePopover();
       if (!save) renderChips();
       else if (!text) removeToken(idx);
@@ -190,8 +188,18 @@ export function createFilterBar(o) {
     field.addEventListener("blur", () => done(true, false));
   }
 
+  // The refusal of the formula ends with its field, also when another change redraws the chips over it.
+  function closeChipInput() {
+    if (!chipInput) return;
+    const { was } = chipInput;
+    chipInput = null;
+    clearFilterError();
+    setNotApplied(was);
+    if ($(o.id + "FilterError")) closePopover();
+  }
+
   function renderChips() {
-    chipInput = null; // before the clear: taking the focused field away fires its blur
+    closeChipInput(); // before the clear: taking the focused field away fires its blur
     const host = clear(part("FilterChips"));
     tokens.forEach((tk, idx) => {
       if (tk.kind === "op") {
@@ -326,6 +334,7 @@ export function createFilterBar(o) {
     const fields = allowedFields();
     acActions = [];
     acIdx = -1;
+    acTab = 0;
     const nodes = [];
     let from = start; // the list opens under this character
     const mSpec = cur.match(/^(no|has):(\S*)$/i);
@@ -394,6 +403,12 @@ export function createFilterBar(o) {
         nodes.push(pinned);
         if (rows.length) nodes.push(popSep());
       }
+      if (partial) {
+        // A typed value is only completed: a whole condition like >5 stays, and none becomes no: or has:.
+        const whole = partial[0] !== "@" && compileFilter(cur).ok;
+        const preset = whole ? -1 : shownPresets.findIndex((p) => !spec.includes(p) && (p[2].startsWith(partial) || norm(p[1]).includes(partial)));
+        acTab = top.concat(rows).indexOf(valRows[0] || presetRows[preset]);
+      }
       if (rows.length) {
         const sc = el("div", "gh-ac-scroll " + (top.length ? "pw-ac-180" : "pw-ac-240"));
         rows.forEach((n) => sc.appendChild(n));
@@ -405,7 +420,8 @@ export function createFilterBar(o) {
       const p = norm(m ? m[2] : "");
       const prevWord = prefix.trim().split(/\s+/).pop().toUpperCase();
       const hasPrev = (tokens.length && tokens[tokens.length - 1].kind !== "op" && !prefix.trim()) || (prefix.trim() && prevWord !== "AND" && prevWord !== "OR");
-      const found = fields.filter((f) => !p || norm(o.label(f.colKey)).includes(p) || f.token.includes(p));
+      // Anything else, like the value of a hidden column, is not the start of a field name.
+      const found = !m ? [] : fields.filter((f) => !p || norm(o.label(f.colKey)).includes(p) || f.token.includes(p));
       const typed = norm(cur);
       const ops = neg ? [] : OPERATORS.filter((x) => (hasPrev || !x.joins) && (!typed || norm(x.label()).includes(typed) || norm(x.sym).includes(typed)));
       if (neg) nodes.push(popTitle(t("Office_Exclude")));
@@ -473,8 +489,8 @@ export function createFilterBar(o) {
       if (!acOpen()) openSuggestions();
       setAcFocus(acIdx + (e.key === "ArrowDown" ? 1 : -1));
     } else if (e.key === "Enter" || e.key === "Tab") {
-      // Tab takes the first suggestion for the word being typed; with no word it goes on, or the field would hold the keyboard.
-      if (e.key === "Tab" && !e.shiftKey && acIdx < 0 && acOpen() && /\S$/.test(input.value.slice(0, input.selectionStart))) setAcFocus(0);
+      // Tab takes the first suggestion that completes the typed word; with none it goes on, or the field would hold the keyboard.
+      if (e.key === "Tab" && !e.shiftKey && acIdx < 0 && acTab >= 0 && acOpen() && /\S$/.test(input.value.slice(0, input.selectionStart))) setAcFocus(acTab);
       if (acOpen() && acIdx >= 0 && !e.shiftKey) {
         e.preventDefault();
         const rowEl = $("sharedPopover").querySelectorAll(".gh-ac-row")[acIdx];
@@ -559,6 +575,7 @@ export function createFilterBar(o) {
     restore(s) {
       tokens = s ? s.tokens : [];
       input.value = s ? s.text : "";
+      closeChipInput();
       clearFilterError();
       setNotApplied(Boolean(s && s.notApplied));
       compiled = compileFilter(serialize(tokens));

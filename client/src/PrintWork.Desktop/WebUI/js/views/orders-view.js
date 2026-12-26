@@ -323,8 +323,10 @@ export function initOrders(app) {
       shown = want;
       wrap.dataset.loadedScope = scope; // read by the QA interaction suite
       setNotice("orders-load", null);
+      afterLoad(true);
       return;
     }
+    afterLoad(false);
     loadError = errorText(res);
     if (shown) setScope(shown); // the label always names the rows under it
     else table.render();
@@ -347,16 +349,30 @@ export function initOrders(app) {
     };
     requestIdleCallback(slice);
   }
-  // The first list opens with its first order in the detail panel; new drafts are picked once their rows are here.
+  // The first list opens with its first order in the detail panel. A new draft opens there too, even when the filter, the period
+  // or a row still being edited keeps it out of the table. The panel is shared: another tab keeps its own order in it.
   let opened = false;
   let fresh = null;
-  function pickFirst() {
-    const at = new Set(fresh || []);
-    const ids = table.view.filter((r) => at.has(r.id)).map((r) => r.id);
-    if (fresh && store.rows.some((r) => at.has(r.id))) fresh = null;
-    if (ids.length) table.select(ids, ids[0]);
-    else if (!opened && table.view.length && !selected.length) table.select([table.view[0].id], table.view[0].id);
-    opened = opened || table.view.length > 0;
+  let awaited = null; // drafts in the panel whose rows Core has not loaded yet: picked on arrival if the user did not move on
+  function afterLoad(ok) {
+    const first = ok && !opened;
+    const panel = app.views.inspector;
+    const late = awaited && !selected.length && !panel.dirty() && String(panel.currentIds()) === String(awaited[0]) ? awaited : null;
+    const drafts = fresh || late;
+    const show = Boolean(fresh);
+    opened = opened || ok;
+    fresh = awaited = null;
+    if (app.layout.tab !== "orders") return;
+    const ids = table.view.map((r) => r.id);
+    const shownDrafts = drafts ? ids.filter((id) => drafts.includes(id)) : [];
+    if (shownDrafts.length) table.select(shownDrafts, shownDrafts[0]);
+    else if (drafts) {
+      if (show) {
+        table.select([], null, true); // as in a drag: only the next line asks about unsaved input
+        panel.showFor([drafts[0]]);
+      }
+      if (!store.rows.some((r) => drafts.includes(r.id))) awaited = drafts;
+    } else if (first && ids.length && !selected.length) table.select([ids[0]], ids[0]);
   }
   // Ctrl+A and Esc work from anywhere on the tab (mockup), except where they already mean something: text fields, menus, dialogs.
   document.addEventListener("keydown", (e) => {
@@ -365,7 +381,7 @@ export function initOrders(app) {
     if (e.target.closest("input, textarea, select") || popoverOpen() || document.querySelector("#pwWin11Cal.open, .pw-modal-backdrop:not(.hidden)")) return;
     if (all && !e.defaultPrevented) {
       e.preventDefault();
-      table.select(table.view.map((r) => r.id));
+      table.selectAll();
     } else if (!all) {
       table.clearCols();
       if (selected.length) table.select([], null);
@@ -377,7 +393,6 @@ export function initOrders(app) {
     partialNotice("orders", store, reload);
     filter.apply(true);
     syncBatch();
-    pickFirst();
     warmFilter();
     fitOnce();
   });

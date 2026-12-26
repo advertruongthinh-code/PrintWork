@@ -420,3 +420,37 @@ test("an export says how many orders it holds", async () => {
   await app.click("#exportOrdersBtn");
   await toast(await T("Office_ExportedPicked", 3));
 });
+
+test("an order that comes into an empty period later is not opened, least of all over another tab", async () => {
+  await app.page.navigate(app.base + "/office/office2000-coord-1/?theme=light&rows=60&today=2027-06-09");
+  await app.until(() => app.eval("document.documentElement.dataset.pwBooted === '1' && document.getElementById('ordersTableWrap').dataset.loadedScope === 'current_week'"), "empty week");
+  assert.equal(await app.eval("document.querySelectorAll('#ordersTbody tr[data-id]').length"), 0);
+  await app.click('[data-tab="calendar"]');
+  const arrive = async (id, generation) => {
+    await app.control({ order: { id, received_date: "2027-06-09", status: "pending", done_at: null }, event: "local.refresh", data: { scope: "order-statistics", generation } });
+    await app.until(() => app.eval("import('/js/core/store.js').then((m) => m.store.rows.some((r) => r.id === " + id + "))"), "arrived");
+    await new Promise((r) => setTimeout(r, 200));
+  };
+  const open = () => app.eval("import('/js/core/store.js').then(() => [document.querySelectorAll('#ordersTbody tr.selected').length, document.getElementById('rpHeaderTitle') ? document.getElementById('rpHeaderTitle').textContent.includes('PW-') : false])");
+  await arrive((await app.orders()).rows[0].id, 800);
+  assert.deepEqual(await open(), [0, false]);
+  await app.click('[data-tab="orders"]');
+  await arrive((await app.orders()).rows[1].id, 801);
+  assert.deepEqual(await open(), [0, false]);
+});
+
+test("Ctrl+A takes the rows in sight, the same from the grid and from a toolbar button", async () => {
+  await app.open({ rows: 60 });
+  await app.menuItem("printer", "rows-2");
+  await app.click(".gh-group-row .gh-group-title");
+  await app.until(() => app.eval("Boolean(document.querySelector('.gh-group-row.collapsed'))"), "folded group");
+  const pickedFrom = async (id) => {
+    await app.eval("(document.getElementById('" + id + "').focus(), true)");
+    await app.key("Escape");
+    await app.key("a", { ctrl: true });
+    return app.eval("Number(document.getElementById('exportOrdersBadge').textContent)");
+  };
+  const seen = await pickedFrom("ordersTableWrap");
+  assert.ok(seen > 0 && seen < 60);
+  assert.equal(await pickedFrom("ordersColsBtn"), seen);
+});

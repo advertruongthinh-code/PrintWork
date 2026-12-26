@@ -207,13 +207,14 @@ test("the picker button fits in the tray at 100, 150 and 200 % zoom", async () =
   }
 });
 
-test("files that arrive are picked, told and shown on the button; six or more are asked about before they go", async () => {
+test("files this window added are picked, told and shown on the button; six or more are asked about before they go", async () => {
   await openTray();
   await app.key("Escape");
   const had = (await names()).length;
   const old = await app.eval("import('/js/core/store.js').then((m) => m.store.dropzone)");
   const fresh = Array.from({ length: 5 }, (_, i) => Object.assign({}, old[0], { rel_path: "2026-12/moi-" + i + ".tif", state: "ready" }));
-  await app.control({ dropzone: fresh.concat(old), event: "local.refresh", data: { scope: "dropzone", generation: 70 } });
+  await app.control({ dropzone: fresh.concat(old), picked: { added: fresh.map((f) => f.rel_path) } });
+  await app.click("#dzPickBtn");
   await app.until(async () => (await names()).length === had + 5, "new files");
   assert.equal(await toast(), await app.eval("import('/js/core/store.js').then((m) => m.t('Office_FilesReceived', 5))"));
   assert.equal(await app.eval("document.getElementById('toggleDropzoneBtn').classList.contains('dz-drop-success')"), true);
@@ -229,7 +230,38 @@ test("files that arrive are picked, told and shown on the button; six or more ar
   await app.until(async () => (await names()).length === had, "five go at once");
 });
 
-test("a box drawn over the tray picks the files it touches; an empty spot picks none", async () => {
+test("a file another account puts in the shared tray is drawn, not picked; a drop on this window is", async () => {
+  await openTray();
+  await app.key("Escape");
+  const old = await app.eval("import('/js/core/store.js').then((m) => m.store.dropzone)");
+  const file = (name) => Object.assign({}, old[0], { rel_path: "2026-12/" + name + ".tif", state: "ready" });
+  const picked = () => app.eval("Array.from(document.querySelectorAll('#dzList .dz-item.selected'), (n) => n.dataset.dz)");
+  const theirs = [file("theirs")].concat(old);
+  await app.control({ dropzone: theirs, event: "local.refresh", data: { scope: "dropzone", generation: 70 } });
+  await app.until(async () => (await names()).length === theirs.length, "drawn");
+  assert.deepEqual([await picked(), await app.eval("document.getElementById('dzDeleteBtn').disabled"), await app.eval("document.getElementById('toggleDropzoneBtn').classList.contains('dz-drop-success')")], [[], true, false]);
+  // Core tells the page which files its own drop added; the refresh that follows is for everybody.
+  const both = [file("mine")].concat(theirs);
+  await app.control({ dropzone: both, event: "local.tray_added", data: { added: ["2026-12/mine.tif"], items: both } });
+  await app.until(async () => (await picked()).length === 1, "picked");
+  await app.control({ event: "local.refresh", data: { scope: "dropzone", generation: 71 } });
+  assert.deepEqual(await picked(), ["2026-12/mine.tif"]);
+  assert.equal(await toast(), await app.eval("import('/js/core/store.js').then((m) => m.t('Office_FilesReceived', 1))"));
+});
+
+test("a box drawn over the tray redraws it only when the pick changes", async () => {
+  await openTray();
+  await fill(6);
+  const at = await app.eval("(() => { const r = document.getElementById('dzItem0').getBoundingClientRect(); return { x: r.left + 10, y: r.top + 10 }; })()");
+  await app.mouse("mousePressed", at);
+  await app.mouse("mouseMoved", { x: at.x + 8, y: at.y });
+  await app.eval("(window.card = document.getElementById('dzItem0'), true)");
+  await app.mouse("mouseMoved", { x: at.x + 12, y: at.y + 4 });
+  assert.equal(await app.eval("window.card === document.getElementById('dzItem0')"), true);
+  await app.mouse("mouseReleased", { x: at.x + 12, y: at.y + 4 });
+});
+
+test("a box drawn over the tray picks picks the files it touches; an empty spot picks none", async () => {
   await openTray();
   await fill(6);
   const box = (i) => app.eval("(() => { const r = document.getElementById('dzItem" + i + "').getBoundingClientRect(); return { x: r.left + 10, y: r.top + 10 }; })()");
@@ -348,4 +380,76 @@ test("a draft without a file is duplicated and deleted like any other", async ()
   await app.until(asked, "question");
   await app.click("#pwConfirmCard .btn-danger");
   await app.until(async () => !(await app.orders()).rows.some((r) => r.id === draft.id), "deleted");
+});
+
+const title = () => app.eval("document.getElementById('rpHeaderTitle').textContent");
+test("a draft the filter hides is told by its code and opens in the detail panel", async () => {
+  await emptyDraft();
+  await app.click("#ordersSearch");
+  await app.type("trang_thai:done");
+  await app.key("Enter");
+  await app.click("#newOrderBtn");
+  const draft = await newest();
+  await app.until(async () => (await title()).includes(draft.code), "its details");
+  assert.equal(await toast(), "\u0110\u00e3 t\u1ea1o l\u1ec7nh nh\u00e1p " + draft.code);
+  assert.equal(await app.eval("document.querySelectorAll('#ordersTbody tr.selected').length"), 0);
+  // The ask ends with that load: the filter going away later does not take the panel back to the draft.
+  await app.click("#ordersSearchClear");
+  await app.click("#ordersTbody tr[data-id]:not([data-id='" + draft.id + "'])");
+  const other = await app.eval("document.querySelector('#ordersTbody tr.selected .cell-code').textContent");
+  await app.until(async () => (await title()).includes(other), "another order");
+  await app.control({ event: "local.refresh", data: { scope: "orders", generation: 900 } });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok((await title()).includes(other));
+});
+
+test("a draft made while a refused row edit is open still opens in the detail panel", async () => {
+  await emptyDraft("mgr-1");
+  await app.click("#ordersSearch");
+  await app.type("trang_thai:ready");
+  await app.key("Enter");
+  await app.dblclick('#ordersTbody tr[data-id] td[data-col-key="customer"]');
+  await app.until(() => app.eval("document.activeElement.dataset.editField === 'customer'"), "editing");
+  await app.key("a", { ctrl: true });
+  await app.type(" "); // a published order needs its customer
+  await app.click("#newOrderBtn");
+  const draft = await newest();
+  await app.until(async () => (await title()).includes(draft.code), "its details");
+  assert.equal(await app.eval("Boolean(document.querySelector('#ordersTbody tr.row-editing'))"), true);
+});
+
+test("a draft without a file waits for one, in the table, the filter and the detail panel", async () => {
+  await emptyDraft();
+  await app.click("#newOrderBtn");
+  const draft = await newest();
+  const waits = "Ch\u1edd t\u1ec7p";
+  await app.until(async () => (await title()).includes(draft.code), "its details");
+  await app.until(() => app.eval("((document.querySelector('.rp-sync-row') || {}).textContent || '').includes('DS923+: " + waits + "')"), "in the panel");
+  await app.click("#ordersSearch");
+  await app.type('tep_ds923:"' + waits + '"');
+  await app.key("Enter");
+  assert.equal(await app.eval("document.getElementById('ordersFilterBox').dataset.resultCount"), "1");
+});
+
+test("a draft whose row comes with a later load is picked then, unless another order was opened meanwhile", async () => {
+  const late = async (between) => {
+    await emptyDraft();
+    await app.control({ faults: { silent: true, stale: 1 } });
+    await app.click("#newOrderBtn");
+    await app.until(async () => (await created()).length === 1, "created");
+    await app.until(async () => (await title()).includes("PW-2026-000061"), "its details");
+    if (between) await between();
+    const had = await app.eval("document.querySelectorAll('#ordersTbody tr.selected').length");
+    await app.control({ event: "local.refresh", data: { scope: "orders", generation: 900 } });
+    await app.until(() => app.eval("import('/js/core/store.js').then((m) => m.store.rows.length === 61)"), "its row");
+    await new Promise((r) => setTimeout(r, 200));
+    return [had, await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr.selected .cell-code'), (n) => n.textContent)")];
+  };
+  assert.deepEqual(await late(), [0, ["PW-2026-000061"]]);
+  let other;
+  const [had, picked] = await late(async () => {
+    await app.click("#ordersTbody tr[data-row-idx='3']");
+    other = await app.eval("document.querySelector('#ordersTbody tr.selected .cell-code').textContent");
+  });
+  assert.deepEqual([had, picked], [1, [other]]);
 });

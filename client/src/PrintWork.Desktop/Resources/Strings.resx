@@ -41,6 +41,7 @@
   <data name="Role_coordinator" xml:space="preserve"><value>Điều phối viên</value></data>
   <data name="Role_operator" xml:space="preserve"><value>Nhân viên in</value></data>
 
+  <data name="Nas_awaiting_file" xml:space="preserve"><value>Chờ tệp</value></data>
   <data name="Nas_in_dropzone" xml:space="preserve"><value>Còn ở Dropzone</value></data>
   <data name="Nas_syncing" xml:space="preserve"><value>Chờ đồng bộ</value></data>
   <data name="Nas_ready" xml:space="preserve"><value>Sẵn sàng</value></data>
@@ -1000,6 +1001,9 @@
   <data name="Office_Dow_Thu" xml:space="preserve"><value>T5</value></data>
   <data name="Office_Dow_Tue" xml:space="preserve"><value>T3</value></data>
   <data name="Office_Dow_Wed" xml:space="preserve"><value>T4</value></data>
+  <data name="Office_DeleteDraftHeld" xml:space="preserve"><value>Chưa xóa: lệnh nháp dùng mục Xóa nháp</value></data>
+  <data name="Office_DeleteDraftsSkipped" xml:space="preserve"><value>{0} lệnh nháp đang chọn không bị xóa ở bước này.</value></data>
+  <data name="Office_DraftCreated" xml:space="preserve"><value>Đã tạo lệnh nháp {0}</value></data>
   <data name="Office_DraftsCreated" xml:space="preserve"><value>Đã tạo {0} lệnh nháp từ khay nhập file in</value></data>
   <data name="Office_DropzoneTitle" xml:space="preserve"><value>Khay nhập file in</value></data>
   <data name="Office_DueBeforeReceived" xml:space="preserve"><value>Ngày giao phải từ ngày nhận trở đi.</value></data>

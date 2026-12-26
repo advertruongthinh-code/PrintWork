@@ -331,7 +331,7 @@ export function initInspector(app) {
     const sync = el("div", "rp-sync-row");
     const atWorkshop = role() === "operator" && (draft.status === "ready" || draft.status === "sync"); // the board's own check
     const ds918 = atWorkshop ? (draft.status === "ready" ? "ready" : "syncing") : nas.ds918;
-    [["DS923+", nas.ds923, t("Kanban_Ds923Ready")], ["DS918+", ds918, t("Kanban_Ds918Ready")]].forEach(([name, v, there]) => {
+    [["DS923+", !ord.path_source_type && draft.status === "draft" ? "awaiting_file" : nas.ds923, t("Kanban_Ds923Ready")], ["DS918+", ds918, t("Kanban_Ds918Ready")]].forEach(([name, v, there]) => {
       const b = el("span", "badge " + (v === "ready" ? "badge-done" : v === "syncing" ? "badge-sync" : "badge-draft"));
       b.appendChild(el("span", "badge-dot"));
       b.appendChild(el("span", null, v === "ready" ? there : name + ": " + nasLabel(v)));

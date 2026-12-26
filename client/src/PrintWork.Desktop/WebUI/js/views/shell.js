@@ -620,6 +620,7 @@ async function boot() {
     "local.refresh": (d) => { if (refresh[d.scope]) refresh[d.scope](d); },
     duplicates: (d) => { if (office) views.orders.duplicatesReplayed(d); },
     "local.outbox": () => {},
+    "local.tray_added": () => {},
     "local.nas_status": status.nas,
     "local.update_status": status.update,
     "server.hello": status.hello,

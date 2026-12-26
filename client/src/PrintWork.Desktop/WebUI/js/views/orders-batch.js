@@ -79,13 +79,16 @@ export function createBatchBar(ctx) {
     // The server refuses a draft with an empty required field without naming it, so those are named here and stay behind.
     const outcome = new Map();
     if (action === "publish") all.forEach((r) => { const m = missingToPublish(r); if (m.length) outcome.set(r.id, { state: "failed", text: t("Office_PublishMissing", m.join(", ")) }); });
+    // A draft has its own delete; the server refuses it here even with cancel_first.
+    if (action === "soft-delete") all.filter((r) => r.status === "draft").forEach((r) => outcome.set(r.id, { state: "failed", text: t("Office_DeleteDraftHeld") }));
     const skipped = outcome.size;
     const list = all.filter((r) => !outcome.has(r.id));
     if (!list.length) { report(label, all, outcome, null); return; }
+    const uncancelled = action === "soft-delete" ? list.filter((r) => r.status !== "cancelled").length : 0;
     const needsReason = Boolean(o.group) && !ctx.isManager() && (action === "soft-delete" || list.some(published));
     let reason = { reason_code: null, reason_text: null };
     if (o.ask || needsReason) {
-      reason = await requestConfirm({ message: (o.message || askText(action, list.length)) + (skipped ? " " + t("Office_PublishSkipped", skipped) : ""), danger: o.danger, reasonGroup: o.group, requireReason: needsReason });
+      reason = await requestConfirm({ message: (o.message || askText(action, list.length, uncancelled)) + (skipped ? " " + t(action === "publish" ? "Office_PublishSkipped" : "Office_DeleteDraftsSkipped", skipped) : ""), danger: o.danger, reasonGroup: o.group, requireReason: needsReason });
       if (!reason) return;
     }
     busy = true;
@@ -97,7 +100,7 @@ export function createBatchBar(ctx) {
     for (let at = 0; at < items.length && stopText === null; at += step) {
       if (bar.firstChild) bar.firstChild.textContent = t("Office_BatchRunning", at, items.length);
       const part = items.slice(at, at + step);
-      const res = await post(action, part, Object.assign({}, reason, o.fields));
+      const res = await post(action, part, Object.assign({}, reason, o.fields, uncancelled ? { cancel_first: true } : null)); // only after the question said so
       if (res.ok) readOutcome(part, res.data).forEach((v, id) => outcome.set(id, v));
       else {
         stopText = errorText(res);
@@ -132,12 +135,13 @@ export function createBatchBar(ctx) {
     if (btn.classList.contains("is-open")) { closePopover(); return; }
     const item = (label, list, action, o) => {
       if (!list.length) return null;
-      const b = popItem(label, { count: list.length, onClick: () => { closePopover(); run(action, label, list, Object.assign({ ask: true }, o)); } });
+      const b = popItem(label, { count: o.count || list.length, onClick: () => { closePopover(); run(action, label, list, Object.assign({ ask: true }, o)); } });
       b.dataset.batch = action;
       b.disabled = action === "duplicate" && unreadable;
       if (o.danger) b.classList.add("pw-ico-danger");
       return b;
     };
+    const deletable = rows.filter((r) => r.status !== "draft");
     openMenu(btn, [
       item(t("Btn_Complete"), rows.filter(open), "complete", { group: "complete", ask: false }),
       item(t("Btn_Reopen"), rows.filter((r) => r.status === "done"), "reopen", { group: "reopen" }),
@@ -145,7 +149,7 @@ export function createBatchBar(ctx) {
       popSep(),
       item(t("Btn_CancelOrder"), rows.filter((r) => r.status !== "cancelled"), "cancel", { group: "cancel_delete", danger: true }),
       item(t("Office_BatchDeleteDrafts"), rows.filter((r) => r.status === "draft"), "delete-drafts", { danger: true }),
-      item(t("Btn_SoftDelete"), rows.filter((r) => r.status === "cancelled"), "soft-delete", { group: "cancel_delete", danger: true })
+      item(t("Btn_SoftDelete"), deletable.length ? rows : [], "soft-delete", { group: "cancel_delete", danger: true, count: deletable.length })
     ].filter(Boolean), { minWidth: 200, alignRight: true, label: t("Office_BatchStatusTip") });
   }
 
