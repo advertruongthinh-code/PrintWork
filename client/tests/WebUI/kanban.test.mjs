@@ -416,6 +416,81 @@ test("'do not ask again' skips the question of completing until it is asked for 
   await app.key("Escape");
 });
 
+// Holds a key: the repeats a keyboard sends until it is let go.
+async function hold(key, code, text) {
+  const k = { key, windowsVirtualKeyCode: code };
+  await app.page.send("Input.dispatchKeyEvent", { type: "keyDown", text, ...k });
+  for (let i = 0; i < 8; i++) { await new Promise((r) => setTimeout(r, 40)); await app.page.send("Input.dispatchKeyEvent", { type: "keyDown", text, autoRepeat: true, ...k }); }
+  await app.page.send("Input.dispatchKeyEvent", { type: "keyUp", ...k });
+}
+test("a held Enter or Space opens the question and does not answer it", async () => {
+  await app.openBoard({ rows: 60 });
+  const id = (await cards("ready"))[0];
+  for (const [key, code, text] of [["Enter", 13, "\r"], [" ", 32, " "]]) {
+    await app.eval("(document.querySelector('" + card(id) + "').focus(), document.querySelector('" + act(id, "done") + "').focus(), true)");
+    await hold(key, code, text);
+    await question();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(await app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden')"), false, "still asking");
+    assert.equal((await writes("/complete")).length, 0);
+    await app.key("Escape");
+  }
+  await tap(act(id, "done"));
+  await question();
+  await app.key("Enter");
+  await inLane(id, "done");
+});
+
+test("without the question, cards pressed while another is on its way are all completed, each once, and every refusal is told", async () => {
+  await app.openBoard({ rows: 120 });
+  await wide();
+  const ids = await cards("ready");
+  const quietly = async (id) => { await tap(act(id, "done")); await question(); await app.click("#pwConfirmCard .confirm-suppress-row input"); await confirmed(); await inLane(id, "done"); };
+  await quietly(ids[0]);
+  await app.control({ faults: { save: { delay_ms: 900 } } });
+  await tap(act(ids[1], "done"));
+  await tap(act(ids[2], "done"));
+  await app.eval("(document.querySelector('" + act(ids[1], "done") + "').click(), true)"); // on its way already
+  await inLane(ids[1], "done");
+  await inLane(ids[2], "done");
+  const sent = async () => (await writes("/complete")).map((w) => Number(w.path.split("/")[4]));
+  assert.deepEqual(await sent(), ids.slice(0, 3));
+  // Completed, but the board has not been read again yet: the card takes no second press.
+  await app.control({ faults: { save: null, load: { delay_ms: 900 } } });
+  await tap(act(ids[3], "done"));
+  await app.until(async () => (await sent()).length === 4, "sent");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual([(await cards("ready")).includes(ids[3]), await app.eval("document.querySelector('" + act(ids[3], "done") + "').disabled")], [true, true]);
+  await inLane(ids[3], "done");
+  assert.equal((await sent()).length, 4);
+  // Two refusals answered one after the other stand in one list.
+  await app.control({ faults: { silent: true, load: null, save: { delay_ms: 500 } }, order: { id: ids[4], revision: 99 } });
+  await app.control({ order: { id: ids[5], revision: 99 } });
+  await tap(act(ids[4], "done"));
+  await tap(act(ids[5], "done"));
+  await app.until(async () => (await outcome()).length === 2, "both refusals");
+  assert.deepEqual((await outcome()).map((x) => x[0]), ["conflict", "conflict"]);
+});
+
+test("in the smallest window the toast with its button leaves the bar below to the pointer", async () => {
+  await app.openBoard({ rows: 120 });
+  await app.page.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 640, deviceScaleFactor: 1, mobile: false });
+  try {
+    const ids = await cards("ready");
+    await tap(card(ids[1]) + " .k-card-material");
+    await tap(card(ids[2]) + " .k-card-material", { ctrl: true });
+    await app.eval("import('/js/core/confirm-modal.js').then((m) => { window.again = 0; m.showToast('x'.repeat(40), () => { window.again++; }); return true; })");
+    const box = (sel) => app.eval("(() => { const r = document.querySelector('" + sel + "').getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; })()");
+    assert.ok((await box("#pwToast")).bottom <= (await box("#kanbanBottomBar")).top);
+    const hit = (sel) => app.eval("(() => { const n = document.querySelector('" + sel + "'), r = n.getBoundingClientRect(); return n.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()");
+    assert.deepEqual([await hit("#kanbanBulkDoneBtn"), await hit("#toastAskBtn"), await hit("#toastMsg")], [true, true, false]);
+    await app.click("#toastAskBtn");
+    assert.equal(await app.eval("window.again"), 1);
+  } finally {
+    await app.page.send("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
 test("without the question a double click completes one card; a conflict is still told", async () => {
   await app.openBoard({ rows: 120 });
   await wide();

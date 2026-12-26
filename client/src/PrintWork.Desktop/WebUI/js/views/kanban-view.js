@@ -54,7 +54,8 @@ export function initKanban(app) {
   let preset = false;
   let anchor = null;
   let before = null; // Map(id -> {status, queued}) of the load before
-  const busy = new Set(); // being completed
+  const busy = new Map(); // order id -> null while its completion is on the way, then the completed revision until the board shows the change
+  let told = null; // {ok, lines} of the result list last shown
   let quiet = false; // "do not ask again" was ticked: until this page goes, which signing out also does
   const opened = new Map(); // order id -> revision whose detail the operator opened: its alert is dealt with
   const raised = new Set(); // alerts that arrived since the last load
@@ -455,14 +456,16 @@ export function initKanban(app) {
   // ---------- Complete ----------
   // The rows are taken as they are when the operator is asked: Core compares the revision with what the server has by then.
   async function complete(ids) {
-    const list = ids.map(byId).filter(canComplete);
-    if (!list.length || busy.size) return;
+    let list = ids.map(byId).filter(canComplete);
+    if (!list.length) return;
     if (!quiet) {
       const answer = await requestConfirm({ message: list.length === 1 ? t("Kanban_CompleteOneConfirm", orderName(list[0])) : t("Kanban_CompleteConfirm", list.length), suppress: true });
-      if (!answer || busy.size) return;
-      quiet = answer.suppress;
+      if (!answer) return;
+      quiet = quiet || answer.suppress;
+      list = list.filter((r) => !busy.has(r.id));
+      if (!list.length) return;
     }
-    list.forEach((r) => busy.add(r.id));
+    list.forEach((r) => busy.set(r.id, null)); // others may be on their way: Core takes them one after the other
     render();
     const got = new Map();
     let noAnswer = null;
@@ -474,10 +477,10 @@ export function initKanban(app) {
       if (res.ok) (res.data.results || []).forEach((x) => got.set(x.id, x));
       else noAnswer = errorText(res);
     }
-    busy.clear();
     const statusOf = (r) => (got.get(r.id) || { status: "pending" }).status;
     const settled = list.filter((r) => ["completed", "queued"].indexOf(statusOf(r)) >= 0);
-    settled.forEach((r) => selected.delete(r.id));
+    list.forEach((r) => busy.delete(r.id));
+    settled.forEach((r) => { busy.set(r.id, r.revision); selected.delete(r.id); });
     if (settled.length === list.length) {
       const queued = list.some((r) => statusOf(r) === "queued");
       showToast(queued ? t("Msg_OfflineCompleteQueued") : t("Kanban_CompletedToast", list.length), quiet ? askAgain : null);
@@ -492,7 +495,10 @@ export function initKanban(app) {
         const [state, cls, text] = line[statusOf(r)] ? line[statusOf(r)]() : [statusOf(r), "pw-danger", reasonText(got.get(r.id).error_code || "internal_error")];
         return { code: r.code, state, cls, text };
       });
-      showOutcome(t("Btn_Complete"), t("Msg_BatchSummaryFormat", settled.length, list.length - settled.length), lines, { anchor: $("subbarHost"), returnTo: board });
+      // The result of another completion still on screen is kept, not replaced.
+      const open = $("sharedPopover").querySelector(".orders-batch-result") ? told : { ok: 0, lines: [] };
+      told = { ok: settled.length + open.ok, lines: lines.concat(open.lines) };
+      showOutcome(t("Btn_Complete"), t("Msg_BatchSummaryFormat", told.ok, told.lines.length - told.ok), told.lines, { anchor: $("subbarHost"), returnTo: board });
     }
     await reload();
     app.views.inspector.touched(list.map((r) => r.id));
@@ -602,6 +608,10 @@ export function initKanban(app) {
     if (res.status === 403) { store.rows = []; store.emit("rows"); } else render(); // rights gone: what was on screen is no longer theirs
   }
   store.on("rows", () => {
+    busy.forEach((revision, id) => {
+      const r = byId(id);
+      if (revision !== null && !(r && r.status === "ready" && r.can_complete === true && r.revision === revision)) busy.delete(id);
+    });
     const meta = store.lastLoad;
     if (meta && meta !== seenLoad) {
       seenLoad = meta;

@@ -220,11 +220,11 @@ async function officeApi(req, res, path, url) {
   if (path === "/local/api/orders" && req.method === "GET") return send(res, 200, listResponse(office.orders, true));
   if (path === "/local/api/ui-layout") {
     const account = office.actor.username; // a slow save can end after the sign-out
+    const body = req.method === "PUT" ? await readBody(req) : null; // read first: a page served meanwhile makes this save a late one
     // Kept per account across page loads, as LocalConfigStore does.
     const saved = layouts.get(account) || { display_dim_unit: "mm", display_area_unit: "m2", ...PANE_DEFAULTS, tables: {} };
     if (req.method === "PUT") {
       if (req.headers["x-printwork-document"] !== documentId()) return send(res, 409, { error_code: "stale_window", message: "Err_stale_window" });
-      const body = await readBody(req);
       const patch = body.patch || {};
       const known = Object.keys(patch).filter((k) => LAYOUT_KEYS[k]);
       if (body.table_id ? !TABLE_IDS.includes(body.table_id) || !Array.isArray(patch.columns) || patch.kanban : patch.columns || !known.length || !known.every((k) => LAYOUT_KEYS[k](patch[k]))) {
@@ -369,6 +369,7 @@ async function workshopApi(req, res, path) {
   if (path === "/local/api/workshop/board") {
     office.loads.push(path);
     const load = office.faults.load;
+    if (load && load.delay_ms) await new Promise((r) => setTimeout(r, load.delay_ms));
     if (load && load.status && load.times-- > 0) return send(res, load.status, { error_code: load.error_code, message: "Err_" + load.error_code });
     return send(res, 200, Object.assign(workshop.board(office), { catalogs_unavailable: office.faults.catalogs }));
   }

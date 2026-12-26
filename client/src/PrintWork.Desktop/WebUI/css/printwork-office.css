@@ -1444,8 +1444,8 @@ html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); c
 /* ---------- Lat 2 additions: classes replacing the mockup's inline style attributes (CSP style-src 'self') ---------- */
 /* It lies over the batch bar for 3.2 s and must not take its clicks. */
 .toast { pointer-events: none; }
-.toast.has-btn { pointer-events: auto; }
-.toast .btn { height: 24px; padding: 0 8px; font-size: 11.5px; background: transparent; color: inherit; box-shadow: inset 0 0 0 1px currentColor; }
+.toast.has-btn { bottom: 56px; } /* above the bottom bar, whose buttons it must not cover */
+.toast .btn { pointer-events: auto; height: 24px; padding: 0 8px; font-size: 11.5px; background: transparent; color: inherit; box-shadow: inset 0 0 0 1px currentColor; }
 .toast .btn:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .pw-contents { display: contents; }
 .pw-main-nav { display: flex; flex-direction: column; gap: 2px; width: 100%; }
