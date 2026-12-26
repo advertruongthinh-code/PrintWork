@@ -302,9 +302,9 @@ P1  Kiểm tra (không đổi dữ liệu nghiệp vụ): LAN, SSH, host key, ch
                           tính quyền thư mục (chẩn đoán), bảng ánh xạ vai trò (có manager), 3 gói nền DSM;
                           mỗi SID trong bảng phân giải được trong AD hiện tại (SID mồ côi bị liệt kê kèm
                           display_name_snapshot, chặn nếu không còn manager nào phân giải được);
-                          báo trước nếu lần nâng cấp này thu hồi mọi phiên; gói server phải khai max_schema_version = 8
-                          hoặc 9 (đường nâng được nhận: 7 -> 8, 8 -> 8, 7 -> 9, 8 -> 9, 9 -> 9; lược đồ 9 chưa chạy trên NAS thật);
-                          tài khoản canary phải là manager
+                          báo trước nếu lần nâng cấp này thu hồi mọi phiên; gói server phải khai max_schema_version từ 8
+                          đến 10 (đường nâng được nhận: 7 -> 8, 8 -> 8, 7 -> 9, 8 -> 9, 9 -> 9, 7 -> 10, 8 -> 10, 9 -> 10,
+                          10 -> 10; lược đồ 9 và 10 chưa chạy trên NAS thật); tài khoản canary phải là manager
 P2  Khóa triển khai    : tạo lockfile trên DS923+ (máy, người dùng, giờ, hạn dùng); còn hạn thì dừng
 P3  Sao lưu            : sqlite3 .backup; .env + compose + release-manifest.json + role-mapping.json chép vào
                           ${PRINTWORK_HOME}/deploy-state/<mốc thời gian>/ (thư mục 0700, tệp 0600, của root, ngoài backup/);
@@ -361,7 +361,7 @@ P10 Kiểm DS918+, nâng ngưỡng, mở khóa: DS918+ chỉ đọc (SMB/ACL San
 | P10 | như Upgrade: không nâng ngưỡng, báo chủ dự án |
 
 *   Mọi giai đoạn lỗi đều gỡ khóa triển khai sau khi lưu trạng thái cuối; khóa mồ côi chỉ do tiến trình bị chết và được gỡ theo bảng trên.
-*   Không có quay lui tự động sau P6 (thay quy tắc cũ "quay lui tự động ở P7", theo mốc M0b của [Client v2](printwork-client-v2-webui.md)). Nút quay lui thủ công chỉ quay về phiên bản trước đã sao lưu, và bị chặn khi còn lượt chưa kết thúc hoặc khi lược đồ DB đã cao hơn lược đồ lúc sao lưu. Bản cũ không mở được DB v9: sửa tiến, hoặc khôi phục bản sao lưu đã kiểm chứng khi chủ dự án chấp thuận. Khôi phục SQLite do chủ dự án quyết định thủ công, khi nghi ngờ migration hoặc dữ liệu hỏng. Migration `0006` chỉ thêm cột nên quay lui image cũ không cần khôi phục SQLite; image cũ phải mở được SQLite có `user_version = 6` (kiểm ở E2E-4).
+*   Không có quay lui tự động sau P6 (thay quy tắc cũ "quay lui tự động ở P7", theo mốc M0b của [Client v2](printwork-client-v2-webui.md)). Nút quay lui thủ công chỉ quay về phiên bản trước đã sao lưu, và bị chặn khi còn lượt chưa kết thúc hoặc khi lược đồ DB đã cao hơn lược đồ lúc sao lưu. Bản cũ không mở được DB đã lên lược đồ cao hơn (v9, v10): sửa tiến, hoặc khôi phục bản sao lưu đã kiểm chứng khi chủ dự án chấp thuận. Khôi phục SQLite do chủ dự án quyết định thủ công, khi nghi ngờ migration hoặc dữ liệu hỏng. Migration `0006` chỉ thêm cột nên quay lui image cũ không cần khôi phục SQLite; image cũ phải mở được SQLite có `user_version = 6` (kiểm ở E2E-4).
 
 **Đóng lượt chưa kết thúc.** Khi `deploy-state/` còn một nhật ký lượt chưa đóng, Deployer chặn Upgrade, Rollback và Khôi phục, hiện cảnh báo mỗi lần mở. Server không trả lời thì cảnh báo nói trước hết là PrintWork đang dừng. Nút `Xử lý lượt triển khai dở` ở tab `Dữ liệu` lấy khóa triển khai, kiểm lại hiện trạng rồi mới hỏi. Mỗi hiện trạng có một cách đóng, nên không lượt nào bị kẹt. Không xác nhận thì không đổi gì. Mỗi câu hỏi chờ 2 phút. Xác nhận chỉ có hiệu lực với đúng hiện trạng đang hiện: tệp ánh xạ đổi sau đó thì phải xem lại; bản mới hoặc bản cũ đã chạy lại thì Deployer không dừng nó, vì nó có thể đã nhận lệnh mới. Khi đóng, nhật ký ghi người xử lý (tài khoản NAS, máy, người dùng Windows), cách xử lý và revision quyền đã chấp nhận.
 

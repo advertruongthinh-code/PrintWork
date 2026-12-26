@@ -21,7 +21,7 @@ namespace PrintWork.Deployer.Core.Services
         public const string AccountLockedCode = "ad_account_locked";
 
         /// <summary>Highest SQLite schema this Deployer can install. Raise it only together with tests for every path to the new schema.</summary>
-        public const int MaxSupportedSchema = 9;
+        public const int MaxSupportedSchema = 10;
 
         // The server must have GET /api/admin/role-mapping (schema 8), or P7 could only fail after the start.
         private const int MinPackageSchema = 8;
