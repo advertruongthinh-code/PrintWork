@@ -478,7 +478,8 @@ namespace PrintWork.Deployer.Core.Tests
         [Theory]
         [InlineData(8)]
         [InlineData(9)]
-        public async Task A_package_with_schema_8_or_9_is_deployed(int maxSchema)
+        [InlineData(10)]
+        public async Task A_package_with_schema_8_to_10_is_deployed(int maxSchema)
         {
             Assert.Equal(DeployOutcome.Succeeded, (await new Scenario().Run(Req(maxSchema: maxSchema))).Outcome);
             Assert.Equal(DeployOutcome.Succeeded, (await new Scenario().Run(Req(DeployMode.Bootstrap, installed: null, current: null, maxSchema: maxSchema))).Outcome);
@@ -625,13 +626,13 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Fact]
-        public void Exactly_five_schema_paths_are_supported()
+        public void Exactly_nine_schema_paths_are_supported()
         {
             var supported = from source in Enumerable.Range(0, 13)
                             from package in Enumerable.Range(0, 13)
                             where DeployPlanner.IsSupportedSchemaTransition(source, package)
                             select (source, package);
-            Assert.Equal(new[] { (7, 8), (7, 9), (8, 8), (8, 9), (9, 9) }, supported);
+            Assert.Equal(new[] { (7, 8), (7, 9), (7, 10), (8, 8), (8, 9), (8, 10), (9, 9), (9, 10), (10, 10) }, supported);
         }
 
         [Fact]
