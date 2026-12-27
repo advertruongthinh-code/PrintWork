@@ -323,37 +323,43 @@ async fn two_changes_on_one_revision_let_only_the_first_through() {
     let boss = Pc::login(&h, "boss", "PC-02").await;
     let both = json!({ "printer_id": p2, "material_id": m2 });
     let empty = json!({ "material_id": null });
-    let published = boss.publish("in01", 1, p1, m1).await[0];
-    let unpublished = draft(&boss, p1, m1).await;
-    for (id, first, second) in [
-        (
-            published,
-            ("/change-printer", both),
-            ("", json!({ "quantity": 5 })),
-        ),
-        (unpublished, ("", empty), ("/publish", json!({}))),
-    ] {
-        let revision = boss.detail(id).await["order"]["revision"].clone();
-        let with_revision = |mut body: Value| {
-            body["expected_revision"] = revision.clone();
-            body
-        };
-        let (a, b) = tokio::join!(
-            change(&coord, id, first.0, with_revision(first.1)),
-            change(&boss, id, second.0, with_revision(second.1)),
-        );
-        let (won, lost) = if a.0 == StatusCode::OK {
-            (a, b)
-        } else {
-            (b, a)
-        };
-        assert_eq!(won.0, StatusCode::OK, "{won:?}");
-        assert_eq!(lost.0, StatusCode::CONFLICT, "{lost:?}");
-        assert_eq!(lost.1["error_code"], "revision_conflict");
-        let order = boss.detail(id).await["order"].clone();
-        assert!(order["published_at"].is_null() || order["material_id"].is_number());
-        // Both parts of the joint change, or none.
-        assert_eq!(order["printer_id"] == p2, order["material_id"] == m2);
+    for swapped in [false, true] {
+        let published = boss.publish("in01", 1, p1, m1).await[0];
+        let unpublished = draft(&boss, p1, m1).await;
+        for (id, mut first, mut second) in [
+            (
+                published,
+                ("/change-printer", both.clone()),
+                ("", json!({ "quantity": 5 })),
+            ),
+            (unpublished, ("", empty.clone()), ("/publish", json!({}))),
+        ] {
+            // On one thread the request polled first tends to win, so each pair also runs swapped.
+            if swapped {
+                std::mem::swap(&mut first, &mut second);
+            }
+            let revision = boss.detail(id).await["order"]["revision"].clone();
+            let with_revision = |mut body: Value| {
+                body["expected_revision"] = revision.clone();
+                body
+            };
+            let (a, b) = tokio::join!(
+                change(&coord, id, first.0, with_revision(first.1)),
+                change(&boss, id, second.0, with_revision(second.1)),
+            );
+            let (won, lost) = if a.0 == StatusCode::OK {
+                (a, b)
+            } else {
+                (b, a)
+            };
+            assert_eq!(won.0, StatusCode::OK, "{won:?}");
+            assert_eq!(lost.0, StatusCode::CONFLICT, "{lost:?}");
+            assert_eq!(lost.1["error_code"], "revision_conflict");
+            let order = boss.detail(id).await["order"].clone();
+            assert!(order["published_at"].is_null() || order["material_id"].is_number());
+            // Both parts of the joint change, or none.
+            assert_eq!(order["printer_id"] == p2, order["material_id"] == m2);
+        }
     }
 }
 
