@@ -33,9 +33,15 @@ export function initCalendar(app) {
   const selected = () => app.views.inspector.currentIds();
   const picked = new Set(); // the selected orders the agenda shows; its table changes it in place
 
+  let released = null; // while a mouse button is down on the calendar: the end of that press, after its click
+  $("view-calendar").addEventListener("pointerdown", () => {
+    released = new Promise((r) => ["pointerup", "pointercancel"].forEach((n) => document.addEventListener(n, () => setTimeout(() => { released = null; r(); }), { once: true, capture: true })));
+  }, true);
+
   async function load() {
     const gen = ++loadGen;
     const res = await call("GET", API.orders);
+    await released; // drawn under a press, the new days would lose its click
     if (gen !== loadGen) return;
     if (!res.ok) {
       setNotice("calendar-load", { tab: "calendar", danger: true, text: t("Office_CalendarLoadFailed"), detail: errorText(res), actions: [[t("Update_Retry"), load]] });

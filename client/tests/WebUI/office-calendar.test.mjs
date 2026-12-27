@@ -282,12 +282,26 @@ test("pressing the order a day shows by itself counts as opening it", async () =
   assert.ok(at, "a day of this month starts with an unseen order");
   const seen = async () => (await app.control({})).writes.filter((w) => w.path.endsWith("/seen")).map((w) => w.path.split("/")[4]);
   await app.click('[data-tab="calendar"]');
-  await app.until(async () => (await oids()).length, "orders of today"); // the arriving orders draw the days again: a press under way is lost
   await app.click(day(at.iso));
   await app.until(async () => (await oids(".selected")).join() === String(at.id), "first order shown");
   assert.deepEqual(await seen(), []);
   await app.click('#calAgendaTbody [data-oid="' + at.id + '"]');
   await app.until(async () => (await seen()).join() === String(at.id), "seen");
+});
+
+test("a press on a day counts when the orders arrive before the button is let go", async () => {
+  await app.open({ rows: 400 });
+  await app.eval("(() => { const run = window.fetch; window.fetch = async (url, o) => { const res = await run(url, o); if (/api\\/orders$/.test(String(url))) await new Promise((r) => { window.letGo = r; }); return res; }; return true; })()");
+  await app.click('[data-tab="calendar"]');
+  await app.until(() => app.eval("Boolean(window.letGo)"), "orders asked for");
+  const iso = (await days()).find((d) => d !== "2026-12-16");
+  const at = await app.center(day(iso));
+  await app.mouse("mouseMoved", at);
+  await app.mouse("mousePressed", at);
+  await app.eval("(window.letGo(), new Promise((r) => setTimeout(() => r(true), 100)))");
+  await app.mouse("mouseReleased", at);
+  await app.until(() => app.eval("document.querySelectorAll('#calDaysGrid [class*=heat-]').length > 0"), "orders drawn");
+  assert.deepEqual(await daysOn(), [iso]);
 });
 
 test("orders deleted in the agenda leave the panel, also when another tab was opened before the answer", async () => {
