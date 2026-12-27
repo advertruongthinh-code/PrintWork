@@ -369,7 +369,6 @@ fn cut_utf16(raw: &str, max: usize) -> &str {
 
 fn sanitize_sheet_name(raw: &str, fallback: &str) -> String {
     let stripped: String = raw
-        .trim()
         .chars()
         .filter(|c| !matches!(c, ':' | '\\' | '/' | '?' | '*' | '[' | ']') && !c.is_control())
         .collect();

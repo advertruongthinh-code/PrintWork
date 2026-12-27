@@ -203,7 +203,7 @@ namespace PrintWork.Core.Tests
             Assert.Equal(full, ClientXlsxExporter.SanitizeExcelText(full));
             Assert.Equal(full, ClientXlsxExporter.SanitizeExcelText(full + "n"));
 
-            // The added quote counts, after leading whitespace and after a control character too.
+            // The added quote counts, whether an operator or a control character asks for it.
             Assert.Equal("'=" + new string('a', max - 2), ClientXlsxExporter.SanitizeExcelText("=" + new string('a', max)));
             Assert.Equal("'\t" + new string('a', max - 2), ClientXlsxExporter.SanitizeExcelText("\t" + new string('a', max)));
 
