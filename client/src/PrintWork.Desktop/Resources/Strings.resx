@@ -732,7 +732,7 @@
   <data name="Settings_EndpointWorkshop" xml:space="preserve"><value>NAS xưởng</value></data>
   <data name="Settings_EndpointRemote" xml:space="preserve"><value>Kết nối từ xa</value></data>
   <data name="Err_network_zone_forbidden" xml:space="preserve"><value>Vai trò nhân viên in chỉ được phép truy cập qua tuyến mạng nội bộ xưởng (DS918+).</value></data>
-  <data name="Err_network_zone_forbidden_login" xml:space="preserve"><value>Hãy nối mạng xưởng và chọn máy chủ xưởng trong danh sách máy chủ.</value></data>
+  <data name="Err_network_zone_forbidden_login" xml:space="preserve"><value>Nhân viên in cần nối mạng xưởng và chọn NAS xưởng trong danh sách.</value></data>
   <data name="Err_network_zone_forbidden_waiting" xml:space="preserve"><value>Đang chờ mạng nội bộ xưởng (DS918+). Dữ liệu ngoại tuyến và hàng đợi hoàn tất vẫn được giữ an toàn.</value></data>
   <data name="Err_network_zone_forbidden_no_workshop" xml:space="preserve"><value>Máy chưa có cấu hình tuyến xưởng DS918+ được tin cậy. Vui lòng liên hệ quản trị bổ sung hồ sơ.</value></data>
   <data name="Logout_WaitingRouteNote" xml:space="preserve"><value>Đang ngoại tuyến khỏi tuyến xưởng: chỉ xóa phiên trên máy này. Quản lý có thể thu hồi phiên trên máy chủ hoặc chờ hết hạn.</value></data>
