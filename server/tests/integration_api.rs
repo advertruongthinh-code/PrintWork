@@ -261,7 +261,6 @@ impl WorkshopProbeClient for MockWorkshopProbe {
 }
 
 struct TestHarness {
-    _root: TempDir,
     dropzone_dir: PathBuf,
     sanxuat_dir: PathBuf,
     updates_dir: PathBuf,
@@ -276,6 +275,16 @@ struct TestHarness {
     deployment_id: uuid::Uuid,
     state: AppState,
     router: Router,
+    // Last: Windows keeps a folder whose database is still open.
+    _root: TempDir,
+}
+
+#[tokio::test]
+async fn harness_leaves_no_temp_folder() {
+    let h = TestHarness::new(0);
+    let root = h._root.path().to_path_buf();
+    drop(h);
+    assert!(!root.exists());
 }
 
 struct CallOpts<'a> {
@@ -475,9 +484,11 @@ async fn wave7a_multi_listener_zone_peer_ws_and_precedence() {
     let ws_body = must(ws_resp.into_body().collect().await, "ws body").to_bytes();
     assert!(String::from_utf8_lossy(&ws_body).contains("network_zone_forbidden"));
 
-    h1.abort();
-    h2.abort();
-    h3.abort();
+    // An aborted server lets go of the database only once it has ended.
+    for server in [h1, h2, h3] {
+        server.abort();
+        let _ = server.await;
+    }
 }
 
 impl<'a> CallOpts<'a> {
@@ -9723,6 +9734,7 @@ async fn cancel_and_delete_events_survive_a_caller_that_hangs_up() {
         assert!(!file.exists(), "{step}");
     }
     server.abort();
+    let _ = server.await;
     assert!(lost.is_empty(), "{lost:?}");
 }
 
