@@ -277,7 +277,7 @@ function takeEndReason() {
   } catch (e) { /* storage is off: nothing to show */ }
 }
 // The reason a server is blocked stays while the user types: the button stays off as well.
-const clearMsg = () => { endText = ""; setMsg("", ""); syncSubmitState(); };
+const clearMsg = () => { endText = ""; if (!selectedRoute()) setMsg("", ""); syncSubmitState(); };
 
 const WRONG_SERVER = ["deployment_mismatch", "lan_cert_mismatch"];
 const BLOCKING = ["probing", "offline", ...WRONG_SERVER];
@@ -295,11 +295,13 @@ function syncSubmitState() {
   const r = selectedRoute();
   if (state.authenticated || !r) return;
   const status = r.status;
-  if (status === "pending_lan_cert") setMsg("warn", t("Login_CertPendingHint"));
-  else if (status === "pending_deployment_confirm") setMsg("warn", t("Login_DeploymentPendingHint"));
-  else if (WRONG_SERVER.includes(status)) setMsg("error", t("Login_WrongServer"));
-  else if (status === "offline") setMsg("error", offlineText(r));
-  else setMsg(endText ? "warn" : "", endText);
+  // This runs on every key: writing the same text again makes a screen reader repeat it.
+  const say = (kind, text) => { if (ui.formMsg.textContent !== text) setMsg(kind, text); };
+  if (status === "pending_lan_cert") say("warn", t("Login_CertPendingHint"));
+  else if (status === "pending_deployment_confirm") say("warn", t("Login_DeploymentPendingHint"));
+  else if (WRONG_SERVER.includes(status)) say("error", t("Login_WrongServer"));
+  else if (status === "offline") say("error", offlineText(r));
+  else say(endText ? "warn" : "", endText);
 }
 
 async function loadRoutes() {
@@ -456,18 +458,20 @@ async function onAuthenticated() {
   // The host owns the hand-off to the main window after a successful session.
 }
 
-async function onLoginError(res) {
+async function onLoginError(res, say) {
   const code = res.data.error_code;
   if (res.status === 426 || code === "client_upgrade_required") { await refreshUpdateStatus(); return; }
   if (["stale_offer", "network_zone_forbidden", "deployment_mismatch"].includes(code)) await loadRoutes();
-  setMsg(code === "stale_offer" ? "warn" : "error", code === "stale_offer" ? t("Login_StaleOffer") : code === "deployment_mismatch" ? t("Login_WrongServer") : errorText(res));
+  say(code === "stale_offer" ? "warn" : "error", code === "stale_offer" ? t("Login_StaleOffer") : code === "deployment_mismatch" ? t("Login_WrongServer") : errorText(res));
 }
 
 async function runLogin(endpointId, username, password, remember) {
+  // The list stays usable meanwhile: an answer about this server is not written under another one.
+  const say = (kind, text) => { if (state.selectedId === endpointId) setMsg(kind, text); };
   let res = await call("POST", API.login, { endpoint_id: endpointId, step: "probe" });
   let sentCredentials = false;
   for (let guard = 0; guard < 6; guard++) {
-    if (!res.ok) return onLoginError(res);
+    if (!res.ok) return onLoginError(res, say);
     const d = res.data;
     if (d.status === "authenticated") return await onAuthenticated();
     if (d.status === "ready" && !sentCredentials) {
@@ -477,17 +481,17 @@ async function runLogin(endpointId, username, password, remember) {
     }
     if (d.status === "pending_lan_cert" || d.status === "pending_deployment_confirm") {
       const accept = await confirmOffer(d);
-      if (accept === "expired") { await loadRoutes(); setMsg("warn", t("Login_StaleOffer")); return; }
+      if (accept === "expired") { await loadRoutes(); say("warn", t("Login_StaleOffer")); return; }
       const step = d.status === "pending_lan_cert" ? "confirm_lan_cert" : "confirm_deployment";
       res = await call("POST", API.login, { endpoint_id: endpointId, step, offer_id: d.offer_id, accept });
       if (!accept) { await loadRoutes(); return; }
       continue;
     }
     await loadRoutes();
-    setMsg("error", WRONG_SERVER.includes(d.status) ? t("Login_WrongServer") : offlineText(selectedRoute()));
+    say("error", WRONG_SERVER.includes(d.status) ? t("Login_WrongServer") : offlineText(selectedRoute()));
     return;
   }
-  setMsg("error", t("Err_internal_error"));
+  say("error", t("Err_internal_error"));
 }
 
 async function onSubmit(e) {

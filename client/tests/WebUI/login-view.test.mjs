@@ -365,6 +365,34 @@ test("a server replaced after the list was read is blocked the same way, without
   await page.close();
 });
 
+test("what comes back about one server is not written under another one picked meanwhile", async () => {
+  for (const [scenario, password] of [["server-replaced", "qa"], ["lan-ok", "wrong"]]) {
+    const page = await browser.open(scenario);
+    await page.run((p) => { document.getElementById("usernameInput").value = "qa"; document.getElementById("passwordInput").value = p; }, password);
+    await qa(page, "/qa/hold");
+    await click(page, "#submitBtn");
+    await click(page, ".route-row:nth-child(3)");
+    await qa(page, "/qa/release");
+    await page.until("!document.getElementById('submitBtn').disabled");
+    assert.deepEqual(await verdict(page), { says: "", cut: false, blocked: false, scrolls: false, offered: false, open: false, details: "" }, scenario);
+    await page.close();
+  }
+});
+
+test("typing does not write the same sentence again for a screen reader to repeat", async () => {
+  const page = await browser.open("deployment-mismatch");
+  await page.until("document.getElementById('formMsg').textContent");
+  await page.run(() => {
+    window.rewritten = 0;
+    new MutationObserver((list) => { window.rewritten += list.length; }).observe(document.getElementById("formMsg"), { childList: true, characterData: true, subtree: true });
+    document.getElementById("usernameInput").focus();
+  });
+  await page.type("in01");
+  assert.deepEqual(await verdict(page), WRONG);
+  assert.equal(await page.run(() => window.rewritten), 0);
+  await page.close();
+});
+
 test("a certificate Windows cannot verify is named instead of a server that does not answer", async () => {
   const page = await browser.open("public-root");
   await page.until("document.getElementById('formMsg').textContent");
