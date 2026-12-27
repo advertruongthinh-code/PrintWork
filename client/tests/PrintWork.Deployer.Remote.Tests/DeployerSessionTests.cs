@@ -802,6 +802,29 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal(left, _nas.Fingerprint());
         }
 
+        [Theory]
+        [InlineData("https://10.0.0.10:8443/", "EndpointsExported")]
+        [InlineData("https://198.51.100.7:8443/", "EndpointNameUnknown")]
+        public void The_catalog_for_workstations_asks_for_the_certificate_name_of_an_unknown_numeric_address(string office, string told)
+        {
+            using DeployerSession session = Open();
+            var steps = new List<string>();
+            session.ExportEndpoints("77dd6a1d-342f-4ae7-a534-b27334063f13", new Uri(office), null, null, new Steps(steps));
+
+            Assert.Equal(told, Assert.Single(steps));
+            Assert.Equal(told == "EndpointsExported", File.Exists(Path.Combine(Profile, "export", "trusted-endpoints.json")));
+            Assert.NotEqual(Resources.LocExtension.Status(nameof(DeployerErrorCode.StepFailed)), Resources.LocExtension.Status(told));
+        }
+
+        private sealed class Steps : IProgress<string>
+        {
+            private readonly List<string> _seen;
+
+            public Steps(List<string> seen) => _seen = seen;
+
+            public void Report(string value) => _seen.Add(value);
+        }
+
         [Fact]
         public async Task A_deployment_is_logged_from_its_first_phase_and_gets_past_it()
         {

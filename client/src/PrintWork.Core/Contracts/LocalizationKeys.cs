@@ -878,8 +878,8 @@ namespace PrintWork.Core.Contracts
         public const string LoginRouteUnreachable = "Login_RouteUnreachable";
         public const string LoginCertPendingHint = "Login_CertPendingHint";
         public const string LoginDeploymentPendingHint = "Login_DeploymentPendingHint";
-        public const string LoginCertMismatchHint = "Login_CertMismatchHint";
-        public const string LoginDeploymentMismatch = "Login_DeploymentMismatch";
+        public const string LoginWrongServer = "Login_WrongServer";
+        public const string LoginAdminDetails = "Login_AdminDetails";
         public const string LoginStaleOffer = "Login_StaleOffer";
         public const string LoginSuccess = "Login_Success";
         public const string LoginSuccessFormat = "Login_SuccessFormat";
@@ -926,13 +926,13 @@ namespace PrintWork.Core.Contracts
         public const string CertTrust = "Cert_Trust";
         public const string CertCancelEsc = "Cert_CancelEsc";
         public const string CertExpiresFormat = "Cert_ExpiresFormat";
-        public const string CertMismatchTitle = "Cert_MismatchTitle";
-        public const string CertMismatchIntro = "Cert_MismatchIntro";
         public const string CertPinnedFingerprint = "Cert_PinnedFingerprint";
         public const string CertObservedFingerprint = "Cert_ObservedFingerprint";
         public const string DeployTitle = "Deploy_Title";
         public const string DeployIntroFormat = "Deploy_IntroFormat";
         public const string DeployId = "Deploy_Id";
+        public const string DeployExpectedId = "Deploy_ExpectedId";
+        public const string DeployObservedId = "Deploy_ObservedId";
         public const string DeployConfirm = "Deploy_Confirm";
         public const string UpdateAvailablePill = "Update_AvailablePill";
         public const string UpdateAvailableTitle = "Update_AvailableTitle";

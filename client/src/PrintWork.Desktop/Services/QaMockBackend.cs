@@ -207,6 +207,7 @@ namespace PrintWork.Desktop.Services
                         Hidden = r.Hidden,
                         Status = status,
                         LatencyMs = status == RouteStatus.Online ? (r.EndpointId == "lan-office" ? 4 : 38) : null,
+                        Certificate = status == RouteStatus.LanCertMismatch ? MockCertificate(status) : null,
                     });
                 }
                 return Task.FromResult(view);
@@ -245,21 +246,25 @@ namespace PrintWork.Desktop.Services
             {
                 RouteView route = _routes.FirstOrDefault(r => r.EndpointId == endpointId) ?? throw new BridgeException(404, "not_found");
                 string status = StatusOf(endpointId);
-                bool cert = status is RouteStatus.PendingLanCert or RouteStatus.LanCertMismatch;
                 return Task.FromResult(new ProbeOutcome
                 {
                     Status = status == RouteStatus.Online ? "ready" : status,
                     Origin = route.Origin,
-                    Fingerprint = cert ? MockFingerprint : null,
-                    PreviousFingerprint = status == RouteStatus.LanCertMismatch ? MockPinnedFingerprint : null,
-                    Subject = cert ? "CN=ds923.adver-tt.local" : null,
-                    Issuer = cert ? "CN=ADVER-TT-CA, DC=adver-tt, DC=local" : null,
-                    NotBefore = cert ? "2026-01-05T00:00:00Z" : null,
-                    NotAfter = cert ? "2027-12-31T23:59:59Z" : null,
+                    Certificate = status is RouteStatus.PendingLanCert or RouteStatus.LanCertMismatch ? MockCertificate(status) : null,
                     DeploymentId = status == RouteStatus.PendingDeploymentConfirm ? MockDeployment : null,
                 });
             }
         }
+
+        private static CertificateView MockCertificate(string status) => new()
+        {
+            Subject = "CN=ds923.adver-tt.local",
+            Issuer = "CN=ADVER-TT-CA, DC=adver-tt, DC=local",
+            NotBefore = "2026-01-05T00:00:00Z",
+            NotAfter = "2027-12-31T23:59:59Z",
+            Fingerprint = MockFingerprint,
+            PreviousFingerprint = status == RouteStatus.LanCertMismatch ? MockPinnedFingerprint : null,
+        };
 
         public bool ConfirmLanCertificate(string endpointId, string fingerprint)
         {

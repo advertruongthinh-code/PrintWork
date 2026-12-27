@@ -447,6 +447,10 @@ body.pw-login { overflow: hidden; display: flex; flex-direction: column; }
 .form-err.warn { color: var(--st-sync-ink); }
 .form-err.ok { color: var(--success); }
 
+/* A blocked server: the list keeps two rows and leaves its room to the folded details, so the closed form needs no scrolling */
+.is-blocked .route-list { max-height: 76px; }
+.admin-section { margin-bottom: 6px; }
+
 .btn-block { width: 100%; height: 38px; margin-top: auto; font-size: 13.5px; }
 
 /* Inline server settings */
@@ -592,8 +596,9 @@ body.pw-login { overflow: hidden; display: flex; flex-direction: column; }
 .confirm-bar-msg { font-size: 14px; font-weight: 600; line-height: 1.45; color: var(--ink-primary); }
 .confirm-bar-text { font-size: 12.5px; line-height: 1.45; color: var(--ink-secondary); margin: 0; }
 .confirm-bar .kv-list { margin: 0; }
-.confirm-bar .kv-row { padding: 6px 10px; font-size: 12px; }
-.confirm-bar .kv-row dd.mono { font-size: 11px; font-weight: 400; }
+.admin-section .kv-list { margin: 4px 0 0; scroll-margin-bottom: 16px; }
+.confirm-bar .kv-row, .admin-section .kv-row { padding: 6px 10px; font-size: 12px; }
+.confirm-bar .kv-row dd.mono, .admin-section .kv-row dd.mono { font-size: 11px; font-weight: 400; }
 .confirm-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
 .confirm-note { font-size: 11.5px; color: var(--ink-secondary); }
 .confirm-btns { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; }

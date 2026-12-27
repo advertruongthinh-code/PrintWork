@@ -10,6 +10,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="..\PrintWork.Desktop\trusted-endpoints.json" LogicalName="trusted-endpoints.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\PrintWork.Core\PrintWork.Core.csproj" />
   </ItemGroup>
 

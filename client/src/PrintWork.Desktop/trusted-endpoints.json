@@ -1,4 +1,21 @@
 {
-  "catalog_version": 1,
-  "endpoints": []
+  "catalog_version": 20261227,
+  "endpoints": [
+    {
+      "id": "lan-office",
+      "label": "NAS Van Phong (10.0.0.10)",
+      "origin": "https://10.0.0.10:8443/",
+      "expected_dns_name": "nas-adver-tt-hq.synology.me",
+      "expected_deployment_id": "0ce294a0-70ba-401f-848d-87b55d711189",
+      "pins": []
+    },
+    {
+      "id": "public-tunnel",
+      "label": "Tu xa (pw.truongthinhads.vn)",
+      "origin": "https://pw.truongthinhads.vn/",
+      "expected_dns_name": "pw.truongthinhads.vn",
+      "expected_deployment_id": "0ce294a0-70ba-401f-848d-87b55d711189",
+      "pins": []
+    }
+  ]
 }

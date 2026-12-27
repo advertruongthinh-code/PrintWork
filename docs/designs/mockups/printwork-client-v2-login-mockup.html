@@ -123,7 +123,10 @@
   /* View 1: Login */
   .view-login {
     padding: 16px;
+    overflow-y: auto;
   }
+  .view-login::-webkit-scrollbar { width: 8px; }
+  .view-login::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
 
   .field { margin-bottom: 10px; }
   .field label {
@@ -377,6 +380,16 @@
   .form-err.warn { color: var(--st-sync-ink); }
   .form-err.ok { color: var(--success); }
 
+  /* Wrong server: one sentence for everybody, folded details for the administrator; the list keeps two rows so nothing scrolls while folded */
+  .is-blocked .route-list { max-height: 76px; }
+  .admin-section { margin-bottom: 6px; }
+  .kv-list { border-radius: 12px; background: var(--bg-subtle); box-shadow: inset 0 0 0 1px var(--border-line); margin: 4px 0 0; padding: 0; scroll-margin-bottom: 16px; }
+  .kv-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 6px 10px; box-shadow: inset 0 -1px 0 0 var(--border-hairline); font-size: 12px; }
+  .kv-row:last-child { box-shadow: none; }
+  .kv-row dt { color: var(--ink-secondary); font-weight: 500; flex-shrink: 0; }
+  .kv-row dd { margin: 0; color: var(--ink-primary); font-weight: 550; text-align: right; min-width: 0; overflow-wrap: anywhere; }
+  .kv-row dd.mono { font-size: 11px; font-weight: 400; }
+
   #submitBtn { width: 100%; height: 38px; margin-top: auto; font-size: 13.5px; }
 
   /* View 2: Inline Server Settings */
@@ -598,6 +611,8 @@
   <button type="button" class="demo-chip" data-scenario="remote-ok">Từ xa</button>
   <button type="button" class="demo-chip" data-scenario="offline">Ngoại tuyến</button>
   <button type="button" class="demo-chip" data-scenario="bad-pw">Thử lỗi mật khẩu</button>
+  <button type="button" class="demo-chip" data-scenario="wrong-server">Máy chủ không đúng</button>
+  <button type="button" class="demo-chip" data-scenario="wrong-cert">Chứng chỉ không đúng</button>
   <span class="demo-label">Kiểm tra cập nhật (mở Cài đặt rồi bấm nút):</span>
   <button type="button" class="demo-chip" data-update="latest">Không có bản mới</button>
   <button type="button" class="demo-chip" data-update="found">Có bản mới</button>
@@ -653,7 +668,7 @@
     <div class="shell-body">
       <!-- View 1: Login -->
       <div class="view view-login" id="loginView">
-        <form id="loginForm" autocomplete="off" novalidate style="display:flex; flex-direction:column; flex:1; min-height:0;">
+        <form id="loginForm" autocomplete="off" novalidate style="display:flex; flex-direction:column; flex:1 0 auto;">
           <div class="field">
             <label for="usernameInput">Tài khoản</label>
             <input id="usernameInput" class="input-ctrl" type="text" value="TruongThinh" autocomplete="off" />
@@ -695,6 +710,13 @@
           </div>
 
           <div class="form-err" id="formMsg" role="alert" aria-live="polite"></div>
+          <div class="admin-section hidden" id="adminSection">
+            <button type="button" class="unc-toggle" id="adminToggle" aria-expanded="false" aria-controls="adminDetails">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+              <span class="sub-title">Chi tiết cho quản trị viên</span>
+            </button>
+            <dl class="kv-list hidden" id="adminDetails"></dl>
+          </div>
 
           <button type="submit" class="btn btn-primary" id="submitBtn">Đăng nhập</button>
         </form>
@@ -937,6 +959,7 @@
     if (ep.status === "probing") return "Đang dò kết nối";
     if (ep.status === "ok") return "Sẵn sàng (" + ep.latency + " ms)";
     if (ep.status === "warn") return "Chờ xác nhận chứng chỉ (" + ep.latency + " ms)";
+    if (ep.status === "wrong") return ep.title;
     return "Ngoại tuyến";
   }
 
@@ -975,7 +998,7 @@
       left.appendChild(host);
 
       const right = document.createElement("span");
-      right.className = "route-right num " + ep.status + (ep.status === "probing" ? " is-spinning" : "");
+      right.className = "route-right num " + (ep.status === "wrong" ? "err" : ep.status) + (ep.status === "probing" ? " is-spinning" : "");
       right.title = routeTitle(ep);
       right.innerHTML = ICONS[ep.status] || ICONS.err;
 
@@ -997,8 +1020,34 @@
 
       routeList.appendChild(btn);
     });
+    renderAdminDetails(getSelectedEndpoint());
     syncRouteScrollbar();
   }
+
+  // Status "wrong": the server answers with another deployment id, or with a certificate other than the trusted one.
+  const adminToggle = document.getElementById("adminToggle"), adminDetails = document.getElementById("adminDetails");
+  function showAdminDetails(open) {
+    adminToggle.setAttribute("aria-expanded", String(open));
+    adminDetails.classList.toggle("hidden", !open);
+    if (open) adminDetails.scrollIntoView({ block: "nearest" });
+  }
+  function renderAdminDetails(ep) {
+    const rows = ep && ep.status === "wrong" ? ep.details : [];
+    adminDetails.innerHTML = "";
+    rows.forEach(function (r) {
+      const row = document.createElement("div"), dt = document.createElement("dt"), dd = document.createElement("dd");
+      row.className = "kv-row";
+      dt.textContent = r[0];
+      dd.textContent = r[1];
+      if (r[2]) dd.className = "mono";
+      row.append(dt, dd);
+      adminDetails.appendChild(row);
+    });
+    document.getElementById("loginForm").classList.toggle("is-blocked", rows.length > 0);
+    document.getElementById("adminSection").classList.toggle("hidden", !rows.length);
+    showAdminDetails(false);
+  }
+  adminToggle.addEventListener("click", function () { showAdminDetails(adminToggle.getAttribute("aria-expanded") !== "true"); });
 
   let scrollHideTimer = null;
   function syncRouteScrollbar() {
@@ -1040,6 +1089,12 @@
     if (ep.status === "warn") {
       submitBtn.disabled = false;
       setFormMessage("warn", "Chứng chỉ mới: bấm Đăng nhập để xác nhận.");
+      return;
+    }
+
+    if (ep.status === "wrong") {
+      submitBtn.disabled = true;
+      setFormMessage("error", "Không đăng nhập được vì máy chủ không đúng. Hãy báo quản trị viên.");
       return;
     }
 
@@ -1375,8 +1430,9 @@
     passwordInput.type = passwordInput.type === "password" ? "text" : "password";
   });
 
-  usernameInput.addEventListener("input", function () { setFormMessage("", ""); });
-  passwordInput.addEventListener("input", function () { setFormMessage("", ""); });
+  // The reason a server is blocked stays while the user types: the button stays off as well.
+  usernameInput.addEventListener("input", syncSubmitState);
+  passwordInput.addEventListener("input", syncSubmitState);
 
   probeBtn.addEventListener("click", function () {
     if (state.probing) return;
@@ -1481,8 +1537,23 @@
       renderRouteList();
       submitBtn.disabled = false;
       setFormMessage("error", "Sai tài khoản hoặc mật khẩu AD.");
+    } else if (key === "wrong-server" || key === "wrong-cert") {
+      const office = state.endpoints[0], cert = key === "wrong-cert";
+      office.status = "wrong";
+      office.latency = null;
+      office.title = cert ? "Chứng chỉ đã thay đổi" : "Sai mã triển khai";
+      office.details = cert
+        ? [["Máy chủ", office.url, true], ["Chủ thể", "CN=ds923.adver-tt.local"], ["Bên cấp", "CN=ADVER-TT-CA, DC=adver-tt, DC=local"], ["Hiệu lực", "5/1/2026 - 5/1/2027"],
+          ["Dấu đã ghi nhận", fingerprint("9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6"), true],
+          ["Dấu hiện tại", fingerprint("3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07"), true]]
+        : [["Máy chủ", office.url, true], ["Mã đã tin cậy", "77dd6a1d-342f-4ae7-a534-b27334063f13", true], ["Mã máy chủ trả về", "fb96629e-184d-49ab-ac56-52d26d921e54", true]];
+      state.selectedId = office.id;
+      renderRouteList();
+      syncSubmitState();
     }
   }
+  // Zero-width space after each colon: the line wraps only between byte pairs.
+  function fingerprint(hex) { return hex.toUpperCase().match(/../g).join(":\u200b"); }
 
   // Version check at the foot of Settings: button, text, tone.
   const UPDATE_STATES = {

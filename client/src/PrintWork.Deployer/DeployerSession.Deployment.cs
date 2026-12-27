@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -344,7 +345,7 @@ namespace PrintWork.Deployer
                 endpoint.UserInfo.Length == 0 && endpoint.AbsolutePath == "/" && endpoint.Query.Length == 0 && endpoint.Fragment.Length == 0;
         }
 
-        private void ExportEndpoints(string id, Uri? office, Uri? workshop, Uri? external, IProgress<string> progress)
+        internal void ExportEndpoints(string id, Uri? office, Uri? workshop, Uri? external, IProgress<string> progress)
         {
             var endpoints = new System.Collections.Generic.List<EndpointSpec>();
             if (office is not null) endpoints.Add(new EndpointSpec("office-lan", LocExtension.Get("OfficeEndpoint"), office.AbsoluteUri));
@@ -364,7 +365,9 @@ namespace PrintWork.Deployer
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is DeployerException)
             {
-                progress.Report("EndpointsExportFailed");
+                // Every other refusal was checked before the deployment: a numeric address has no name to put in the catalog.
+                bool unnamed = ex is DeployerException && endpoints.Any(e => new Uri(e.Url).HostNameType != UriHostNameType.Dns);
+                progress.Report(unnamed ? "EndpointNameUnknown" : "EndpointsExportFailed");
             }
         }
 

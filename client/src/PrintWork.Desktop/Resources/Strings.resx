@@ -576,7 +576,7 @@
   <data name="Login_NoTrustedRoutes" xml:space="preserve"><value>Máy này chưa có danh mục tuyến tin cậy. Liên hệ quản trị để cấu hình.</value></data>
   <data name="Login_ConfiguredServerOnly" xml:space="preserve"><value>Hãy chọn một máy chủ đã có trong Cài đặt.</value></data>
   <data name="Login_VerifyServerTitle" xml:space="preserve"><value>Xác nhận máy chủ</value></data>
-  <data name="Login_PublicRootRequired" xml:space="preserve"><value>Windows chưa xác minh được chứng chỉ máy chủ. Liên hệ IT để kiểm tra chứng chỉ và CA gốc.</value></data>
+  <data name="Login_PublicRootRequired" xml:space="preserve"><value>Windows chưa xác minh được chứng chỉ máy chủ. Hãy báo quản trị viên.</value></data>
   <data name="Login_VerifyServerRequired" xml:space="preserve"><value>Cần xác nhận máy chủ trước khi đăng nhập.</value></data>
   <data name="Login_ServerFoundPendingConfirm" xml:space="preserve"><value>Tìm thấy máy chủ (chờ xác nhận)</value></data>
   <data name="Login_ServerFoundPendingPrompt" xml:space="preserve"><value>Đã tìm thấy máy chủ. Bấm Đăng nhập để xác nhận máy chủ lần đầu.</value></data>
@@ -732,7 +732,7 @@
   <data name="Settings_EndpointWorkshop" xml:space="preserve"><value>NAS xưởng</value></data>
   <data name="Settings_EndpointRemote" xml:space="preserve"><value>Kết nối từ xa</value></data>
   <data name="Err_network_zone_forbidden" xml:space="preserve"><value>Vai trò nhân viên in chỉ được phép truy cập qua tuyến mạng nội bộ xưởng (DS918+).</value></data>
-  <data name="Err_network_zone_forbidden_login" xml:space="preserve"><value>Tài khoản nhân viên in chỉ được đăng nhập qua mạng nội bộ xưởng (DS918+). Vui lòng kiểm tra Wi-Fi/LAN xưởng và thử lại.</value></data>
+  <data name="Err_network_zone_forbidden_login" xml:space="preserve"><value>Nhân viên in cần nối mạng xưởng và chọn NAS xưởng trong danh sách.</value></data>
   <data name="Err_network_zone_forbidden_waiting" xml:space="preserve"><value>Đang chờ mạng nội bộ xưởng (DS918+). Dữ liệu ngoại tuyến và hàng đợi hoàn tất vẫn được giữ an toàn.</value></data>
   <data name="Err_network_zone_forbidden_no_workshop" xml:space="preserve"><value>Máy chưa có cấu hình tuyến xưởng DS918+ được tin cậy. Vui lòng liên hệ quản trị bổ sung hồ sơ.</value></data>
   <data name="Logout_WaitingRouteNote" xml:space="preserve"><value>Đang ngoại tuyến khỏi tuyến xưởng: chỉ xóa phiên trên máy này. Quản lý có thể thu hồi phiên trên máy chủ hoặc chờ hết hạn.</value></data>
@@ -861,8 +861,8 @@
   <data name="Login_RouteUnreachable" xml:space="preserve"><value>Không phản hồi trên tuyến đã chọn.</value></data>
   <data name="Login_CertPendingHint" xml:space="preserve"><value>Chứng chỉ mới: bấm Đăng nhập để xác nhận.</value></data>
   <data name="Login_DeploymentPendingHint" xml:space="preserve"><value>Máy chủ mới: bấm Đăng nhập để xác nhận.</value></data>
-  <data name="Login_CertMismatchHint" xml:space="preserve"><value>Chứng chỉ máy chủ đã thay đổi: bấm Đăng nhập để xem.</value></data>
-  <data name="Login_DeploymentMismatch" xml:space="preserve"><value>Máy chủ trả về mã triển khai khác bản đã tin cậy.</value></data>
+  <data name="Login_WrongServer" xml:space="preserve"><value>Không đăng nhập được vì máy chủ không đúng. Hãy báo quản trị viên.</value></data>
+  <data name="Login_AdminDetails" xml:space="preserve"><value>Chi tiết cho quản trị viên</value></data>
   <data name="Login_StaleOffer" xml:space="preserve"><value>Xác nhận đã hết hạn. Bấm Đăng nhập để thử lại.</value></data>
   <data name="Login_Success" xml:space="preserve"><value>Đăng nhập thành công.</value></data>
   <data name="Login_SuccessFormat" xml:space="preserve"><value>Đăng nhập thành công ({0} ms).</value></data>
@@ -909,13 +909,13 @@
   <data name="Cert_Trust" xml:space="preserve"><value>Tin cậy và tiếp tục</value></data>
   <data name="Cert_CancelEsc" xml:space="preserve"><value>Hủy (Esc)</value></data>
   <data name="Cert_ExpiresFormat" xml:space="preserve"><value>Hết hạn sau {0} giây</value></data>
-  <data name="Cert_MismatchTitle" xml:space="preserve"><value>Chứng chỉ máy chủ đã thay đổi</value></data>
-  <data name="Cert_MismatchIntro" xml:space="preserve"><value>Dấu chứng chỉ không khớp bản đã ghi nhận. Chưa thể đăng nhập; báo quản trị viên kiểm tra.</value></data>
   <data name="Cert_PinnedFingerprint" xml:space="preserve"><value>Dấu đã ghi nhận</value></data>
   <data name="Cert_ObservedFingerprint" xml:space="preserve"><value>Dấu hiện tại</value></data>
   <data name="Deploy_Title" xml:space="preserve"><value>Xác nhận máy chủ PrintWork</value></data>
   <data name="Deploy_IntroFormat" xml:space="preserve"><value>Máy chủ {0} chưa được ghi nhận trên máy này. Đối chiếu mã triển khai với quản trị viên.</value></data>
   <data name="Deploy_Id" xml:space="preserve"><value>Mã triển khai</value></data>
+  <data name="Deploy_ExpectedId" xml:space="preserve"><value>Mã đã tin cậy</value></data>
+  <data name="Deploy_ObservedId" xml:space="preserve"><value>Mã máy chủ trả về</value></data>
   <data name="Deploy_Confirm" xml:space="preserve"><value>Xác nhận và tiếp tục</value></data>
   <data name="Update_AvailablePill" xml:space="preserve"><value>Có bản mới</value></data>
   <data name="Update_AvailableTitle" xml:space="preserve"><value>Đã có phiên bản mới</value></data>

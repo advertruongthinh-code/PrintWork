@@ -82,7 +82,7 @@ namespace PrintWork.Desktop.Services
 
         public async Task<RoutesView> GetRoutesAsync(CancellationToken ct)
         {
-            ActiveEndpointState state = await _api.RefreshRoutesAsync(ct);
+            ActiveEndpointState state = await _api.RefreshListedRoutesAsync(null, ct);
             List<UserEndpointEntry> user = _store.LoadUserEndpoints();
             var view = new RoutesView { Revision = ComputeRevision(user) };
             foreach (TrustedEndpoint endpoint in _api.Routes.Endpoints)
@@ -99,7 +99,10 @@ namespace PrintWork.Desktop.Services
                     Hidden = endpoint.Id == "lan-workshop" && status == RouteStatus.Offline,
                     Status = status,
                     LatencyMs = status == RouteStatus.Online ? probe?.RoundtripMs : null,
+                    Reason = status == RouteStatus.Offline && _api.HasUntrustedPublicRoot(endpoint) ? "public_root" : null,
+                    ExpectedDeploymentId = status == RouteStatus.DeploymentMismatch ? endpoint.ExpectedDeploymentId.ToString("D") : null,
                     ObservedDeploymentId = probe?.ObservedDeploymentId is Guid id && id != Guid.Empty ? id.ToString("D") : null,
+                    Certificate = ToView(_api.GetLanCertificateMismatch(endpoint)),
                 });
             }
             return view;
@@ -177,21 +180,15 @@ namespace PrintWork.Desktop.Services
             ClientConfig cfg = _store.LoadConfig();
             cfg.SelectedEndpointId = endpointId;
             _store.SaveConfig(cfg);
-            ActiveEndpointState state = await _api.RefreshRoutesAsync(ct);
+            ActiveEndpointState state = await _api.RefreshListedRoutesAsync(endpointId, ct);
             TrustedEndpoint endpoint = Find(endpointId);
             EndpointProbeResult? probe = state.Probes.FirstOrDefault(p => p.Endpoint.Id == endpointId);
             string status = StatusOf(endpoint, probe);
-            ObservedLanCertificate? cert = _api.GetPendingLanCertificateDetails(endpoint) ?? _api.GetLanCertificateMismatch(endpoint);
             return new ProbeOutcome
             {
                 Status = status == RouteStatus.Online ? "ready" : status,
                 Origin = endpoint.Origin.GetLeftPart(UriPartial.Authority),
-                Fingerprint = cert?.CertSha256,
-                PreviousFingerprint = cert?.PinnedSha256,
-                Subject = cert?.Subject,
-                Issuer = cert?.Issuer,
-                NotBefore = cert?.NotBeforeUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
-                NotAfter = cert?.NotAfterUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+                Certificate = ToView(_api.GetPendingLanCertificateDetails(endpoint) ?? _api.GetLanCertificateMismatch(endpoint)),
                 DeploymentId = probe?.ObservedDeploymentId,
             };
         }
@@ -477,6 +474,16 @@ namespace PrintWork.Desktop.Services
             }
             return probe.DeploymentMatches ? RouteStatus.Online : RouteStatus.DeploymentMismatch;
         }
+
+        private static CertificateView? ToView(ObservedLanCertificate? cert) => cert is null ? null : new CertificateView
+        {
+            Subject = cert.Subject,
+            Issuer = cert.Issuer,
+            NotBefore = cert.NotBeforeUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+            NotAfter = cert.NotAfterUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+            Fingerprint = cert.CertSha256,
+            PreviousFingerprint = cert.PinnedSha256,
+        };
 
         private static AuthResult ToAuth(ActorInfo actor, Guid deployment) => new()
         {

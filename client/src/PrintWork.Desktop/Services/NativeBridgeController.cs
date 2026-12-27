@@ -41,8 +41,24 @@ namespace PrintWork.Desktop.Services
         public bool Hidden { get; set; }
         public string Status { get; set; } = RouteStatus.Offline;
         public long? LatencyMs { get; set; }
+        /// <summary>Why an offline route is offline: "public_root" when Windows cannot verify who issued its certificate, else null.</summary>
         public string? Reason { get; set; }
+        /// <summary>Only with deployment_mismatch.</summary>
+        public string? ExpectedDeploymentId { get; set; }
         public string? ObservedDeploymentId { get; set; }
+        /// <summary>Only with lan_cert_mismatch.</summary>
+        public CertificateView? Certificate { get; set; }
+    }
+
+    internal sealed class CertificateView
+    {
+        public string Subject { get; set; } = string.Empty;
+        public string Issuer { get; set; } = string.Empty;
+        /// <summary>UTC, yyyy-MM-ddTHH:mm:ssZ.</summary>
+        public string NotBefore { get; set; } = string.Empty;
+        public string NotAfter { get; set; } = string.Empty;
+        public string Fingerprint { get; set; } = string.Empty;
+        public string? PreviousFingerprint { get; set; }
     }
 
     internal sealed class RoutesView
@@ -63,13 +79,7 @@ namespace PrintWork.Desktop.Services
         /// <summary>"ready" or one of the RouteStatus values other than online.</summary>
         public string Status { get; set; } = RouteStatus.Offline;
         public string Origin { get; set; } = string.Empty;
-        public string? Fingerprint { get; set; }
-        public string? PreviousFingerprint { get; set; }
-        public string? Subject { get; set; }
-        public string? Issuer { get; set; }
-        /// <summary>UTC, yyyy-MM-ddTHH:mm:ssZ.</summary>
-        public string? NotBefore { get; set; }
-        public string? NotAfter { get; set; }
+        public CertificateView? Certificate { get; set; }
         public Guid? DeploymentId { get; set; }
     }
 
@@ -343,15 +353,7 @@ namespace PrintWork.Desktop.Services
             };
             if (probe.Status is RouteStatus.PendingLanCert or RouteStatus.LanCertMismatch)
             {
-                payload["certificate"] = new Dictionary<string, string?>
-                {
-                    ["subject"] = probe.Subject,
-                    ["issuer"] = probe.Issuer,
-                    ["not_before"] = probe.NotBefore,
-                    ["not_after"] = probe.NotAfter,
-                    ["fingerprint"] = probe.Fingerprint,
-                    ["previous_fingerprint"] = probe.PreviousFingerprint,
-                };
+                payload["certificate"] = probe.Certificate;
             }
             if (probe.Status == RouteStatus.PendingDeploymentConfirm)
             {
@@ -360,7 +362,7 @@ namespace PrintWork.Desktop.Services
             if (kind is OfferKind k)
             {
                 var offer = new Offer(NewOfferId(), k, r.WindowId, r.DocumentId, endpointId,
-                    _backend.RoutesRevision, probe.Fingerprint, probe.DeploymentId, _utcNow() + OfferLifetime);
+                    _backend.RoutesRevision, probe.Certificate?.Fingerprint, probe.DeploymentId, _utcNow() + OfferLifetime);
                 lock (_offersLock)
                 {
                     _offers[offer.Id] = offer;

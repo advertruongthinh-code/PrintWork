@@ -25,6 +25,7 @@ namespace PrintWork.Core.ViewModels
         private bool _isBusy;
         private bool _rememberLogin;
         private bool _isDiscoveringRoutes;
+        private int _routeLook;
         private string _selectedEndpointId = string.Empty;
         private string _connectionStatus = string.Empty;
         private IReadOnlyList<LoginEndpointChoice> _endpointChoices = Array.Empty<LoginEndpointChoice>();
@@ -171,10 +172,34 @@ namespace PrintWork.Core.ViewModels
             probe => probe.Endpoint.Id == endpointId && probe.Endpoint.ExpectedDeploymentId == Guid.Empty &&
             probe.ObservedDeploymentId is Guid deployment && TrustedEndpointCatalog.IsVersion4(deployment));
 
+        /// <summary>The window says one plain sentence; what an administrator has to compare goes to the log.</summary>
+        private bool IsWrongServer(ActiveEndpointState state, TrustedEndpoint? server)
+        {
+            if (server is not { } route)
+            {
+                return false;
+            }
+            if (_apiClient.GetLanCertificateMismatch(route) is { } certificate)
+            {
+                _configStore.LogWarning($"Wrong server at {route.Origin}: certificate {certificate.CertSha256}, trusted {certificate.PinnedSha256}");
+                return true;
+            }
+            if (route.ExpectedDeploymentId != Guid.Empty && state.Probes.FirstOrDefault(probe => probe.Endpoint.Id == route.Id) is
+                { ObservedDeploymentId: Guid observed, DeploymentMatches: false })
+            {
+                _configStore.LogWarning($"Wrong server at {route.Origin}: deployment {observed:D}, expected {route.ExpectedDeploymentId:D}");
+                return true;
+            }
+            return false;
+        }
+
         private bool NeedsRouteConfirmation(string endpointId) =>
             !string.IsNullOrEmpty(endpointId) && (
                 FindDeploymentOffer(endpointId) is not null ||
                 (FindRoute(endpointId) is { } route && _apiClient.GetPendingLanCertificate(route) is not null));
+
+        /// <summary>The check that a pick in the list started because nothing was known about that server.</summary>
+        internal Task PickedRouteCheck { get; private set; } = Task.CompletedTask;
 
         public bool CanDiscoverRoutes => !IsDiscoveringRoutes && _endpointChoices.Count > 0;
 
@@ -185,21 +210,40 @@ namespace PrintWork.Core.ViewModels
             get => _selectedEndpointId;
             set
             {
-                if (!string.IsNullOrWhiteSpace(value))
+                if (SelectEndpoint(value))
                 {
-                    bool changed = SetProperty(ref _selectedEndpointId, value);
-                    bool clearedInput = SetProperty(ref _serverInput, null);
-                    if (changed)
-                    {
-                        OnPropertyChanged(nameof(SelectedEndpointLabel));
-                        OnPropertyChanged(nameof(ActiveTransportBadgeText));
-                    }
-                    if (changed || clearedInput)
-                    {
-                        OnPropertyChanged(nameof(CanSubmit));
-                    }
+                    LookAtPick();
                 }
             }
+        }
+
+        /// <summary>A pick whose button stays off has to say why, or what comes next, without another click. During a sign-in it waits for the end.</summary>
+        private void LookAtPick()
+        {
+            if (_requireTrustedRoutes && !IsBusy && !CanSubmit)
+            {
+                PickedRouteCheck = LookAtRoutesAsync(picked: true, CancellationToken.None);
+            }
+        }
+
+        private bool SelectEndpoint(string id)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                return false;
+            }
+            bool changed = SetProperty(ref _selectedEndpointId, id, nameof(SelectedEndpointId));
+            bool clearedInput = SetProperty(ref _serverInput, null, nameof(SelectedEndpointId));
+            if (changed)
+            {
+                OnPropertyChanged(nameof(SelectedEndpointLabel));
+                OnPropertyChanged(nameof(ActiveTransportBadgeText));
+            }
+            if (changed || clearedInput)
+            {
+                OnPropertyChanged(nameof(CanSubmit));
+            }
+            return changed;
         }
 
         public string ConnectionStatus
@@ -291,7 +335,7 @@ namespace PrintWork.Core.ViewModels
             }
             if (FindConfiguredServerId(input) is { } id)
             {
-                SelectedEndpointId = id;
+                SelectEndpoint(id); // the caller signs in or looks at the routes itself
                 return true;
             }
             ErrorMessage = _loc.Get(LocalizationKeys.LoginConfiguredServerOnly);
@@ -303,6 +347,10 @@ namespace PrintWork.Core.ViewModels
             if (_requireTrustedRoutes || _apiClient.Routes.IsConfigured)
             {
                 await DiscoverRoutesAsync(ct);
+                while (!PickedRouteCheck.IsCompleted)
+                {
+                    await PickedRouteCheck; // the version check looks at the routes as well and would cancel this look
+                }
             }
             if (!ct.IsCancellationRequested)
             {
@@ -310,19 +358,56 @@ namespace PrintWork.Core.ViewModels
             }
         }
 
-        public async Task DiscoverRoutesAsync(CancellationToken ct = default)
-        {
-            if (!CanDiscoverRoutes)
-            {
-                return;
-            }
+        public Task DiscoverRoutesAsync(CancellationToken ct = default) =>
+            CanDiscoverRoutes ? LookAtRoutesAsync(picked: false, ct) : Task.CompletedTask;
 
+        /// <summary><paramref name="picked"/>: the user just picked this server, so the selection stays where it is.</summary>
+        private async Task LookAtRoutesAsync(bool picked, CancellationToken ct)
+        {
+            int look = ++_routeLook; // the latest look wins; an earlier one says nothing any more
             IsDiscoveringRoutes = true;
             ConnectionStatus = _loc.Get(LocalizationKeys.LoginCheckingRoutes);
+            // Only a person leaves a built-in server for one added by hand, however fast that one answers.
+            bool MayMoveTo(TrustedEndpoint target) =>
+                !picked && (SelectedRoute is not { } current || !_apiClient.IsBuiltIn(current) || _apiClient.IsBuiltIn(target));
             try
             {
                 SaveConnectionConfig();
-                var result = await _apiClient.RefreshRoutesAsync(ct);
+                ActiveEndpointState result = await _apiClient.RefreshRoutesAsync(ct);
+                if (look != _routeLook)
+                {
+                    return;
+                }
+                if (!picked && result.ActiveDataEndpoint is { } byHand && !MayMoveTo(byHand))
+                {
+                    // It answered first and ended the look early: the built-in servers get their full time, and it is never used in their place.
+                    EndpointProbeResult[] own = await _apiClient.Routes.ProbeRecoveryRoutesAsync(_apiClient.Routes.Endpoints.Where(_apiClient.IsBuiltIn), ct);
+                    if (look != _routeLook)
+                    {
+                        return;
+                    }
+                    TrustedEndpoint? best = ApiClient.BestMatches(own).FirstOrDefault();
+                    _apiClient.Routes.InvalidateDataEndpoint(byHand.Origin);
+                    if (best is not null)
+                    {
+                        _apiClient.Routes.PinDataEndpoint(best);
+                    }
+                    result = new ActiveEndpointState(best, result.ActiveUpdateEndpoint, own.Concat(result.Probes).ToArray());
+                }
+                bool wrongServer = result.ActiveDataEndpoint is null && IsWrongServer(result, SelectedRoute);
+                if (!picked && !wrongServer && result.ActiveDataEndpoint is null && !NeedsRouteConfirmation(SelectedEndpointId) &&
+                    ApiClient.BestMatches(result.Probes.Where(probe => _apiClient.IsBuiltIn(probe.Endpoint))).FirstOrDefault() is { } builtIn)
+                {
+                    // The selected server is off and has no known deployment, so the look above could not use the built-in one that answers.
+                    _selectedEndpointId = builtIn.Id;
+                    SaveConnectionConfig();
+                    result = await _apiClient.RefreshRoutesAsync(ct);
+                    if (look != _routeLook)
+                    {
+                        return;
+                    }
+                    wrongServer = result.ActiveDataEndpoint is null && IsWrongServer(result, SelectedRoute);
+                }
                 _endpointChoices = _apiClient.Routes.Endpoints.Select(endpoint =>
                 {
                     var probe = result.Probes.FirstOrDefault(entry => entry.Endpoint.Id == endpoint.Id);
@@ -335,7 +420,10 @@ namespace PrintWork.Core.ViewModels
 
                 if (result.ActiveDataEndpoint is { } active)
                 {
-                    _selectedEndpointId = active.Id;
+                    if (MayMoveTo(active))
+                    {
+                        _selectedEndpointId = active.Id;
+                    }
                     ServerBaseUrl = active.Origin.ToString();
                     ConnectionStatus = string.Empty;
                 }
@@ -344,7 +432,7 @@ namespace PrintWork.Core.ViewModels
                     if (!NeedsRouteConfirmation(_selectedEndpointId))
                     {
                         TrustedEndpoint? candidate = _apiClient.Routes.Endpoints
-                            .Where(endpoint => NeedsRouteConfirmation(endpoint.Id))
+                            .Where(endpoint => NeedsRouteConfirmation(endpoint.Id) && MayMoveTo(endpoint))
                             .OrderByDescending(endpoint => endpoint.IsLanRoute)
                             .ThenBy(endpoint => result.Probes
                                 .FirstOrDefault(probe => probe.Endpoint.Id == endpoint.Id)?.RoundtripMs ?? long.MaxValue)
@@ -355,12 +443,9 @@ namespace PrintWork.Core.ViewModels
                         }
                     }
                     bool needsApproval = NeedsRouteConfirmation(SelectedEndpointId);
-                    bool mismatch = result.Probes.Any(probe => probe.Endpoint.Id == SelectedEndpointId &&
-                        probe.Endpoint.ExpectedDeploymentId != Guid.Empty && probe.ObservedDeploymentId.HasValue &&
-                        !probe.DeploymentMatches);
                     bool missingRoot = SelectedRoute is { } target && _apiClient.HasUntrustedPublicRoot(target);
                     ConnectionStatus = _loc.Get(needsApproval ? LocalizationKeys.LoginServerFoundPendingPrompt :
-                        mismatch ? LocalizationKeys.ErrorDeploymentMismatch :
+                        wrongServer ? LocalizationKeys.LoginWrongServer :
                         missingRoot ? LocalizationKeys.LoginPublicRootRequired : LocalizationKeys.LoginNoVerifiedRoute);
                 }
                 _serverInput = null;
@@ -369,14 +454,20 @@ namespace PrintWork.Core.ViewModels
             }
             catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
             {
-                _configStore.LogWarning($"Trusted route discovery stopped: {ex.GetType().Name}");
-                ConnectionStatus = _loc.Get(LocalizationKeys.LoginNoVerifiedRoute);
+                if (look == _routeLook)
+                {
+                    _configStore.LogWarning($"Trusted route discovery stopped: {ex.GetType().Name}");
+                    ConnectionStatus = _loc.Get(LocalizationKeys.LoginNoVerifiedRoute);
+                }
             }
             finally
             {
-                IsDiscoveringRoutes = false;
-                OnPropertyChanged(nameof(CanSubmit));
-                OnPropertyChanged(nameof(ActiveTransportBadgeText));
+                if (look == _routeLook)
+                {
+                    IsDiscoveringRoutes = false;
+                    OnPropertyChanged(nameof(CanSubmit));
+                    OnPropertyChanged(nameof(ActiveTransportBadgeText));
+                }
             }
         }
 
@@ -438,6 +529,8 @@ namespace PrintWork.Core.ViewModels
                 return null;
             }
 
+            string triedId = SelectedEndpointId;
+            LoginResponse? resp = null;
             IsBusy = true;
             try
             {
@@ -482,7 +575,7 @@ namespace PrintWork.Core.ViewModels
                         }
                     }
                 }
-                LoginResponse resp = await _apiClient.LoginAsync(Username.Trim(), password, ct, confirmed);
+                resp = await _apiClient.LoginAsync(Username.Trim(), password, ct, confirmed);
                 LoginSucceeded?.Invoke(this, resp);
                 return resp;
             }
@@ -507,7 +600,11 @@ namespace PrintWork.Core.ViewModels
             catch (Exception ex)
             {
                 _configStore.LogError($"Login failed for server: {ex.GetType().Name}");
-                ErrorMessage = ViewModelHelpers.TranslateException(ex, _loc, ServerBaseUrl);
+                TrustedEndpoint? tried = FindRoute(triedId); // the list stays usable meanwhile: the selection may be another server by now
+                ErrorMessage = IsWrongServer(_apiClient.Routes.State, tried) || ex is ApiException { ErrorCode: "deployment_mismatch" }
+                    ? _loc.Get(LocalizationKeys.LoginWrongServer)
+                    : tried is not null && _apiClient.HasUntrustedPublicRoot(tried) ? _loc.Get(LocalizationKeys.LoginPublicRootRequired)
+                    : ViewModelHelpers.TranslateException(ex, _loc, tried?.Origin.ToString() ?? ServerBaseUrl);
                 return null;
             }
             finally
@@ -515,6 +612,13 @@ namespace PrintWork.Core.ViewModels
                 IsBusy = false;
                 OnPropertyChanged(nameof(CanSubmit));
                 OnPropertyChanged(nameof(ActiveTransportBadgeText));
+                if (resp is null && SelectedEndpointId != triedId)
+                {
+                    string error = ErrorMessage.Length == 0 || FindRoute(triedId) is not { } tried ? ErrorMessage
+                        : LocalizeEndpointLabel(tried.Id, tried.Label, _loc) + ": " + ErrorMessage;
+                    LookAtPick();
+                    ErrorMessage = error; // the look cleared it, but this one is about the server that was tried
+                }
             }
         }
     }

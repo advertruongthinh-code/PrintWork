@@ -212,6 +212,7 @@
   <data name="ExternalEndpoint" xml:space="preserve"><value>Internet</value></data>
   <data name="Status_EndpointsExported" xml:space="preserve"><value>Đã xuất danh mục địa chỉ kết nối cho máy trạm.</value></data>
   <data name="Status_EndpointsExportFailed" xml:space="preserve"><value>Không ghi được danh mục địa chỉ máy trạm.</value></data>
+  <data name="Status_EndpointNameUnknown" xml:space="preserve"><value>Chưa xuất được danh mục địa chỉ máy trạm vì có địa chỉ viết bằng số. Hãy nhập tên ghi trên chứng chỉ của máy chủ thay cho địa chỉ số ở lần triển khai sau.</value></data>
   <data name="BootstrapSmbPassword" xml:space="preserve"><value>Mật khẩu tài khoản SMB của dịch vụ</value></data>
   <data name="BootstrapWorkshopPassword" xml:space="preserve"><value>Mật khẩu tài khoản kiểm tra NAS xưởng</value></data>
   <data name="Status_PreUpgrade" xml:space="preserve"><value>Trước khi nâng cấp</value></data>

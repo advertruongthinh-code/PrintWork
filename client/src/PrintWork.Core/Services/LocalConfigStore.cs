@@ -1172,7 +1172,7 @@ namespace PrintWork.Core.Services
             {
                 if (trusted.Count != 0)
                 {
-                    _endpointDefaults = trusted.Select(endpoint => new UserEndpointEntry
+                    List<UserEndpointEntry> rows = trusted.Select(endpoint => new UserEndpointEntry
                     {
                         Id = endpoint.Id,
                         Label = endpoint.Label,
@@ -1181,7 +1181,14 @@ namespace PrintWork.Core.Services
                         IsDefault = true,
                         Kind = endpoint.IsLanRoute ? "lan" : "tunnel",
                         ExpectedDeploymentId = endpoint.ExpectedDeploymentId,
-                    }).ToArray();
+                    }).ToList();
+                    // The shipped catalog has no workshop server yet; a new workshop PC still needs its row, in its usual place.
+                    UserEndpointEntry workshop = CreateDefaultUserEndpoints().Single(row => row.Id == "lan-workshop");
+                    if (rows.All(row => row.Id is not ("lan-workshop" or "workshop-lan") && row.BaseUrl != workshop.BaseUrl)) // the Deployer writes workshop-lan
+                    {
+                        rows.Insert(1, workshop);
+                    }
+                    _endpointDefaults = rows;
                 }
             }
         }
