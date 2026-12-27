@@ -11,8 +11,11 @@ namespace PrintWork.Deployer.Remote.Nas
         /// <summary>The .env template. Version, threshold and DEPLOYMENT_ID are filled in per run; an empty tunnel token means no tunnel container.</summary>
         public EnvSettings Env { get; set; } = new EnvSettings();
 
-        /// <summary>The role-mapping.json to write (only if its hash changed); null leaves the file on the NAS alone.</summary>
+        /// <summary>The role-mapping.json to write (Bootstrap only; must be null in Upgrade mode).</summary>
         public string? RoleMappingJson { get; set; }
+
+        /// <summary>Optional deterministic 32-hex run identifier for DeploymentJournal (tests); generated when null.</summary>
+        public string? RunId { get; set; }
 
         /// <summary>Service passwords for Bootstrap; null makes a Bootstrap fail before anything is written.</summary>
         public NasSecrets? Secrets { get; set; }

@@ -31,6 +31,10 @@ use crate::nas_probe::DualNasStatus;
 use crate::reports::{
     ExportLabels, ExportMode, generate_xlsx_to_temp_file, stream_temp_xlsx_response,
 };
+use crate::routes::deliveries::{
+    DeliveryView, DeviceDelivery, catch_up_deliveries, device_deliveries,
+    publish_office_delivery_changed,
+};
 use crate::routes::{AppState, AuthSession};
 use crate::thumbs::{
     ThumbnailFetchOutcome, ThumbnailFetchRequest, ThumbnailSource, draft_manual_thumb_key,
@@ -290,6 +294,8 @@ pub async fn remove_dropzone_files(
 pub struct OrderListItemResponse {
     #[serde(flatten)]
     pub order: OrderRecord,
+    #[serde(flatten)]
+    pub delivery: DeliveryView,
     pub nas_status: DualNasStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_generation: Option<String>,
@@ -381,9 +387,10 @@ pub async fn list_orders(
             ));
         }
     };
+    catch_up_deliveries(&state, &auth)?;
     let page = state.db.list_orders(&auth.scope, &query)?;
     Ok(Json(OrderListResponse {
-        items: order_list_items(&state, &auth.scope, page.items),
+        items: order_list_items(&state, &auth, page.items),
         next_cursor: page.next_cursor,
         alert_events: catchup.as_ref().map(|c| c.events.clone()),
         alert_cursor: catchup.as_ref().and_then(|c| c.alert_cursor),
@@ -413,7 +420,7 @@ pub async fn list_order_statistics(
         query.cursor,
     )?;
     Ok(Json(OrderListResponse {
-        items: order_list_items(&state, &auth.scope, page.items),
+        items: order_list_items(&state, &auth, page.items),
         next_cursor: page.next_cursor,
         alert_events: None,
         alert_cursor: None,
@@ -423,19 +430,20 @@ pub async fn list_order_statistics(
 
 fn order_list_items(
     state: &AppState,
-    scope: &ActorScope,
+    auth: &AuthSession,
     orders: Vec<OrderRecord>,
 ) -> Vec<OrderListItemResponse> {
     orders
         .into_iter()
         .map(|mut order| {
             let file_generation = attach_order_file_metadata(state, &mut order);
-            strip_order_for_scope(&mut order, scope);
+            strip_order_for_scope(&mut order, &auth.scope);
             let nas_status =
                 state
                     .nas_probe
                     .get_for_order(order.id, order.published_at, order.path_source_type);
             OrderListItemResponse {
+                delivery: DeliveryView::new(&order, auth),
                 order,
                 nas_status,
                 file_generation,
@@ -448,12 +456,19 @@ fn order_list_items(
 pub struct OrderDetailResponse {
     #[serde(flatten)]
     pub detail: OrderDetailRecord,
+    #[serde(flatten)]
+    pub delivery: DeliveryView,
+    pub deliveries: Vec<DeviceDelivery>,
     pub nas_status: DualNasStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_generation: Option<String>,
 }
 
-fn attach_nas_status(state: &AppState, mut detail: OrderDetailRecord) -> OrderDetailResponse {
+fn attach_nas_status(
+    state: &AppState,
+    auth: &AuthSession,
+    mut detail: OrderDetailRecord,
+) -> OrderDetailResponse {
     let file_generation = attach_order_file_metadata(state, &mut detail.order);
     let order_id = detail.order.id;
     let deleted = detail.order.deleted_at.is_some();
@@ -480,6 +495,8 @@ fn attach_nas_status(state: &AppState, mut detail: OrderDetailRecord) -> OrderDe
         detail.order.path_source_type,
     );
     OrderDetailResponse {
+        delivery: DeliveryView::new(&detail.order, auth),
+        deliveries: device_deliveries(&detail.order, &auth.scope),
         detail,
         nas_status,
         file_generation,
@@ -491,9 +508,10 @@ pub async fn get_order(
     auth: AuthSession,
     Path(id): Path<i64>,
 ) -> Result<Json<OrderDetailResponse>, AppError> {
+    catch_up_deliveries(&state, &auth)?;
     let mut detail = state.db.get_order_detail(id, &auth.scope)?;
     strip_detail_for_scope(&mut detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, detail)))
+    Ok(Json(attach_nas_status(&state, &auth, detail)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -548,7 +566,7 @@ pub async fn create_batch_draft(
         .into_iter()
         .map(|mut d| {
             strip_detail_for_scope(&mut d, &auth.scope);
-            attach_nas_status(&state, d)
+            attach_nas_status(&state, &auth, d)
         })
         .collect();
     Ok((StatusCode::CREATED, Json(BatchDraftResponse { items })))
@@ -589,7 +607,7 @@ pub async fn create_manual_order(
     strip_detail_for_scope(&mut created, &auth.scope);
     Ok((
         StatusCode::CREATED,
-        Json(attach_nas_status(&state, created)),
+        Json(attach_nas_status(&state, &auth, created)),
     ))
 }
 
@@ -620,7 +638,7 @@ pub async fn duplicate_order(
     strip_detail_for_scope(&mut created, &auth.scope);
     Ok((
         StatusCode::CREATED,
-        Json(attach_nas_status(&state, created)),
+        Json(attach_nas_status(&state, &auth, created)),
     ))
 }
 
@@ -653,7 +671,7 @@ pub async fn patch_order(
         });
     }
     strip_detail_for_scope(&mut result.detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, result.detail)))
+    Ok(Json(attach_nas_status(&state, &auth, result.detail)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -806,7 +824,7 @@ pub async fn publish_order(
     .map_err(|e| AppError::internal(format!("publish task failed: {e}")))??;
 
     strip_detail_for_scope(&mut detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, detail)))
+    Ok(Json(attach_nas_status(&state, &auth, detail)))
 }
 
 fn handle_transfer_error(
@@ -993,7 +1011,7 @@ pub async fn replace_file(
     .map_err(|e| AppError::internal(format!("replace-file task failed: {e}")))??;
 
     strip_detail_for_scope(&mut detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, detail)))
+    Ok(Json(attach_nas_status(&state, &auth, detail)))
 }
 
 pub async fn change_printer(
@@ -1024,7 +1042,7 @@ pub async fn change_printer(
         network_zone: Some(auth.network_zone),
     });
     strip_detail_for_scope(&mut detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, detail)))
+    Ok(Json(attach_nas_status(&state, &auth, detail)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1057,6 +1075,8 @@ pub async fn mark_seen(
             alert_kind: None,
             network_zone: Some(auth.network_zone),
         });
+    } else if result.device_marked {
+        publish_office_delivery_changed(&state, vec![id], auth.network_zone);
     }
     Ok(Json(result))
 }
@@ -1072,6 +1092,9 @@ pub struct RevisionReasonRequest {
     pub expected_file_version: Option<i32>,
     #[serde(default)]
     pub client_completed_at_ms: Option<i64>,
+    /// Soft delete only: also take a published order that is not cancelled, and cancel it first.
+    #[serde(default)]
+    pub cancel_first: bool,
 }
 
 pub async fn complete_order(
@@ -1118,7 +1141,7 @@ pub async fn complete_order(
                 network_zone: Some(auth.network_zone),
             });
             strip_detail_for_scope(&mut detail, &auth.scope);
-            Ok(Json(attach_nas_status(&state, *detail)))
+            Ok(Json(attach_nas_status(&state, &auth, *detail)))
         }
         CompleteOrderOutcome::OfflineConflict {
             order_id,
@@ -1181,7 +1204,7 @@ pub async fn edit_done_at(
         network_zone: Some(auth.network_zone),
     });
     strip_detail_for_scope(&mut detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, detail)))
+    Ok(Json(attach_nas_status(&state, &auth, detail)))
 }
 
 pub async fn reopen_order(
@@ -1213,7 +1236,7 @@ pub async fn reopen_order(
         network_zone: Some(auth.network_zone),
     });
     strip_detail_for_scope(&mut detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, detail)))
+    Ok(Json(attach_nas_status(&state, &auth, detail)))
 }
 
 pub async fn cancel_order(
@@ -1232,36 +1255,25 @@ pub async fn cancel_order(
         body.reason_text,
         MutationOrigin::new(auth.id, auth.network_zone),
     )?;
-    if !res.recycle_candidates.is_empty() {
-        let _ = crate::files::run_pending_recycle_pass(&state.db, &state.files, &state.sanxuat_dir)
-            .await;
+    let cancelled = std::slice::from_ref(&res.cancelled);
+    publish_cancelled_alerts(&state, cancelled, auth.network_zone);
+    if !res.cancelled.was_published {
+        state.events.publish(ServerEvent {
+            event_type: ServerEventType::OrdersChanged,
+            order_id: Some(id),
+            order_ids: None,
+            event_id: None,
+            target_username: res.cancelled.performer_username.clone(),
+            old_performer_username: None,
+            session_id: None,
+            file_version: Some(res.cancelled.file_version),
+            alert_kind: None,
+            network_zone: Some(auth.network_zone),
+        });
     }
-    state.events.publish(ServerEvent {
-        event_type: if res.was_published {
-            ServerEventType::OrderUrgentAlert
-        } else {
-            ServerEventType::OrdersChanged
-        },
-        order_id: Some(id),
-        order_ids: None,
-        event_id: if res.was_published {
-            res.detail.events.last().map(|e| e.id)
-        } else {
-            None
-        },
-        target_username: res.detail.order.performer_username.clone(),
-        old_performer_username: None,
-        session_id: None,
-        file_version: Some(res.detail.order.file_version),
-        alert_kind: if res.was_published {
-            Some(AlertKind::OrderCancelled)
-        } else {
-            None
-        },
-        network_zone: Some(auth.network_zone),
-    });
+    recycle_released_files(&state, cancelled).await;
     strip_detail_for_scope(&mut res.detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, res.detail)))
+    Ok(Json(attach_nas_status(&state, &auth, res.detail)))
 }
 
 pub async fn soft_delete(
@@ -1271,27 +1283,36 @@ pub async fn soft_delete(
     Json(body): Json<RevisionReasonRequest>,
 ) -> Result<StatusCode, AppError> {
     auth.require_office()?;
-    state.db.soft_delete_order(
+    let deleted = state.db.soft_delete_order(
         id,
         &auth.scope,
         &auth.display_name,
         body.expected_revision,
         body.reason_code,
         body.reason_text,
+        body.cancel_first,
         MutationOrigin::new(auth.id, auth.network_zone),
     )?;
+    let deleted = std::slice::from_ref(&deleted);
+    warn_soft_deleted(&auth, deleted);
+    publish_cancelled_alerts(&state, deleted, auth.network_zone);
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrdersChanged,
         order_id: Some(id),
         order_ids: None,
         event_id: None,
-        target_username: None,
+        // As in a batch, the performer reloads too, except for a draft they never saw.
+        target_username: deleted
+            .iter()
+            .find(|s| s.was_published)
+            .and_then(|s| s.performer_username.clone()),
         old_performer_username: None,
         session_id: None,
         file_version: None,
         alert_kind: None,
         network_zone: Some(auth.network_zone),
     });
+    recycle_released_files(&state, deleted).await;
     Ok(StatusCode::OK)
 }
 
@@ -1350,6 +1371,48 @@ fn validate_batch_ids<T>(items: &[T], get_id: impl Fn(&T) -> i64) -> Result<(), 
         }
     }
     Ok(())
+}
+
+/// Makes a mass deletion by a stolen session visible in the server log.
+fn warn_soft_deleted(auth: &AuthSession, orders: &[BatchOrderSucceeded]) {
+    tracing::warn!(
+        actor = %auth.username,
+        session_id = auth.id,
+        order_count = orders.len(),
+        network_zone = auth.network_zone.as_str(),
+        "orders soft-deleted"
+    );
+}
+
+/// Recycles the files that a cancel released. It can wait long for a running transfer, and a caller
+/// that hangs up drops the handler here, so publish every event first. The hourly pass makes up for it.
+async fn recycle_released_files(state: &AppState, orders: &[BatchOrderSucceeded]) {
+    if orders.iter().any(|s| !s.recycle_candidates.is_empty()) {
+        let _ = crate::files::run_pending_recycle_pass(&state.db, &state.files, &state.sanxuat_dir)
+            .await;
+    }
+}
+
+/// After a cancel, or a delete that cancelled first: alerts the performer of each published order.
+/// Orders cancelled earlier carry no `event_id` and stay silent.
+fn publish_cancelled_alerts(state: &AppState, orders: &[BatchOrderSucceeded], zone: NetworkZone) {
+    for s in orders {
+        if !s.was_published || s.event_id.is_none() {
+            continue;
+        }
+        state.events.publish(ServerEvent {
+            event_type: ServerEventType::OrderUrgentAlert,
+            order_id: Some(s.id),
+            order_ids: None,
+            event_id: s.event_id,
+            target_username: s.performer_username.clone(),
+            old_performer_username: None,
+            session_id: None,
+            file_version: Some(s.file_version),
+            alert_kind: Some(AlertKind::OrderCancelled),
+            network_zone: Some(zone),
+        });
+    }
 }
 
 fn publish_batch_orders_changed(
@@ -1450,6 +1513,9 @@ pub struct BatchRevisionItemsRequest {
     pub items: Vec<BatchRevisionItem>,
     pub reason_code: Option<ReasonCode>,
     pub reason_text: Option<String>,
+    /// Soft delete only, see `RevisionReasonRequest::cancel_first`.
+    #[serde(default)]
+    pub cancel_first: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1752,34 +1818,15 @@ pub async fn batch_cancel_orders(
         body.reason_text,
         MutationOrigin::new(auth.id, auth.network_zone),
     )?;
-    if resp
+    publish_cancelled_alerts(&state, &resp.succeeded, auth.network_zone);
+    let draft_cancelled: Vec<_> = resp
         .succeeded
         .iter()
-        .any(|s| !s.recycle_candidates.is_empty())
-    {
-        let _ = crate::files::run_pending_recycle_pass(&state.db, &state.files, &state.sanxuat_dir)
-            .await;
-    }
-    let mut draft_cancelled = Vec::new();
-    for s in &resp.succeeded {
-        if s.was_published {
-            state.events.publish(ServerEvent {
-                event_type: ServerEventType::OrderUrgentAlert,
-                order_id: Some(s.id),
-                order_ids: None,
-                event_id: s.event_id,
-                target_username: s.performer_username.clone(),
-                old_performer_username: None,
-                session_id: None,
-                file_version: Some(s.file_version),
-                alert_kind: Some(AlertKind::OrderCancelled),
-                network_zone: Some(auth.network_zone),
-            });
-        } else {
-            draft_cancelled.push(s.clone());
-        }
-    }
+        .filter(|s| !s.was_published)
+        .cloned()
+        .collect();
     publish_batch_orders_changed(&state, &draft_cancelled, auth.network_zone);
+    recycle_released_files(&state, &resp.succeeded).await;
     strip_batch_for_scope(&mut resp, &auth.scope);
     Ok(Json(resp))
 }
@@ -1837,9 +1884,12 @@ pub async fn batch_soft_delete_orders(
         &body.items,
         body.reason_code,
         body.reason_text,
+        body.cancel_first,
         MutationOrigin::new(auth.id, auth.network_zone),
     )?;
     if !resp.succeeded.is_empty() {
+        warn_soft_deleted(&auth, &resp.succeeded);
+        publish_cancelled_alerts(&state, &resp.succeeded, auth.network_zone);
         let deleted_ids: Vec<i64> = resp.succeeded.iter().map(|s| s.id).collect();
         state.events.publish(ServerEvent {
             event_type: ServerEventType::OrderDeleted,
@@ -1854,6 +1904,7 @@ pub async fn batch_soft_delete_orders(
             network_zone: Some(auth.network_zone),
         });
         publish_batch_orders_changed(&state, &resp.succeeded, auth.network_zone);
+        recycle_released_files(&state, &resp.succeeded).await;
     }
     strip_batch_for_scope(&mut resp, &auth.scope);
     Ok(Json(resp))

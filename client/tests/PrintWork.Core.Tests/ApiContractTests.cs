@@ -72,6 +72,7 @@ namespace PrintWork.Core.Tests
             ["GET /api/admin/diagnostics"] = typeof(AdminDiagnosticsResponse),
             ["GET /api/admin/role-mapping"] = typeof(RoleMappingResponse),
             ["PUT /api/admin/role-mapping"] = typeof(PutRoleMappingResponse),
+            ["POST /api/deliveries/ack"] = typeof(DeliveryAckResponse),
         };
 
         // Contracts whose body the client does not read, with the reason.
@@ -84,22 +85,10 @@ namespace PrintWork.Core.Tests
         {
             ["PrinterMaterialsPayload.expected_token"] = "sent only in the request",
             ["OrderFileVersionRecord.last_network_zone"] = "client bug #216: the server sends network_zone",
-            ["ReportSnapshotItem.file_version"] = "sent once the server part of #210 is merged; then drop this line",
-            ["ReportSnapshotItem.expected_delivery_at"] = "sent once the server part of #210 is merged; then drop this line",
             ["MonthlyReportRecord.kind"] = "sent once the closing history of #210 is merged; then drop this line",
             ["MonthlyReportRecord.changed_orders"] = "sent once the closing history of #210 is merged; then drop this line",
-            ["RoleMappingResponse.revokes_changed_only"] = "sent once the selective sign-out of #210 is merged; then drop this line",
             ["PutRoleMappingResponse.revokes_changed_only"] = "only the GET says it",
             ["AdminSettingsPayload.monthly_auto_close"] = "sent once the closing history of #210 is merged; then drop this line",
-            ["OrderRecord.delivery_seq"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderRecord.last_dispatched_at"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderListItemResponse.delivery_seq"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderListItemResponse.last_dispatched_at"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderListItemResponse.delivery_summary"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderListItemResponse.my_delivery"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderDetailResponse.delivery_summary"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderDetailResponse.my_delivery"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderDetailResponse.deliveries"] = "sent once the delivery milestones of #211 are merged; then drop this line",
         };
 
         private static readonly Dictionary<string, JsonNode> Contracts = LoadContracts();

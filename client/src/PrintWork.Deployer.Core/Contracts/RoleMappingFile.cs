@@ -60,6 +60,24 @@ namespace PrintWork.Deployer.Core.Contracts
         public string? DisplayNameSnapshot { get; }
     }
 
+    /// <summary>One subject whose role changed between two mappings; a null role means it had, or has, no entry.</summary>
+    public sealed class RoleMappingDifference
+    {
+        public RoleMappingDifference(string name, PrintWorkRole? before, PrintWorkRole? now)
+        {
+            Name = name;
+            Before = before;
+            Now = now;
+        }
+
+        /// <summary>Display name of the current entry, else of the earlier one, else the SID.</summary>
+        public string Name { get; }
+
+        public PrintWorkRole? Before { get; }
+
+        public PrintWorkRole? Now { get; }
+    }
+
     /// <summary>
     /// role-mapping.json as the server reads it (server/src/role_mapping.rs). Validation, resolution and the
     /// canonical hash must stay identical to the server; both sides are tested against the same vectors.
@@ -230,6 +248,25 @@ namespace PrintWork.Deployer.Core.Contracts
             return found is null
                 ? new RoleResolutionResult(RoleResolutionOutcome.Unmapped, null)
                 : new RoleResolutionResult(RoleResolutionOutcome.Resolved, found);
+        }
+
+        /// <summary>The subjects whose role differs in a later mapping, in SID order. A changed label alone is not a difference.</summary>
+        public IReadOnlyList<RoleMappingDifference> DifferencesTo(RoleMappingFile now)
+        {
+            Dictionary<string, RoleMappingEntry> before = Entries.ToDictionary(e => e.Sid, StringComparer.Ordinal);
+            Dictionary<string, RoleMappingEntry> after = now.Entries.ToDictionary(e => e.Sid, StringComparer.Ordinal);
+            var result = new List<RoleMappingDifference>();
+            foreach (string sid in before.Keys.Union(after.Keys).OrderBy(s => s, StringComparer.Ordinal))
+            {
+                before.TryGetValue(sid, out RoleMappingEntry? old);
+                after.TryGetValue(sid, out RoleMappingEntry? current);
+                if (old?.Role != current?.Role)
+                {
+                    result.Add(new RoleMappingDifference(current?.DisplayNameSnapshot ?? old?.DisplayNameSnapshot ?? sid, old?.Role, current?.Role));
+                }
+            }
+
+            return result;
         }
 
         /// <summary>

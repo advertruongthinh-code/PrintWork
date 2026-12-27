@@ -36,6 +36,12 @@ namespace PrintWork.Deployer.Core.Services
     {
         public const string RoleMappingTimeFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
+        /// <summary>
+        /// Where compose hides PRINTWORK_HOME from the server container. Only a Deployer that keeps a run journal writes this line, so
+        /// finding it in .env also proves that deploy-state must already exist on this NAS.
+        /// </summary>
+        public const string HomeInContainerKey = "PRINTWORK_HOME_IN_CONTAINER";
+
         // .env values are read by docker compose, which interpolates $ and treats quotes and # specially: allow a small safe set.
         private static readonly Regex SafeValue = new Regex(@"\A[A-Za-z0-9._:/@,=+-]*\z", RegexOptions.CultureInvariant);
         private const string Octet = "(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])";
@@ -73,6 +79,9 @@ namespace PrintWork.Deployer.Core.Services
             CheckPath(s.PrintworkHome, "PRINTWORK_HOME");
             string dropzone = ContainerPathFor(s.XuatFileHostDir, s.NasVolumeRoot);
             string sanxuat = ContainerPathFor(s.SanXuatHostDir, s.NasVolumeRoot);
+            string home = ContainerPathFor(s.PrintworkHome, s.NasVolumeRoot);
+            Check(!(dropzone + "/").StartsWith(home + "/", StringComparison.Ordinal) && !(sanxuat + "/").StartsWith(home + "/", StringComparison.Ordinal),
+                "XUATFILE_HOST_DIR and SANXUAT_HOST_DIR must not be inside PRINTWORK_HOME, which is hidden from the server");
 
             var lines = new List<KeyValuePair<string, string>>
             {
@@ -109,6 +118,7 @@ namespace PrintWork.Deployer.Core.Services
                 Kv("ROLE_MAPPING_FILE", "/data/role-mapping.json"),
                 Kv("NAS_VOLUME_ROOT", s.NasVolumeRoot),
                 Kv("PRINTWORK_HOME", s.PrintworkHome),
+                Kv(HomeInContainerKey, home),
                 Kv("XUATFILE_HOST_DIR", s.XuatFileHostDir),
                 Kv("SANXUAT_HOST_DIR", s.SanXuatHostDir),
                 Kv("THUMBS_SOCKET_PATH", "/thumbs/ipc/worker.sock"),

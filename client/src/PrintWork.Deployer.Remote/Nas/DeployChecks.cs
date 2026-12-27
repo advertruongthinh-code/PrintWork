@@ -51,8 +51,19 @@ namespace PrintWork.Deployer.Remote.Nas
 
         public async Task<CheckReport> PreflightAsync(DeployRequest request, CancellationToken ct)
         {
+            if (request is null)
+            {
+                throw new ArgumentNullException(nameof(request));
+            }
+
             var errors = new List<string>();
             var warnings = new List<string>();
+
+            if (request.Mode == DeployMode.Upgrade && _opts.RoleMappingJson is not null)
+            {
+                errors.Add("role-mapping.json cannot be provided in Upgrade mode");
+                return new CheckReport(errors, warnings);
+            }
 
             CommandResult hello = await _ssh.RunAsync(new RemoteCommand("true"), ct).ConfigureAwait(false);
             if (!hello.Succeeded)
@@ -65,7 +76,7 @@ namespace PrintWork.Deployer.Remote.Nas
             {
                 await CheckPackagesAsync(errors, warnings, ct).ConfigureAwait(false);
                 await CheckFoldersAsync(errors, warnings, ct).ConfigureAwait(false);
-                await CheckRoleMappingAsync(errors, warnings, ct).ConfigureAwait(false);
+                await CheckRoleMappingAsync(request.Mode, errors, warnings, ct).ConfigureAwait(false);
             }
             catch (DeployerException ex)
             {
@@ -249,10 +260,10 @@ namespace PrintWork.Deployer.Remote.Nas
             Judge(await DirectoryExistsAsync(env.SanXuatHostDir, ct).ConfigureAwait(false), "the folder " + env.SanXuatHostDir, true, errors, warnings);
         }
 
-        private async Task CheckRoleMappingAsync(List<string> errors, List<string> warnings, CancellationToken ct)
+        private async Task CheckRoleMappingAsync(DeployMode mode, List<string> errors, List<string> warnings, CancellationToken ct)
         {
-            // No new mapping in this run means the one on the NAS stays live, so that one is checked against the directory.
-            string? json = _opts.RoleMappingJson;
+            // In Upgrade mode the active role-mapping.json on the NAS is always the source of truth.
+            string? json = mode == DeployMode.Upgrade ? null : _opts.RoleMappingJson;
             if (string.IsNullOrWhiteSpace(json))
             {
                 json = await _shell.ReadTextAsync(_layout.RoleMappingFile, 1024 * 1024, ct).ConfigureAwait(false);

@@ -20,6 +20,10 @@ use crate::error::{AppError, ErrorCode};
 use super::audit::{
     insert_deletion_audit_log, insert_event, insert_event_with_op, load_order_events,
 };
+use super::deliveries::{
+    DeliveryRecord, attach_current_deliveries, mark_session_device_seen_tx, start_delivery_wave_tx,
+    supersede_deliveries_tx,
+};
 use super::reports::{flag_post_finalize_changes, flag_post_finalize_changes_for_order};
 use super::sessions::{require_active_session_tx, touch_session_network_zone_tx};
 use super::{Db, check_revision, clean_opt_text, escape_like};
@@ -75,7 +79,8 @@ pub struct OrderPatchInput {
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub expected_delivery_at: Option<Option<i64>>,
     pub printer_id: Option<i64>,
-    pub material_id: Option<i64>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub material_id: Option<Option<i64>>,
     pub width_mm: Option<i64>,
     pub height_mm: Option<i64>,
     pub quantity: Option<i64>,
@@ -92,6 +97,7 @@ pub struct OrderPatchInput {
 pub struct ChangePrinterInput {
     pub expected_revision: i64,
     pub printer_id: i64,
+    pub material_id: Option<i64>,
     pub reason_code: Option<ReasonCode>,
     pub reason_text: Option<String>,
 }
@@ -142,6 +148,15 @@ pub struct OrderRecord {
     pub file_published_at: Option<i64>,
     pub status: OrderStatus,
     pub seen_at: Option<i64>,
+    #[serde(default)]
+    pub delivery_seq: i64,
+    #[serde(default)]
+    pub last_dispatched_at: Option<i64>,
+    #[serde(skip)]
+    pub last_dispatch_reason: Option<String>,
+    /// Rows of the current delivery wave; filled only by the list and detail reads.
+    #[serde(skip)]
+    pub deliveries: Vec<DeliveryRecord>,
     pub done_at: Option<i64>,
     pub deleted_at: Option<i64>,
     pub notes: Option<String>,
@@ -219,12 +234,13 @@ pub struct SeenResult {
     pub revision: i64,
     pub ignored_stale: bool,
     pub newly_marked: bool,
+    #[serde(skip)]
+    pub device_marked: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct CancelOrderResult {
-    pub was_published: bool,
-    pub recycle_candidates: Vec<String>,
+    pub cancelled: BatchOrderSucceeded,
     pub detail: OrderDetailRecord,
 }
 
@@ -744,7 +760,7 @@ impl Db {
                 o.pending_dropzone_cleanup_path, o.file_rel_path, o.file_version,
                 o.published_at, o.file_published_at, o.status, o.seen_at, o.done_at,
                 o.deleted_at, o.notes, o.revision, o.created_at, o.updated_at, o.last_network_zone,
-                o.expected_delivery_at
+                o.expected_delivery_at, o.delivery_seq, o.last_dispatched_at, o.last_dispatch_reason
              FROM orders o
              LEFT JOIN printers p ON p.id = o.printer_id
              LEFT JOIN materials m ON m.id = o.material_id
@@ -771,6 +787,7 @@ impl Db {
         for item in &mut items {
             item.post_process_ids = pp_map.remove(&item.id).unwrap_or_default();
         }
+        attach_current_deliveries(&conn, &mut items)?;
         Ok(OrderListPage { items, next_cursor })
     }
 
@@ -792,6 +809,7 @@ impl Db {
         }
         let post_process_ids = load_order_post_process_ids(&conn, order_id)?;
         order.post_process_ids = post_process_ids.clone();
+        attach_current_deliveries(&conn, std::slice::from_mut(&mut order))?;
         let file_versions = load_order_file_versions(&conn, order_id)?;
         let events = load_order_events(&conn, order_id)?;
         Ok(OrderDetailRecord {
@@ -906,9 +924,14 @@ impl Db {
             let _ = crate::domain::vn_date_from_epoch_secs(ts)?;
         }
         let next_printer_id = patch.printer_id.or(cur.printer_id);
-        let next_material_id = patch.material_id.or(cur.material_id);
+        let next_material_id = patch.material_id.unwrap_or(cur.material_id);
+        // Emptying the material of a draft asks nothing of the printer it keeps, except that a new size
+        // fits; publishing checks everything.
+        let emptied =
+            !is_published && patch.material_id == Some(None) && next_printer_id == cur.printer_id;
         let next_width = patch.width_mm.or(cur.width_mm);
         let next_height = patch.height_mm.or(cur.height_mm);
+        let same_size = next_width == cur.width_mm && next_height == cur.height_mm;
         let next_quantity = patch.quantity.or(cur.quantity);
         let next_dim_unit = patch.dim_unit.unwrap_or(cur.dim_unit);
         let next_area_unit = patch.area_unit.unwrap_or(cur.area_unit);
@@ -945,7 +968,7 @@ impl Db {
             performer_display_name: next_performer_disp.clone(),
             received_date: next_received_date.clone(),
             expected_delivery_at: next_expected_delivery,
-            printer_id: next_printer_id,
+            printer_id: next_printer_id.filter(|_| !(emptied && same_size)),
             material_id: next_material_id,
             width_mm: next_width,
             height_mm: next_height,
@@ -955,9 +978,9 @@ impl Db {
             notes: next_notes.clone(),
             post_process_ids: None,
         };
-        let check_current_pair = !is_published
-            || next_printer_id != cur.printer_id
-            || next_material_id != cur.material_id;
+        // An unchanged pair stays valid when the catalog has moved on; publishing checks it again.
+        let check_current_pair =
+            !emptied && (next_printer_id != cur.printer_id || next_material_id != cur.material_id);
         let next_area_mm2 = validate_draft_specs(&tx, &spec_check, check_current_pair)?;
 
         if is_published && !has_required_order_fields(&spec_check) {
@@ -1031,6 +1054,14 @@ impl Db {
                 order_id
             ],
         )?;
+        if print_spec_changed {
+            let reason = if next_performer_user != cur.performer_username {
+                "reassigned"
+            } else {
+                "spec_changed"
+            };
+            start_delivery_wave_tx(&tx, order_id, Some(reason), now)?;
+        }
         if patch.post_process_ids.is_some() {
             replace_order_post_processes(&tx, order_id, &next_pp)?;
         }
@@ -1039,6 +1070,7 @@ impl Db {
             "customer_name": cur.customer_name,
             "received_date": cur.received_date,
             "expected_delivery_at": cur.expected_delivery_at,
+            "printer_id": cur.printer_id,
             "performer_username": cur.performer_username,
             "material_id": cur.material_id,
             "width_mm": cur.width_mm,
@@ -1052,6 +1084,7 @@ impl Db {
             "customer_name": next_customer,
             "received_date": next_received_date,
             "expected_delivery_at": next_expected_delivery,
+            "printer_id": next_printer_id,
             "performer_username": next_performer_user,
             "material_id": next_material_id,
             "width_mm": next_width,
@@ -1178,6 +1211,7 @@ impl Db {
              WHERE id = ?4",
             params![final_rel_path, now, origin.zone.as_str(), order_id],
         )?;
+        start_delivery_wave_tx(&tx, order_id, None, now)?;
         if let Some(dz_rel) = consumed_dropzone_rel_path {
             tx.execute(
                 "DELETE FROM dropzone_items WHERE rel_path = ?1",
@@ -1361,6 +1395,7 @@ impl Db {
              WHERE id = ?5",
             params![new_rel_path, next_ver, now, origin.zone.as_str(), order_id],
         )?;
+        start_delivery_wave_tx(&tx, order_id, Some("file_replaced"), now)?;
         tx.execute(
             "DELETE FROM dropzone_items WHERE rel_path = ?1",
             params![consumed_dropzone_rel_path],
@@ -1444,6 +1479,13 @@ impl Db {
             ));
         }
 
+        let next_material_id = input.material_id.or(cur.material_id);
+        if Some(input.printer_id) == cur.printer_id && next_material_id != cur.material_id {
+            return Err(AppError::validation(
+                "change-printer needs another printer; change only the material via PATCH",
+            ));
+        }
+
         let rel_path = cur.file_rel_path.as_deref().ok_or_else(|| {
             AppError::new(
                 ErrorCode::FileMissingForOperation,
@@ -1464,7 +1506,7 @@ impl Db {
             received_date: cur.received_date.clone(),
             expected_delivery_at: cur.expected_delivery_at,
             printer_id: Some(input.printer_id),
-            material_id: cur.material_id,
+            material_id: next_material_id,
             width_mm: cur.width_mm,
             height_mm: cur.height_mm,
             quantity: cur.quantity,
@@ -1476,18 +1518,30 @@ impl Db {
         validate_draft_specs(&tx, &spec, true)?;
 
         let now = now_ms();
-        let before_json = serde_json::json!({ "printer_id": cur.printer_id }).to_string();
-        let after_json = serde_json::json!({ "printer_id": input.printer_id }).to_string();
+        let mut before = serde_json::json!({ "printer_id": cur.printer_id });
+        let mut after = serde_json::json!({ "printer_id": input.printer_id });
+        if next_material_id != cur.material_id {
+            before["material_id"] = cur.material_id.into();
+            after["material_id"] = next_material_id.into();
+        }
         tx.execute(
             "UPDATE orders SET
                 printer_id = ?1,
+                material_id = ?2,
                 seen_at = NULL,
-                last_network_zone = ?2,
+                last_network_zone = ?3,
                 revision = revision + 1,
-                updated_at = ?3
-             WHERE id = ?4",
-            params![input.printer_id, origin.zone.as_str(), now, order_id],
+                updated_at = ?4
+             WHERE id = ?5",
+            params![
+                input.printer_id,
+                next_material_id,
+                origin.zone.as_str(),
+                now,
+                order_id
+            ],
         )?;
+        start_delivery_wave_tx(&tx, order_id, Some("printer_changed"), now)?;
         insert_event(
             &tx,
             order_id,
@@ -1496,8 +1550,8 @@ impl Db {
             actor_display_name,
             rc,
             rt.as_deref(),
-            Some(&before_json),
-            Some(&after_json),
+            Some(&before.to_string()),
+            Some(&after.to_string()),
             Some(origin.zone),
             now,
         )?;
@@ -1550,6 +1604,7 @@ impl Db {
                 revision: cur.revision,
                 ignored_stale: true,
                 newly_marked: false,
+                device_marked: false,
             });
         }
         if cur.file_version < expected_file_version {
@@ -1568,6 +1623,7 @@ impl Db {
             )?;
             touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         }
+        let device_marked = mark_session_device_seen_tx(&tx, &cur, origin, now)?;
         tx.commit()?;
         Ok(SeenResult {
             order_id,
@@ -1576,6 +1632,7 @@ impl Db {
             revision: cur.revision,
             ignored_stale: false,
             newly_marked,
+            device_marked,
         })
     }
 
@@ -2014,6 +2071,7 @@ impl Db {
              WHERE id = ?3",
             params![origin.zone.as_str(), now, order_id],
         )?;
+        start_delivery_wave_tx(&tx, order_id, Some("reopened"), now)?;
         insert_event(
             &tx,
             order_id,
@@ -2058,73 +2116,22 @@ impl Db {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         require_active_session_tx(&tx, origin.session_id, now_ms())?;
-        let cur = load_order_row(&tx, order_id)?;
-        check_revision(cur.revision, expected_revision)?;
-        if cur.status == OrderStatus::Cancelled {
-            return Err(AppError::new(
-                ErrorCode::OrderImmutableInStatus,
-                "order is already cancelled",
-            ));
-        }
-        let is_published = cur.published_at.is_some();
-        let (rc, rt) = validate_reason(
-            actor.role_code(),
-            ReasonOperation::Cancel,
-            is_published,
-            reason_code,
-            reason_text,
-        )?;
-        let now = now_ms();
-        tx.execute(
-            "UPDATE orders SET status = 'cancelled', last_network_zone = ?1, revision = revision + 1, updated_at = ?2
-             WHERE id = ?3",
-            params![origin.zone.as_str(), now, order_id],
-        )?;
-        insert_event(
+        let cancelled = cancel_order_tx(
             &tx,
             order_id,
-            EventType::Cancelled,
-            actor.username(),
+            expected_revision,
+            actor,
             actor_display_name,
-            rc,
-            rt.as_deref(),
-            Some(&serde_json::json!({"status": cur.status.as_str()}).to_string()),
-            Some(r#"{"status":"cancelled"}"#),
-            Some(origin.zone),
-            now,
+            reason_code,
+            reason_text,
+            origin,
         )?;
-        if let Some(done_ms) = cur.done_at {
-            flag_post_finalize_changes(&tx, &vn_year_month_from_ms(done_ms), order_id)?;
-        } else {
-            flag_post_finalize_changes_for_order(&tx, order_id)?;
-        }
-
-        let mut recycle_candidates = Vec::new();
-        if is_published {
-            let versions = load_order_file_versions(&tx, order_id)?;
-            for v in versions {
-                if v.path_source_type == PathSourceType::Dropzone
-                    && !is_file_shared_in_tx(&tx, order_id, &v.file_rel_path)?
-                {
-                    tx.execute(
-                        "INSERT INTO pending_recycle_paths (order_id, file_rel_path, kind, source_identity, created_at)
-                         VALUES (?1, ?2, 'cancel_recycle', ?3, ?4)",
-                        params![order_id, v.file_rel_path, v.source_identity, now],
-                    )?;
-                    recycle_candidates.push(v.file_rel_path);
-                }
-            }
-        }
         touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         tx.commit()?;
         drop(conn);
 
         let detail = self.get_order_detail(order_id, actor)?;
-        Ok(CancelOrderResult {
-            was_published: is_published,
-            recycle_candidates,
-            detail,
-        })
+        Ok(CancelOrderResult { cancelled, detail })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2136,8 +2143,9 @@ impl Db {
         expected_revision: i64,
         reason_code: Option<ReasonCode>,
         reason_text: Option<String>,
+        cancel_first: bool,
         origin: MutationOrigin,
-    ) -> Result<i64, AppError> {
+    ) -> Result<BatchOrderSucceeded, AppError> {
         if !actor.is_office() {
             return Err(AppError::new(
                 ErrorCode::ForbiddenRole,
@@ -2154,36 +2162,20 @@ impl Db {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         require_active_session_tx(&tx, origin.session_id, now_ms())?;
-        let cur = load_order_row(&tx, order_id)?;
-        check_revision(cur.revision, expected_revision)?;
-        if cur.status != OrderStatus::Cancelled {
-            return Err(AppError::new(
-                ErrorCode::OrderImmutableInStatus,
-                "only cancelled orders can be soft-deleted",
-            ));
-        }
-        let now = now_ms();
-        tx.execute(
-            "UPDATE orders SET deleted_at = ?1, last_network_zone = ?2, revision = revision + 1, updated_at = ?1 WHERE id = ?3",
-            params![now, origin.zone.as_str(), order_id],
-        )?;
-        insert_event(
+        let deleted = soft_delete_order_tx(
             &tx,
             order_id,
-            EventType::SoftDeleted,
-            actor.username(),
+            expected_revision,
+            actor,
             actor_display_name,
             rc,
-            rt.as_deref(),
-            Some(r#"{"deleted_at":null}"#),
-            Some(&serde_json::json!({"deleted_at": now}).to_string()),
-            Some(origin.zone),
-            now,
+            rt,
+            cancel_first,
+            origin,
         )?;
-        flag_post_finalize_changes_for_order(&tx, order_id)?;
         touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         tx.commit()?;
-        Ok(now)
+        Ok(deleted)
     }
 
     pub fn delete_draft_order(
@@ -2794,6 +2786,7 @@ impl Db {
                      WHERE id = ?3",
                     params![origin.zone.as_str(), now, item.id],
                 )?;
+                start_delivery_wave_tx(tx, item.id, Some("reopened"), now)?;
                 insert_event(
                     tx,
                     item.id,
@@ -2880,78 +2873,16 @@ impl Db {
         for (idx, item) in items.iter().enumerate() {
             let sp = format!("sp_cancel_{idx}");
             match run_in_savepoint(&tx, &sp, |tx| {
-                let cur = load_order_row(tx, item.id)?;
-                check_revision(cur.revision, item.expected_revision)?;
-                if cur.status == OrderStatus::Cancelled {
-                    return Err(AppError::new(
-                        ErrorCode::OrderImmutableInStatus,
-                        "order is already cancelled",
-                    ));
-                }
-                let is_published = cur.published_at.is_some();
-                let (rc, rt) = validate_reason(
-                    actor.role_code(),
-                    ReasonOperation::Cancel,
-                    is_published,
-                    reason_code,
-                    reason_text.clone(),
-                )?;
-                let now = now_ms();
-                tx.execute(
-                    "UPDATE orders SET status = 'cancelled', last_network_zone = ?1, revision = revision + 1, updated_at = ?2
-                     WHERE id = ?3",
-                    params![origin.zone.as_str(), now, item.id],
-                )?;
-                insert_event(
+                cancel_order_tx(
                     tx,
                     item.id,
-                    EventType::Cancelled,
-                    actor.username(),
+                    item.expected_revision,
+                    actor,
                     actor_display_name,
-                    rc,
-                    rt.as_deref(),
-                    Some(&serde_json::json!({"status": cur.status.as_str()}).to_string()),
-                    Some(r#"{"status":"cancelled"}"#),
-                    Some(origin.zone),
-                    now,
-                )?;
-                let ev_id = tx.last_insert_rowid();
-                if let Some(done_ms) = cur.done_at {
-                    flag_post_finalize_changes(tx, &vn_year_month_from_ms(done_ms), item.id)?;
-                } else {
-                    flag_post_finalize_changes_for_order(tx, item.id)?;
-                }
-                let mut recycle_candidates = Vec::new();
-                if is_published {
-                    let versions = load_order_file_versions(tx, item.id)?;
-                    for v in versions {
-                        if v.path_source_type == PathSourceType::Dropzone
-                            && !is_file_shared_in_tx(tx, item.id, &v.file_rel_path)?
-                        {
-                            tx.execute(
-                                "INSERT INTO pending_recycle_paths (order_id, file_rel_path, kind, source_identity, created_at)
-                                 VALUES (?1, ?2, 'cancel_recycle', ?3, ?4)",
-                                params![item.id, v.file_rel_path, v.source_identity, now],
-                            )?;
-                            recycle_candidates.push(v.file_rel_path);
-                        }
-                    }
-                }
-                Ok(BatchOrderSucceeded {
-                    id: cur.id,
-                    code: cur.code,
-                    revision: cur.revision + 1,
-                    status: OrderStatus::Cancelled,
-                    file_version: cur.file_version,
-                    last_network_zone: Some(origin.zone),
-                    source_id: None,
-                    client_op_id: None,
-                    performer_username: cur.performer_username,
-                    old_performer_username: None,
-                    was_published: is_published,
-                    event_id: Some(ev_id),
-                    recycle_candidates,
-                })
+                    reason_code,
+                    reason_text.clone(),
+                    origin,
+                )
             }) {
                 Ok(ok) => succeeded.push(ok),
                 Err(err) => failed.push(build_batch_failed(
@@ -3094,6 +3025,7 @@ impl Db {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn batch_soft_delete_orders(
         &self,
         actor: &ActorScope,
@@ -3101,6 +3033,7 @@ impl Db {
         items: &[BatchRevisionItem],
         reason_code: Option<ReasonCode>,
         reason_text: Option<String>,
+        cancel_first: bool,
         origin: MutationOrigin,
     ) -> Result<BatchOrderResponse, AppError> {
         if !actor.is_office() {
@@ -3125,48 +3058,17 @@ impl Db {
         for (idx, item) in items.iter().enumerate() {
             let sp = format!("sp_sdel_{idx}");
             match run_in_savepoint(&tx, &sp, |tx| {
-                let cur = load_order_row(tx, item.id)?;
-                check_revision(cur.revision, item.expected_revision)?;
-                if cur.status != OrderStatus::Cancelled {
-                    return Err(AppError::new(
-                        ErrorCode::OrderImmutableInStatus,
-                        "only cancelled orders can be soft-deleted",
-                    ));
-                }
-                let now = now_ms();
-                tx.execute(
-                    "UPDATE orders SET deleted_at = ?1, last_network_zone = ?2, revision = revision + 1, updated_at = ?1 WHERE id = ?3",
-                    params![now, origin.zone.as_str(), item.id],
-                )?;
-                insert_event(
+                soft_delete_order_tx(
                     tx,
                     item.id,
-                    EventType::SoftDeleted,
-                    actor.username(),
+                    item.expected_revision,
+                    actor,
                     actor_display_name,
                     rc,
-                    rt.as_deref(),
-                    Some(r#"{"deleted_at":null}"#),
-                    Some(&serde_json::json!({"deleted_at": now}).to_string()),
-                    Some(origin.zone),
-                    now,
-                )?;
-                flag_post_finalize_changes_for_order(tx, item.id)?;
-                Ok(BatchOrderSucceeded {
-                    id: cur.id,
-                    code: cur.code,
-                    revision: cur.revision + 1,
-                    status: cur.status,
-                    file_version: cur.file_version,
-                    last_network_zone: Some(origin.zone),
-                    source_id: None,
-                    client_op_id: None,
-                    performer_username: cur.performer_username,
-                    old_performer_username: None,
-                    was_published: cur.published_at.is_some(),
-                    event_id: None,
-                    recycle_candidates: Vec::new(),
-                })
+                    rt.clone(),
+                    cancel_first,
+                    origin,
+                )
             }) {
                 Ok(ok) => succeeded.push(ok),
                 Err(err) => failed.push(build_batch_failed(
@@ -3486,6 +3388,7 @@ impl Db {
                      WHERE id = ?5",
                     params![printer_id, next_seen_at, origin.zone.as_str(), now, item.id],
                 )?;
+                start_delivery_wave_tx(tx, item.id, Some("printer_changed"), now)?;
                 insert_event(
                     tx,
                     item.id,
@@ -3736,9 +3639,8 @@ impl Db {
                     notes: cur.notes.clone(),
                     post_process_ids: None,
                 };
-                let check_current_pair = !is_published
-                    || next_printer_id != cur.printer_id
-                    || next_material_id != cur.material_id;
+                let check_current_pair =
+                    next_printer_id != cur.printer_id || next_material_id != cur.material_id;
                 validate_draft_specs(tx, &spec, check_current_pair)?;
                 if is_published && !has_required_order_fields(&spec) {
                     return Err(AppError::validation(
@@ -3846,6 +3748,14 @@ impl Db {
                         item.id
                     ],
                 )?;
+                if print_spec_changed {
+                    let reason = if next_performer_user != cur.performer_username {
+                        "reassigned"
+                    } else {
+                        "spec_changed"
+                    };
+                    start_delivery_wave_tx(tx, item.id, Some(reason), now)?;
+                }
                 if input.post_process_ids.is_some() {
                     replace_order_post_processes(tx, item.id, &next_pp)?;
                 }
@@ -3951,7 +3861,7 @@ impl Db {
                  FROM order_events e
                  JOIN orders o ON o.id = e.order_id
                  WHERE e.id > ?1 AND e.id <= ?2
-                   AND o.deleted_at IS NULL
+                   AND (o.deleted_at IS NULL OR e.event_type = 'cancelled')
                    AND o.published_at IS NOT NULL
                    AND o.performer_username = ?3
                    AND e.event_type IN ('file_replaced', 'cancelled', 'reopened', 'printer_changed')
@@ -3970,7 +3880,7 @@ impl Db {
                  FROM order_events e
                  JOIN orders o ON o.id = e.order_id
                  WHERE e.id > ?1 AND e.id <= ?2
-                   AND o.deleted_at IS NULL
+                   AND (o.deleted_at IS NULL OR e.event_type IN ('cancelled', 'offline_complete_conflict'))
                    AND (
                        e.event_type IN ('file_replaced', 'reopened', 'printer_changed', 'offline_complete_conflict')
                        OR (e.event_type = 'cancelled' AND o.published_at IS NOT NULL)
@@ -4553,11 +4463,175 @@ fn is_file_shared_in_tx(
     Ok(found.is_some())
 }
 
+/// The transaction part of a cancel, shared by the single and batch routes and by the soft delete.
+#[allow(clippy::too_many_arguments)]
+fn cancel_order_tx(
+    tx: &Transaction<'_>,
+    order_id: i64,
+    expected_revision: i64,
+    actor: &ActorScope,
+    actor_display_name: &str,
+    reason_code: Option<ReasonCode>,
+    reason_text: Option<String>,
+    origin: MutationOrigin,
+) -> Result<BatchOrderSucceeded, AppError> {
+    let cur = load_order_row(tx, order_id)?;
+    check_revision(cur.revision, expected_revision)?;
+    if cur.status == OrderStatus::Cancelled {
+        return Err(AppError::new(
+            ErrorCode::OrderImmutableInStatus,
+            "order is already cancelled",
+        ));
+    }
+    let is_published = cur.published_at.is_some();
+    let (rc, rt) = validate_reason(
+        actor.role_code(),
+        ReasonOperation::Cancel,
+        is_published,
+        reason_code,
+        reason_text,
+    )?;
+    let now = now_ms();
+    tx.execute(
+        "UPDATE orders SET status = 'cancelled', last_network_zone = ?1, revision = revision + 1, updated_at = ?2
+         WHERE id = ?3",
+        params![origin.zone.as_str(), now, order_id],
+    )?;
+    supersede_deliveries_tx(tx, order_id, "cancelled", now)?;
+    insert_event(
+        tx,
+        order_id,
+        EventType::Cancelled,
+        actor.username(),
+        actor_display_name,
+        rc,
+        rt.as_deref(),
+        Some(&serde_json::json!({"status": cur.status.as_str()}).to_string()),
+        Some(r#"{"status":"cancelled"}"#),
+        Some(origin.zone),
+        now,
+    )?;
+    let ev_id = tx.last_insert_rowid();
+    if let Some(done_ms) = cur.done_at {
+        flag_post_finalize_changes(tx, &vn_year_month_from_ms(done_ms), order_id)?;
+    } else {
+        flag_post_finalize_changes_for_order(tx, order_id)?;
+    }
+    let mut recycle_candidates = Vec::new();
+    if is_published {
+        let versions = load_order_file_versions(tx, order_id)?;
+        for v in versions {
+            if v.path_source_type == PathSourceType::Dropzone
+                && !is_file_shared_in_tx(tx, order_id, &v.file_rel_path)?
+            {
+                tx.execute(
+                    "INSERT INTO pending_recycle_paths (order_id, file_rel_path, kind, source_identity, created_at)
+                     VALUES (?1, ?2, 'cancel_recycle', ?3, ?4)",
+                    params![order_id, v.file_rel_path, v.source_identity, now],
+                )?;
+                recycle_candidates.push(v.file_rel_path);
+            }
+        }
+    }
+    Ok(BatchOrderSucceeded {
+        id: cur.id,
+        code: cur.code,
+        revision: cur.revision + 1,
+        status: OrderStatus::Cancelled,
+        file_version: cur.file_version,
+        last_network_zone: Some(origin.zone),
+        source_id: None,
+        client_op_id: None,
+        performer_username: cur.performer_username,
+        old_performer_username: None,
+        was_published: is_published,
+        event_id: Some(ev_id),
+        recycle_candidates,
+    })
+}
+
+/// Soft-deletes a cancelled order. With `cancel_first` a published order that is not cancelled yet is
+/// cancelled first, so its revision goes up by two; without it (client 0.8.0) it is refused.
+/// `event_id` names the `cancelled` event only when this call wrote it. The caller has already
+/// validated the reason, whose codes are the same for a cancel.
+#[allow(clippy::too_many_arguments)]
+fn soft_delete_order_tx(
+    tx: &Transaction<'_>,
+    order_id: i64,
+    expected_revision: i64,
+    actor: &ActorScope,
+    actor_display_name: &str,
+    reason_code: Option<ReasonCode>,
+    reason_text: Option<String>,
+    cancel_first: bool,
+    origin: MutationOrigin,
+) -> Result<BatchOrderSucceeded, AppError> {
+    let cur = load_order_row(tx, order_id)?;
+    check_revision(cur.revision, expected_revision)?;
+    let before = if cur.status == OrderStatus::Cancelled {
+        BatchOrderSucceeded {
+            id: cur.id,
+            code: cur.code,
+            revision: cur.revision,
+            status: cur.status,
+            file_version: cur.file_version,
+            last_network_zone: Some(origin.zone),
+            source_id: None,
+            client_op_id: None,
+            performer_username: cur.performer_username,
+            old_performer_username: None,
+            was_published: cur.published_at.is_some(),
+            event_id: None,
+            recycle_candidates: Vec::new(),
+        }
+    } else if cancel_first && cur.published_at.is_some() {
+        cancel_order_tx(
+            tx,
+            order_id,
+            expected_revision,
+            actor,
+            actor_display_name,
+            reason_code,
+            reason_text.clone(),
+            origin,
+        )?
+    } else {
+        return Err(AppError::new(
+            ErrorCode::OrderImmutableInStatus,
+            "only cancelled orders can be soft-deleted",
+        ));
+    };
+    let now = now_ms();
+    tx.execute(
+        "UPDATE orders SET deleted_at = ?1, last_network_zone = ?2, revision = revision + 1, updated_at = ?1 WHERE id = ?3",
+        params![now, origin.zone.as_str(), order_id],
+    )?;
+    supersede_deliveries_tx(tx, order_id, "soft_deleted", now)?;
+    insert_event(
+        tx,
+        order_id,
+        EventType::SoftDeleted,
+        actor.username(),
+        actor_display_name,
+        reason_code,
+        reason_text.as_deref(),
+        Some(r#"{"deleted_at":null}"#),
+        Some(&serde_json::json!({"deleted_at": now}).to_string()),
+        Some(origin.zone),
+        now,
+    )?;
+    flag_post_finalize_changes_for_order(tx, order_id)?;
+    Ok(BatchOrderSucceeded {
+        revision: before.revision + 1,
+        ..before
+    })
+}
+
 fn load_order_row(conn: &Connection, order_id: i64) -> Result<OrderRecord, AppError> {
     load_order_row_internal(conn, order_id, false)
 }
 
-fn load_order_row_including_deleted(
+pub(super) fn load_order_row_including_deleted(
     conn: &Connection,
     order_id: i64,
 ) -> Result<OrderRecord, AppError> {
@@ -4585,7 +4659,7 @@ fn load_order_row_internal(
             o.pending_dropzone_cleanup_path, o.file_rel_path, o.file_version,
             o.published_at, o.file_published_at, o.status, o.seen_at, o.done_at,
             o.deleted_at, o.notes, o.revision, o.created_at, o.updated_at, o.last_network_zone,
-            o.expected_delivery_at
+            o.expected_delivery_at, o.delivery_seq, o.last_dispatched_at, o.last_dispatch_reason
          FROM orders o
          LEFT JOIN printers p ON p.id = o.printer_id
          LEFT JOIN materials m ON m.id = o.material_id
@@ -4707,6 +4781,10 @@ fn map_order_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<OrderRecord> {
         file_published_at: row.get(25)?,
         status: OrderStatus::parse(&status_s).unwrap_or(OrderStatus::Pending),
         seen_at: row.get(27)?,
+        delivery_seq: row.get(36)?,
+        last_dispatched_at: row.get(37)?,
+        last_dispatch_reason: row.get(38)?,
+        deliveries: Vec::new(),
         done_at: row.get(28)?,
         deleted_at: row.get(29)?,
         notes: row.get(30)?,

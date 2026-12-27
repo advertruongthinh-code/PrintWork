@@ -32,6 +32,9 @@ namespace PrintWork.Core.Tests
 
         public List<RecordedRequest> Requests { get; } = new();
 
+        /// <summary>Holds every response back without blocking the caller's thread, like a real network.</summary>
+        public Task Gate { get; set; } = Task.CompletedTask;
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             string body = request.Content is null
@@ -53,6 +56,7 @@ namespace PrintWork.Core.Tests
                 });
             }
 
+            await Gate;
             return _responder(request, body);
         }
 

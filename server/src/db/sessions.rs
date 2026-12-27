@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::{NetworkZone, RoleCode, now_ms};
 use crate::error::{AppError, ErrorCode};
+use crate::role_mapping::Sid;
 
 use super::Db;
 use super::audit::insert_admin_audit_log;
@@ -81,13 +82,54 @@ pub(crate) fn touch_session_network_zone_tx(
     Ok(())
 }
 
+/// Reads a stored `ad_sids_json`; `None` when it is missing, empty, or holds anything but valid SIDs.
+pub(crate) fn parse_stored_session_sids(raw: Option<&str>) -> Option<Vec<Sid>> {
+    let text = raw?;
+    let items: Vec<String> = serde_json::from_str(text).ok()?;
+    if items.is_empty() {
+        return None;
+    }
+    let mut sids = Vec::with_capacity(items.len());
+    for item in items {
+        sids.push(Sid::parse(&item).ok()?);
+    }
+    Some(sids)
+}
+
+/// Revokes one session because of the role mapping, clears `ad_sids_json`, and logs one audit row.
+/// Returns false when the session was already revoked.
+pub(crate) fn revoke_session_stale_mapping_tx(
+    tx: &Transaction<'_>,
+    session_id: i64,
+    now: i64,
+) -> Result<bool, AppError> {
+    const ACTOR: &str = "system:role-mapping-change";
+    let changed = tx.execute(
+        "UPDATE sessions SET revoked_at = ?1, revoked_by = ?2, ad_sids_json = NULL
+         WHERE id = ?3 AND revoked_at IS NULL",
+        params![now, ACTOR, session_id],
+    )?;
+    if changed > 0 {
+        insert_admin_audit_log(
+            tx,
+            ACTOR,
+            "revoke_session",
+            "session",
+            &session_id.to_string(),
+            NetworkZone::OfficeLan,
+            Some(1),
+            now,
+        )?;
+    }
+    Ok(changed > 0)
+}
+
 /// Revokes all active sessions inside the caller's write transaction, clears `ad_sids_json`,
 /// logs one `revoke_session` admin audit row per newly revoked session, and returns their IDs.
-pub(crate) fn revoke_all_sessions_in_tx(
+fn revoke_all_sessions_in_tx(
     tx: &Transaction<'_>,
     actor_username: &str,
     audit_zone: NetworkZone,
-    affected_count: Option<i64>,
     now: i64,
 ) -> Result<Vec<i64>, AppError> {
     let revoked = {
@@ -107,7 +149,7 @@ pub(crate) fn revoke_all_sessions_in_tx(
             "session",
             &sid.to_string(),
             audit_zone,
-            affected_count,
+            None,
             now,
         )?;
     }
@@ -255,29 +297,11 @@ impl Db {
     /// Returns true only for the call that actually revoked it, so concurrent stale requests
     /// write one audit row in total.
     pub fn revoke_session_stale_mapping(&self, session_id: i64) -> Result<bool, AppError> {
-        const ACTOR: &str = "system:role-mapping-change";
-        let now = now_ms();
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let changed = tx.execute(
-            "UPDATE sessions SET revoked_at = ?1, revoked_by = ?2, ad_sids_json = NULL
-             WHERE id = ?3 AND revoked_at IS NULL",
-            params![now, ACTOR, session_id],
-        )?;
-        if changed > 0 {
-            insert_admin_audit_log(
-                &tx,
-                ACTOR,
-                "revoke_session",
-                "session",
-                &session_id.to_string(),
-                NetworkZone::OfficeLan,
-                Some(1),
-                now,
-            )?;
-        }
+        let revoked = revoke_session_stale_mapping_tx(&tx, session_id, now_ms())?;
         tx.commit()?;
-        Ok(changed > 0)
+        Ok(revoked)
     }
 
     pub fn self_logout_session(
@@ -352,7 +376,7 @@ impl Db {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         require_active_session_tx(&tx, actor_session_id, now)?;
-        let revoked = revoke_all_sessions_in_tx(&tx, actor_username, zone, None, now)?;
+        let revoked = revoke_all_sessions_in_tx(&tx, actor_username, zone, now)?;
         if !revoked.is_empty() {
             touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
         }
@@ -365,6 +389,11 @@ impl Db {
         let changed = conn.execute(
             "DELETE FROM sessions WHERE expires_at < ?1 OR (revoked_at IS NOT NULL AND revoked_at < ?1)",
             params![cutoff_ms],
+        )?;
+        // Database backups must not carry the SIDs of people who are no longer signed in.
+        conn.execute(
+            "UPDATE sessions SET ad_sids_json = NULL WHERE expires_at <= ?1 AND ad_sids_json IS NOT NULL",
+            params![now_ms()],
         )?;
         Ok(changed)
     }
