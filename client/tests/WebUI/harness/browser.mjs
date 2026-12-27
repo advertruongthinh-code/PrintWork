@@ -23,13 +23,13 @@ export async function startDesktop(actor) {
   if (!existsSync(exe)) throw new Error("Built Desktop not found, run: dotnet build client/PrintWork.sln --configuration Release (missing " + exe + ")");
   const temp = mkdtempSync(join(tmpdir(), "pw-desktop-")); // its data folder goes here, so killing it leaves nothing behind
   const app = spawn(exe, ["--qa", "--mock", "--headless", "--qa-actor=" + actor], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, TEMP: temp, TMP: temp } });
-  const bootUrl = await waitLine(app, app.stdout, /"boot_url":"([^"]+)"/);
   const stop = async () => {
     const exited = app.exitCode === null ? new Promise((resolve) => app.once("exit", resolve)) : null;
     app.kill();
     await exited;
     rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   };
+  const bootUrl = await waitLine(app, app.stdout, /"boot_url":"([^"]+)"/).catch(async (e) => { await stop(); throw e; });
   return { origin: new URL(bootUrl).origin, bootUrl, temp, stop };
 }
 
@@ -133,8 +133,7 @@ export async function launch(start = harnessHost) {
     send("Browser.close").catch(() => {}); // the socket may drop before the reply arrives, so only the exit is awaited
     await exited;
     disconnect();
-    await host.stop();
-    await removeProfile(profile);
+    try { await host.stop(); } finally { await removeProfile(profile); }
   }
   return { open, close, host };
 }

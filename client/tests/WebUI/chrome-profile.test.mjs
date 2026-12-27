@@ -2,8 +2,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createProfile, launchChrome, removeProfile } from "./cdp-client.mjs";
 import { launch } from "./harness/browser.mjs";
@@ -11,7 +10,7 @@ import { launch } from "./harness/browser.mjs";
 let temp;
 const saved = {};
 before(() => {
-  temp = mkdtempSync(join(tmpdir(), "pw-profile-test-"));
+  temp = createProfile(); // carries the pid, so a later run removes it when this one is killed
   for (const name of ["TEMP", "TMP", "TMPDIR"]) { saved[name] = process.env[name]; process.env[name] = temp; }
 });
 after(() => {
@@ -23,8 +22,9 @@ const profiles = () => readdirSync(temp).filter((name) => name.startsWith("pw-")
 test("closing either browser helper removes its profile", async () => {
   for (const start of [() => launchChrome(800, 600), () => launch()]) {
     const chrome = await start();
-    assert.equal(profiles().length, 1);
-    await chrome.close();
+    const open = profiles();
+    await chrome.close(); // before the checks: a Chrome left open would hang the file instead of failing it
+    assert.equal(open.length, 1);
     assert.deepEqual(profiles(), []);
   }
 });
