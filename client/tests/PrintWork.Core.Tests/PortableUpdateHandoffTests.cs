@@ -469,7 +469,8 @@ namespace PrintWork.Core.Tests
 
             public override void Post(SendOrPostCallback d, object? state) => _ui.BeginInvoke(d, state);
 
-            public override void OperationCompleted() => _frame.Continue = false;
+            // Queued, so an exception the handler posted just before is thrown first.
+            public override void OperationCompleted() => _ui.BeginInvoke(new Action(() => _frame.Continue = false));
         }
 
         private static string DesktopSource()
