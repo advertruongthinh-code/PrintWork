@@ -490,23 +490,24 @@ try {
     if (-not $child.WaitForExit(20000)) { $child.Kill($true); throw 'Reading the transcript tail took more than 20 s' }
     $output.Result.Trim()
   }
+  $e = "`u{1EBF}" # three bytes in UTF-8
   $line = { param([string]$text) '{"source":"USER","content":"' + $text + '"}' }
   $tailTx = Join-Path $fixture 'tail-tx.jsonl'
   $picture = '{"type":"attachment","data":"' + ('A' * 3MB) + '"}'
-  [IO.File]::WriteAllLines($tailTx, [string[]]@((& $line 'trước'), $picture, $picture, (& $line 'giữa'), $picture, (& $line 'cuối')))
+  [IO.File]::WriteAllLines($tailTx, [string[]]@((& $line "first$e"), $picture, $picture, (& $line "mid$e"), $picture, (& $line "last$e")))
   $tailText = & $readTail $tailTx
-  Assert-That ($tailText -ceq 'trước|giữa|cuối') "A transcript with long lines must keep its short lines, got '$tailText'"
+  Assert-That ($tailText -ceq "first$e|mid$e|last$e") "A transcript with long lines must keep its short lines, got '$tailText'"
   $tailText = & $readTail $tailTx '-TailLines 3'
-  Assert-That ($tailText -ceq 'giữa|cuối') "TailLines must count whole lines, got '$tailText'"
-  # Each cut position around a line start and inside a two- or three-byte character.
-  [IO.File]::WriteAllText($tailTx, (@((& $line 'đầu ế'), (& $line 'giữa'), (& $line 'cuối')) -join "`r`n"))
-  $lastTwo = [Text.Encoding]::UTF8.GetByteCount((& $line 'giữa') + "`r`n" + (& $line 'cuối'))
+  Assert-That ($tailText -ceq "mid$e|last$e") "TailLines must count whole lines, got '$tailText'"
+  # Each cut position around a line start and inside a three-byte character.
+  [IO.File]::WriteAllText($tailTx, (@((& $line "first$e"), (& $line "mid$e"), (& $line "last$e")) -join "`r`n"))
+  $lastTwo = [Text.Encoding]::UTF8.GetByteCount((& $line "mid$e") + "`r`n" + (& $line "last$e"))
   foreach ($extra in 0, 1, 2, 4, 5, 6, 7) {
     $entries = Read-PrintWorkNormalizedTranscript -TranscriptPath $tailTx -MaxBytes ($lastTwo + $extra)
-    Assert-That ((@($entries | ForEach-Object { $_.Text }) -join '|') -ceq 'giữa|cuối') "A cut $extra byte(s) before a line must drop only the cut line"
+    Assert-That ((@($entries | ForEach-Object { $_.Text }) -join '|') -ceq "mid$e|last$e") "A cut $extra byte(s) before a line must drop only the cut line"
   }
   $entries = Read-PrintWorkNormalizedTranscript -TranscriptPath $tailTx -MaxBytes ($lastTwo - 1)
-  Assert-That ((@($entries | ForEach-Object { $_.Text }) -join '|') -ceq 'cuối') 'A line cut at its first byte must be dropped'
+  Assert-That ((@($entries | ForEach-Object { $_.Text }) -join '|') -ceq "last$e") 'A line cut at its first byte must be dropped'
 
   # A hook that hangs (here: stdin never closes) must end itself; a host that gives up may leave the process running.
   $start = [Diagnostics.ProcessStartInfo]::new($pwsh)
