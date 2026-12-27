@@ -362,6 +362,7 @@ function closeAsking() {
 async function switchTab(app, tab, sub) {
   const asking = closeAsking();
   if (asking && !(await asking)) return;
+  const from = layout.tab;
   layout.tab = tab;
   layout.sub = sub || "";
   document.querySelectorAll("#subbarHost > .toolbar").forEach((n) => n.classList.toggle("hidden", n.id !== "tb-" + tab));
@@ -370,7 +371,8 @@ async function switchTab(app, tab, sub) {
   $("pwNotices").dataset.tab = tab;
   syncNav();
   syncDocks();
-  // The inspector keeps the selected order across tabs; the calendar highlights the same one.
+  // The inspector keeps the selected order across tabs; the calendar highlights the same one. What Reports and Archives show is of their own rows.
+  if (from !== tab && ["reports", "archives"].includes(from) && !views.inspector.dirty()) views.inspector.showFor([]);
   try {
     const view = views[tab] || await openView(tab, app);
     if (layout.tab === tab) view.render(layout.sub);
@@ -621,6 +623,7 @@ async function boot() {
     duplicates: (d) => { if (office) views.orders.duplicatesReplayed(d); },
     "local.outbox": () => {},
     "local.tray_added": () => {},
+    "local.tray_drag": () => {},
     "local.nas_status": status.nas,
     "local.update_status": status.update,
     "server.hello": status.hello,

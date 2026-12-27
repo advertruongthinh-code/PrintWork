@@ -15,6 +15,7 @@ const confirmDialog = async () => {
 };
 const sentBatches = (n) => app.until(async () => { const b = await batches(); return b.length === n ? b : null; }, n + " batch requests");
 const selected = () => app.eval("Number(document.getElementById('exportOrdersBadge').textContent)");
+const toast = () => app.eval("document.getElementById('toastMsg').textContent");
 // Filter to one status, then select everything shown.
 const pick = async (status) => {
   if (await app.eval("!document.getElementById('ordersSearchClear').classList.contains('hidden')")) await app.click("#ordersSearchClear");
@@ -41,6 +42,7 @@ test("publish goes out in chunks of 50 and clears the selection", async () => {
   const sent = await sentBatches(3);
   assert.deepEqual(sent.map((w) => [w.path.split("/").pop(), w.body.items.length]), [["publish", 50], ["publish", 50], ["publish", 20]]);
   await app.until(async () => (await selected()) === 0, "selection cleared");
+  assert.equal(await toast(), "\u0110\u00e3 ph\u00e1t h\u00e0nh 120 l\u1ec7nh");
   assert.equal((await rows()).filter((r) => r.status === "draft").length, 0);
 });
 
@@ -67,6 +69,7 @@ test("a manager completes a batch at once", async () => {
   const [sent] = await sentBatches(1);
   assert.deepEqual([sent.path.split("/").pop(), sent.body.reason_code], ["complete", null]);
   assert.equal(await app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden')"), true);
+  await app.until(async () => (await toast()) === "\u0110\u00e3 ho\u00e0n th\u00e0nh 12 l\u1ec7nh", "said");
 });
 
 test("no answer: nothing more is sent and the rows stay selected", async () => {
@@ -144,6 +147,7 @@ test("a result that comes while the focus is on the table again leaves it there,
   } finally { await app.page.send("Fetch.disable"); }
 });
 
+const SAID = { cancel: "\u0110\u00e3 h\u1ee7y 12 l\u1ec7nh", "delete-drafts": "\u0110\u00e3 x\u00f3a 24 l\u1ec7nh nh\u00e1p" };
 test("duplicate, cancel, soft delete and delete drafts reach their own routes", async () => {
   await app.open({ rows: 60 });
   for (const [status, action, delta] of [["draft", "duplicate", 12], ["ready", "cancel", 0], ["cancelled", "soft-delete", -24], ["draft", "delete-drafts", -24]]) {
@@ -155,6 +159,7 @@ test("duplicate, cancel, soft delete and delete drafts reach their own routes", 
     const sent = await sentBatches(n + 1);
     assert.equal(sent[n].path.split("/").pop(), action);
     await app.until(async () => (await rows()).length === count + delta, action + " applied");
+    if (SAID[action]) await app.until(async () => (await toast()) === SAID[action], action + " said");
     await app.until(async () => (await selected()) === 0, action + " selection");
   }
 });

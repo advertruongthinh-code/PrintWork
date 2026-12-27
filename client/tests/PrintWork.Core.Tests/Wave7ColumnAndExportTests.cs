@@ -42,6 +42,21 @@ namespace PrintWork.Core.Tests
             Assert.Equal(loc.Get(LocalizationKeys.ZoneExternalInternet), detailVm.LastNetworkZoneLabel);
         }
 
+        [Theory]
+        [InlineData(null, "probe_unavailable", LocalizationKeys.NasNotPublished)]
+        [InlineData(null, "in_dropzone", LocalizationKeys.NasNotPublished)]
+        [InlineData(1700000000000L, "probe_unavailable", "Nas_probe_unavailable")]
+        public void A_draft_is_never_released_on_DS918_and_a_released_order_keeps_its_state(long? publishedAt, string state, string key)
+        {
+            var loc = new TestLocalizationProvider();
+            var nas = new DualNasStatus { Ds923 = "ready", Ds918 = state };
+            var row = new OrderRowItem(new OrderListItemResponse { Id = 1, Code = "DH-001", Status = "pending", PublishedAt = publishedAt, NasStatus = nas }, loc, isAlertHighlighted: false);
+            var detail = new OrderDetailViewModel(loc);
+            detail.LoadDetail(new OrderDetailResponse { Order = new OrderRecord { Id = 1, Code = "DH-001", Status = "pending", PublishedAt = publishedAt }, NasStatus = nas });
+            Assert.Equal(new[] { loc.Get(key), loc.Get(key) }, new[] { row.Ds918Text, detail.Ds918Text });
+            Assert.EndsWith("DS918+: " + loc.Get(key), detail.NasStatusSummaryText);
+        }
+
         [Fact]
         public async Task LocalXlsxExportIncludesNetworkZoneOnlyForManager()
         {
@@ -441,6 +456,14 @@ namespace PrintWork.Core.Tests
             Assert.Equal("sync", WebOrderProjector.StatusGroup(WebSource(3, 1), "syncing"));
             Assert.Equal("done", WebOrderProjector.StatusGroup(WebSource(4, 1, status: "done"), "syncing"));
             Assert.Equal("cancelled", WebOrderProjector.StatusGroup(WebSource(5, 1, status: "cancelled"), "ready"));
+
+            var project = new WebOrderProjector(includeZone: false);
+            Assert.Equal(new[] { "in_dropzone", "in_dropzone", "probe_unavailable" }, new[]
+            {
+                WebSource(2, 1, publishedAt: null, ds918: "probe_unavailable"),
+                WebSource(5, 1, status: "cancelled", publishedAt: null, ds918: "probe_unavailable"),
+                WebSource(3, 1, ds918: "probe_unavailable"),
+            }.Select(o => project.Project(o).Ds918));
         }
 
         [Fact]

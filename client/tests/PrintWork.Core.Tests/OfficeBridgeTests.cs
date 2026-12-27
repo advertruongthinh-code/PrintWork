@@ -458,6 +458,8 @@ namespace PrintWork.Core.Tests
             JsonElement drafts = await SendAsync("POST", "orders/batch-draft",
                 new { dropzone_rel_paths = new[] { "QA/poster-01.tif", "QA/poster-02.tif" }, common = new { customer_name = "X" } }, 201);
             Assert.Equal(2, drafts.GetProperty("items").GetArrayLength());
+            Assert.All(drafts.GetProperty("items").EnumerateArray(), // the table shows a draft from this answer, before Core has read it
+                d => Assert.Equal(Id(d.GetProperty("order")), Id(d.GetProperty("row"))));
             await SendAsync("POST", "orders/batch-draft", new { rel_paths = new[] { "QA/poster-01.tif" } }, 400);
 
             JsonElement draft = await FirstRowAsync("draft");
@@ -500,6 +502,7 @@ namespace PrintWork.Core.Tests
             JsonElement row = created.GetProperty("row");
             Assert.False(row.TryGetProperty("path_source_type", out JsonElement source) && source.ValueKind != JsonValueKind.Null);
             Assert.Equal("awaiting_file", row.GetProperty("ds923").GetString());
+            Assert.Equal("in_dropzone", row.GetProperty("ds918").GetString()); // shown as never released, not as contact lost
             Assert.DoesNotContain("file_rel_path", Assert.Single(_http.Bodies("POST /api/orders")));
             string path = "orders/" + Id(row);
             await SendAsync("POST", path + "/publish", new { expected_revision = Revision(row) }, 400);
@@ -975,6 +978,25 @@ namespace PrintWork.Core.Tests
             Assert.Equal(new[] { "saved" }, Names(saved));
             Assert.Equal((byte)'P', File.ReadAllBytes(target)[0]);
             Assert.Empty(Directory.GetFiles(_tmp.Path, "*.tmp.*"));
+        }
+
+        [Fact]
+        public async Task Export_names_the_file_states_of_a_draft_as_the_table_does()
+        {
+            JsonElement list = await SendAsync("GET", "orders", null, 200);
+            long draft = Id(list.GetProperty("rows").EnumerateArray().First(r => r.GetProperty("status").GetString() == "draft"));
+            string target = Path.Combine(_tmp.Path, "draft.xlsx");
+            _native.PickSavePath = _ => Task.FromResult<string?>(target);
+            await SendAsync("POST", "exports/xlsx", Export(list, new[] { "code", "ds923", "ds918" }, "selection", draft), 200);
+            using var zip = System.IO.Compression.ZipFile.OpenRead(target);
+            string text = string.Concat(zip.Entries.Where(e => e.Name.EndsWith(".xml", StringComparison.Ordinal)).Select(e =>
+            {
+                using var reader = new StreamReader(e.Open());
+                return reader.ReadToEnd();
+            }));
+            Assert.Contains("Trong khay nh\u1eadp", text);
+            Assert.Contains("Ch\u01b0a ph\u00e1t h\u00e0nh", text);
+            Assert.DoesNotContain("Kh\u00f4ng ki\u1ec3m tra \u0111\u01b0\u1ee3c", text);
         }
 
         [Fact]

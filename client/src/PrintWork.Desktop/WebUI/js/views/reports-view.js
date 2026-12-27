@@ -423,7 +423,7 @@ export function initReports(app) {
     onSelect: (ids, _anchor, live) => {
       selectedIds = ids;
       syncActionButtons();
-      if (!live && app && app.views && app.views.inspector) app.views.inspector.showFor(ids, { rows });
+      if (!live && app.layout.tab === "reports") app.views.inspector.showFor(ids, { rows }); // rows also leave a hidden table
     },
     onOpen: (row) => {
       if (app && app.pinInspector) app.pinInspector();
@@ -613,7 +613,7 @@ export function initReports(app) {
     const tbody = clear($("repSnapTbody"));
     if (!list.length) {
       const tr = el("tr", "pw-empty-row");
-      const td = el("td", "pw-empty-cell", emptyText("Rep_SnapEmpty"));
+      const td = el("td", "pw-empty-cell", emptyText(reports.length ? "Rep_SnapEmpty" : "Rep_SnapNone"));
       td.colSpan = sCols.length + 1;
       tr.appendChild(td);
       tbody.appendChild(tr);
@@ -1009,6 +1009,7 @@ export function initReports(app) {
       syncSplitLayout();
       table.render();
       fitOnce(); // the layout may have been reset on another view
+      app.views.inspector.showFor(selectedIds, { rows }); // never the order of another tab
       if (!wrap.dataset.loadedMonth && !loading) reload();
     },
     reload,

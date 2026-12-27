@@ -141,6 +141,7 @@ namespace PrintWork.Core.Contracts
         public const string RepSnapHideTip = "Rep_SnapHideTip";
         public const string RepSnapShowTip = "Rep_SnapShowTip";
         public const string RepSnapEmpty = "Rep_SnapEmpty";
+        public const string RepSnapNone = "Rep_SnapNone";
         public const string RepPrevMonth = "Rep_PrevMonth";
         public const string RepNextMonth = "Rep_NextMonth";
         public const string RepFinalizeDone = "Rep_FinalizeDone";
@@ -1215,6 +1216,12 @@ namespace PrintWork.Core.Contracts
         public const string OfficeBatchChangePrinterConfirm = "Office_BatchChangePrinterConfirm";
         public const string OfficeBatchClearTip = "Office_BatchClearTip";
         public const string OfficeBatchDeleteDrafts = "Office_BatchDeleteDrafts";
+        public const string OfficeBatchDoneCancel = "Office_BatchDoneCancel";
+        public const string OfficeBatchDoneDeleteDrafts = "Office_BatchDoneDeleteDrafts";
+        public const string OfficeBatchDonePerformer = "Office_BatchDonePerformer";
+        public const string OfficeBatchDonePrinter = "Office_BatchDonePrinter";
+        public const string OfficeBatchDonePublish = "Office_BatchDonePublish";
+        public const string OfficeBatchDoneReopen = "Office_BatchDoneReopen";
         public const string OfficeBatchPerformer = "Office_BatchPerformer";
         public const string OfficeBatchPerformerConfirm = "Office_BatchPerformerConfirm";
         public const string OfficeBatchPerformerPublishedConfirm = "Office_BatchPerformerPublishedConfirm";
@@ -1357,6 +1364,9 @@ namespace PrintWork.Core.Contracts
         public static string RoleKey(string roleCode) => "Role_" + roleCode;
         /// <summary>Client only, see WebOrderProjector: a draft without a file.</summary>
         public const string NasAwaitingFile = "Nas_awaiting_file";
+
+        /// <summary>What in_dropzone means for DS918+: the order was never released to the workshop.</summary>
+        public const string NasNotPublished = "Nas_not_published";
 
         public static string NasStateKey(string nasState) => "Nas_" + nasState;
         public static string ReasonKey(string reasonCode) => "Reason_" + reasonCode;

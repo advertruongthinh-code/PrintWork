@@ -172,7 +172,7 @@ namespace PrintWork.Core.Services
             "finishes" => FilteredExportCell.Text(string.Join(", ", row.Finishes)),
             "assignee" => FilteredExportCell.Text(row.Assignee),
             "ds923" => FilteredExportCell.Text(loc.Get(LocalizationKeys.NasStateKey(row.Ds923))),
-            "ds918" => FilteredExportCell.Text(loc.Get(LocalizationKeys.NasStateKey(row.Ds918))),
+            "ds918" => FilteredExportCell.Text(loc.Get(row.Ds918 == "in_dropzone" ? LocalizationKeys.NasNotPublished : LocalizationKeys.NasStateKey(row.Ds918))),
             _ => FilteredExportCell.Text(row.Note),
         };
 

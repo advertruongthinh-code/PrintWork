@@ -234,13 +234,13 @@ export function initDropzone(app) {
     if (!res.ok) { showToast(errorText(res)); return; }
     if (empty) {
       showToast(t("Office_DraftCreated", res.data.order.code));
-      app.views.orders.showNew([res.data.order.id]);
+      app.views.orders.showNew([res.data.row]);
       return;
     }
     sel.clear();
+    app.views.orders.showNew(res.data.items.map((d) => d.row));
     await loadDropzone();
     showToast(t("Office_DraftsCreated", res.data.items.length));
-    app.views.orders.showNew(res.data.items.map((d) => d.order.id));
   });
 
   function openFloat() {
@@ -272,6 +272,10 @@ export function initDropzone(app) {
 
   store.on("dropzone", render);
   store.on("local.tray_added", received);
+  // Files dragged from outside: a drop anywhere on the window lands here, so both show it (mockup dz-drop-hover).
+  const dragOver = (on) => [btn, drawer].forEach((n) => n.classList.toggle("dz-drop-hover", on));
+  store.on("local.tray_drag", (d) => dragOver(d.over));
+  store.on("reconnected", () => dragOver(false)); // the end of the drag may have been missed
   store.on("today", render);
   render();
   return { render, toggleDock, selected: () => Array.from(sel), clear: () => { if (sel.size) { sel.clear(); render(); } } };

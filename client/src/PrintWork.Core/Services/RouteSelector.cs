@@ -417,6 +417,9 @@ namespace PrintWork.Core.Services
             _http = http;
         }
 
+        /// <summary>Test hook: how long one server may take to answer.</summary>
+        internal TimeSpan ProbeTimeLimit { get; set; } = TimeSpan.FromMilliseconds(1200);
+
         public IReadOnlyList<TrustedEndpoint> Endpoints => _catalog.Endpoints;
         public bool IsConfigured => Endpoints.Count != 0;
         public string? CatalogDiagnostic => _catalog.Diagnostic;
@@ -587,7 +590,7 @@ namespace PrintWork.Core.Services
         {
             Task<EndpointProbeResult> request = ReadHealthAsync(endpoint, ct);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            Task deadline = Task.Delay(TimeSpan.FromMilliseconds(1200), timeout.Token);
+            Task deadline = Task.Delay(ProbeTimeLimit, timeout.Token);
             if (await Task.WhenAny(request, deadline).ConfigureAwait(false) == request)
             {
                 timeout.Cancel();
@@ -603,7 +606,7 @@ namespace PrintWork.Core.Services
         private async Task<EndpointProbeResult> ReadHealthAsync(TrustedEndpoint endpoint, CancellationToken ct)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromMilliseconds(1200));
+            timeout.CancelAfter(ProbeTimeLimit);
             var stopwatch = Stopwatch.StartNew();
             try
             {

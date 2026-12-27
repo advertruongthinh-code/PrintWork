@@ -251,7 +251,9 @@ test("one order is duplicated from its panel through the batch route, with the r
   await app.until(async () => (await rows()).length === 61, "copy");
   const sent = (await writes()).filter((w) => w.method === "POST");
   assert.deepEqual(sent.map((w) => [w.path.split("/orders/")[1], w.body.items]), [["batch/duplicate", [{ id: row.id, expected_revision: row.revision }]]]);
-  assert.ok((await app.eval("document.getElementById('rpHeaderTitle').textContent")).includes(row.code)); // the panel stays on the order
+  const copy = (await rows()).reduce((a, b) => (a.id > b.id ? a : b));
+  await app.until(() => app.eval("document.getElementById('rpHeaderTitle').textContent.includes('" + copy.code + "')"), "the panel opens the copy, as for every new draft");
+  await openOrder(row);
   await app.control({ duplicates: [{ batch_op_id: "op-9", status: "pending", created_at_ms: Date.parse("2026-12-16T09:00:00+07:00"), source_order_ids: [row.id], last_error: null, retry_count: 0 }] });
   await duplicate();
   await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement) && Boolean(document.querySelector('#pwConfirmCard .btn-danger'))"), "repeat question");

@@ -1,18 +1,11 @@
 // P95 per interaction on the 2,000-order QA dataset (spec: P95 <= 16 ms over 30 samples, performance.mark/measure).
 // Each sample times the synchronous handler plus a forced style/layout; scroll uses the table's own pw-table-render measure.
 // Usage: node client/tests/WebUI/perf-office-2000.mjs   (exit 1 when any P95 exceeds 16 ms)
-import { spawn } from "node:child_process";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { launchChrome } from "./cdp-client.mjs";
+import { startHarness } from "./harness/start.mjs";
 
-const here = dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const harness = spawn(process.execPath, [join(here, "harness", "serve.mjs"), "0"], { stdio: ["ignore", "pipe", "inherit"] });
-const base = await new Promise((resolve) => harness.stdout.on("data", (b) => {
-  const m = /http:\/\/127\.0\.0\.1:(\d+)\//.exec(String(b));
-  if (m) resolve("http://127.0.0.1:" + m[1]);
-}));
+const { base, stop } = await startHarness();
 const chrome = await launchChrome(1440, 900);
 let failed = false;
 try {
@@ -100,6 +93,6 @@ try {
   }
 } finally {
   await chrome.close();
-  harness.kill();
+  stop();
 }
 process.exit(failed ? 1 : 0);

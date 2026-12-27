@@ -239,7 +239,7 @@ Từ Migration `0009_order_deliveries.sql` (ADR #211), bảng `order_deliveries`
 
 | Mã từ máy chủ (`nas_state`) | Nhãn tiếng Việt tại Máy trạm | Ý nghĩa nghiệp vụ |
 | --- | --- | --- |
-| `in_dropzone` | `Còn ở Dropzone` | Lệnh đang ở trạng thái nháp và tệp nguồn nằm trong `Dropzone` |
+| `in_dropzone` | `DS923+`: `Trong khay nhập`; `DS918+`: `Chưa phát hành` | Lệnh đang ở trạng thái nháp và tệp nguồn nằm trong `Dropzone`. Mọi lệnh chưa phát hành đều ghi `DS918+`: `Chưa phát hành`, kể cả khi máy chủ trả `probe_unavailable` |
 | `syncing` | `Chờ đồng bộ` | Tệp đã phát hành trên `DS923+`, chưa xác nhận hoàn tất trên `DS918+` |
 | `ready` | `Sẵn sàng` | Đã xác nhận tệp đúng phiên bản hiện hành có mặt đầy đủ để sao chép/in |
 | `cleaned_or_missing` | `Đã dọn / Không thấy` | Không thấy tệp trên đĩa (đã đưa vào thùng rác quá hạn hoặc bị xóa ngoài) |

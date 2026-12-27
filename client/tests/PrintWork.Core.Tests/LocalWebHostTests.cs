@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using PrintWork.Core.Services;
 using PrintWork.Desktop.Resources;
 using PrintWork.Desktop.Services;
 using Xunit;
@@ -201,6 +202,31 @@ namespace PrintWork.Core.Tests
             // A reload replaces the document: the old stream is closed by the host.
             await SendAsync("GET /ui/" + s.Window + "/", "Host: " + HostHeader, s.CookieHeader);
             Assert.True(await ReadsToEndAsync(stream));
+        }
+
+        [Fact]
+        public async Task Files_held_over_the_main_window_are_told_to_the_page_until_they_leave_or_are_dropped()
+        {
+            using var tmp = new TempDirScope();
+            using var windows = new HostWindowManager(_host, new LocalConfigStore(tmp.Path), devTools: false);
+            using var form = new NativeBridgeControllerTests.DropForm(); // never shown
+            windows.SwitchPage(true);
+            windows.AcceptDrops(form);
+            Session s = await LoadPageAsync();
+            using var client = new TcpClient("127.0.0.1", _host.Port);
+            NetworkStream stream = client.GetStream();
+            byte[] req = Encoding.ASCII.GetBytes("GET " + LocalWebHost.LifecycleStreamPath + "?window=" + s.Window + "&document=" + s.Document +
+                " HTTP/1.1\r\nHost: " + HostHeader + "\r\n" + s.CookieHeader + "\r\nSec-Fetch-Site: same-origin\r\n\r\n");
+            await stream.WriteAsync(req, 0, req.Length);
+            await ReadUntilAsync(stream, "\"state\":\"open\"");
+
+            string[] files = { @"Z:\b.pdf" };
+            form.Hold(files);
+            Assert.Contains("event: local.tray_drag", await ReadUntilAsync(stream, "\"over\":true"));
+            form.EndHold();
+            await ReadUntilAsync(stream, "\"over\":false");
+            form.Drop(files);
+            Assert.Contains("\"over\":true", await ReadUntilAsync(stream, "\"over\":false"));
         }
 
         [Fact]

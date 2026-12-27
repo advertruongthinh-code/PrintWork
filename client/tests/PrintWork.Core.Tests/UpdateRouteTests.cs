@@ -249,15 +249,15 @@ namespace PrintWork.Core.Tests
         [Fact]
         public async Task A_slow_download_that_keeps_moving_is_not_cut_off()
         {
-            using var server = new SilentServer("/none", false, Manifest("good"), TimeSpan.FromMilliseconds(200));
+            using var server = new SilentServer("/none", false, Manifest("good"), TimeSpan.FromMilliseconds(600));
             using var api = new ApiClient(_store, "1.0.0", server, Catalog());
-            api.DownloadStallLimit = TimeSpan.FromSeconds(1);
+            api.DownloadStallLimit = TimeSpan.FromSeconds(5);
             string package = Path.Combine(_tmp.Path, "package.zip");
 
             ReleaseManifestResponse manifest = await api.GetVersionAsync(default, Route(api, "good"));
             await api.DownloadUpdateToFileAsync(manifest.DownloadUrl, package, endpoint: manifest.Endpoint);
 
-            Assert.Equal(10, new FileInfo(package).Length); // one byte each 200 ms, twice the limit in all
+            Assert.Equal(10, new FileInfo(package).Length); // one byte each 600 ms: the last one after 5.4 s, over the limit; a busy PC may add 4 s to a pause
         }
 
         [Fact]
