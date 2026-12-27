@@ -714,7 +714,7 @@ export function createTable(o) {
     },
     setMatch(match) {
       if (edit) {
-        edit.late = [source, match];
+        edit.late = [edit.late ? edit.late[0] : source, match];
         return;
       }
       matchAt = match;
@@ -803,6 +803,7 @@ export function createTable(o) {
     get sorts() { return sorts.slice(); },
     get groupBy() { return groupKey; },
     get view() { return view; },
+    get late() { return Boolean(edit && edit.late); }, // newer rows wait for the end of the edit
     get selected() { return Array.from(sel); },
     select,
     selectAll,
