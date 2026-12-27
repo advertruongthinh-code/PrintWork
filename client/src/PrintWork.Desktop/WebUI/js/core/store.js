@@ -15,7 +15,7 @@ export const API = {
   // PUT {table_id?, patch} -> the same after the save. patch is {columns} with a table_id (LayoutTableIds of OfficeBridge), or any of the other fields without it.
   // DELETE -> defaults for every table, units kept.
   uiLayout: "/local/api/ui-layout",
-  orderStatistics: "/local/api/order-statistics", // GET ?from=YYYY-MM-DD&through=YYYY-MM-DD -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, catalogs_unavailable?, rows}
+  orderStatistics: "/local/api/order-statistics", // GET ?from=YYYY-MM-DD&through=YYYY-MM-DD, or ?open=1 for every unfinished order -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, catalogs_unavailable?, rows}
   orders: "/local/api/orders", // GET (scope All, 3 merged status streams) -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, rows}
   // GET -> {file_generation, order, post_process_ids, file_versions, events, nas_status}
   // DELETE ?expected_revision= -> 204 (draft only)
@@ -40,6 +40,9 @@ export const API = {
   dropzonePick: "/local/api/dropzone/pick", // POST -> {items} after the native OpenFileDialog
   smbOpen: "/local/api/smb/open", // POST {order_id, file_version} -> 204
   exportXlsx: "/local/api/exports/xlsx", // POST {load_id, scope, rows: [{id, revision}], selected_ids, columns} -> {saved}
+  // GET -> {supported: false on a server without them, templates: [{id, name, screen: orders|reports, filter, scope (null: reports), sort: [{key, dir}], columns}]} of the account
+  exportTemplates: "/local/api/export-templates",
+  exportTemplate: (id) => "/local/api/export-templates/" + encodeURIComponent(id), // PUT {a template without id} | DELETE -> same as GET
   // Workshop, operator only. GET -> {generation, complete, truncated, unsynced, offline, waiting_workshop_route, watcher: idle|watching|faulted,
   //   rows: [WebOrderRow without zone, plus printer_id, material_id, updated_at, file_state, urgent, can_complete, outbox: {state, client_op_id, queued_at_ms, last_error} | null],
   //   outbox: {pending, conflicts, locked, suspended, legacy}, hidden_alert_order_ids, printers}
@@ -269,7 +272,7 @@ export function watchDay() {
   check();
 }
 
-// Period scope -> [from, through] (inclusive, UTC+7); null means "All" (merged status streams).
+// Period scope -> [from, through] (inclusive, UTC+7); null for "all" (merged status streams) and "open" (unfinished orders of any day).
 export function scopeBounds(scope, todayIso, custom) {
   if (scope === "today") return [todayIso, todayIso];
   if (scope === "current_week") return [mondayOf(todayIso), addDays(mondayOf(todayIso), 6)];
@@ -293,7 +296,7 @@ export async function loadOrders(scope, custom) {
   if (JSON.stringify(next) !== JSON.stringify(lastScope)) store.loadId = null;
   lastScope = next;
   const b = scopeBounds(scope, store.todayIso, custom);
-  return loadRows(b ? API.orderStatistics + "?from=" + b[0] + "&through=" + b[1] : API.orders);
+  return loadRows(b ? API.orderStatistics + "?from=" + b[0] + "&through=" + b[1] : scope === "open" ? API.orderStatistics + "?open=1" : API.orders);
 }
 export const loadBoard = () => loadRows(API.workshopBoard);
 async function loadRows(path) {

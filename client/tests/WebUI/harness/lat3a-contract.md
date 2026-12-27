@@ -108,11 +108,19 @@ Báo cáo đang mở khi mất kết nối đẩy không thấy thay đổi; k�
 
 ### `POST /local/api/reports/monthly/{id}/xlsx`
 
-Không thân. Mở hộp lưu của Windows, ghi toàn bộ bản chốt. `200 {saved: true | false}`. `id` phải thuộc danh sách `reports` đã đọc gần nhất, nếu không `404 not_found`. Lỗi ghi `500 export_write_failed`, hộp thoại khác đang mở `409 dialog_open`.
+Thân `{columns, sort}` tùy chọn, tối đa 1 KB. `columns`: khóa cột không trùng, theo thứ tự trong tệp, gồm đủ `code, customer, performer, area, doneAt`. `sort`: `[{key, dir: "asc" | "desc"}]`. Không thân thì đủ cột như trước. Mở hộp lưu của Windows, ghi toàn bộ dòng của bản chốt. `200 {saved: true | false}`. `id` phải thuộc danh sách `reports` đã đọc gần nhất, nếu không `404 not_found`. Lỗi ghi `500 export_write_failed`, hộp thoại khác đang mở `409 dialog_open`.
 
 ### `POST /local/api/reports/monthly/live/export`
 
-`{format: "csv" | "xlsx", load_id, scope: "filtered" | "selection", order_ids, selected_ids}`. `order_ids` là toàn bộ dòng sau lọc theo thứ tự bảng, không trùng. `filtered` thì `selected_ids` rỗng; `selection` thì `selected_ids` khác rỗng và nằm trong `order_ids`. `200 {saved}`. Mã cũ: `409 stale_view`.
+`{format: "csv" | "xlsx", load_id, scope: "filtered" | "selection", order_ids, selected_ids, columns}`. `columns` tùy chọn, cùng luật và cùng năm cột bắt buộc như trên; `zone` chỉ có với `manager`. `order_ids` là toàn bộ dòng sau lọc theo thứ tự bảng, không trùng. `filtered` thì `selected_ids` rỗng; `selection` thì `selected_ids` khác rỗng và nằm trong `order_ids`. `200 {saved}`. Mã cũ: `409 stale_view`.
+
+### `GET /local/api/export-templates`, `PUT`, `DELETE /local/api/export-templates/{uuid}`
+
+Mẫu xuất của tài khoản đang đăng nhập (`manager`, `coordinator`). Cả ba trả `200 {supported, templates: [{id, name, screen: "orders" | "reports", filter, scope, sort: [{key, dir}], columns}]}`. `PUT` nhận một mẫu không có `id`; `scope` là `null` với `reports`. Tối đa 50 mẫu mỗi tài khoản, quá thì `400 validation_failed`. `supported: false` là máy chủ chưa có mẫu xuất.
+
+### `GET /local/api/order-statistics?open=1`
+
+Mọi lệnh chưa hoàn thành và chưa hủy, nhận từ bất kỳ ngày nào. Cùng dạng phản hồi với bảng theo kỳ.
 
 ## 3. Danh mục (`manager`, `coordinator`)
 

@@ -120,7 +120,7 @@
           "bullets": [
             "Giữ Ctrl hoặc Shift khi bấm để chọn từ hai lệnh trở lên. Thanh dưới bảng hiện 'Phát hành', 'Giao thợ in', 'Đổi máy in' và 'Trạng thái'.",
             "Bấm 'Trạng thái' để chọn 'Hoàn thành', 'Mở lại', 'Nhân bản thành Nháp', 'Hủy lệnh', 'Xóa nháp' hoặc 'Xóa mềm'. Lệnh nào không thực hiện được thì vẫn được đánh dấu và có lý do riêng.",
-            "Bấm 'Xuất Excel' để xuất các lệnh đang chọn, hoặc cả bảng khi không chọn lệnh nào.",
+            "Bấm 'Xuất Excel' để mở hộp chọn mẫu, chọn cột và xem trước. Chọn từ hai lệnh trở lên thì hộp lấy sẵn các lệnh đó, còn lại là cả bảng đang lọc.",
             "Kéo thanh chia giữa các khung để đổi cỡ; nhấp đúp vào thanh chia để trả về kích thước mặc định."
           ]
         }
@@ -205,9 +205,12 @@
         },
         {
           "heading": "Xuất báo cáo Excel (.xlsx)",
-          "body": "Hỗ trợ xuất file Excel 2 sheet (Tổng hợp và Chi tiết) theo bộ lọc hiện hành trên bảng hoặc toàn bộ lệnh đã Hoàn thành trên máy chủ.",
+          "body": "Bấm 'Xuất Excel' rồi chọn một mẫu làm sẵn, một mẫu của bạn, hoặc 'Theo bảng đang xem'. Bấm mẫu thì bảng phía sau lọc theo mẫu, nên tệp có đúng số lệnh đang thấy.",
           "bullets": [
-            "Tệp xuất ra giữ nguyên bộ lọc đang áp dụng và ghi rõ người xuất, thời điểm xuất."
+            "Tệp xuất ra giữ nguyên bộ lọc đang áp dụng và ghi rõ người xuất, thời điểm xuất.",
+            "Cột có hình ổ khóa luôn có trong tệp. Các cột khác bỏ được, đổi thứ tự bằng cách kéo hoặc bấm Alt + mũi tên.",
+            "Bấm 'Lưu thành mẫu' để dùng lại lần sau trên máy nào cũng được. Chỉ bạn thấy mẫu của mình.",
+            "Mục 'Lệnh chưa xong' ở nút khoảng thời gian gồm mọi lệnh chưa hoàn thành, nhận từ bất kỳ ngày nào."
           ]
         }
       ]
@@ -232,9 +235,9 @@
         },
         {
           "heading": "Xuất báo cáo",
-          "body": "Bấm 'Xuất báo cáo' để lưu các dòng đang lọc thành tệp Excel (.xlsx) hoặc CSV.",
+          "body": "Bấm 'Xuất báo cáo' để chọn mẫu, chọn cột và lưu các dòng đang lọc thành tệp Excel (.xlsx) hoặc CSV. Bản chốt luôn xuất đủ mọi lệnh, chỉ chọn được cột.",
           "bullets": [
-            "Chọn vài dòng trước khi bấm thì chỉ xuất các dòng đang chọn."
+            "Chọn từ hai dòng trở lên trước khi bấm thì hộp lấy sẵn các dòng đang chọn; đổi lại ở hai nút phía trên phần xem trước."
           ]
         }
       ]

@@ -15,7 +15,7 @@ const WAVE_REASONS = {
 };
 
 const stateOf = (state) => STATES[state] || STATES.sent;
-const summaryText = (s) => (s.aggregate_state === "received" ? t("Delivery_StateReceivedMachineCount", s.received_device_count, s.target_device_count) : t(stateOf(s.aggregate_state)[1]));
+export const summaryText = (s) => (s.aggregate_state === "received" ? t("Delivery_StateReceivedMachineCount", s.received_device_count, s.target_device_count) : t(stateOf(s.aggregate_state)[1]));
 
 function pills(state, text, offline, cls) {
   const box = el("span", (cls ? cls + " " : "") + "dv-pills");

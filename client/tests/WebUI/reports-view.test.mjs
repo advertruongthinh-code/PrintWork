@@ -19,6 +19,15 @@ async function openReports(q) {
   await app.until(() => app.eval("Boolean(document.getElementById('repItemsTableWrap') && document.getElementById('repItemsTableWrap').dataset.loadedMonth)"), "reports loaded");
 }
 
+// Through the dialog, whose request must be written before the next step.
+const exportSnap = async (n) => {
+  await app.click("#repExportSelectedSnapBtn");
+  await app.until(() => app.eval("Boolean(document.querySelector('#xlGoBtn:not(:disabled)'))"), "ready");
+  await app.click("#xlGoBtn");
+  await app.until(async () => (await app.control({})).writes.filter((w) => w.path.endsWith("/xlsx")).length === n && (await dialogClosed()), "exported");
+};
+const dialogClosed = () => app.eval("document.getElementById('xlModal').classList.contains('hidden')");
+
 const showCharts = () => app.click("#toggleRepChartsBtn"); // folded at first
 
 test("pure chart grouping & reconciliation follow LiveReportExportService and owner latest-only rule", async () => {
@@ -94,12 +103,12 @@ test("two older snapshots show separate IDs/totals and export by ID; two picked 
   await app.click('#repSnapTbody tr[data-snap-id="201"]');
   const b1 = await app.eval("document.getElementById('repSnapBanner').textContent");
   assert.match(b1, /Rev 1/);
-  await app.click("#repExportSelectedSnapBtn");
+  await exportSnap(1);
 
   await app.click('#repSnapTbody tr[data-snap-id="202"]');
   const b2 = await app.eval("document.getElementById('repSnapBanner').textContent");
   assert.match(b2, /Rev 2/);
-  await app.click("#repExportSelectedSnapBtn");
+  await exportSnap(2);
 
   const writes = (await app.control({})).writes.filter((w) => w.path.endsWith("/xlsx"));
   assert.deepEqual(writes.map((w) => w.snapId), [201, 202]);
@@ -151,8 +160,9 @@ test("filter live table, export filtered & selected CSV/XLSX, finalize month, sp
   await app.until(async () => (await app.eval("document.getElementById('repItemsFilterBox').dataset.resultCount")) === "2", "filtered to 2");
 
   await app.click("#repExportBtn");
-  await app.eval("document.querySelectorAll('#sharedPopover .pop-item')[1].click()");
-  await app.until(async () => (await app.control({})).writes.some((w) => w.path === "/local/api/reports/monthly/live/export" && w.body.format === "csv"), "csv export");
+  await app.click('[data-fid="seg:fmt:csv"]');
+  await app.click("#xlGoBtn");
+  await app.until(async () => (await app.control({})).writes.some((w) => w.path === "/local/api/reports/monthly/live/export" && w.body.format === "csv") && (await dialogClosed()), "csv export");
   const csvWrite = (await app.control({})).writes.find((w) => w.path === "/local/api/reports/monthly/live/export" && w.body.format === "csv");
   assert.equal(csvWrite.body.scope, "filtered");
   assert.equal(csvWrite.body.order_ids.length, 2);
@@ -161,8 +171,9 @@ test("filter live table, export filtered & selected CSV/XLSX, finalize month, sp
   // Select 1 filtered row and export XLSX with scope=selection.
   await app.click('#repItemsTbody tr[data-row-idx="0"] td[data-col-key="customer"]');
   await app.click("#repExportBtn");
-  await app.eval("document.querySelectorAll('#sharedPopover .pop-item')[0].click()");
-  await app.until(async () => (await app.control({})).writes.some((w) => w.path === "/local/api/reports/monthly/live/export" && w.body.format === "xlsx"), "xlsx export");
+  await app.click('[data-fid="seg:rows:picked"]'); // one row is not taken for a selection by itself
+  await app.click("#xlGoBtn");
+  await app.until(async () => (await app.control({})).writes.some((w) => w.path === "/local/api/reports/monthly/live/export" && w.body.format === "xlsx") && (await dialogClosed()), "xlsx export");
   const xlsxWrite = (await app.control({})).writes.find((w) => w.path === "/local/api/reports/monthly/live/export" && w.body.format === "xlsx");
   assert.equal(xlsxWrite.body.scope, "selection");
   assert.equal(xlsxWrite.body.selected_ids.length, 1);
@@ -457,7 +468,10 @@ test("a month whose orders kept changing shows its rows, keeps export and finali
   await app.until(async () => (await loadedMonth()) === "2026-12" && (await locked()), "unsettled");
   assert.equal(await app.eval("document.querySelectorAll('#repItemsTbody tr[data-row-idx]').length"), 4);
   await app.click("#repExportBtn");
-  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#sharedPopover .pop-item')).map((b) => b.disabled)"), [true, true, false]);
+  const canGo = () => app.eval("!document.getElementById('xlGoBtn').disabled");
+  assert.equal(await canGo(), false);
+  await app.click('[data-fid="seg:src:snap"]');
+  assert.equal(await canGo(), true); // a closed month does not move
   await app.key("Escape");
   await refresh({ faults: {} });
   await app.until(async () => !(await locked()), "settled");
@@ -546,17 +560,17 @@ test("finalize is not offered for a month to come; its question gives the figure
   assert.equal(await posts(), 0);
 });
 
-test("the export menu names the selected rows when those are what it exports", async () => {
+test("the export dialog names the selected rows and exports them only when asked", async () => {
   await openReports();
-  const labels = async () => {
+  const choices = async () => {
     await app.click("#repExportBtn");
-    const out = await app.eval("Array.from(document.querySelectorAll('#sharedPopover .pop-item')).slice(0, 2).map((n) => n.textContent)");
+    const out = await app.eval("Array.from(document.querySelectorAll('[data-xl-seg=rows]')).map((n) => [n.textContent, n.getAttribute('aria-checked')])");
     await app.key("Escape");
     return out;
   };
-  assert.deepEqual(await labels(), [await say("Rep_ExportLiveXlsx"), await say("Rep_ExportLiveCsv")]);
+  assert.deepEqual(await choices(), []);
   await app.click('#repItemsTbody tr[data-row-idx="0"] td[data-col-key="customer"]');
-  assert.deepEqual(await labels(), [await say("Rep_ExportPickedXlsx", 1), await say("Rep_ExportPickedCsv", 1)]);
+  assert.deepEqual(await choices(), [[await say("Export_RowsFiltered", 4), "true"], [await say("Export_RowsPicked", 1), "false"]]);
 });
 
 test("a month that cannot be read says so in the charts and the history, not that it is empty", async () => {
@@ -573,7 +587,8 @@ test("a file that cannot be written is not called an Excel file: it may be the C
   await openReports();
   await app.control({ faults: { reportExport: { status: 500, error_code: "export_write_failed" } } });
   await app.click("#repExportBtn");
-  await app.eval("document.querySelectorAll('#sharedPopover .pop-item')[1].click()");
+  await app.click('[data-fid="seg:fmt:csv"]');
+  await app.click("#xlGoBtn");
   const said = await app.until(() => app.eval("document.getElementById('pwToast').classList.contains('show') && document.getElementById('toastMsg').textContent"), "toast");
   assert.equal(said, await say("Err_export_write_failed"));
   assert.doesNotMatch(said, /Excel/);

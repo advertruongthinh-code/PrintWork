@@ -1,7 +1,7 @@
 // "Lenh san xuat" view: 21-column windowed table, GitHub-style filter bar (gh-filter-engine.js), scope, columns, batch bar, export.
 import { API, $, t, el, ico, clear, call, errorText, store, addRows, badge, isOverdue, loadOrders, scopeBounds, dueIso, isoFromMs, time12, fmtDate, fmtShort, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, STATUS_META, nasLabel, zoneLabel } from "../core/store.js";
 import { createTable } from "../core/table-controller.js";
-import { openPopover, closePopover, popoverOpen, popItem, popSep, showToast } from "../core/confirm-modal.js";
+import { closePopover, popoverOpen, popItem, popSep } from "../core/confirm-modal.js";
 import { setNotice, partialNotice } from "../core/notice-bar.js";
 import { openMenu } from "../core/popover-menu.js";
 import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
@@ -9,8 +9,9 @@ import { openCalendar } from "../core/pw-calendar-widget.js";
 import { createBatchBar } from "./orders-batch.js";
 import { createRowEditor } from "./orders-edit.js";
 import { createFilterBar } from "./filter-bar.js";
-import { DELIVERY_ORDER, summaryPills } from "./delivery.js";
+import { DELIVERY_ORDER, summaryPills, summaryText } from "./delivery.js";
 import { openColumnMenu, openGroupMenu, openColumnPicker } from "./orders-menus.js";
+import { openExport, refreshExport } from "./export-dialog.js";
 
 // Mockup DEFAULT_ORDERS_COLS (order, widths, default visibility).
 const COLS = [
@@ -27,8 +28,8 @@ const LABEL_KEY = Object.fromEntries(COLS.map((c) => [c[0], c[1]]));
 const colLabel = (key) => t(LABEL_KEY[key] || key);
 // The header names the area unit; the filter bar and the menus use the plain column name.
 const headLabel = (c) => (c.key === "area" ? t("Office_AreaColUnit", colLabel("area"), areaUnitText()) : colLabel(c.key));
-const SCOPES = ["today", "current_week", "current_month", "current_quarter", "all_server"];
-const SCOPE_KEYS = { today: "FilterOp_Today", current_week: "Office_Scope_Week", current_month: "Office_Scope_Month", current_quarter: "Office_Scope_Quarter", all_server: "Filter_All" };
+const SCOPES = ["today", "current_week", "current_month", "current_quarter", "open", "all_server"];
+const SCOPE_KEYS = { today: "FilterOp_Today", current_week: "Office_Scope_Week", current_month: "Office_Scope_Month", current_quarter: "Office_Scope_Quarter", open: "Office_Scope_Open", all_server: "Filter_All" };
 export function initOrders(app) {
   const cols = COLS.map(([key, , width, visible, frozen, right]) => ({ key, width, visible, frozen: Boolean(frozen), right: Boolean(right) }));
   const isManager = () => store.user && store.user.role === "manager";
@@ -37,6 +38,8 @@ export function initOrders(app) {
   let custom = null;
   let shown = null; // {scope, custom} of the rows on screen
   let loadError = "";
+  let failedText = ""; // the last load brought nothing: which period, and why
+  let loading = false;
   let selected = [];
 
   const wrap = $("ordersTableWrap");
@@ -242,10 +245,13 @@ export function initOrders(app) {
   const scopeDesc = (s, b) => (s === "today" ? fmtDate(b[0]) : s === "current_quarter" ? t("Office_QuarterFormat", Math.ceil(+b[0].slice(5, 7) / 3), b[0].slice(0, 4))
     : fmtShort(b[0]) + " \u2013 " + (s === "current_month" ? fmtDate : fmtShort)(b[1]));
   // shortcut: counted from the rows on screen, so only for periods inside the loaded one; every period needs a count from the server.
-  function scopeCount(b) {
+  function scopeCount(s, b) {
     if (!store.loadId || !shown) return undefined;
+    if (s === shown.scope && !b) return store.rows.length;
+    if (shown.scope === "open") return undefined; // its rows lack the finished orders of every period
+    if (s === "open") return shown.scope === "all_server" ? store.rows.filter((r) => r.status !== "done" && r.status !== "cancelled").length : undefined;
     const held = scopeBounds(shown.scope, store.todayIso, shown.custom);
-    if (!b) return held ? undefined : store.rows.length;
+    if (!b) return undefined;
     if (held && (b[0] < held[0] || b[1] > held[1])) return undefined;
     return store.rows.filter((r) => { const d = r.status === "done" ? r.doneAt_sort && isoFromMs(r.doneAt_sort) : r.received_sort; return d && d >= b[0] && d <= b[1]; }).length;
   }
@@ -263,8 +269,8 @@ export function initOrders(app) {
       const b = scopeBounds(s, store.todayIso, null);
       const item = popItem(t(SCOPE_KEYS[s]), {
         active: scope === s,
-        desc: b && scopeDesc(s, b),
-        count: scopeCount(b),
+        desc: s === "open" ? t("Office_Scope_OpenDesc") : b && scopeDesc(s, b),
+        count: scopeCount(s, b),
         onClick: () => { closePopover(); setScope({ scope: s, custom }); reload(); }
       });
       item.dataset.scope = s;
@@ -308,38 +314,52 @@ export function initOrders(app) {
     const n = selected.length;
     const badgeEl = $("exportOrdersBadge");
     badgeEl.textContent = String(n);
-    badgeEl.classList.toggle("hidden", n <= 0);
-    const btn = $("exportOrdersBtn");
-    btn.disabled = filter.notApplied || !store.loadId || !table.view.length;
-    btn.dataset.tip = t(filter.notApplied ? "Office_ExportFilterError" : store.loadId ? (table.view.length ? "Office_ExportTip" : "Office_ExportEmpty") : store.truncated ? "Office_ExportTruncated" : "Office_ExportUnsynced");
+    badgeEl.classList.toggle("hidden", n < 2); // one row is only the one whose details are open
+    $("exportOrdersBtn").dataset.tip = exportLock() || t(table.view.length ? "Office_ExportTip" : "Office_ExportEmpty");
+    refreshExport(exportView);
   }
-  $("exportOrdersBtn").addEventListener("click", async () => {
-    const view = table.view;
-    const sel = new Set(selected);
-    const res = await call("POST", API.exportXlsx, {
-      load_id: store.loadId,
-      scope: sel.size ? "selection" : "filtered",
-      rows: view.map((r) => ({ id: r.id, revision: r.revision })),
-      selected_ids: view.filter((r) => sel.has(r.id)).map((r) => r.id),
-      columns: cols.filter((c) => c.visible).map((c) => c.key)
-    });
-    if (!res.ok) showToast(errorText(res));
-    else if (res.data.saved) showToast(sel.size ? t("Office_ExportedPicked", sel.size) : t("Office_ExportedRows", view.length));
-    if (res.status === 409) reload(); // stale_view: the table is behind Core
-  });
+  const exportLock = () => (filter.notApplied ? t("Office_ExportFilterError") : store.loadId ? "" : t(store.truncated ? "Office_ExportTruncated" : "Office_ExportUnsynced"));
+  const exportView = {
+    screen: "orders", table, filter,
+    known: COLS.map((c) => c[0]).filter((key) => key !== "zone" || isManager()),
+    columns: () => exportView.known.filter((key) => cols.some((c) => c.key === key)),
+    shown: () => cols.filter((c) => c.visible).map((c) => c.key),
+    label: (key) => headLabel({ key }),
+    text: (r, key) => (key === "delivery" ? r.delivery && summaryText(r.delivery_summary) : cellText(r, key)) || "",
+    title: () => t("Export_TitleOrders"),
+    when: () => (scope === "open" ? t("Export_WhenOpen") : scope === "all_server" ? t("Export_WhenAll") : scope === "custom" ? t("Export_WhenDays", fmtShort(custom.from), fmtShort(custom.through)) : t(SCOPE_KEYS[scope])),
+    get period() { return { scope, custom }; },
+    setPeriod(p) {
+      if (p.scope === scope && (scope !== "custom" || p.custom === custom) && !loadError) return;
+      setScope(p);
+      reload();
+    },
+    knows: (s) => SCOPES.includes(s),
+    select: (ids) => table.select(ids, ids.length ? ids[0] : null, app.views.inspector.dirty()), // as in a drag when there is unsaved input: no question over the dialog
+    status: () => ({ loading, failed: failedText, locked: exportLock() }),
+    reload,
+    send: ({ ids, columns }) => call("POST", API.exportXlsx, {
+      load_id: store.loadId, scope: ids.length ? "selection" : "filtered", rows: table.view.map((r) => ({ id: r.id, revision: r.revision })), selected_ids: ids, columns
+    })
+  };
+  $("exportOrdersBtn").addEventListener("click", (e) => openExport(exportView, e.currentTarget));
 
   async function reload() {
     delete wrap.dataset.loadedScope;
     const want = { scope, custom };
-    const loading = loadOrders(scope === "all_server" ? "all" : scope, custom);
+    loading = true;
+    const answer = loadOrders(scope === "all_server" ? "all" : scope, custom);
     syncExportBadge();
-    const res = await loading;
-    if (!res) return;
+    const res = await answer;
+    if (!res) return; // a newer load runs
+    loading = false;
+    failedText = res.ok ? "" : t("Office_LoadFailed", scopeText(want)) + " " + errorText(res);
     if (res.ok) {
       shown = want;
       wrap.dataset.loadedScope = scope; // read by the QA interaction suite
       setNotice("orders-load", null);
       afterLoad(true);
+      syncExportBadge();
       return;
     }
     afterLoad(false);

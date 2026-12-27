@@ -9,6 +9,19 @@ const BROAD_EXACT = new Set(["S-1-1-0", "S-1-5-11", "S-1-5-32-545"]);
 const BROAD_DOMAIN_RE = /^S-1-5-21-\d+-\d+-\d+-(513|514)$/i;
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 
+// The column rules of the three export routes: known keys, each once, the required ones there, and the network zone for a manager only.
+const FILE_COLUMNS = {
+  orders: ["code", "customer", "status", "|", "version", "delivery", "printer", "material", "performer", "area", "due", "seenAt", "zone", "received", "doneAt", "dims", "qty", "finishes", "assignee", "ds923", "ds918", "note"],
+  reports: ["code", "customer", "performer", "area", "doneAt", "|", "version", "printer", "material", "dims", "qty", "due", "assignee", "zone"],
+  closed: ["code", "customer", "performer", "area", "doneAt", "|", "assignee", "printer", "material", "finishes", "dims", "qty", "version", "received", "due", "note"]
+};
+export function goodColumns(file, keys, role) {
+  const all = FILE_COLUMNS[file];
+  return Array.isArray(keys) && new Set(keys).size === keys.length && keys.every((k) => k !== "|" && all.includes(k) && (k !== "zone" || role === "manager")) &&
+    all.slice(0, all.indexOf("|")).every((k) => keys.includes(k));
+}
+const goodSort = (list) => Array.isArray(list) && new Set(list.map((s) => s.key)).size === list.length && list.every((s) => FILE_COLUMNS.closed.includes(s.key) && s.key !== "|" && ["asc", "desc"].includes(s.dir));
+
 function evalReconciliation(reports) {
   if (!reports.length) return "not_finalized";
   const latest = reports.reduce((b, r) => (r.revision_no > b.revision_no ? r : b), reports[0]);
@@ -355,7 +368,11 @@ export function createAdminMock(fixture, office, url) {
     if (snapExp && req.method === "POST") {
       if (!isOff) return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
       const snapId = Number(snapExp[1]);
-      office.writes.push({ method: "POST", path, snapId });
+      const body = await readBody(req);
+      office.writes.push({ method: "POST", path, snapId, body });
+      if ((body.columns && !goodColumns("closed", body.columns, role)) || (body.sort && !goodSort(body.sort)) || JSON.stringify(body).length > 1024) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
+      const ef = office.faults.reportExport;
+      if (ef) return send(res, ef.status, { error_code: ef.error_code, message: "Err_" + ef.error_code });
       if (!state.activeReportSnapIds.has(snapId)) return send(res, 404, { error_code: "not_found", message: "Err_not_found" });
       return send(res, 200, { saved: true });
     }
@@ -367,7 +384,7 @@ export function createAdminMock(fixture, office, url) {
       if (!body.load_id || body.load_id !== state.activeReportLoadId) return send(res, 409, { error_code: "stale_view", message: "Err_stale_view" });
       const ef = office.faults.reportExport;
       if (ef) return send(res, ef.status, { error_code: ef.error_code, message: "Err_" + ef.error_code });
-      if (body.format !== "csv" && body.format !== "xlsx") return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
+      if ((body.format !== "csv" && body.format !== "xlsx") || (body.columns && !goodColumns("reports", body.columns, role))) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
       return send(res, 200, { saved: true });
     }
 

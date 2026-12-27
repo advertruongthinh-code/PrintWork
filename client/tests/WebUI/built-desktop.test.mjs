@@ -65,10 +65,12 @@ test("the table shows every order and one filter gives its stored result", async
   assert.deepEqual(await rowIds(), c.expected_ids);
 });
 
-test("nothing to export: the button is off and the bridge refuses the request", async () => {
+test("nothing to export: the dialog locks its button and the bridge refuses the request", async () => {
   await filter("khong-co-lenh-nay");
   await count(0);
-  assert.equal(await page.run(() => document.getElementById("exportOrdersBtn").disabled), true);
+  await page.click("#exportOrdersBtn");
+  assert.equal(await page.run(() => document.getElementById("xlGoBtn").disabled), true);
+  await page.key("Escape");
   const { data } = await api("GET", "orders");
   const res = await api("POST", "exports/xlsx", { load_id: data.load_id, scope: "filtered", rows: [], selected_ids: [], columns: ["code"] });
   assert.deepEqual([res.status, res.data.error_code], [400, "validation_failed"]);
