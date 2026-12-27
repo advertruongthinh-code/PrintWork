@@ -342,7 +342,8 @@ if ($Event -eq 'Stop') {
       }
       if ($hasMutatingTool) { break }
     }
-    if (-not $hasMutatingTool) { $readOnlyTurn = $true }
+    # Without the user's message in the tail, the start of the turn was not read and may hold an edit.
+    if (-not $hasMutatingTool -and $lastUserIdx -ge 0) { $readOnlyTurn = $true }
   }
 }
 

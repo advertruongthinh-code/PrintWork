@@ -515,7 +515,8 @@ try {
   $hung = [Diagnostics.Process]::Start($start)
   $ended = $hung.WaitForExit(20000)
   if (-not $ended) { $hung.Kill($true) }
-  Assert-That $ended 'A hung handoff hook must end itself at its deadline'
+  # A hook that fails to start exits with 1; a killed one reports -1 on Windows and 137 on Linux.
+  Assert-That ($ended -and $hung.ExitCode -notin 0, 1) "A hung handoff hook must end itself at its deadline (exit $($hung.ExitCode))"
   Assert-That ([IO.Path]::GetFullPath((Get-PrintWorkSharedRoot $fixture)).TrimEnd('\', '/') -eq [IO.Path]::GetFullPath($fixture).TrimEnd('\', '/')) 'A standalone checkout must keep its own handoff state'
   $wtRepo = Join-Path ([IO.Path]::GetTempPath()) ('pw-wt-' + [guid]::NewGuid().ToString('N'))
   try {
