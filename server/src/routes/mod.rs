@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::auth::{AdAuthenticator, LoginRateLimiter, extract_device_id, sha256_hex};
 use crate::config::load_release_manifest;
-use crate::db::Db;
+use crate::db::{Db, SessionRecord};
 use crate::domain::{ActorScope, NetworkZone, RoleCode, SemVer, now_ms};
 use crate::error::{AppError, ErrorCode};
 use crate::events::EventHub;
@@ -107,6 +107,51 @@ impl AuthSession {
     }
 }
 
+/// The session of this token, if it is open and used on its own device.
+fn open_session(
+    state: &AppState,
+    parts: &Parts,
+    token_hash: &str,
+) -> Result<SessionRecord, AppError> {
+    let record = state
+        .db
+        .get_session_by_token_hash(token_hash)?
+        .ok_or_else(|| AppError::new(ErrorCode::SessionExpired, "session not found"))?;
+
+    if record.revoked_at.is_some() {
+        return Err(AppError::new(
+            ErrorCode::SessionRevoked,
+            "session has been revoked",
+        ));
+    }
+    if now_ms() >= record.expires_at {
+        return Err(AppError::new(
+            ErrorCode::SessionExpired,
+            "session has expired",
+        ));
+    }
+    if let Some(VerifiedDeviceId(req_dev)) = parts.extensions.get::<VerifiedDeviceId>()
+        && record.device_id != "unknown"
+        && req_dev != "unknown"
+        && record.device_id != *req_dev
+    {
+        return Err(AppError::new(
+            ErrorCode::SessionRevoked,
+            "session token is bound to another device",
+        ));
+    }
+    Ok(record)
+}
+
+/// Fail closed: both hashes must exist and match (an unloaded mapping or a NULL hash does not).
+fn granted_by_current_mapping(state: &AppState, record: &SessionRecord) -> Result<bool, AppError> {
+    let snapshot = state.role_mapping.current()?;
+    Ok(matches!(
+        (snapshot.hash(), record.role_mapping_hash.as_deref()),
+        (Some(loaded), Some(stored)) if loaded == stored
+    ))
+}
+
 impl FromRequestParts<AppState> for AuthSession {
     type Rejection = AppError;
 
@@ -129,51 +174,21 @@ impl FromRequestParts<AppState> for AuthSession {
             .ok_or_else(|| AppError::new(ErrorCode::SessionExpired, "invalid bearer token"))?;
 
         let token_hash = sha256_hex(raw_token.as_bytes());
-        let record = state
-            .db
-            .get_session_by_token_hash(&token_hash)?
-            .ok_or_else(|| AppError::new(ErrorCode::SessionExpired, "session not found"))?;
-
-        if record.revoked_at.is_some() {
-            return Err(AppError::new(
-                ErrorCode::SessionRevoked,
-                "session has been revoked",
-            ));
-        }
-        if now_ms() >= record.expires_at {
-            return Err(AppError::new(
-                ErrorCode::SessionExpired,
-                "session has expired",
-            ));
-        }
-        if let Some(VerifiedDeviceId(req_dev)) = parts.extensions.get::<VerifiedDeviceId>()
-            && record.device_id != "unknown"
-            && req_dev != "unknown"
-            && record.device_id != *req_dev
-        {
-            return Err(AppError::new(
-                ErrorCode::SessionRevoked,
-                "session token is bound to another device",
-            ));
-        }
-        // Sessions granted under another (or no) role mapping are revoked on first use.
-        // Fail closed: both hashes must exist and match (an unloaded mapping or a NULL hash revokes).
-        let role_mapping_snapshot = state.role_mapping.current()?;
-        let hash_matches = matches!(
-            (
-                role_mapping_snapshot.hash(),
-                record.role_mapping_hash.as_deref()
-            ),
-            (Some(loaded), Some(stored)) if loaded == stored
-        );
-        if !hash_matches {
-            if state.db.revoke_session_stale_mapping(record.id)? {
-                catalogs::publish_session_revoked(state, record.id);
+        let mut record = open_session(state, parts, &token_hash)?;
+        // A save commits the new hash of kept sessions, then publishes the new mapping, under this lock:
+        // only a mismatch seen while holding it is real. Await nothing in this block.
+        if !granted_by_current_mapping(state, &record)? {
+            let _rm_guard = state.role_mapping_write_lock.lock().await;
+            record = open_session(state, parts, &token_hash)?;
+            if !granted_by_current_mapping(state, &record)? {
+                if state.db.revoke_session_stale_mapping(record.id)? {
+                    catalogs::publish_session_revoked(state, record.id);
+                }
+                return Err(AppError::new(
+                    ErrorCode::SessionRevoked,
+                    "role mapping changed; sign in again",
+                ));
             }
-            return Err(AppError::new(
-                ErrorCode::SessionRevoked,
-                "role mapping changed; sign in again",
-            ));
         }
 
         let network_zone = parts

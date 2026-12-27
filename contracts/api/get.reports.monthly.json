@@ -8,6 +8,8 @@
         "assignee_username": "string",
         "customer_name": "string",
         "done_at": "integer",
+        "expected_delivery_at|null": "integer",
+        "file_version": "integer",
         "height_mm": "integer",
         "last_network_zone?": "string",
         "material_name": "string",
