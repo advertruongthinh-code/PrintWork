@@ -21,7 +21,7 @@
 1. Chuẩn bị gói Portable `PrintWork-Portable-{{VERSION}}-x64.zip` và manifest bên ngoài thư mục cập nhật đang phục vụ. Đối chiếu SHA-256 và chữ ký RSA-SHA256 với khóa công khai của client.
 2. Sao lưu SQLite nhất quán và diễn tập khôi phục. Ghi lại image, cấu hình ba tuyến và manifest hiện hành. Giữ `DEPLOYMENT_ID` UUID v4 ổn định. Nạp `printwork-server-{{VERSION}}.tar.gz` và `printwork-thumbs-{{VERSION}}.tar.gz` trên DSM rồi đặt `APP_VERSION={{VERSION}}`.
 3. Xác nhận với quản trị NAS địa chỉ listener Tailscale của DS923+ và IP peer Tailscale thực của DS918+. Điền `TAILSCALE_LISTEN_ADDR` và `WORKSHOP_PROXY_TAILSCALE_IP` tương ứng. DSM Reverse Proxy của DS918+ chỉ nhận HTTPS từ LAN xưởng đã duyệt. DSM của DS923+ chỉ nhận HTTPS từ LAN văn phòng đã duyệt. Giới hạn listener xưởng cho peer DS918+ và kiểm kết nối từ Tailscale của máy dev bị từ chối.
-4. Phân phối danh mục tuyến tin cậy qua `%ProgramData%\PrintWork\trusted-endpoints.json`. Hồ sơ gồm origin HTTPS của DS918+, `deployment_id`, thông tin TLS và pin hiện có. Kiểm ứng dụng đã nhận đúng hồ sơ trên máy xưởng.
+4. Phân phối danh mục tuyến tin cậy qua `%ProgramData%\PrintWork\trusted-endpoints.json`. Hồ sơ gồm origin HTTPS của DS918+, `deployment_id`, thông tin TLS và pin hiện có. Tệp thay toàn bộ danh mục nhúng nên phải có đủ cả địa chỉ văn phòng và từ xa, với `catalog_version` lớn hơn bản nhúng ([điều kiện và cách kiểm](../docs/designs/printwork-v1x-deployer-and-ad-role-mapping.md#thay-danh-muc-dia-chi)). Kiểm ứng dụng đã nhận đúng hồ sơ trên máy xưởng.
 5. Từ thư mục `deploy`, kiểm cấu hình ghép mà không in giá trị môi trường. Overlay yêu cầu hai biến Tailscale và ghim listener văn phòng ở `127.0.0.1:8080`, listener tunnel ở `127.0.0.1:8081`.
 
    ```sh
