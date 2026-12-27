@@ -27,6 +27,7 @@ namespace PrintWork.Desktop.Services
         private UpdateStatusView _update;
         private ReleaseManifestResponse? _manifest;
         private bool _startWanted;
+        private bool _checking; // the state does not tell: a lock that arrives during a check makes it "required"
         private string? _checkRoute; // of the check under way; null when Core picks
         private string? _nextRoute; // chosen while a check of another route was under way
 
@@ -307,14 +308,19 @@ namespace PrintWork.Desktop.Services
             ReleaseManifestResponse? start = null;
             lock (_updateLock)
             {
-                if (_update.State is "checking" or "preparing" or "ready_to_handoff" or "handing_off")
+                if (_checking || _update.State is "preparing" or "ready_to_handoff" or "handing_off")
                 {
+                    if (_checking)
+                    {
+                        _update.State = "checking";
+                    }
                     if (endpointId is not null)
                     {
                         _nextRoute = endpointId == _checkRoute ? null : endpointId;
                     }
                     return Copy(_update);
                 }
+                _checking = true;
                 _update.State = "checking";
                 _checkRoute = endpointId;
                 _nextRoute = null;
@@ -364,6 +370,7 @@ namespace PrintWork.Desktop.Services
                         _update.CanRetry = false;
                     }
                     _startWanted = false;
+                    _checking = false;
                 }
                 break;
             }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -302,34 +303,48 @@ namespace PrintWork.Core.Tests
             Assert.Equal("required Update_DowngradeBlocked True", status.State + " " + status.ErrorKey + " " + status.CanRetry);
         }
 
-        [Fact]
-        public async Task A_click_overtaken_by_the_lock_leaves_the_gate_waiting_and_nothing_running()
+        [Theory]
+        [InlineData(true)] // while the server answers
+        [InlineData(false)] // before it is asked
+        public async Task A_click_overtaken_by_the_lock_leaves_the_gate_waiting_and_nothing_running(bool asked)
         {
-            using var inVersion = new ManualResetEventSlim();
+            using var held = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
+            void Hold()
+            {
+                held.Set();
+                release.Wait(5000);
+            }
             using ApiClient api = Api(path =>
             {
-                if (path == "good /api/version")
+                if (asked && path == "good /api/version")
                 {
-                    inVersion.Set();
-                    release.Wait(5000);
+                    Hold();
                 }
                 return null;
             });
             var updates = new UpdateService(api, _store);
             var backend = new CoreBridgeBackend(api, _store, updates, () => null, () => { }, () => new string[0]);
+            var seen = new ConcurrentQueue<string>();
+            backend.UpdateStatusChanged += s =>
+            {
+                seen.Enqueue(s.State);
+                if (!asked && !held.IsSet)
+                {
+                    Hold();
+                }
+            };
             Task check = Task.Run(() => backend.CheckForUpdateAsync(CancellationToken.None));
-            Assert.True(inVersion.Wait(5000));
+            Assert.True(held.Wait(5000));
 
             updates.MarkUpgradeRequired();
-            backend.StartUpdate();
+            await Task.Run(() => backend.StartUpdate()); // on a thread of the pool, as the host does
             release.Set();
             await check;
-            await EndsIn(backend, "required");
-            await Task.Delay(300);
 
             Assert.Equal("required", backend.GetUpdateStatus().State);
             Assert.True(backend.GetUpdateStatus().CanRetry);
+            Assert.DoesNotContain("preparing", seen);
             Assert.DoesNotContain(_asked, a => a.Contains("/api/updates/"));
         }
 
@@ -391,7 +406,7 @@ namespace PrintWork.Core.Tests
                 : StubHttpHandler.JsonResponse(HttpStatusCode.NotFound, "{}"));
         }), Catalog());
 
-        private sealed class RouteHandler : HttpMessageHandler
+        internal sealed class RouteHandler : HttpMessageHandler
         {
             private readonly Func<HttpRequestMessage, Task<HttpResponseMessage>> _answer;
 
