@@ -551,6 +551,30 @@ async fn automatic_closing_is_off_until_a_manager_switches_it_on() {
 }
 
 #[tokio::test]
+async fn a_switch_that_waited_for_another_write_is_logged_at_its_own_turn() {
+    let h = TestHarness::new(0);
+    let sid = h.seed_db_session_id();
+    let other = raw_db(&h);
+    must(other.execute_batch("BEGIN IMMEDIATE"), "other write");
+    let (started, ready) = std::sync::mpsc::channel();
+    let released = std::thread::scope(|threads| {
+        threads.spawn(|| {
+            must(started.send(()), "started");
+            let saved =
+                h.db.set_admin_settings(None, Some(true), "boss", sid, NetworkZone::OfficeLan);
+            must(saved, "switch on");
+        });
+        must(ready.recv(), "ready");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let released = now_ms();
+        must(other.execute_batch("COMMIT"), "release");
+        released
+    });
+    let logged = count_rows(&h, "SELECT MAX(created_at) FROM admin_audit_log");
+    assert!(logged >= released, "{logged} < {released}");
+}
+
+#[tokio::test]
 async fn the_switch_closes_the_previous_month_in_mid_month_and_survives_a_restart() {
     let mut h = TestHarness::new(0);
     h.seed_catalogs();

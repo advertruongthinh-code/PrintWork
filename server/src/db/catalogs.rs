@@ -107,9 +107,9 @@ impl Db {
                 "file_retention_days must be within 0..=365",
             ));
         }
-        let now = now_ms();
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now = now_ms();
         require_active_session_tx(&tx, actor_session_id, now)?;
         let before = read_admin_settings(&tx)?;
         let mut changes = Vec::new();
