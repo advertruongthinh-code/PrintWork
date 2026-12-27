@@ -1029,7 +1029,6 @@
   <data name="Office_Exclude" xml:space="preserve"><value>Loại trừ</value></data>
   <data name="Office_Expand" xml:space="preserve"><value>Mở rộng</value></data>
   <data name="Office_ExpandFilter" xml:space="preserve"><value>Mở rộng khung lọc</value></data>
-  <data name="Office_ExportSaved" xml:space="preserve"><value>Đã xuất Excel</value></data>
   <data name="Office_ExportedPicked" xml:space="preserve"><value>Đã xuất {0} lệnh đã chọn</value></data>
   <data name="Office_ExportedRows" xml:space="preserve"><value>Đã xuất {0} lệnh</value></data>
   <data name="Office_ExportTip" xml:space="preserve"><value>Xuất bảng ra Excel</value></data>
@@ -1338,19 +1337,8 @@
   <data name="Rep_ExportBtn" xml:space="preserve">
     <value>Xuất báo cáo</value>
   </data>
-  <data name="Rep_ExportLiveXlsx" xml:space="preserve">
-    <value>Xuất Excel dòng đang lọc (.xlsx)</value>
-  </data>
-  <data name="Rep_ExportLiveCsv" xml:space="preserve">
-    <value>Xuất CSV dòng đang lọc (UTF-8 BOM)</value>
-  </data>
-  <data name="Rep_ExportPickedXlsx" xml:space="preserve"><value>Xuất Excel {0} dòng đang chọn (.xlsx)</value></data>
-  <data name="Rep_ExportPickedCsv" xml:space="preserve"><value>Xuất CSV {0} dòng đang chọn (UTF-8 BOM)</value></data>
   <data name="Rep_ExportSnapXlsx" xml:space="preserve">
     <value>Xuất Excel bản chốt Rev {0} (.xlsx)</value>
-  </data>
-  <data name="Rep_ExportCsvSaved" xml:space="preserve">
-    <value>Đã xuất CSV.</value>
   </data>
   <data name="Rep_NoSnapshotReconcile" xml:space="preserve">
     <value>Chưa chốt · chưa đối soát</value>
@@ -1699,4 +1687,110 @@
   <data name="Delivery_WaveReasonGeneric" xml:space="preserve"><value>Đợt giao mới. Dấu của đợt trước không còn tính.</value></data>
   <data name="Delivery_LegacySeenAt" xml:space="preserve"><value>Đã xem lúc {0}</value></data>
   <data name="Delivery_SeenDeviceUnknown" xml:space="preserve"><value>Không rõ máy nào đã xem lệnh này.</value></data>
+  <data name="Export_TitleOrders" xml:space="preserve"><value>Xuất Excel lệnh sản xuất</value></data>
+  <data name="Export_TitleReport" xml:space="preserve"><value>Xuất báo cáo tháng {0}</value></data>
+  <data name="Export_Source" xml:space="preserve"><value>Số liệu</value></data>
+  <data name="Export_SourceLive" xml:space="preserve"><value>Bảng đang mở</value></data>
+  <data name="Export_SourceSnap" xml:space="preserve"><value>Bản chốt {0}</value></data>
+  <data name="Export_Templates" xml:space="preserve"><value>Mẫu xuất</value></data>
+  <data name="Export_TplTable" xml:space="preserve"><value>Theo bảng đang xem</value></data>
+  <data name="Export_TplAll" xml:space="preserve"><value>Đủ cột</value></data>
+  <data name="Export_Ready" xml:space="preserve"><value>Làm sẵn</value></data>
+  <data name="Export_TplWaiting" xml:space="preserve"><value>Đang chờ in</value></data>
+  <data name="Export_TplOverdue" xml:space="preserve"><value>Quá hạn giao</value></data>
+  <data name="Export_TplNext7" xml:space="preserve"><value>Giao trong 7 ngày tới</value></data>
+  <data name="Export_TplDone" xml:space="preserve"><value>Hoàn thành tháng này</value></data>
+  <data name="Export_TplPayroll" xml:space="preserve"><value>Tính lương theo thợ in</value></data>
+  <data name="Export_TplCustomers" xml:space="preserve"><value>Theo khách hàng</value></data>
+  <data name="Export_TplPrinters" xml:space="preserve"><value>Theo máy in và vật liệu</value></data>
+  <data name="Export_Mine" xml:space="preserve"><value>Của tôi</value></data>
+  <data name="Export_MineEmpty" xml:space="preserve"><value>Chưa có mẫu nào. Chọn cột rồi bấm Lưu thành mẫu.</value></data>
+  <data name="Export_MineFailed" xml:space="preserve"><value>Chưa tải được mẫu của bạn. Mẫu làm sẵn vẫn dùng được.</value></data>
+  <data name="Export_More" xml:space="preserve"><value>Đổi tên hoặc xóa mẫu {0}</value></data>
+  <data name="Export_Changed" xml:space="preserve"><value>đã đổi</value></data>
+  <data name="Export_Save" xml:space="preserve"><value>Lưu thành mẫu</value></data>
+  <data name="Export_SaveWhyCustom" xml:space="preserve"><value>Mẫu không lưu được khoảng ngày tự chọn. Đổi khoảng thời gian trên bảng rồi lưu.</value></data>
+  <data name="Export_Update" xml:space="preserve"><value>Cập nhật mẫu</value></data>
+  <data name="Export_Rename" xml:space="preserve"><value>Đổi tên</value></data>
+  <data name="Export_Delete" xml:space="preserve"><value>Xóa mẫu</value></data>
+  <data name="Export_DeleteAsk" xml:space="preserve"><value>Xóa mẫu "{0}"? Mẫu đã xóa không lấy lại được.</value></data>
+  <data name="Export_NameNew" xml:space="preserve"><value>Tên mẫu mới</value></data>
+  <data name="Export_NameRename" xml:space="preserve"><value>Tên mới của mẫu</value></data>
+  <data name="Export_NameEmpty" xml:space="preserve"><value>Hãy nhập tên mẫu.</value></data>
+  <data name="Export_NameReady" xml:space="preserve"><value>Tên này là của mẫu làm sẵn. Hãy đặt tên khác.</value></data>
+  <data name="Export_NameTwin" xml:space="preserve"><value>Bạn đã có mẫu tên này. Đặt tên khác, hoặc thay mẫu cũ bằng lựa chọn hiện tại.</value></data>
+  <data name="Export_NameTwinRename" xml:space="preserve"><value>Bạn đã có mẫu tên này. Hãy đặt tên khác.</value></data>
+  <data name="Export_TooMany" xml:space="preserve"><value>Bạn đã có đủ {0} mẫu. Xóa bớt một mẫu rồi lưu.</value></data>
+  <data name="Export_NoteOrders" xml:space="preserve"><value>Lưu bộ lọc, khoảng thời gian, cách xếp và {0} cột</value></data>
+  <data name="Export_NoteReports" xml:space="preserve"><value>Lưu bộ lọc, cách xếp và {0} cột</value></data>
+  <data name="Export_NoteSnap" xml:space="preserve"><value>Lưu {0} cột đã chọn</value></data>
+  <data name="Export_NotePicked" xml:space="preserve"><value>, không lưu các dòng đang chọn</value></data>
+  <data name="Export_NoteMine" xml:space="preserve"><value>Chỉ bạn thấy mẫu này.</value></data>
+  <data name="Export_Replace" xml:space="preserve"><value>Thay mẫu cũ</value></data>
+  <data name="Export_FormCancel" xml:space="preserve"><value>Thôi</value></data>
+  <data name="Export_FormSave" xml:space="preserve"><value>Lưu mẫu</value></data>
+  <data name="Export_Saving" xml:space="preserve"><value>Đang lưu...</value></data>
+  <data name="Export_SaveLost" xml:space="preserve"><value>Chưa lưu được vì mất kết nối máy chủ. Mọi thứ bạn chọn vẫn còn, hãy thử lại.</value></data>
+  <data name="Export_SaveUnsupported" xml:space="preserve"><value>Máy chủ bản này chưa có mẫu của tài khoản nên chưa ghi thay đổi nào.</value></data>
+  <data name="Export_Saved" xml:space="preserve"><value>Đã lưu mẫu</value></data>
+  <data name="Export_Replaced" xml:space="preserve"><value>Đã thay mẫu</value></data>
+  <data name="Export_Updated" xml:space="preserve"><value>Đã cập nhật mẫu</value></data>
+  <data name="Export_Renamed" xml:space="preserve"><value>Đã đổi tên mẫu</value></data>
+  <data name="Export_Deleted" xml:space="preserve"><value>Đã xóa mẫu</value></data>
+  <data name="Export_Cols" xml:space="preserve"><value>Cột trong tệp</value></data>
+  <data name="Export_ColsHint" xml:space="preserve"><value>Cột có {0} luôn có trong tệp. Kéo hoặc bấm Alt + mũi tên để đổi thứ tự.</value></data>
+  <data name="Export_ColsFixed" xml:space="preserve"><value>Máy chủ bản này chưa cho chọn cột của bản chốt, tệp có đủ cột như nay.</value></data>
+  <data name="Export_Must" xml:space="preserve"><value>bắt buộc</value></data>
+  <data name="Export_MustName" xml:space="preserve"><value>{0}, cột bắt buộc</value></data>
+  <data name="Export_MustSay" xml:space="preserve"><value>{0} là cột bắt buộc</value></data>
+  <data name="Export_ColUp" xml:space="preserve"><value>Đưa {0} lên</value></data>
+  <data name="Export_ColDown" xml:space="preserve"><value>Đưa {0} xuống</value></data>
+  <data name="Export_ColPlace" xml:space="preserve"><value>{0}: thứ {1} trên {2}</value></data>
+  <data name="Export_Rows" xml:space="preserve"><value>Lệnh sẽ xuất</value></data>
+  <data name="Export_Count" xml:space="preserve"><value>{0} lệnh</value></data>
+  <data name="Export_RowsKind" xml:space="preserve"><value>Dòng xuất</value></data>
+  <data name="Export_RowsFiltered" xml:space="preserve"><value>Đang lọc {0}</value></data>
+  <data name="Export_RowsPicked" xml:space="preserve"><value>Đang chọn {0}</value></data>
+  <data name="Export_WhenOpen" xml:space="preserve"><value>Mọi lệnh chưa xong</value></data>
+  <data name="Export_WhenAll" xml:space="preserve"><value>Mọi thời gian</value></data>
+  <data name="Export_WhenDays" xml:space="preserve"><value>{0} đến {1}</value></data>
+  <data name="Export_WhenMonth" xml:space="preserve"><value>Cả tháng {0}</value></data>
+  <data name="Export_WordOr" xml:space="preserve"><value>hoặc</value></data>
+  <data name="Export_WordText" xml:space="preserve"><value>có chữ "{0}"</value></data>
+  <data name="Export_WordNo" xml:space="preserve"><value>không có {0}</value></data>
+  <data name="Export_WordHas" xml:space="preserve"><value>có {0}</value></data>
+  <data name="Export_WordNot" xml:space="preserve"><value>{0} khác {1}</value></data>
+  <data name="Export_WordBefore" xml:space="preserve"><value>trước {0}</value></data>
+  <data name="Export_WordAfter" xml:space="preserve"><value>sau {0}</value></data>
+  <data name="Export_WordMe" xml:space="preserve"><value>tôi</value></data>
+  <data name="Export_WordToday" xml:space="preserve"><value>hôm nay</value></data>
+  <data name="Export_WordWeek" xml:space="preserve"><value>tuần này</value></data>
+  <data name="Export_WordNextDays" xml:space="preserve"><value>hôm nay đến {0} ngày tới</value></data>
+  <data name="Export_SortBy" xml:space="preserve"><value>Xếp theo {0}</value></data>
+  <data name="Export_SortDesc" xml:space="preserve"><value>{0} (giảm)</value></data>
+  <data name="Export_FreeText" xml:space="preserve"><value>Chữ "{0}" chỉ tìm trong các cột đang hiện trên bảng.</value></data>
+  <data name="Export_LostGone" xml:space="preserve"><value>Cột {0} không còn nên đã bỏ qua. Bấm Cập nhật mẫu để bỏ hẳn.</value></data>
+  <data name="Export_LostHere" xml:space="preserve"><value>Số liệu này không có cột {0}, tệp sẽ thiếu cột đó.</value></data>
+  <data name="Export_NotApplied" xml:space="preserve"><value>Chưa áp dụng mẫu</value></data>
+  <data name="Export_BlockFilter" xml:space="preserve"><value>Không đọc được bộ lọc của mẫu này nên chưa áp dụng. Bảng giữ nguyên.</value></data>
+  <data name="Export_BlockScope" xml:space="preserve"><value>Mẫu này cần bản PrintWork mới hơn nên chưa áp dụng. Bảng giữ nguyên.</value></data>
+  <data name="Export_BlockTip" xml:space="preserve"><value>Chọn mẫu khác. Mẫu này không dùng nữa thì xóa trong nút ba chấm.</value></data>
+  <data name="Export_SnapAll" xml:space="preserve"><value>Luôn đủ mọi lệnh của bản chốt, không theo bộ lọc trên bảng.</value></data>
+  <data name="Export_SnapLive" xml:space="preserve"><value>Phiên bản, Ngày nhận, Giao dự kiến, Ghi chú lấy theo lệnh lúc xuất, không theo bản chốt.</value></data>
+  <data name="Export_SnapNoPreview" xml:space="preserve"><value>Bản chốt không xem trước được từng lệnh. Tệp có đủ {0} lệnh.</value></data>
+  <data name="Export_Prev" xml:space="preserve"><value>Xem trước</value></data>
+  <data name="Export_PrevFirst" xml:space="preserve"><value>Xem trước {0} dòng đầu</value></data>
+  <data name="Export_PrevCols" xml:space="preserve"><value>Các cột của tệp</value></data>
+  <data name="Export_LoadingRows" xml:space="preserve"><value>Đang tải lệnh từ máy chủ...</value></data>
+  <data name="Export_NoneTemplate" xml:space="preserve"><value>Không có lệnh nào khớp mẫu {0}. Chọn mẫu khác.</value></data>
+  <data name="Export_NoneTable" xml:space="preserve"><value>Không có lệnh nào khớp bộ lọc trên bảng. Chọn một mẫu, hoặc đóng hộp này và bỏ bớt điều kiện lọc.</value></data>
+  <data name="Export_WhyNone" xml:space="preserve"><value>Chưa xuất được vì không có lệnh nào.</value></data>
+  <data name="Export_WhyBlocked" xml:space="preserve"><value>Chưa xuất được vì mẫu chưa áp dụng.</value></data>
+  <data name="Export_WhyFailed" xml:space="preserve"><value>Chưa xuất được vì chưa tải được lệnh. Bấm lại mẫu đang chọn để thử lại.</value></data>
+  <data name="Export_WhyLoading" xml:space="preserve"><value>Chờ tải xong rồi xuất.</value></data>
+  <data name="Export_Format" xml:space="preserve"><value>Loại tệp</value></data>
+  <data name="Export_GoCsv" xml:space="preserve"><value>Xuất CSV</value></data>
+  <data name="Export_CloseEsc" xml:space="preserve"><value>Đóng (Esc)</value></data>
+  <data name="Office_Scope_Open" xml:space="preserve"><value>Lệnh chưa xong</value></data>
+  <data name="Office_Scope_OpenDesc" xml:space="preserve"><value>Nhận từ bất kỳ ngày nào</value></data>
 </root>

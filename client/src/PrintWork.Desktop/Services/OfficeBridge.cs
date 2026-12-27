@@ -164,6 +164,7 @@ namespace PrintWork.Desktop.Services
                 },
             };
             AddReportRoutes();
+            AddTemplateRoutes();
             AddAdminRoutes();
             _workshopRoutes = WorkshopRoutes();
             if (workshop is not null)
@@ -534,7 +535,7 @@ namespace PrintWork.Desktop.Services
         }
 
         private static bool SameScope(OrderSnapshotScope? a, OrderSnapshotScope? b) =>
-            a is not null && b is not null && a.From == b.From && a.Through == b.Through && a.IsWorkshop == b.IsWorkshop;
+            a is not null && b is not null && a.From == b.From && a.Through == b.Through && a.IsWorkshop == b.IsWorkshop && a.IsOpen == b.IsOpen;
 
         private void MarkLoaded(OrderTable table, OrderSnapshot snap)
         {
@@ -1343,10 +1344,7 @@ namespace PrintWork.Desktop.Services
         {
             ExportRequest body = Read<ExportRequest>(c.Request, "load_id", "scope", "rows", "selected_ids", "columns");
             MeResponse me = await RequireServerOfficeAsync(c.Ct).ConfigureAwait(false);
-            if (me.RoleCode != "manager" && body.Columns.Contains("zone"))
-            {
-                throw new BridgeException(403, "forbidden_role");
-            }
+            RequireZoneRight(me, body.Columns);
             await EnsureCatalogsAsync(c.Ct).ConfigureAwait(false);
             OrderSnapshot snap = Exportable(body.LoadId);
             List<long> ids = ExportIds(body, snap);
@@ -1366,6 +1364,14 @@ namespace PrintWork.Desktop.Services
                 await RequireSameRoleAsync(c, me.RoleCode).ConfigureAwait(false);
                 Exportable(body.LoadId);
             }).ConfigureAwait(false);
+        }
+
+        private static void RequireZoneRight(MeResponse me, List<string>? columns)
+        {
+            if (me.RoleCode != "manager" && columns?.Contains("zone") == true)
+            {
+                throw new BridgeException(403, "forbidden_role");
+            }
         }
 
         private async Task RequireSameRoleAsync(Call c, string role)
@@ -1631,6 +1637,10 @@ namespace PrintWork.Desktop.Services
 
         private static OrderSnapshotScope PeriodOf(LocalRequest r)
         {
+            if (r.Query.ContainsKey("open"))
+            {
+                return Query(r, "open") == "1" ? OrderSnapshotScope.Open : throw new BridgeException(400, "validation_failed");
+            }
             DateTime from = Day(r, "from");
             DateTime through = Day(r, "through");
             return through >= from ? OrderSnapshotScope.Period(from, through) : throw new BridgeException(400, "validation_failed");
@@ -1665,7 +1675,7 @@ namespace PrintWork.Desktop.Services
             return doc.RootElement.Deserialize<T>() ?? throw new BridgeException(400, "validation_failed");
         }
 
-        /// <summary>"/local/api/orders/12/publish" to "orders/{id}/publish" and 12; a report month becomes "{month}".</summary>
+        /// <summary>"/local/api/orders/12/publish" to "orders/{id}/publish" and 12; a report month becomes "{month}", the UUID of an export template "{key}".</summary>
         private static string Template(string path, out long id)
         {
             const string prefix = "/local/api/";
@@ -1686,6 +1696,11 @@ namespace PrintWork.Desktop.Services
                 if (parts[0] == "reports" && IsMonth(parts[i]))
                 {
                     parts[i] = "{month}";
+                    break;
+                }
+                if (parts[0] == "export-templates" && Guid.TryParseExact(parts[i], "D", out _))
+                {
+                    parts[i] = "{key}";
                     break;
                 }
             }

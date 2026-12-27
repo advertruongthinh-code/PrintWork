@@ -97,7 +97,7 @@ namespace PrintWork.Desktop.Services
         public const int MaxExportBodyBytes = 256 * 1024;
         /// <summary>The server's own cap of role-mapping.json (up to 4,096 entries).</summary>
         public const int MaxRoleMappingBodyBytes = 1024 * 1024;
-        /// <summary>Actions that name their target in the path: an empty body or "{}".</summary>
+        /// <summary>Actions that name their target in the path: an empty body or "{}". A closed month adds 15 columns and as many sort levels, about 600 bytes.</summary>
         public const int MaxActionBodyBytes = 1024;
         public static readonly TimeSpan RequestReadTimeout = TimeSpan.FromSeconds(10);
         public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);

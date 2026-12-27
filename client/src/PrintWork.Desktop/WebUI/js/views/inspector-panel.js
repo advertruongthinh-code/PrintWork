@@ -6,6 +6,7 @@ import { requestConfirm, askText, showToast, openPopover, closePopover, popItem,
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import * as fields from "../core/order-fields.js";
 import { printerLabel } from "./orders-menus.js";
+import { exportOpen } from "./export-dialog.js";
 import { deliveryBlock } from "./delivery.js";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -168,7 +169,7 @@ export function initInspector(app) {
       return;
     }
     if (dirtyKeys().length && !stays) {
-      if (asking) return;
+      if (asking || exportOpen()) return; // over the export dialog nothing is asked: the order and its input stay here
       asking = true;
       const ok = await requestConfirm({ message: t("Office_DiscardConfirm"), danger: true });
       asking = false;

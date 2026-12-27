@@ -9,7 +9,6 @@ using System.Text.Json.Nodes;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Filtering;
 using PrintWork.Core.Services;
-using PrintWork.Desktop.Resources;
 
 namespace PrintWork.Desktop.Services
 {
@@ -168,7 +167,8 @@ namespace PrintWork.Desktop.Services
             return path[0] switch
             {
                 "reports" when method == "POST" && path.Length == 4 && path[3] == "finalize" => Json(201, CloseMonth(path[2])),
-                "reports" when method == "POST" && path.Length == 4 && path[3] == "xlsx" => ClosedXlsx(long.Parse(path[2], CultureInfo.InvariantCulture)),
+                "reports" when method == "POST" && path.Length == 4 && path[3] == "xlsx" => ClosedXlsx(long.Parse(path[2], CultureInfo.InvariantCulture), body),
+                "export-templates" when path.Length <= 2 => Templates(method, path.ElementAtOrDefault(1), body),
                 "admin" when method == "POST" && path.Length == 4 && path[3] == "revoke" => RevokeOne(long.Parse(path[2], CultureInfo.InvariantCulture)),
                 "catalogs" when method != "GET" || path.Length == 4 => Catalog(method, path, query, body),
                 _ => null,
@@ -254,15 +254,6 @@ namespace PrintWork.Desktop.Services
                 report.HasPostFinalizeChanges = true;
                 report.ChangedOrders += _changedOrders.Add((report.Id, orderId)) ? 1 : 0;
             }
-        }
-
-        private HttpResponseMessage ClosedXlsx(long id)
-        {
-            MonthlyReportRecord report = _reports.Find(r => r.Id == id) ?? throw new BridgeException(404, "not_found");
-            byte[] bytes = ClientXlsxExporter.BuildXlsxBytes(LiveReportExportService.BuildDocument(Month(report.YearMonth).LiveItems, (int)report.TotalOrders,
-                report.YearMonth, _me.RoleCode == "manager", DesktopLocalizationProvider.Instance, _me.DisplayName,
-                DateTimeOffset.FromUnixTimeMilliseconds(_nowMs))); // the file does not say who closed the month, or when
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
         }
 
         // ---- catalogs ------------------------------------------------------------------------------------------------

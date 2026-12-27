@@ -28,7 +28,7 @@ const filter = async (query, n) => {
   await app.key("Enter");
   await app.until(async () => (await count()) === n, query + " leaves " + n);
 };
-const exportOff = () => app.eval("document.getElementById('exportOrdersBtn').disabled");
+const exportOff = () => app.exportLocked();
 
 // The button reloads the page: for a moment there is no documentElement.
 for (const [name, path, lost, ready] of [

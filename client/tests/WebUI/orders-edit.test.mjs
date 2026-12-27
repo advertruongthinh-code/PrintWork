@@ -131,6 +131,19 @@ test("typing survives a refresh and scrolling out of the window; a click outside
   await app.until(async () => (await writes()).length === 1, "saved by the click");
 });
 
+test("rows that wait for the end of an edit are not replaced by the older ones when the filter is applied again", async () => {
+  await app.open({ rows: 60 });
+  const row = await draftOnScreen();
+  const other = (await app.orders()).rows.find((r) => r.status === "done");
+  await edit(row.id, "customer");
+  await app.control({ order: { id: other.id, customer_name: "Khac" }, event: "local.refresh", data: { scope: "orders", generation: 99 } });
+  await app.until(() => app.eval("import('/js/core/store.js').then(({ store }) => store.rows.some((r) => r.id === " + other.id + " && r.customer === 'Khac'))"), "read again");
+  await app.eval("(() => { const n = document.getElementById('ordersSearch'); n.value = '" + other.code + "'; n.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); return true; })()");
+  await app.key("Escape");
+  const seen = await app.until(async () => { const x = await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-id=\"" + other.id + "\"] td[data-col-key=\"customer\"]'), (n) => n.textContent)"); return x.length ? x : null; }, "the other row");
+  assert.deepEqual(seen, ["Khac"]);
+});
+
 test("a wrong size is refused before any request and the form stays", async () => {
   await app.open({ rows: 60 });
   await app.click("#ordersColsBtn");
@@ -176,7 +189,7 @@ test("the saved row shows at once, from the answer of the save", async () => {
   await app.until(async () => (await writes()).length === 1, "saved");
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(await app.eval("document.querySelector('" + cell(row.id, "customer") + "').textContent"), "Hien ngay");
-  assert.equal(await app.eval("document.getElementById('exportOrdersBtn').disabled"), true); // until Core announces the new snapshot
+  assert.equal(await app.exportLocked(), true); // until Core announces the new snapshot
 });
 
 const CATALOGS = {

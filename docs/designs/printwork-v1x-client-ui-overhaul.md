@@ -74,7 +74,7 @@ Không còn câu hỏi mở ở Giai đoạn 1; toàn bộ quyết định kiế
 
 * **Given**: Mọi bảng trong `PrintWork.Desktop` không còn cột checkbox.
 * **When**: Người dùng chọn dòng bằng `Click`, `Ctrl+Click`, `Shift+Click`, `Ctrl+A`, phím điều hướng; sau đó sửa hàng loạt trong `OrderInspectorView` hoặc bấm Xuất Excel.
-* **Then**: Chuột phải giữ nguyên vùng chọn; bấm `Esc` hoặc bấm vào vùng trống dưới bảng để bỏ chọn; sửa hàng loạt áp dụng qua footer của `OrderInspectorView`; Xuất Excel xuất đúng các dòng đang chọn (hoặc toàn bộ dòng đang lọc/sắp xếp nếu chưa chọn dòng nào, không bao gồm dòng `New Record`).
+* **Then**: Chuột phải giữ nguyên vùng chọn; bấm `Esc` hoặc bấm vào vùng trống dưới bảng để bỏ chọn; sửa hàng loạt áp dụng qua footer của `OrderInspectorView`; Xuất Excel xuất đúng các dòng đang chọn (hoặc toàn bộ dòng đang lọc/sắp xếp nếu chưa chọn dòng nào, không bao gồm dòng `New Record`). **Từ Client v2 (thẻ `#223`, 2026-12-27):** Xuất Excel mở hộp chọn mẫu và cột; từ hai dòng đang chọn thì mặc định xuất các dòng đó, còn lại là toàn bộ dòng đang lọc, đổi được trong hộp (xem [webui](printwork-client-v2-webui.md)).
 
 ### CUJ 3: Lọc bảng lệnh bằng menu tiêu đề cột và nhận diện bằng Badge trạng thái
 

@@ -13,7 +13,7 @@ import { PRINTER_MATERIALS, PRINTER_WIDTH_MM, writeOrder, writeBatch } from "./o
 import * as workshop from "./workshop.mjs";
 import { projectOrders } from "../../../src/PrintWork.Desktop/WebUI/js/gh-filter-engine.js";
 import { projectOrder, generateOffice2000, detailFor, OFFICE_PRINTERS, OFFICE_MATERIALS, OFFICE_POST } from "./office-data.mjs";
-import { createAdminMock } from "./admin-data.mjs";
+import { createAdminMock, goodColumns } from "./admin-data.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..", "..");
@@ -51,6 +51,9 @@ let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-1
 const streams = new Set();
 let early = null; // events that wait, as in LocalWebHost, while the Office page has no stream; null on the other pages
 const layouts = new Map();
+const loadedRows = new Map(); // load id -> the revision of each order it brought: an export names only those, as in Core
+let loadNo = 0;
+const templates = new Map(); // export templates per account, kept across page loads as the server does
 let documentNo = 0; // one id per served page, so a late save of the page before is refused as the host does
 let held = null; // while set, GET routes, update/check and the end of update/start wait for it
 let release = () => {};
@@ -151,9 +154,11 @@ function listResponse(orders, all) {
   });
   const unsynced = Boolean(office.faults.unsynced);
   const complete = !truncated && !unsynced;
+  const loadId = complete ? (all ? "orders-" : "order-statistics-") + ++loadNo + "-" + office.generation : null;
+  if (complete) loadedRows.set(loadId, new Map(rows.map((r) => [r.id, r.revision])));
   const names = office.faults.catalogs ? { catalogs_unavailable: true } : {};
   if (office.faults.catalogs) rows.forEach((r) => Object.assign(r, { printer: null, material: null, finishes: [] }));
-  return { ...names, load_id: complete ? (all ? "orders-" : "order-statistics-") + office.generation : null, generation: office.generation, complete, truncated, unsynced, rows };
+  return { ...names, load_id: loadId, generation: office.generation, complete, truncated, unsynced, rows };
 }
 const push = (event, data) => {
   const text = "event: " + event + "\ndata: " + JSON.stringify(data || {}) + "\n\n";
@@ -205,6 +210,14 @@ const LAYOUT_KEYS = {
 const TABLE_IDS = ["orders", "calendar-agenda", "report-items", "report-snapshots", "archive-list", "archive-orders", "catalog-printers", "catalog-finishes", "sessions", "ad-mapping"];
 const PANE_DEFAULTS = { sidebar_closed_groups: [], calendar_layout: { mode: "month", split_dir: "top", left_size: null, hidden: "none" }, reports_layout: { snap_open: true, split_dir: "bottom", snap_size: 192, charts_open: false }, catalog_layout: { split_dir: "top", top_size: 58, hidden: "none" } };
 
+// Limits of one export template, as server/src/routes/export_templates.rs.
+const KEY = /^[A-Za-z0-9_]{1,32}$/;
+const plainText = (v, max) => typeof v === "string" && v.length <= max && !/\p{Cc}/u.test(v);
+const uniqueKeys = (list) => Array.isArray(list) && list.length <= 32 && list.every((k) => KEY.test(k)) && new Set(list).size === list.length;
+const goodTemplate = (b) => plainText(b.name, 200) && b.name.trim().length >= 1 && b.name.trim().length <= 60 && KEY.test(b.screen) && plainText(b.filter, 2000) &&
+  (b.scope === null || KEY.test(b.scope)) && Array.isArray(b.sort) && uniqueKeys(b.sort.map((s) => s.key)) && b.sort.every((s) => ["asc", "desc"].includes(s.dir)) &&
+  uniqueKeys(b.columns) && b.columns.length >= 1;
+
 const documentId = () => String(documentNo).padStart(32, "0");
 async function officeApi(req, res, path, url) {
   const role = office.actor ? office.actor.role : "coordinator";
@@ -223,6 +236,7 @@ async function officeApi(req, res, path, url) {
     if (load && load.status && load.times-- > 0) return send(res, load.status, { error_code: load.error_code, message: "Err_" + load.error_code });
   }
   if (path === "/local/api/order-statistics") {
+    if (url.search === "?open=1") return send(res, 200, listResponse(office.orders.filter((o) => o.status === "pending")));
     const from = url.searchParams.get("from");
     const through = url.searchParams.get("through");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from || "") || !/^\d{4}-\d{2}-\d{2}$/.test(through || "") || from > through) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
@@ -302,8 +316,42 @@ async function officeApi(req, res, path, url) {
     return send(res, 204, "");
   }
   if (path === "/local/api/exports/xlsx") {
-    office.writes.push({ method: req.method, path, body: await readBody(req) });
-    return send(res, 200, { saved: false });
+    const body = await readBody(req);
+    office.writes.push({ method: req.method, path, body });
+    const fault = office.faults.export; // {status, error_code, times} or {cancelled: true}: the save dialog of Windows was closed
+    if (fault && fault.status && fault.times-- > 0) return send(res, fault.status, { error_code: fault.error_code, message: "Err_" + fault.error_code });
+    if (!String(body.load_id).endsWith("-" + office.generation)) return send(res, 409, { error_code: "stale_view", message: "Err_stale_view" });
+    if (!goodColumns("orders", body.columns, role) || !Array.isArray(body.rows) || !body.rows.length) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
+    const held = loadedRows.get(body.load_id);
+    if (!held || body.rows.some((r) => !held.has(r.id))) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
+    if (body.rows.some((r) => held.get(r.id) !== r.revision)) return send(res, 409, { error_code: "stale_view", message: "Err_stale_view" });
+    return send(res, 200, { saved: !(fault && fault.cancelled) });
+  }
+  // faults.templates and faults.template_save: {status, error_code, delay_ms}, stored: the save is written and only its answer is lost.
+  // faults.old_templates: a server without them.
+  const template = /^\/local\/api\/export-templates(?:\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))?$/i.exec(path);
+  if (template) {
+    if (role === "operator") return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
+    const body = await readBody(req);
+    if (req.method !== "GET") office.writes.push({ method: req.method, path, body });
+    const fault = office.faults[req.method === "GET" ? "templates" : "template_save"];
+    if (fault && fault.delay_ms) await new Promise((r) => setTimeout(r, fault.delay_ms));
+    const refuse = () => send(res, fault.status, { error_code: fault.error_code, message: "Err_" + fault.error_code });
+    if (fault && fault.status && !fault.stored) return refuse();
+    if (office.faults.old_templates) return send(res, 200, { supported: false, templates: [] });
+    const account = office.actor.username;
+    const list = templates.get(account) || [];
+    if (req.method !== "GET") {
+      const at = list.findIndex((x) => x.id === template[1].toLowerCase());
+      if (req.method === "DELETE") templates.set(account, list.filter((x, i) => i !== at));
+      else {
+        if (!goodTemplate(body) || (at < 0 && list.length >= 50)) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
+        const kept = Object.assign({ id: template[1].toLowerCase() }, body, { name: body.name.trim() });
+        templates.set(account, at < 0 ? list.concat([kept]) : list.map((x, i) => (i === at ? kept : x)));
+      }
+    }
+    if (fault && fault.stored) return refuse();
+    return send(res, 200, { supported: true, templates: templates.get(account) || [] });
   }
   if (path === "/local/api/orders" && req.method === "POST") {
     const body = await readBody(req);
@@ -558,6 +606,7 @@ const server = http.createServer(async (req, res) => {
     if (c.update) office.update = c.update; // fields over GET update/status
     if (c.dropzone) office.dropzone = c.dropzone;
     if (c.picked) office.picked = c.picked; // {rejected: [{rel_path, reason}]}: what the file dialog leads to
+    if (c.templates) templates.set(office.actor.username, c.templates);
     if (c.duplicates) office.duplicates = c.duplicates;
     if (c.event === "session_revoked") office.signedOut = true;
     if (c.signed_out) Object.assign(office, { signedOut: true, noPage: true }); // the first load after it brings nothing
@@ -589,7 +638,7 @@ const server = http.createServer(async (req, res) => {
     resetOffice(off[1], off[2], url.searchParams.get("theme"), url);
     documentNo++;
     early = [];
-    if (!url.searchParams.has("keepLayout")) { layouts.clear(); workshop.clearQueues(); }
+    if (!url.searchParams.has("keepLayout")) { layouts.clear(); templates.clear(); workshop.clearQueues(); }
     if (url.searchParams.has("rows")) office.orders = generateOffice2000(undefined, undefined, Number(url.searchParams.get("rows")));
     if (office.actor.role === "operator") workshop.giveWork(office, Number(url.searchParams.get("cards")));
     if (/^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("today") || "")) office.today = url.searchParams.get("today");

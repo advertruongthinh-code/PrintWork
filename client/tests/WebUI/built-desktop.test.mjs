@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { inflateRawSync } from "node:zlib";
 import { launch, startDesktop } from "./harness/browser.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url));
@@ -37,6 +38,21 @@ async function filter(query) {
 }
 // The bridge announces rows after a write: wait until the page shows its latest set, or a click can land on a bar being redrawn.
 const settled = () => page.until("(async () => { const { store, call } = await import('/js/core/store.js'); const now = await call('GET', '/local/api/orders'); return now.data.generation === store.snapshotGeneration; })()");
+// The rows of the first sheet, read from the zip by its central directory.
+function sheetRows(path) {
+  const zip = readFileSync(path);
+  let at = zip.readUInt32LE(zip.lastIndexOf("PK\x05\x06") + 16);
+  while (zip.readUInt32LE(at) === 0x02014b50) {
+    const [size, nameLength, extra, comment, local] = [zip.readUInt32LE(at + 20), zip.readUInt16LE(at + 28), zip.readUInt16LE(at + 30), zip.readUInt16LE(at + 32), zip.readUInt32LE(at + 42)];
+    if (zip.toString("utf8", at + 46, at + 46 + nameLength) === "xl/worksheets/sheet1.xml") {
+      const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+      const xml = inflateRawSync(zip.subarray(start, start + size)).toString("utf8");
+      return Array.from(xml.matchAll(/<row .*?<\/row>/gs), ([row]) => Array.from(row.matchAll(/<c [^>]*?(?:\/>|>(.*?)<\/c>)/gs), (c) => (c[1] || "").replace(/<[^>]*>/g, "")));
+    }
+    at += 46 + nameLength + extra + comment;
+  }
+  throw new Error("No sheet in " + path);
+}
 const expected = (id) => {
   assert.ok(required.includes("query:" + id), "not a required case: " + id);
   return fixture.cases.find((c) => c.id === id);
@@ -65,14 +81,61 @@ test("the table shows every order and one filter gives its stored result", async
   assert.deepEqual(await rowIds(), c.expected_ids);
 });
 
-test("nothing to export: the button is off and the bridge refuses the request", async () => {
+test("nothing to export: the dialog locks its button and the bridge refuses the request", async () => {
   await filter("khong-co-lenh-nay");
   await count(0);
-  assert.equal(await page.run(() => document.getElementById("exportOrdersBtn").disabled), true);
+  await page.click("#exportOrdersBtn");
+  assert.equal(await page.run(() => document.getElementById("xlGoBtn").disabled), true);
+  await page.key("Escape");
   const { data } = await api("GET", "orders");
   const res = await api("POST", "exports/xlsx", { load_id: data.load_id, scope: "filtered", rows: [], selected_ids: [], columns: ["code"] });
   assert.deepEqual([res.status, res.data.error_code], [400, "validation_failed"]);
   await filter("");
+});
+
+test("the export dialog writes a real file of the filtered orders, and a template is saved, read back and deleted", async () => {
+  const c = expected("status-ready");
+  await filter(c.query);
+  await count(c.expected_ids.length);
+  const open = async () => { await page.click("#exportOrdersBtn"); await page.until("document.querySelector('#xlTpls [data-xl-tpl]') && !document.getElementById('xlMineLoading')"); };
+  const isClosed = "document.getElementById('xlModal').classList.contains('hidden')";
+  await open();
+  await page.click('[data-xl-tick="qty"]'); // not a column of the table as it stands
+  await page.click("#xlSaveBtn");
+  await page.type("Mau that");
+  await page.key("Enter");
+  await page.until("!document.getElementById('xlName') && document.querySelector('[data-xl-more]')");
+  const saved = (await api("GET", "export-templates")).data;
+  assert.deepEqual([saved.supported, saved.templates.length], [true, 1]);
+  const [own] = saved.templates;
+  assert.deepEqual([own.name, own.screen, own.scope, own.filter], ["Mau that", "orders", "all_server", c.query]);
+  assert.ok(own.columns.includes("qty"));
+
+  const heads = await page.run(() => Array.from(document.querySelectorAll("#xlPrev th"), (n) => n.textContent));
+  await page.click("#xlGoBtn");
+  await page.until(isClosed);
+  const files = readdirSync(browser.host.temp, { recursive: true }).filter((f) => f.endsWith(".xlsx"));
+  assert.equal(files.length, 1);
+  const rows = sheetRows(join(browser.host.temp, files[0]));
+  assert.deepEqual(rows[0], heads);
+  assert.equal(heads.length, own.columns.length);
+  assert.deepEqual(rows.slice(1).map((r) => r[own.columns.indexOf("code")]), c.expected_ids.map((id) => fixture.orders.find((o) => o.id === id).code));
+
+  await filter("");
+  await count(fixture.orders.length);
+  await open();
+  await page.click('[data-xl-tpl="' + own.id + '"]'); // brings its filter back
+  await count(c.expected_ids.length);
+  await page.click('[data-xl-more="' + own.id + '"]');
+  await page.click("#sharedPopover .pw-ico-danger");
+  await page.click("#pwConfirmCard .btn-danger");
+  await page.until("!document.querySelector('[data-xl-more]')");
+  assert.deepEqual((await api("GET", "export-templates")).data.templates, []);
+  await page.click('[data-xl-tpl="table"]');
+  await page.key("Escape");
+  await page.until(isClosed);
+  await filter("");
+  await count(fixture.orders.length);
 });
 
 test("an inline edit against a changed order shows both versions and keeps the choice", async () => {

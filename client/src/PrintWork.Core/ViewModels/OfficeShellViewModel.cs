@@ -1704,11 +1704,7 @@ namespace PrintWork.Core.ViewModels
             IsBusy = true;
             try
             {
-                var req = new ExportXlsxRequest
-                {
-                    Filters = new OrderListQuery(),
-                    Labels = LocalizationKeys.BuildExportLabels(_loc),
-                };
+                var req = new MonthlyXlsxRequest { Labels = LocalizationKeys.BuildExportLabels(_loc) };
                 await _apiClient.ExportMonthlyXlsxToFileAsync(reportId, req, destinationPath, ct);
                 StatusMessage = _loc.Get(LocalizationKeys.MsgExportSuccess);
                 return true;

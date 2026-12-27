@@ -23,7 +23,7 @@ const blank = (x) => x === null || x === undefined || x === "";
 export function createTable(o) {
   // o: {wrap, table, thead, tbody, marquee, cols (array, mutated in place), rowId, cell(row, col) -> {t, c} or {k, c, make(td)},
   //     sortValue(row, key), groupLabel(row, key), groupNode(group, key, collapsed) -> Node, label(col), readOnlyCols, filteredKeys(),
-  //     onSelect(ids, anchorId, live), onOpen(row, colKey), onHeaderMenu(col, btn), onColumnFilter(col, btn), onGroupMenu(group, btn),
+  //     onSelect(ids, anchorId, live, gone: rows left the table, nobody chose), onOpen(row, colKey), onHeaderMenu(col, btn), onColumnFilter(col, btn), onGroupMenu(group, btn),
   //     onSort(), onLayout(), onBeforeChange(), onEditKey(e), emptyText, gridLabel}
   const sel = new Set();
   let anchor = null;
@@ -385,7 +385,7 @@ export function createTable(o) {
     const shown = new Set(view.map(o.rowId));
     const before = sel.size;
     sel.forEach((id) => { if (!shown.has(id)) sel.delete(id); });
-    if (sel.size !== before) o.onSelect(Array.from(sel), anchor, false);
+    if (sel.size !== before) o.onSelect(Array.from(sel), anchor, false, true);
   }
 
   // ---------- Selection ----------
@@ -714,7 +714,7 @@ export function createTable(o) {
     },
     setMatch(match) {
       if (edit) {
-        edit.late = [source, match];
+        edit.late = [edit.late ? edit.late[0] : source, match];
         return;
       }
       matchAt = match;
@@ -737,9 +737,10 @@ export function createTable(o) {
       else sorts[at].dir = dir;
       resort();
     },
-    clearSorts() {
+    clearSorts: () => api.setSorts([]),
+    setSorts(list) {
       o.onBeforeChange();
-      sorts = [];
+      sorts = list.map((s) => ({ key: s.key, dir: s.dir }));
       resort();
     },
     setGroup(key) {
@@ -802,6 +803,7 @@ export function createTable(o) {
     get sorts() { return sorts.slice(); },
     get groupBy() { return groupKey; },
     get view() { return view; },
+    get late() { return Boolean(edit && edit.late); }, // newer rows wait for the end of the edit
     get selected() { return Array.from(sel); },
     select,
     selectAll,

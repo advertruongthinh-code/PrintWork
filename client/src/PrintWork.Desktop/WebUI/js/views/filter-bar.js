@@ -75,11 +75,12 @@ export function createFilterBar(o) {
     return counts;
   }
   // People search and see the labels; the engine maps them to the row's keys.
+  const map = (keys, label) => ({ __proto__: null, ...Object.fromEntries(Object.keys(keys).map((k) => [k, label(k)])) }); // "constructor" is a value like any other
   const labels = {
-    status: Object.fromEntries(Object.keys(STATUS_META).map((k) => [k, t(STATUS_META[k].key)])),
-    zone: Object.fromEntries(Object.keys(ZONE_KEYS).map((k) => [k, zoneLabel(k)])),
-    ds923: Object.fromEntries(Object.keys(NAS_KEYS).map((k) => [k, nasLabel("ds923", k)])),
-    ds918: Object.fromEntries(Object.keys(NAS_KEYS).map((k) => [k, nasLabel("ds918", k)]))
+    status: map(STATUS_META, (k) => t(STATUS_META[k].key)),
+    zone: map(ZONE_KEYS, zoneLabel),
+    ds923: map(NAS_KEYS, (k) => nasLabel("ds923", k)),
+    ds918: map(NAS_KEYS, (k) => nasLabel("ds918", k))
   };
   // Every column of the table can be asked for; free text searches the visible ones only.
   const compileOpts = () => ({ todayIso: store.todayIso, actor: store.user, labels, allowedFields: cols.map((c) => c.key), visibleFields: cols.filter((c) => c.visible).map((c) => c.key) });
@@ -198,6 +199,31 @@ export function createFilterBar(o) {
     if ($(o.id + "FilterError")) closePopover();
   }
 
+  // A typed key ("draft") reads as its label; the query keeps the key.
+  function valueText(tk, v) {
+    const op = v.op && v.op !== "=" && v.op !== ".." ? v.op : "";
+    const text = serialize([{ kind: "field", mod: "", fieldToken: "", valueType: tk.valueType, values: [v] }]).slice(1);
+    const shown = op && text.indexOf(op) === 0 ? text.slice(op.length) : text;
+    return { shown, label: v.mode === "exact" ? valueLabel(tk.colKey, v.value) : v.mode === "contains" && ((labels[tk.colKey] && labels[tk.colKey][norm(v.value)]) || v.value) };
+  }
+  // The conditions as a sentence, for the export dialog.
+  function tokenWords(tk) {
+    if (tk.kind === "plain") return t("Export_WordText", tk.value);
+    const name = o.label(tk.colKey);
+    if (tk.mod === "no") return t("Export_WordNo", name);
+    if (tk.mod === "has") return t("Export_WordHas", name);
+    const values = tk.values.map((v) => {
+      const { shown, label } = valueText(tk, v);
+      const next = /^@today\.\.@today\+(\d+)$/i.exec(shown);
+      const said = next ? t("Export_WordNextDays", next[1]) : { __proto__: null, "@me": t("Export_WordMe"), "@week": t("Export_WordWeek"), "@today": t("Export_WordToday") }[shown.toLowerCase()] || label || shown;
+      const side = tk.valueType === "date" && { "<": "Export_WordBefore", ">": "Export_WordAfter" }[v.op];
+      return side ? t(side, said) : (v.op && v.op !== "=" && v.op !== ".." ? v.op + " " : "") + said;
+    }).join(", ");
+    if (tk.mod === "neg") return t("Export_WordNot", name, values);
+    return tk.valueType === "date" && /^[<>]$/.test(tk.values[0].op || "") ? name + " " + values : name + ": " + values;
+  }
+  const words = () => tokens.reduce((text, tk, i) => (tk.kind === "op" ? text : text + (!i ? "" : tokens[i - 1].op === "OR" ? " " + t("Export_WordOr") + " " : "; ") + tokenWords(tk)), "");
+
   function renderChips() {
     closeChipInput(); // before the clear: taking the focused field away fires its blur
     const host = clear(part("FilterChips"));
@@ -232,10 +258,7 @@ export function createFilterBar(o) {
           const vals = el("span", "gh-fchip-vals");
           tk.values.forEach((v, i) => {
             if (i) vals.appendChild(el("span", "gh-fchip-sep", ","));
-            const text = serialize([{ kind: "field", mod: "", fieldToken: "", valueType: tk.valueType, values: [v] }]).slice(1);
-            const shown = op && text.indexOf(op) === 0 ? text.slice(op.length) : text;
-            // A typed key ("draft") reads as its label; the query keeps the key.
-            const label = v.mode === "exact" ? valueLabel(tk.colKey, v.value) : v.mode === "contains" && ((labels[tk.colKey] && labels[tk.colKey][norm(v.value)]) || v.value);
+            const { shown, label } = valueText(tk, v);
             if (tk.colKey === "status") vals.appendChild(dot(Object.keys(labels.status).find((k) => norm(k) === norm(v.value) || norm(labels.status[k]) === norm(v.value))));
             vals.appendChild(el("span", /^@/.test(shown) ? "gh-fchip-const" : null, label || shown));
           });
@@ -585,6 +608,8 @@ export function createFilterBar(o) {
     get notApplied() { return notApplied; },
     filteredKeys: () => new Set(tokens.filter((tk) => tk.kind === "field").map((tk) => tk.colKey)),
     compile: compileFilter,
+    commit: commitInput, // the typed text, as Enter does
+    words,
     apply: applyFilter,
     refresh: () => setTokens(tokens), // the visible columns changed
     openColumnFilter,

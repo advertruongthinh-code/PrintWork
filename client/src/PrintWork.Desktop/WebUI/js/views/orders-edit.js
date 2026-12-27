@@ -15,7 +15,7 @@ const dueIsoOf = (sec) => (sec === null ? "" : isoFromMs(sec * 1000));
 const KEYS = Object.keys(FIELDS);
 const columnOf = (key) => (key === "width" || key === "height" ? "dims" : key);
 
-// ctx: {table, label(colKey), isManager(), focusTable(), onSaved(id), onStale(id): the row on screen is behind the server}
+// ctx: {table, label(colKey), isManager(), held(): a dialog covers the table, so no row may open, focusTable(), onSaved(id), onStale(id): the row on screen is behind the server}
 export function createRowEditor(ctx) {
   let cur = null; // {id, code, published, revision, base, form, col, tr}
   let turn = 0;
@@ -166,9 +166,9 @@ export function createRowEditor(ctx) {
       if (first.select) first.select();
     }
   }
-  // The form of a failed save comes back in place; while another row is open it waits in a line that names its order.
+  // The form of a failed save comes back in place; while another row is open, or a dialog, it waits in a line that names its order.
   function reopen(s, why) {
-    if (cur) keep(s, why); else begin(s);
+    if (cur || ctx.held()) keep(s, why); else begin(s);
   }
   function keep(s, why) {
     const key = "unsaved-" + s.id;
@@ -184,7 +184,7 @@ export function createRowEditor(ctx) {
     const mine = ++turn;
     if (!store.catalogs) await loadCatalogs();
     const res = await call("GET", API.order(row.id));
-    if (mine !== turn) return;
+    if (mine !== turn || ctx.held()) return;
     if (!res.ok) { showToast(errorText(res)); return; }
     const o = res.data.order;
     if (o.status !== "pending") { showToast(t("Err_order_immutable_in_status")); return; }
@@ -224,6 +224,7 @@ export function createRowEditor(ctx) {
     let reason = given || { reason_code: null, reason_text: null };
     if (s.published && !ctx.isManager() && !reason.reason_code) {
       reason = await requestConfirm({ message: t("Office_SaveConfirm", s.code), reasonGroup: changed.indexOf("printer") >= 0 ? "change_printer" : "edit", requireReason: true });
+      if (document.activeElement === document.body) ctx.focusTable(); // what had the focus was drawn anew under the question
       if (!reason) {
         reopen(s);
         return;

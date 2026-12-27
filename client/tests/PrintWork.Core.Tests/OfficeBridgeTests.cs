@@ -990,7 +990,7 @@ namespace PrintWork.Core.Tests
             long draft = Id(list.GetProperty("rows").EnumerateArray().First(r => r.GetProperty("status").GetString() == "draft"));
             string target = Path.Combine(_tmp.Path, "draft.xlsx");
             _native.PickSavePath = _ => Task.FromResult<string?>(target);
-            await SendAsync("POST", "exports/xlsx", Export(list, new[] { "code", "ds923", "ds918" }, "selection", draft), 200);
+            await SendAsync("POST", "exports/xlsx", Export(list, new[] { "code", "customer", "status", "ds923", "ds918" }, "selection", draft), 200);
             using var zip = System.IO.Compression.ZipFile.OpenRead(target);
             string text = string.Concat(zip.Entries.Where(e => e.Name.EndsWith(".xml", StringComparison.Ordinal)).Select(e =>
             {
@@ -1011,11 +1011,11 @@ namespace PrintWork.Core.Tests
             await SendAsync("POST", "exports/xlsx", Export(list, "selection"), 400);
             await SendAsync("POST", "exports/xlsx", Export(list, "selection", 999999), 400);
             await SendAsync("POST", "exports/xlsx", Export(list, "filtered", first), 400);
-            await SendAsync("POST", "exports/xlsx", Export(list, columns: new[] { "code", "nope" }), 400);
-            await SendAsync("POST", "exports/xlsx", Export(list, columns: new[] { "code", "zone" }), 403);
+            await SendAsync("POST", "exports/xlsx", Export(list, columns: new[] { "code", "customer", "status", "nope" }), 400);
+            await SendAsync("POST", "exports/xlsx", Export(list, columns: new[] { "code", "customer", "status", "zone" }), 403);
             string loadId = list.GetProperty("load_id").GetString()!;
             var row = new { id = first, revision = Revision(list.GetProperty("rows")[0]) };
-            object Body(string id, params object[] rows) => new { load_id = id, scope = "filtered", rows, selected_ids = Array.Empty<long>(), columns = new[] { "code" } };
+            object Body(string id, params object[] rows) => new { load_id = id, scope = "filtered", rows, selected_ids = Array.Empty<long>(), columns = new[] { "code", "customer", "status" } };
             await SendAsync("POST", "exports/xlsx", Body(loadId), 400);
             await SendAsync("POST", "exports/xlsx", Body(loadId, row, row), 400);
             Assert.Equal("stale_view", (await SendAsync("POST", "exports/xlsx", Body(loadId, new { row.id, revision = row.revision + 1 }), 409)).GetProperty("error_code").GetString());
@@ -1507,7 +1507,7 @@ namespace PrintWork.Core.Tests
 
         private async Task<JsonElement> FirstRowAsync(string status) => (await RowsAsync(status))[0];
 
-        private static object Export(JsonElement list, string scope = "filtered", params long[] selected) => Export(list, new[] { "code", "area", "due" }, scope, selected);
+        private static object Export(JsonElement list, string scope = "filtered", params long[] selected) => Export(list, new[] { "code", "customer", "status", "area", "due" }, scope, selected);
 
         private static object Export(JsonElement list, string[] columns, string scope = "filtered", params long[] selected) => new
         {

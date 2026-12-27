@@ -13,7 +13,8 @@ const selectedCount = () => app.eval("Number(document.getElementById('exportOrde
 const heads = () => app.eval("Array.from(document.querySelectorAll('#ordersThead th[data-col-key]')).map((th) => th.dataset.colKey)");
 const exportBody = async () => {
   await app.click("#exportOrdersBtn");
-  const writes = await app.until(async () => { const w = (await app.control({})).writes.filter((x) => x.path.endsWith("/exports/xlsx")); return w.length ? w : null; }, "export request");
+  await app.click("#xlGoBtn");
+  const writes = await app.until(async () => { const w = (await app.control({})).writes.filter((x) => x.path.endsWith("/exports/xlsx")); return w.length && (await app.eval("document.getElementById('xlModal').classList.contains('hidden')")) ? w : null; }, "export request");
   return writes[writes.length - 1].body;
 };
 
@@ -30,7 +31,7 @@ for (const n of [0, 199, 200, 201, 1999, 2000, 2001]) {
       return;
     }
     if (n === 2001) {
-      assert.equal(await app.eval("document.getElementById('exportOrdersBtn').disabled"), true); // cut off at 2,000: export stays locked
+      assert.equal(await app.exportLocked(), true); // cut off at 2,000: export stays locked
       return;
     }
     await app.key("Escape"); // the page opens with its first order selected
@@ -352,16 +353,17 @@ test("the period menu counts what it holds, names each period short and takes tw
   const items = await app.eval("Array.from(document.querySelectorAll('#sharedPopover [data-scope]'), (n) => [n.dataset.scope, (n.querySelector('.pop-item-desc') || {}).textContent || '', Number(n.querySelector('.pop-item-count').textContent)])");
   const today = await todayIso(); // 2026-12-16
   assert.deepEqual(items.map((x) => [x[0], x[1]]), [["today", "16/12/2026"], ["current_week", "14/12 \u2013 20/12"], ["current_month", "01/12 \u2013 31/12/2026"],
-    ["current_quarter", await T("Office_QuarterFormat", 4, 2026)], ["all_server", ""]]);
+    ["current_quarter", await T("Office_QuarterFormat", 4, 2026)], ["open", await T("Office_Scope_OpenDesc")], ["all_server", ""]]);
   const day = (ms) => new Date(ms + 7 * 3600e3).toISOString().slice(0, 10);
-  const rows = (await app.orders()).rows.map((r) => (r.status === "done" ? r.doneAt_sort && day(r.doneAt_sort) : r.received_sort));
-  assert.deepEqual([items[0][2], items[1][2], items[4][2]], [rows.filter((d) => d === today).length, rows.filter((d) => d && d >= "2026-12-14" && d <= "2026-12-20").length, 200]);
+  const loaded = (await app.orders()).rows;
+  const rows = loaded.map((r) => (r.status === "done" ? r.doneAt_sort && day(r.doneAt_sort) : r.received_sort));
+  assert.deepEqual([items[0][2], items[1][2], items[4][2], items[5][2]], [rows.filter((d) => d === today).length, rows.filter((d) => d && d >= "2026-12-14" && d <= "2026-12-20").length, loaded.filter((r) => r.status !== "done" && r.status !== "cancelled").length, 200]);
   await app.click('#sharedPopover [data-scope="current_week"]');
   await app.until(() => app.eval(WRAP + ".dataset.loadedScope === 'current_week'"), "week");
   assert.equal(await app.eval("document.getElementById('ordersFilterBox').dataset.resultCount"), String(items[1][2])); // the count was right
   await app.click("#ordersScopeBtn");
   // A period that is not on screen as a whole has no count to show.
-  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#sharedPopover [data-scope]'), (n) => Boolean(n.querySelector('.pop-item-count')))"), [true, true, false, false, false]);
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#sharedPopover [data-scope]'), (n) => Boolean(n.querySelector('.pop-item-count')))"), [true, true, false, false, false, false]);
   assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#sharedPopover .pw-date-btn'), (n) => n.textContent)"), ["14/12/2026", "20/12/2026"]);
   // From after through: the two dates change places.
   await app.click("#sharedPopover .pw-date-btn");
@@ -410,14 +412,13 @@ test("the list of columns slides while a row is dragged", async () => {
 
 test("an export says how many orders it holds", async () => {
   await app.open({ rows: 60 });
-  await app.eval("(() => { const f = window.fetch; window.fetch = (u, o) => (String(u).includes('exports/xlsx') ? Promise.resolve(new Response('{\"saved\":true}', { status: 200, headers: { 'Content-Type': 'application/json' } })) : f(u, o)); return true; })()");
   const toast = (text) => app.until(async () => (await app.eval("document.getElementById('toastMsg').textContent")) === text, text);
   await app.key("Escape");
-  await app.click("#exportOrdersBtn");
+  await exportBody();
   await toast(await T("Office_ExportedRows", 60));
   await app.click('#ordersTbody tr[data-row-idx="1"] td[data-col-key="customer"]');
   await app.click('#ordersTbody tr[data-row-idx="3"] td[data-col-key="customer"]', { shift: true });
-  await app.click("#exportOrdersBtn");
+  await exportBody();
   await toast(await T("Office_ExportedPicked", 3));
 });
 

@@ -884,7 +884,7 @@ namespace PrintWork.Core.Services
 
         public Task ExportMonthlyXlsxToFileAsync(
             long reportId,
-            ExportXlsxRequest request,
+            MonthlyXlsxRequest request,
             string destinationPath,
             CancellationToken ct = default)
             => DownloadBinaryPostAsync($"/api/reports/monthly/{reportId}/xlsx", request, destinationPath, ct);
@@ -894,6 +894,16 @@ namespace PrintWork.Core.Services
             string destinationPath,
             CancellationToken ct = default)
             => DownloadBinaryPostAsync("/api/exports/xlsx", request, destinationPath, ct);
+
+        /// <summary>{"templates":[...]} of the signed-in account, as raw JSON: a newer server or client may use fields this one does not know.</summary>
+        public Task<JsonElement> GetExportTemplatesAsync(CancellationToken ct = default)
+            => SendAsync<JsonElement>(HttpMethod.Get, "/api/export-templates", null, includeAuth: true, ct);
+
+        public Task<JsonElement> PutExportTemplateAsync(Guid id, IReadOnlyDictionary<string, JsonElement> template, CancellationToken ct = default)
+            => SendAsync<JsonElement>(HttpMethod.Put, $"/api/export-templates/{id:D}", template, includeAuth: true, ct);
+
+        public Task<JsonElement> DeleteExportTemplateAsync(Guid id, CancellationToken ct = default)
+            => SendAsync<JsonElement>(HttpMethod.Delete, $"/api/export-templates/{id:D}", null, includeAuth: true, ct);
 
         public async Task<List<PrinterRecord>> ListPrintersAsync(CancellationToken ct = default)
             => (await SendAsync<CatalogListResponse<PrinterRecord>>(HttpMethod.Get, "/api/catalogs/printers", null, includeAuth: true, ct)).Items;
@@ -1334,7 +1344,7 @@ namespace PrintWork.Core.Services
 
         private async Task DownloadBinaryPostAsync(
             string relativeUrl,
-            ExportXlsxRequest body,
+            object body,
             string destinationPath,
             CancellationToken ct)
         {

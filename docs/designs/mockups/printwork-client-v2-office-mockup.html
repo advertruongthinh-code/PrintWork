@@ -1775,6 +1775,66 @@
   .toast.show { display: flex; pointer-events: none; } /* lets a click through to the bar under it, except on its button */
   .toast .btn { pointer-events: auto; }
 
+  /* ---------- Export dialog (Excel / CSV) ---------- */
+  .xl-card { max-width: 1200px; height: min(700px, calc(100vh - 32px)); display: flex; flex-direction: column; outline: none; }
+  .xl-head { height: 52px; padding: 0 12px 0 20px; display: flex; align-items: center; gap: 16px; flex-shrink: 0; border-bottom: 1px solid var(--border-hairline); }
+  .xl-title { margin: 0; font-size: 15px; font-weight: 650; white-space: nowrap; }
+  .xl-head .btn-icon { margin-left: auto; }
+  .xl-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 240px 320px minmax(0, 1fr); }
+  .xl-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .xl-pane + .xl-pane { border-left: 1px solid var(--border-hairline); }
+  .xl-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 8px; }
+  .xl-h { margin: 0; font-size: 12px; font-weight: 600; color: var(--ink-secondary); }
+  .xl-group { padding: 12px 10px 4px; }
+  .xl-tpl { display: flex; align-items: center; gap: 2px; border-radius: 8px; }
+  .xl-tpl .pop-item { flex: 1; min-width: 0; min-height: 30px; }
+  .xl-tpl .pop-item > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .xl-tpl .btn-icon { width: 26px; height: 26px; flex-shrink: 0; }
+  .xl-empty { margin: 0; padding: 2px 10px; font-size: 12px; line-height: 1.45; color: var(--ink-secondary); }
+  .xl-empty .btn { margin-top: 8px; }
+  .xl-save { padding: 10px 12px; border-top: 1px solid var(--border-hairline); display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
+  .xl-save .btn { justify-content: center; }
+  .xl-save label { font-size: 12px; font-weight: 600; }
+  .xl-save p { margin: 0; font-size: 12px; line-height: 1.45; color: var(--ink-secondary); }
+  .xl-save input { border-color: var(--ink-secondary); }
+  .xl-save .xl-err { color: var(--danger); }
+  .xl-save-btns { display: flex; gap: 8px; }
+  .xl-save-btns .btn { flex: 1; }
+  .xl-cols-head { padding: 12px 14px 6px; display: flex; flex-direction: column; gap: 4px; }
+  .xl-cols-head > div { display: flex; justify-content: space-between; }
+  .xl-cols-head p { margin: 0; font-size: 12px; line-height: 1.45; color: var(--ink-secondary); }
+  .xl-cols-head svg, .xl-lock svg { display: inline-block; vertical-align: -1px; }
+  .xl-col .col-pick-toggle { height: 26px; border-radius: 6px; }
+  .xl-col .col-pick-toggle > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .xl-col.is-off .col-pick-toggle { color: var(--ink-secondary); }
+  .xl-box { width: 15px; height: 15px; border-radius: 4px; border: 1px solid var(--ink-secondary); color: var(--focus-blue); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  [aria-checked="true"] > .xl-box { border-color: var(--focus-blue); background: var(--sel-bg); }
+  .is-locked .col-pick-toggle { cursor: default; }
+  .is-locked [aria-checked="true"] > .xl-box { border-color: var(--ink-secondary); background: transparent; color: var(--ink-secondary); }
+  .xl-lock { margin-left: auto; font-size: 11.5px; color: var(--ink-secondary); white-space: nowrap; flex-shrink: 0; }
+  .xl-move { display: inline-flex; flex-shrink: 0; }
+  .xl-move .btn-icon { width: 24px; height: 24px; }
+  .xl-info { padding: 12px 16px 10px; display: flex; flex-direction: column; gap: 5px; flex-shrink: 0; }
+  .xl-count { min-height: 30px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .xl-count strong { font-size: 15px; font-weight: 650; }
+  .xl-count strong + span { margin-left: 10px; font-size: 13px; color: var(--ink-secondary); }
+  .xl-info p { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--ink-secondary); max-width: 75ch; }
+  .xl-info p.xl-note { color: var(--ink-primary); }
+  .xl-info p.xl-warn { padding: 7px 10px; border-radius: 8px; background: var(--st-sync-bg); color: var(--st-sync-ink); }
+  .xl-prev-h { padding: 0 16px 6px; }
+  .xl-prev-wrap { flex: 1; min-height: 0; margin: 0 16px 14px; overflow: auto; border-radius: 8px; border: 1px solid var(--border-line); background: var(--bg-canvas); position: relative; }
+  .xl-prev { min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+  .xl-prev th, .xl-prev td { height: 32px; padding: 0 12px; max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; border-bottom: 1px solid var(--border-hairline); border-right: 1px solid var(--border-hairline); }
+  .xl-prev th { position: sticky; top: 0; background: var(--bg-canvas); font-weight: 600; color: var(--ink-secondary); }
+  .xl-prev .align-right { text-align: right; }
+  .xl-prev-msg { position: sticky; left: 0; padding: 40px 24px; text-align: center; font-size: 13px; line-height: 1.5; color: var(--ink-secondary); }
+  .xl-foot { min-height: 54px; padding: 0 16px 0 20px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-shrink: 0; border-top: 1px solid var(--border-hairline); }
+  .xl-why { margin: 0 auto 0 0; font-size: 12.5px; color: var(--ink-secondary); }
+  .xl-foot .seg-group { height: 30px; margin-right: 8px; }
+  .xl-foot .seg-btn { height: 26px; }
+  .xl-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  @media (max-width: 1100px) { .xl-body { grid-template-columns: 208px 300px minmax(0, 1fr); } }
+
   .hidden { display: none !important; }
 </style>
 </head>
@@ -2202,7 +2262,7 @@
                 <span class="btn-ico"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/></svg></span>
                 <span class="btn-txt">Chốt tháng</span>
               </button>
-              <button class="btn adaptive-btn btn-tb-neutral tone-excel btn-tb-rep-excel" id="repExportBtn" data-pop-trigger="1" data-tip="Xuất XLSX / CSV">
+              <button class="btn adaptive-btn btn-tb-neutral tone-excel btn-tb-rep-excel" id="repExportBtn" data-tip="Xuất Excel / CSV">
                 <span class="btn-ico ico-badge-wrap" id="repExportIcoWrap">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h2"/><path d="M14 13h2"/><path d="M8 17h2"/><path d="M14 17h2"/></svg>
                   <span class="ico-notif-badge badge-excel num hidden" id="repExportBadge">0</span>
@@ -2367,6 +2427,22 @@
 
 <!-- Popovers, Marquee, Tooltip, Toast -->
 <div class="popover" id="sharedPopover"></div>
+<div class="pw-modal-backdrop hidden" id="xlModal">
+  <div class="pw-modal-card xl-card" id="xlCard" role="dialog" aria-modal="true" aria-labelledby="xlTitle" tabindex="-1">
+    <div class="xl-head">
+      <h2 class="xl-title" id="xlTitle"></h2>
+      <span id="xlSrc" style="display:contents;"></span>
+      <button type="button" class="btn-icon" id="xlCloseBtn" data-tip="Đóng" data-kbd="Esc" aria-label="Đóng"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    </div>
+    <div class="xl-body">
+      <section class="xl-pane" aria-label="Mẫu xuất"><div class="xl-scroll" id="xlTpls"></div><div class="xl-save" id="xlSave"></div></section>
+      <section class="xl-pane" aria-label="Cột trong tệp"><div class="xl-cols-head" id="xlColsHead"></div><div class="xl-scroll" id="xlCols" role="group" aria-label="Cột trong tệp"></div></section>
+      <section class="xl-pane" aria-label="Lệnh sẽ xuất"><div class="xl-info" id="xlInfo"></div><h3 class="xl-h xl-prev-h" id="xlPrevH"></h3><div class="xl-prev-wrap" id="xlPrev" tabindex="0" role="region" aria-labelledby="xlPrevH"></div></section>
+    </div>
+    <div class="xl-foot" id="xlFoot"></div>
+    <div class="xl-sr" id="xlLive" aria-live="polite"></div>
+  </div>
+</div>
 <div class="pw-modal-backdrop hidden" id="pwConfirmModal" role="dialog" aria-modal="true" aria-labelledby="pwConfirmMsg">
   <div class="pw-modal-card" id="pwConfirmCard"></div>
 </div>
@@ -2463,6 +2539,10 @@
     { id: "o19", code: "PW-2612-019", version: 1, customer: "Bệnh viện Hoàn Khế", status: "ready", printer: "Mimaki JV150", material: "PP có keo", widthMm: 1200, heightMm: 2400, qty: 3, dimUnit: "mm", areaUnit: "m2", finishes: ["Cán màng mờ"], performer: "Trần Minh Bình", assignee: "Lê Thu Hà", received: "2026-12-08", dueDate: "2026-12-10", dueTime: "03:00 PM", updated: 1520, relPath: "2026-12/PW-2612-019_HoanKhe.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Bảng chỉ dẫn tầng 2", versions: ["v1 · PW-2612-019_HoanKhe.tif (08/12 08:58 AM)"], events: ["08:58 AM · Phát hành · Lê Thu Hà"] },
     { id: "o20", code: "PW-2611-245", version: 1, customer: "Showroom Ô tô Kiu", status: "done", printer: "Taimes T5", material: "Bạt không gân", widthMm: 3000, heightMm: 6000, qty: 1, dimUnit: "m", areaUnit: "m2", finishes: ["Chừa biên 5cm"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-11-25", dueDate: "2026-11-26", dueTime: "04:00 PM", doneAt: "26/11/2026 02:15 PM", updated: 1400, relPath: "2026-11/PW-2611-245_Kiu.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Đã bàn giao tháng trước", versions: ["v1 · PW-2611-245_Kiu.tif (25/11 09:00 AM)"], events: ["26/11 02:15 PM · Hoàn thành · Nguyễn Văn An"] }
   ];
+
+  [["020", "Tiệm giày Bốn Mùa", "Mimaki JV150", "PP có keo", 600, 1600, 5, "Trần Minh Bình", "01/12/2026 09:40 AM"], ["021", "Quán ăn Ba Miền", "Taimes T5", "Bạt Hiflex 3.2m", 3000, 4000, 1, "Nguyễn Văn An", "01/12/2026 10:25 AM"], ["022", "Nhà sách Trang Mới", "Mimaki JV150", "Decal sữa cán mờ", 1200, 1800, 3, "Trần Minh Bình", "01/12/2026 02:10 PM"], ["023", "Công ty An Khang", "Konica 512i", "Bạt không gân", 3200, 6000, 1, "Lê Quốc Cường", "01/12/2026 03:35 PM"], ["024", "Xưởng gỗ Mộc Lam", "Taimes T5", "Bạt không gân", 2400, 5000, 2, "Nguyễn Văn An", "01/12/2026 04:50 PM"]].forEach(([no, customer, printer, material, widthMm, heightMm, qty, performer, doneAt]) => ORDERS.push({ ...ORDERS[2], id: "x" + no, code: "PW-2612-" + no, customer, printer, material, widthMm, heightMm, qty, performer, doneAt, received: "2026-12-01", dueDate: "2026-12-01", dueTime: "05:00 PM", finishes: [], note: "" }));
+
+  [["198", "Tiệm trà Lá Sen", "Mimaki JV150", "PP có keo", 800, 2000, 2, "Trần Minh Bình", "2026-11-20", "2026-11-28", "ready"], ["231", "Công ty An Khang", "Taimes T5", "Bạt Hiflex 3.2m", 3000, 5000, 1, "Nguyễn Văn An", "2026-11-27", "2026-12-01", "ready"], ["240", "Phòng tranh Sắc Màu", "Konica 512i", "Bạt không gân", 3200, 4000, 1, "Lê Quốc Cường", "2026-11-28", "2026-12-01", "sync"]].forEach(([no, customer, printer, material, widthMm, heightMm, qty, performer, received, dueDate, status]) => ORDERS.push({ ...ORDERS[3], id: "y" + no, code: "PW-2611-" + no, customer, printer, material, widthMm, heightMm, qty, performer, received, dueDate, dueTime: "04:00 PM", status, note: "" }));
 
   const MONTHLY_REPORTS = [
     { id: "mr1", rev: "Rev 2 (Thủ công)", createdAt: "02/12/2026 08:30 AM", by: "Quản lý - Phạm Minh", orders: 42, areaM2: 418.5, div: "Khớp hoàn toàn", tone: "done", zone: "office_lan" },
@@ -3769,7 +3849,7 @@
     return `${d}/${m}`;
   }
   function isOverdue(o) {
-    return (o.status === "ready" || o.status === "sync") && o.dueDate && (o.dueDate < TODAY || (o.dueDate === TODAY && o.dueTime === "10:15 AM"));
+    return (o.status === "ready" || o.status === "sync") && o.dueDate && o.dueDate < TODAY;
   }
   function uncPath(o) {
     if (!o.relPath) return "";
@@ -4766,7 +4846,7 @@
       collapsedKey: "repItemsCollapsedGroups",
       selectedIdsKey: "repItemSelectedIds",
       anchorIdKey: "repItemAnchorId",
-      getSourceRows: () => ORDERS.filter((o) => o.status === "done"),
+      getSourceRows: () => repMonthRows(),
       render: () => renderReports()
     },
     archDetail: {
@@ -4802,6 +4882,7 @@
       render: () => renderReports()
     }
   };
+  function repMonthRows() { return ORDERS.filter((o) => o.status === "done" && parseDoneAtIso(o.doneAt).startsWith(state.repMonth)); }
   function getOrdersViewCtxByTable(tableEl) {
     if (!tableEl) return null;
     if (tableEl.id === "ordersTable") return ORDERS_VIEWS.orders;
@@ -4888,6 +4969,7 @@
     current_month: "Tháng hiện tại",
     current_quarter: "Quý hiện tại",
     custom: "Tùy chỉnh ngày",
+    open: "Lệnh chưa xong",
     all_server: "Tất cả (Máy chủ)"
   };
 
@@ -4908,6 +4990,7 @@
 
   // Matches #44 (GET /api/order-statistics): done -> done_at; others -> received
   function getScopeOrders(scope = state.ordersScope, fromD = state.ordersDateFrom, toD = state.ordersDateTo) {
+    if (scope === "open") return ORDERS.filter((o) => o.status !== "done" && o.status !== "cancelled");
     const bounds = scopeDateBounds(scope, fromD, toD);
     if (!bounds) return ORDERS;
     const [fromIso, toIso] = bounds;
@@ -7124,7 +7207,7 @@
         ? `${formatShortDateVN(state.ordersDateFrom)}–${formatShortDateVN(state.ordersDateTo)}`
         : (SCOPE_LABELS[state.ordersScope] || "Tuần hiện tại");
     }
-    setIconBadge("exportOrdersIcoWrap", "exportOrdersBadge", state.selectedTableIds.size);
+    setIconBadge("exportOrdersIcoWrap", "exportOrdersBadge", state.selectedTableIds.size > 1 ? state.selectedTableIds.size : 0);
     $("exportOrdersLabel").textContent = "Xuất Excel";
     renderOrdersBatchBar();
   }
@@ -7136,6 +7219,7 @@
         { k: "current_week", l: "Tuần hiện tại", desc: "30/11 – 06/12" },
         { k: "current_month", l: "Tháng hiện tại", desc: "01/12 – 31/12/2026" },
         { k: "current_quarter", l: "Quý hiện tại", desc: "Quý 4/2026" },
+        { k: "open", l: "Lệnh chưa xong", desc: "Nhận từ bất kỳ ngày nào" },
         { k: "all_server", l: "Tất cả", desc: "" }
       ];
       openPopover($("ordersScopeBtn"), `
@@ -7323,7 +7407,6 @@
     openOrderInspectorPinned(oid, true);
     renderOrdersTable();
   }
-  $("exportOrdersBtn").onclick = () => showToast(state.selectedTableIds.size > 0 ? `Đã xuất ${state.selectedTableIds.size} lệnh đã chọn` : `Đã xuất ${getFilteredOrders().length} lệnh`);
   // A new draft carries only its date and the office user who made it; the caller adds the file, or the values it copies.
   function addDraft(extra) {
     const no = Math.max(0, ...ORDERS.map((o) => Number(o.code.slice(-3)))) + 1;
@@ -8354,7 +8437,7 @@
     btn.setAttribute("aria-expanded", String(open));
     btn.dataset.tip = open ? "Ẩn biểu đồ sản lượng" : "Hiện biểu đồ sản lượng";
     $("repChartsStrip").classList.toggle("hidden", !open);
-    const done = open ? ORDERS.filter((o) => o.status === "done") : [];
+    const done = open ? repMonthRows() : [];
     $("repChartsStrip").innerHTML = !open ? "" : [["Sản lượng m² theo nhân viên in", "performer", ""], ["Sản lượng m² theo máy in", "printer", " is-printer"]].map(([title, key, cls]) => {
       const stats = areaStats(done, key);
       const rows = stats.map((b) => `<div class="rep-chart-row"><span class="rep-chart-name" title="${esc(b.name)}">${esc(b.name)}</span><div class="rep-chart-track"><div class="rep-chart-fill${cls}" style="width:${Math.max(2, Math.round((b.mm2 / (stats[0].mm2 || 1)) * 100))}%;"></div></div><span class="rep-chart-val num">${formatArea(b.mm2)} · ${b.orders} đơn</span></div>`).join("");
@@ -8379,7 +8462,7 @@
 
     if (isArch) { renderArchives(); return; }
 
-    const doneOrders = ORDERS.filter((o) => o.status === "done");
+    const doneOrders = repMonthRows();
     const totalMm2 = doneOrders.reduce((s, o) => s + computeAreaMm2(o.widthMm, o.heightMm, o.qty), 0);
     $("repKpiStrip").innerHTML = `
       <div class="kpi-box"><div class="kpi-lbl">Đơn hoàn thành</div><div class="kpi-val num">${doneOrders.length}</div></div>
@@ -8413,7 +8496,7 @@
     }).join("")}<td class="gh-fill-spacer"></td></tr>`).join("") : `<tr><td colspan="${state.repSnapCols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-secondary);">Không có bản chốt phù hợp.</td></tr>`;
 
     renderOrdersQueryTable(ORDERS_VIEWS.repItems);
-    setIconBadge("repExportIcoWrap", "repExportBadge", state.repItemSelectedIds.size);
+    setIconBadge("repExportIcoWrap", "repExportBadge", state.repItemSelectedIds.size > 1 ? state.repItemSelectedIds.size : 0);
     setIconBadge("repSnapIcoWrap", "repSnapBtnCount", MONTHLY_REPORTS.length);
   }
 
@@ -8701,7 +8784,7 @@
       requireReason: false,
       allowSuppress: false,
       onConfirm: () => {
-        MONTHLY_REPORTS.unshift({ id: `mr${Date.now()}`, rev: `Rev ${MONTHLY_REPORTS.length + 1} (Thủ công)`, createdAt: "02/12/2026 08:45 AM", by: state.role === "manager" ? "Quản lý - Phạm Minh" : "Lê Thu Hà", orders: ORDERS.filter((o) => o.status === "done").length, areaM2: 12.0, div: "Khớp hoàn toàn", tone: "done" });
+        MONTHLY_REPORTS.unshift({ id: `mr${Date.now()}`, rev: `Rev ${MONTHLY_REPORTS.length + 1} (Thủ công)`, createdAt: "02/12/2026 08:45 AM", by: state.role === "manager" ? "Quản lý - Phạm Minh" : "Lê Thu Hà", orders: repMonthRows().length, areaM2: 12.0, div: "Khớp hoàn toàn", tone: "done" });
         showToast("Đã chốt báo cáo tháng");
         renderReports();
       }
@@ -8763,10 +8846,6 @@
         renderReports();
       }
     });
-  };
-  $("repExportBtn").onclick = () => {
-    openPopover($("repExportBtn"), `<button class="pop-item" data-re="xlsx"><span>Xuất Excel (.xlsx)</span></button><button class="pop-item" data-re="csv"><span>Xuất CSV (UTF-8 BOM)</span></button>`);
-    pop.querySelectorAll("[data-re]").forEach((b) => b.onclick = () => { closePopover(); showToast(`Đã xuất báo cáo dạng ${b.dataset.re.toUpperCase()}`); });
   };
   function setReportMonth(y, m0) {
     state.repMonth = `${y}-${String(m0 + 1).padStart(2, "0")}`;
@@ -11261,6 +11340,423 @@
       }
     }
   });
+
+  /* ---------- Export dialog: templates, columns, preview (Orders and Reports) ----------
+     Try the refusals by address: #mat-may-chu (saving fails), #khong-tai-mau (own templates do not load),
+     #mau-loi (own templates that cannot be applied), #may-chu-cu (a server without templates). */
+  // Open questions to the owner, each in one place: 1 the overdue filter, 3 the rows of the next seven days, 4 what closing does,
+  // 5 the report columns when no template is picked ("shown" or "all").
+  const XL_CLOSE_RESTORES_TABLE = false;
+  const XL_REPORT_DEFAULT = "shown";
+  const XL_MAX_MINE = 50;
+  const XL_MUST = { orders: ["code", "customer", "status"], repItems: ["code", "customer", "performer", "area", "doneAt"] };
+  const XL_REP_COLS = ["code", "customer", "performer", "area", "doneAt", "dims", "qty", "printer", "material", "version", "due", "assignee", "zone"];
+  const XL_SNAP_COLS = ["code", "customer", "performer", "area", "doneAt", "dims", "qty", "printer", "material", "finishes", "assignee", "version", "received", "due", "note"];
+  const xlF = (colKey, values, expr = "", mod = "") => ({ kind: "field", mod, fieldToken: orderFieldTokenForCol(colKey), colKey, expr, values });
+  const XL_AND = { kind: "op", op: "AND" };
+  const xlAsc = (...keys) => keys.map((key) => ({ key, dir: "asc" }));
+  const XL_READY = {
+    orders: [
+      { id: "r1", name: "Đang chờ in", scope: "open", tokens: [xlF("status", ["Sẵn sàng in"])], sorts: xlAsc("due"), cols: ["printer", "material", "performer", "dims", "qty", "due"] },
+      { id: "r2", name: "Quá hạn giao", scope: "open", tokens: [xlF("status", ["Sẵn sàng in", "Chờ đồng bộ"]), XL_AND, xlF("due", ["@today"], "<")], sorts: xlAsc("due"), cols: ["due", "performer", "printer"] },
+      { id: "r3", name: "Giao trong 7 ngày tới", scope: "open", tokens: [xlF("due", ["@today..@today+7"])], sorts: xlAsc("due"), cols: ["due", "performer", "qty"] },
+      { id: "r4", name: "Hoàn thành tháng này", scope: "current_month", tokens: [xlF("status", ["Hoàn thành"])], sorts: xlAsc("doneAt"), cols: ["doneAt", "performer", "area"] }
+    ],
+    repItems: [
+      { id: "r5", name: "Tính lương theo thợ in", tokens: [], sorts: xlAsc("performer", "doneAt"), cols: ["dims", "qty", "printer"] },
+      { id: "r6", name: "Theo khách hàng", tokens: [], sorts: xlAsc("customer", "doneAt"), cols: ["material", "dims", "qty"] },
+      { id: "r7", name: "Theo máy in và vật liệu", tokens: [], sorts: xlAsc("printer", "material"), cols: ["printer", "material", "qty"] }
+    ]
+  };
+  const xlMine = {
+    orders: [
+      { id: "m1", name: "Taimes T5 trong tuần", scope: "current_week", tokens: [xlF("printer", ["Taimes T5"])], sorts: xlAsc("due"), cols: ["code", "customer", "due", "qty", "finishes", "status"] },
+      { id: "m2", name: "Lệnh Bạt Hiflex và Bạt không gân giao cho đội lắp đặt", scope: "current_month", tokens: [xlF("material", ["Bạt"])], sorts: xlAsc("due"), cols: ["code", "customer", "status", "material", "dims", "due"] },
+      { id: "m3", name: "Gửi kế toán", scope: "current_month", tokens: [], sorts: [], cols: ["code", "customer", "status", "area", "approver"], gone: { approver: "Người duyệt" } }
+    ],
+    repItems: []
+  };
+  const XL_UNREADABLE = [
+    { id: "e1", name: "Lệnh từ ngoài xưởng", scope: "open", unreadable: true, tokens: [], sorts: [], cols: ["code", "customer", "status", "due"] },
+    { id: "e2", name: "Giao tháng sau", scope: "next_month", tokens: [], sorts: xlAsc("due"), cols: ["code", "customer", "status", "due", "qty"] }
+  ];
+  const XL_ICO = (d, s = 13) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const XL_LOCK = XL_ICO('<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', 11.5);
+  const XL_MORE = XL_ICO('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>', 15);
+  const XL_UP = XL_ICO('<path d="m18 15-6-6-6 6"/>');
+  const XL_DOWN = XL_ICO('<path d="m6 9 6 6 6-6"/>');
+  let xl = null;
+
+  const xlCtx = () => ORDERS_VIEWS[xl.view];
+  const xlLabel = (k) => { const c = DEFAULT_ORDERS_COLS.find((x) => x.key === k); return !c ? k : k === "area" ? `${c.label} (${areaUnitLabel()})` : c.label; };
+  const xlOn = () => xl.cols.filter((c) => c.on).map((c) => c.key);
+  const xlTplOf = (id) => XL_READY[xl.view].concat(xlMine[xl.view]).find((t) => t.id === id);
+  const xlIsMine = (id) => xlMine[xl.view].some((t) => t.id === id);
+  const xlDirty = () => xl.tpl !== "table" && !xl.block && (xl.lost.gone.length > 0 || xlOn().join() !== xl.loaded);
+  function xlAvailable() {
+    const keys = xl.view === "orders" ? DEFAULT_ORDERS_COLS.map((c) => c.key) : xl.src === "snap" ? XL_SNAP_COLS : XL_REP_COLS;
+    return keys.filter((k) => k !== "zone" || state.role === "manager");
+  }
+  function xlRows() {
+    const all = getFilteredOrders(xlCtx()), sel = state[xlCtx().selectedIdsKey];
+    return { all, picked: all.filter((o) => sel.has(o.id)) };
+  }
+
+  /* The table filter the dialog may change, so that closing without exporting puts it back. */
+  const XL_KEEP = ["tokensKey", "colFiltersKey", "sortsKey", "groupByKey", "queryKey"];
+  function xlSnapshot() {
+    const o = { scope: state.ordersScope, picked: [...state[xlCtx().selectedIdsKey]] };
+    XL_KEEP.forEach((k) => { const v = state[xlCtx()[k]]; o[k] = Array.isArray(v) ? v.map((x) => ({ ...x })) : v && typeof v === "object" ? { ...v } : v; });
+    return o;
+  }
+  function xlRestore(s) {
+    XL_KEEP.forEach((k) => { const v = s[k]; state[xlCtx()[k]] = Array.isArray(v) ? v.map((x) => ({ ...x })) : v && typeof v === "object" ? { ...v } : v; });
+    state.ordersScope = s.scope;
+    xlPick(s.picked);
+  }
+  // The set itself is shared with the table, so it is refilled and never replaced.
+  function xlPick(ids) { const sel = state[xlCtx().selectedIdsKey]; sel.clear(); ids.forEach((id) => sel.add(id)); }
+
+  function xlDescribe(tokens, sorts, scope, colFilters = {}) {
+    const words = (v) => ({ "@me": "tôi", "@week": "tuần này", "@today": "hôm nay", "@today..@today+7": "hôm nay đến 7 ngày tới" }[v] || v);
+    const parts = [];
+    tokens.forEach((tk) => {
+      if (tk.kind === "op") { if (tk.op === "OR") parts.push("hoặc"); return; }
+      if (tk.kind === "plain") { parts.push(`có chữ "${tk.text}"`); return; }
+      const lbl = xlLabel(tk.colKey), vals = (tk.values || []).map(words).join(", ");
+      const isDate = tk.colKey === "due" || tk.colKey === "received" || tk.colKey === "doneAt";
+      parts.push(tk.mod === "no" ? `không có ${lbl}` : tk.mod === "has" ? `có ${lbl}` : tk.mod === "neg" ? `${lbl} khác ${vals}`
+        : tk.expr === "<" && isDate ? `${lbl} trước ${vals}` : tk.expr === ">" && isDate ? `${lbl} sau ${vals}` : `${lbl}: ${/^[<>]/.test(tk.expr) ? tk.expr + " " : ""}${vals}`);
+    });
+    Object.keys(colFilters).forEach((k) => { if (colFilters[k] && (colFilters[k].expr || colFilters[k].values)) parts.push(`lọc cột ${xlLabel(k)}`); });
+    const when = xl.view === "repItems" ? `Cả tháng ${xlMonth()}`
+      : scope === "open" ? "Mọi lệnh chưa xong" : scope === "all_server" ? "Mọi thời gian" : scope === "custom" ? `${formatShortDateVN(state.ordersDateFrom)} đến ${formatShortDateVN(state.ordersDateTo)}` : SCOPE_LABELS[scope];
+    const by = sorts.length ? `Xếp theo ${sorts.map((s) => xlLabel(s.key) + (s.dir === "desc" ? " (giảm)" : "")).join(", ")}` : "";
+    return { when, filter: parts.join("; ").replace(/; hoặc; /g, " hoặc "), by };
+  }
+  const xlMonth = () => formatMonthVN(state.repMonth).replace(/^Tháng\s*/i, "");
+
+  function xlApply(id) {
+    const t = id === "table" ? null : xlTplOf(id), ctx = xlCtx(), avail = xlAvailable(), must = XL_MUST[xl.view], scopeWas = state.ordersScope;
+    // A template that cannot be applied leaves the table alone and blocks the export: never export everything by dropping a filter.
+    xl.block = !t || xl.src === "snap" ? "" : t.unreadable ? "Không đọc được bộ lọc của mẫu này nên chưa áp dụng. Bảng giữ nguyên." : t.scope && !SCOPE_LABELS[t.scope] ? "Mẫu này cần bản PrintWork mới hơn nên chưa áp dụng. Bảng giữ nguyên." : "";
+    if (!xl.block) xlRestore(xl.before);
+    if (t && xl.src === "live" && !xl.block) {
+      state[ctx.tokensKey] = t.tokens.map((x) => ({ ...x }));
+      state[ctx.colFiltersKey] = {}; state[ctx.queryKey] = ""; state[ctx.groupByKey] = null;
+      state[ctx.sortsKey] = t.sorts.map((x) => ({ ...x }));
+      if (t.scope) state.ordersScope = t.scope;
+      xlPick([]);
+    }
+    ctx.render();
+    renderInspector();
+    // Another period is another load from the server; until it is here there is nothing to count or export.
+    clearTimeout(xl.loadTimer);
+    xl.loading = state.ordersScope !== scopeWas;
+    if (xl.loading) { const mine = xl; xl.loadTimer = setTimeout(() => { if (xl === mine) { xl.loading = false; xlPaint(); } }, 600); }
+    let want = t ? t.cols : xl.src === "snap" || (xl.view === "repItems" && XL_REPORT_DEFAULT === "all") ? avail : state[ctx.colsKey].filter((c) => c.visible).map((c) => c.key);
+    xl.lost = { gone: t ? want.filter((k) => t.gone && t.gone[k]).map((k) => t.gone[k]) : [], here: t ? want.filter((k) => !avail.includes(k) && !(t.gone && t.gone[k])) : [] };
+    want = want.filter((k) => avail.includes(k));
+    // A ready-made template lists only what it adds; an own one holds its full order.
+    const miss = must.filter((k) => !want.includes(k));
+    want = t && !xlIsMine(id) ? miss.concat(want) : want.concat(miss);
+    xl.cols = want.concat(avail.filter((k) => !want.includes(k))).map((key) => ({ key, on: want.includes(key) }));
+    xl.tpl = id; xl.loaded = want.join(); xl.focusCol = want[0]; xl.form = null; xl.err = "";
+    // One highlighted row is only the one whose details are open; two or more is a choice of rows.
+    xl.rows = id === "table" && xlRows().picked.length > 1 ? "picked" : "filtered";
+    $("xlCols").scrollTop = 0; $("xlPrev").scrollLeft = 0;
+    xlPaint();
+  }
+
+  const xlSeg = (name, label, items, cur) => `<div class="seg-group" role="radiogroup" aria-label="${label}">${items.map(([v, l]) => `<button type="button" class="seg-btn num ${v === cur ? "active" : ""}" role="radio" aria-checked="${v === cur}" tabindex="${v === cur ? 0 : -1}" data-xl-seg="${name}" data-val="${v}" data-fid="seg:${name}:${v}">${esc(l)}</button>`).join("")}</div>`;
+
+  function xlPaint() {
+    const fid = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.fid : null;
+    const snap = xl.src === "snap", on = xlOn(), t = xl.tpl === "table" ? null : xlTplOf(xl.tpl), fixed = snap && xl.old, must = fixed ? xlAvailable() : XL_MUST[xl.view];
+    $("xlTitle").textContent = xl.view === "orders" ? "Xuất Excel lệnh sản xuất" : `Xuất báo cáo tháng ${xlMonth()}`;
+    $("xlSrc").innerHTML = xl.snap ? xlSeg("src", "Số liệu", [["live", "Bảng đang mở"], ["snap", `Bản chốt ${xl.snapName}`]], xl.src) : "";
+
+    // Templates
+    const dirty = xlDirty();
+    const row = (id, name, mine) => {
+      const cur = xl.tpl === id;
+      return `<div class="xl-tpl"><button type="button" class="pop-item ${cur ? "active" : ""}" aria-pressed="${cur}" tabindex="${cur ? 0 : -1}" data-xl-tpl="${id}" data-fid="tpl:${id}" ${fixed && id !== "table" ? "disabled" : ""} ${name.length > 26 ? `data-tip="${esc(name)}"` : ""}><span>${esc(name)}</span>${cur && dirty ? '<span class="pop-tag">đã đổi</span>' : ""}</button>${mine ? `<button type="button" class="btn-icon" tabindex="${cur ? 0 : -1}" data-xl-more="${id}" data-fid="more:${id}" data-pop-trigger="1" aria-haspopup="true" aria-label="Đổi tên hoặc xóa mẫu ${esc(name)}">${XL_MORE}</button>` : ""}</div>`;
+    };
+    const mine = xlMine[xl.view];
+    $("xlTpls").innerHTML = `<h3 class="xl-h xl-group">Mẫu xuất</h3>${row("table", snap ? "Đủ cột" : "Theo bảng đang xem")}
+      <h3 class="xl-h xl-group">Làm sẵn</h3>${XL_READY[xl.view].map((x) => row(x.id, x.name)).join("")}${xl.old ? "" : `
+      <h3 class="xl-h xl-group">Của tôi</h3>${xl.noList ? '<p class="xl-empty">Chưa tải được mẫu của bạn. Mẫu làm sẵn vẫn dùng được.<br><button type="button" class="btn" id="xlReloadBtn" data-fid="reload">Thử lại</button></p>'
+        : mine.length ? mine.map((x) => row(x.id, x.name, true)).join("") : '<p class="xl-empty">Chưa có mẫu nào. Chọn cột rồi bấm Lưu thành mẫu.</p>'}`}`;
+
+    // Save area
+    const customDays = !snap && xl.view === "orders" && state.ordersScope === "custom";
+    $("xlSave").classList.toggle("hidden", xl.old);
+    const f = xl.form, canUpdate = dirty && t && xlIsMine(xl.tpl);
+    const d = xlDescribe(state[xlCtx().tokensKey], state[xlCtx().sortsKey], state.ordersScope, state[xlCtx().colFiltersKey]);
+    const what = f && f.mode === "new" ? `Lưu ${snap ? "các cột" : `bộ lọc${xl.view === "orders" ? ", khoảng thời gian" : ""}, cách xếp`} và ${on.length} cột${xl.rows === "picked" && !snap ? ", không lưu các dòng đang chọn" : ""}. Chỉ bạn thấy mẫu này.` : "";
+    if (f && $("xlName")) f.name = $("xlName").value;
+    const caret = f && $("xlName") === document.activeElement ? [$("xlName").selectionStart, $("xlName").selectionEnd] : null;
+    $("xlSave").innerHTML = f ? `<label for="xlName">${f.mode === "new" ? "Tên mẫu mới" : "Tên mới của mẫu"}</label>
+        <input class="confirm-reason-input" id="xlName" data-fid="name" type="text" maxlength="60" autocomplete="off" value="${esc(f.name)}" ${xl.err ? 'aria-invalid="true"' : ""} aria-describedby="xlSaveNote" />
+        <p id="xlSaveNote" class="${xl.err ? "xl-err" : what ? "" : "hidden"}" ${xl.err ? 'role="alert"' : ""}>${esc(xl.err || what)}</p>
+        ${f.same ? '<button type="button" class="btn" id="xlReplaceBtn" data-fid="replace">Thay mẫu cũ</button>' : ""}
+        <div class="xl-save-btns"><button type="button" class="btn" id="xlFormCancel" data-fid="formcancel">Thôi</button><button type="button" class="btn btn-primary" id="xlFormOk" data-fid="formok" ${xl.busy ? "disabled" : ""}>${xl.busy ? "Đang lưu..." : f.mode === "new" ? "Lưu mẫu" : "Đổi tên"}</button></div>`
+      : `${xl.err ? `<p class="xl-err" role="alert">${esc(xl.err)}</p>` : ""}${canUpdate ? `<button type="button" class="btn" id="xlUpdateBtn" data-fid="update" ${xl.busy ? "disabled" : ""}>${xl.busy ? "Đang lưu..." : "Cập nhật mẫu"}</button>` : ""}<button type="button" class="btn" id="xlSaveBtn" data-fid="save" ${xl.noList || xl.block || customDays ? "disabled" : ""} ${customDays ? 'aria-describedby="xlSaveWhy"' : ""}>Lưu thành mẫu</button>${customDays ? '<p id="xlSaveWhy">Mẫu không lưu được khoảng ngày tự chọn. Đổi khoảng thời gian trên bảng rồi lưu.</p>' : ""}`;
+    if (caret) { $("xlName").focus(); $("xlName").setSelectionRange(...caret); }
+
+    // Columns
+    $("xlColsHead").innerHTML = `<div><h3 class="xl-h">Cột trong tệp</h3><span class="xl-h num">${on.length}/${xl.cols.length}</span></div><p>${fixed ? "Máy chủ bản này chưa cho chọn cột của bản chốt, tệp có đủ cột như nay." : `Cột có ${XL_LOCK} luôn có trong tệp. Kéo hoặc bấm Alt + mũi tên để đổi thứ tự.`}</p>`;
+    $("xlCols").innerHTML = xl.cols.map(({ key, on: isOn }) => {
+      const lock = must.includes(key), lbl = xlLabel(key), at = on.indexOf(key);
+      return `<div class="col-pick-row xl-col ${lock ? "is-locked" : ""} ${isOn ? "" : "is-off"}" data-xl-col="${key}" data-flip-key="${key}">
+        <span class="col-pick-grip" aria-hidden="true">${ICON_GRIP}</span>
+        <button type="button" class="col-pick-toggle" role="checkbox" aria-checked="${isOn}" ${lock ? 'aria-disabled="true"' : ""} aria-label="${esc(lbl)}${lock ? ", cột bắt buộc" : ""}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" tabindex="${key === xl.focusCol ? 0 : -1}" data-xl-tick="${key}" data-fid="col:${key}"><span class="xl-box">${isOn ? ICON_CHECK : ""}</span><span>${esc(lbl)}</span>${lock && !fixed ? `<span class="xl-lock">${XL_LOCK} bắt buộc</span>` : ""}</button>
+        ${isOn && !fixed ? `<span class="xl-move"><button type="button" class="btn-icon" tabindex="-1" data-xl-move="-1" ${at === 0 ? "disabled" : ""} aria-label="Đưa ${esc(lbl)} lên">${XL_UP}</button><button type="button" class="btn-icon" tabindex="-1" data-xl-move="1" ${at === on.length - 1 ? "disabled" : ""} aria-label="Đưa ${esc(lbl)} xuống">${XL_DOWN}</button></span>` : ""}
+      </div>`;
+    }).join("");
+
+    // Rows, area, preview
+    const off = xl.block || (xl.loading && !snap ? "Đang tải lệnh từ máy chủ..." : "");
+    const { all, picked } = off ? { all: [], picked: [] } : xlRows(), rows = xl.rows === "picked" ? picked : all;
+    const n = snap ? xl.snap.orders : rows.length;
+    const mm2 = snap ? xl.snap.areaM2 * 1_000_000 : rows.reduce((s, o) => s + computeAreaMm2(o.widthMm, o.heightMm, o.qty), 0);
+    const lines = snap
+      ? [`<p class="xl-note">Luôn đủ mọi lệnh của bản chốt, không theo bộ lọc trên bảng.${t && t.sorts.length ? ` Xếp theo ${t.sorts.map((s) => xlLabel(s.key)).join(", ")}.` : ""}</p>`,
+        "<p>Phiên bản, Ngày nhận, Giao dự kiến, Ghi chú lấy theo lệnh lúc xuất, không theo bản chốt.</p>"]
+      : xl.block ? [`<p class="xl-warn">${esc(xl.block)}</p>`] : [`<p>${esc([d.when, d.filter, d.by].filter(Boolean).join(". "))}.</p>`];
+    const word = !snap && !off && state[xlCtx().tokensKey].find((x) => x.kind === "plain");
+    if (word) lines.push(`<p class="xl-note">Chữ "${esc(word.text)}" chỉ tìm trong các cột đang hiện trên bảng.</p>`);
+    if (xl.lost.gone.length) lines.push(`<p class="xl-warn">Cột ${esc(xl.lost.gone.join(", "))} không còn nên đã bỏ qua. Bấm Cập nhật mẫu để bỏ hẳn.</p>`);
+    if (xl.lost.here.length) lines.push(`<p class="xl-warn">Số liệu này không có cột ${esc(xl.lost.here.map(xlLabel).join(", "))}, tệp sẽ thiếu cột đó.</p>`);
+    $("xlInfo").innerHTML = `<div class="xl-count"><div class="num"><strong>${xl.block ? "Chưa áp dụng mẫu" : off ? "Đang tải..." : `${n} lệnh`}</strong>${off ? "" : `<span>${formatArea(mm2)}</span>`}</div>${!snap && picked.length ? xlSeg("rows", "Dòng xuất", [["filtered", `Đang lọc ${all.length}`], ["picked", `Đang chọn ${picked.length}`]], xl.rows) : ""}</div>${lines.join("")}`;
+    const SHOW = 14, right = (k) => (k === "area" || k === "qty" ? ' class="align-right num"' : ""), none = !snap && !n && !off;
+    $("xlPrevH").textContent = snap || none || off ? "Các cột của tệp" : n > SHOW ? `Xem trước ${SHOW} dòng đầu` : "Xem trước";
+    $("xlPrev").innerHTML = `<table class="xl-prev"><thead><tr>${on.map((k) => `<th scope="col" data-k="${k}"${right(k)}>${esc(xlLabel(k))}</th>`).join("")}</tr></thead><tbody>${snap ? "" : rows.slice(0, SHOW).map((o) => `<tr>${on.map((k) => `<td${right(k)}>${esc(orderColVal(o, k))}</td>`).join("")}</tr>`).join("")}</tbody></table>${
+      snap ? `<div class="xl-prev-msg">Bản chốt không xem trước được từng lệnh. Tệp có đủ ${n} lệnh.</div>`
+        : off ? `<div class="xl-prev-msg">${xl.block ? "Chọn mẫu khác. Mẫu này không dùng nữa thì xóa trong nút ba chấm." : esc(off)}</div>`
+        : none ? `<div class="xl-prev-msg">${t ? `Không có lệnh nào khớp mẫu ${esc(t.name)}. Chọn mẫu khác.` : "Không có lệnh nào khớp bộ lọc trên bảng. Chọn một mẫu, hoặc đóng hộp này và bỏ bớt điều kiện lọc."}</div>` : ""}`;
+
+    const csv = xl.view === "repItems" && !snap;
+    $("xlFoot").innerHTML = `<p class="xl-why" id="xlWhy">${none ? "Chưa xuất được vì không có lệnh nào." : xl.block ? "Chưa xuất được vì mẫu chưa áp dụng." : off ? "Chờ tải xong rồi xuất." : ""}</p>${csv ? xlSeg("fmt", "Loại tệp", [["xlsx", "Excel"], ["csv", "CSV"]], xl.fmt) : ""}<button type="button" class="btn" id="xlCancelBtn" data-fid="cancel" style="min-width:92px;">${XL_CLOSE_RESTORES_TABLE ? "Hủy" : "Đóng"} (Esc)</button><button type="button" class="btn btn-primary" id="xlGoBtn" data-fid="go" style="min-width:124px;" ${none || off ? 'disabled aria-describedby="xlWhy"' : ""}>${csv && xl.fmt === "csv" ? "Xuất CSV" : "Xuất Excel"}</button>`;
+    if (fid && !caret) xlFocus(fid);
+  }
+  const xlFocus = (fid) => { const el = $("xlCard").querySelector(`[data-fid="${fid}"]`); (el && !el.disabled ? el : $("xlCard")).focus({ preventScroll: !String(fid).startsWith("col:") }); };
+
+  function openExport(view, opener) {
+    const v = ORDERS_VIEWS[view], typed = $(v.inputId).value.trim();
+    if (typed) parseTypedFilterToTokens(typed, v);
+    closePopover();
+    const chosen = view === "repItems" && state.repSnapSelectedIds.size === 1 ? MONTHLY_REPORTS.find((r) => state.repSnapSelectedIds.has(r.id)) : null;
+    const snap = view === "repItems" ? chosen || MONTHLY_REPORTS[0] || null : null;
+    xl = { view, opener, src: chosen ? "snap" : "live", snap, snapName: snap ? snap.rev.replace(/ \(.*/, "") : "", fmt: "xlsx", form: null, err: "", busy: false, block: "", loading: false, old: location.hash === "#may-chu-cu", noList: location.hash === "#khong-tai-mau", lost: { gone: [], here: [] } };
+    xlMine.orders = xlMine.orders.filter((t) => !XL_UNREADABLE.includes(t)).concat(location.hash === "#mau-loi" ? XL_UNREADABLE : []);
+    xl.before = xlSnapshot();
+    $("xlModal").classList.remove("hidden");
+    xlApply("table");
+    xlFocus("tpl:table");
+  }
+  function closeExport(done) {
+    if (!done && XL_CLOSE_RESTORES_TABLE) { xlRestore(xl.before); xlCtx().render(); }
+    const opener = xl.opener;
+    closePopover(); hideTooltip();
+    $("xlModal").classList.add("hidden");
+    xl = null;
+    opener.focus();
+  }
+
+  // ---- Saving: a short wait, then done or refused
+  function xlSend(ok) {
+    if (xl.busy) return;
+    xl.busy = true; xl.err = "";
+    xlPaint();
+    const mine = xl;
+    setTimeout(() => {
+      if (xl !== mine) return;
+      xl.busy = false;
+      if (location.hash === "#mat-may-chu") { xl.err = "Chưa lưu được vì mất kết nối máy chủ. Mọi thứ bạn chọn vẫn còn, hãy thử lại."; xlPaint(); if ($("xlName")) $("xlName").focus(); else xlFocus("update"); return; }
+      ok();
+    }, 400);
+  }
+  function xlContent(old) {
+    const ctx = xlCtx();
+    // On a closed month only the columns can have changed, and columns this data lacks stay in the template.
+    const keepCols = old && xl.lost.here.length ? xl.lost.here : [];
+    if (xl.src === "snap") { const t = old || xlTplOf(xl.tpl) || { tokens: [], sorts: [] }; return { tokens: t.tokens, sorts: t.sorts, cols: xlOn().concat(keepCols) }; }
+    return { scope: xl.view === "orders" ? state.ordersScope : undefined, tokens: state[ctx.tokensKey].map((x) => ({ ...x })), sorts: state[ctx.sortsKey].map((x) => ({ ...x })), cols: xlOn().concat(keepCols) };
+  }
+  function xlAdopt(id, msg) {
+    const rows = xl.rows;
+    xl.form = null; xl.tpl = id; xl.loaded = xlOn().join(); xl.lost.gone = [];
+    xl.rows = rows;
+    xlPaint(); xlFocus("tpl:" + id); showToast(msg);
+  }
+  function xlSubmitForm(replace) {
+    const f = xl.form, name = $("xlName").value.trim().replace(/\s+/g, " "), low = (s) => s.toLocaleLowerCase("vi");
+    f.name = name; f.same = false;
+    const fail = (msg) => { xl.err = msg; xlPaint(); $("xlName").value = name; $("xlName").focus(); };
+    const twin = xlMine[xl.view].find((t) => low(t.name) === low(name) && t.id !== f.id);
+    if (!name) return fail("Hãy nhập tên mẫu.");
+    if (XL_READY[xl.view].some((t) => low(t.name) === low(name))) return fail("Tên này là của mẫu làm sẵn. Hãy đặt tên khác.");
+    if (twin && !replace) { f.same = f.mode === "new"; return fail(f.same ? "Bạn đã có mẫu tên này. Đặt tên khác, hoặc thay mẫu cũ bằng lựa chọn hiện tại." : "Bạn đã có mẫu tên này. Hãy đặt tên khác."); }
+    if (f.mode === "new" && !twin && xlMine[xl.view].length >= XL_MAX_MINE) return fail(`Bạn đã có đủ ${XL_MAX_MINE} mẫu. Xóa bớt một mẫu rồi lưu.`);
+    xlSend(() => {
+      if (f.mode === "rename") { xlMine[xl.view].find((t) => t.id === f.id).name = name; xl.form = null; xlPaint(); xlFocus("more:" + f.id); showToast("Đã đổi tên mẫu"); return; }
+      if (twin) { Object.assign(twin, xlContent(null), { gone: null }); xlAdopt(twin.id, "Đã thay mẫu"); return; }
+      const t = { id: "m" + Date.now(), name, ...xlContent(null) };
+      xlMine[xl.view].push(t);
+      xlAdopt(t.id, "Đã lưu mẫu");
+      $("xlTpls").scrollTop = $("xlTpls").scrollHeight;
+    });
+  }
+  function xlOpenForm(mode, id) {
+    xl.err = "";
+    xl.form = { mode, id, name: mode === "rename" ? xlTplOf(id).name : "" };
+    xlPaint();
+    $("xlName").focus(); $("xlName").select();
+  }
+  function xlCloseForm() { const f = xl.form; xl.form = null; xl.err = ""; xlPaint(); xlFocus(f.mode === "rename" ? "more:" + f.id : "save"); }
+  function xlOpenMore(btn) {
+    const id = btn.dataset.xlMore;
+    openPopover(btn, '<button type="button" class="pop-item" data-m="rename"><span>Đổi tên</span></button><button type="button" class="pop-item" data-m="del" style="color:var(--danger);"><span>Xóa mẫu</span></button>', true);
+    pop.dataset.xlAnchor = id;
+    pop.querySelector('[data-m="rename"]').onclick = () => { closePopover(); xlOpenForm("rename", id); };
+    pop.querySelector('[data-m="del"]').onclick = () => {
+      closePopover();
+      xl.back = "more:" + id;
+      requestConfirm({ host: "xl", actionKey: "xl_delete", message: `Xóa mẫu "${xlTplOf(id).name}"? Mẫu đã xóa không lấy lại được.`, okLabel: "Xóa mẫu", danger: true, requireReason: false, allowSuppress: false,
+        onConfirm: () => xlSend(() => {
+          xlMine[xl.view] = xlMine[xl.view].filter((t) => t.id !== id);
+          if (xl.tpl === id) xlApply("table"); else xlPaint();
+          xlFocus("tpl:" + xl.tpl); showToast("Đã xóa mẫu");
+        }) });
+    };
+    pop.querySelector("button").focus();
+  }
+
+  // ---- Columns
+  function xlTick(key) {
+    if (XL_MUST[xl.view].includes(key) || (xl.old && xl.src === "snap")) { $("xlLive").textContent = `${xlLabel(key)} là cột bắt buộc`; return; }
+    const c = xl.cols.find((x) => x.key === key);
+    c.on = !c.on; xl.focusCol = key;
+    xlPaint();
+    xlShowCol(key);
+  }
+  function xlShowCol(key) {
+    const th = $("xlPrev").querySelector(`th[data-k="${key}"]`);
+    if (th) $("xlPrev").scrollLeft = Math.max(0, th.offsetLeft - $("xlPrev").clientWidth + th.offsetWidth + 24);
+  }
+  function xlMove(key, step) {
+    if (xl.old && xl.src === "snap") return;
+    const from = xl.cols.findIndex((c) => c.key === key);
+    let to = from + step;
+    while (xl.cols[to] && !xl.cols[to].on) to += step; // unticked columns have no place in the file
+    if (!xl.cols[from].on || !xl.cols[to]) return;
+    xl.cols.splice(to, 0, ...xl.cols.splice(from, 1));
+    xl.focusCol = key;
+    xlPaint(); xlShowCol(key);
+    const on = xlOn();
+    $("xlLive").textContent = `${xlLabel(key)}: thứ ${on.indexOf(key) + 1} trên ${on.length}`;
+  }
+  let xlDragged = false;
+  $("xlCols").addEventListener("pointerdown", (e) => {
+    const row = e.target.closest(".xl-col");
+    if (!row || e.button !== 0 || (xl.old && xl.src === "snap") || e.target.closest("[data-xl-move]")) return;
+    const key = row.dataset.xlCol, r = row.getBoundingClientRect(), dy = e.clientY - r.top, sx = e.clientX, sy = e.clientY;
+    let ghost = null;
+    const move = (ev) => {
+      if (!ghost) {
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
+        xlDragged = true;
+        ghost = row.cloneNode(true);
+        ghost.classList.add("dnd-ghost");
+        ghost.style.width = `${r.width}px`; ghost.style.left = `${r.left}px`;
+        document.body.appendChild(ghost);
+      }
+      ghost.style.top = `${ev.clientY - dy}px`;
+      const box = $("xlCols").getBoundingClientRect();
+      if (ev.clientY < box.top + 20) $("xlCols").scrollTop -= 12; else if (ev.clientY > box.bottom - 20) $("xlCols").scrollTop += 12;
+      const over = [...$("xlCols").children].find((x) => { const b = x.getBoundingClientRect(); return ev.clientY >= b.top && ev.clientY < b.bottom; });
+      if (over && over.dataset.xlCol !== key) {
+        const from = xl.cols.findIndex((c) => c.key === key), to = xl.cols.findIndex((c) => c.key === over.dataset.xlCol);
+        xl.cols.splice(to, 0, ...xl.cols.splice(from, 1));
+        xlPaint();
+      }
+      $("xlCols").querySelector(`[data-xl-col="${key}"]`).classList.add("dnd-placeholder");
+    };
+    const up = () => {
+      document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", up); document.removeEventListener("pointercancel", up);
+      if (!ghost) return;
+      ghost.remove(); xl.focusCol = key; xlPaint(); xlFocus("col:" + key);
+      setTimeout(() => { xlDragged = false; }, 30);
+    };
+    document.addEventListener("pointermove", move); document.addEventListener("pointerup", up); document.addEventListener("pointercancel", up);
+  });
+
+  // ---- One place for clicks, one for keys
+  $("xlCard").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b || xlDragged) return;
+    const d = b.dataset;
+    if (d.xlTpl) xlApply(d.xlTpl);
+    else if (d.xlMore) { if (pop.classList.contains("open")) closePopover(); else xlOpenMore(b); }
+    else if (d.xlTick) xlTick(d.xlTick);
+    else if (d.xlMove) xlMove(b.closest("[data-xl-col]").dataset.xlCol, Number(d.xlMove));
+    else if (d.xlSeg) { if (d.val === xl[d.xlSeg]) return; xl[d.xlSeg] = d.val; if (d.xlSeg === "src") xlApply(xl.old ? "table" : xl.tpl); else xlPaint(); }
+    else if (b.id === "xlSaveBtn") xlOpenForm("new");
+    else if (b.id === "xlUpdateBtn") xlSend(() => { const t = xlTplOf(xl.tpl); Object.assign(t, xlContent(t), { gone: null }); xlAdopt(t.id, "Đã cập nhật mẫu"); });
+    else if (b.id === "xlFormOk") xlSubmitForm(false);
+    else if (b.id === "xlReplaceBtn") xlSubmitForm(true);
+    else if (b.id === "xlFormCancel") xlCloseForm();
+    else if (b.id === "xlReloadBtn") { xl.noList = false; xlPaint(); xlFocus("tpl:" + xl.tpl); }
+    else if (b.id === "xlCloseBtn" || b.id === "xlCancelBtn") closeExport(false);
+    else if (b.id === "xlGoBtn") { const n = xl.src === "snap" ? xl.snap.orders : xlRows()[xl.rows === "picked" ? "picked" : "all"].length; closeExport(true); showToast(`Đã xuất ${n} lệnh`); }
+  });
+  $("xlModal").addEventListener("mousedown", (e) => { if (e.target === $("xlModal")) closeExport(false); });
+  $("xlCard").addEventListener("keydown", (e) => {
+    e.stopPropagation(); // the shortcuts of the page behind stay off
+    const el = e.target, step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (e.key === "Escape") { e.preventDefault(); if (pop.classList.contains("open")) closePopover(); else if (xl.form) xlCloseForm(); else closeExport(false); return; }
+    if ((e.ctrlKey || e.metaKey) && !el.matches("input") && "abd.".includes(e.key.toLowerCase())) { e.preventDefault(); return; }
+    if (e.key === "Enter" && el.id === "xlName") { e.preventDefault(); if (!e.repeat) xlSubmitForm(false); return; }
+    if (e.key === "Tab") {
+      const all = [...$("xlCard").querySelectorAll("button, input, [tabindex]")].filter((x) => !x.disabled && x.tabIndex >= 0 && x.offsetParent !== null);
+      const last = all[all.length - 1];
+      if (e.shiftKey && (el === all[0] || el === $("xlCard"))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && el === last) { e.preventDefault(); all[0].focus(); }
+      return;
+    }
+    const group = el.closest('[role="radiogroup"]');
+    if (group && /^Arrow/.test(e.key)) {
+      e.preventDefault();
+      const list = [...group.children], next = list[(list.indexOf(el) + (e.key === "ArrowRight" || step === 1 ? 1 : -1) + list.length) % list.length], fid = next.dataset.fid;
+      next.click(); xlFocus(fid);
+      return;
+    }
+    if (el.closest("#xlTpls")) {
+      const line = el.closest(".xl-tpl"), more = line && line.querySelector("[data-xl-more]");
+      if (step && line) { e.preventDefault(); const list = [...$("xlTpls").querySelectorAll("[data-xl-tpl]")], next = list[list.indexOf(line.querySelector("[data-xl-tpl]")) + step]; if (next) next.focus(); }
+      else if (e.key === "ArrowRight" && more) { e.preventDefault(); more.focus(); }
+      else if (e.key === "ArrowLeft" && line) { e.preventDefault(); line.querySelector("[data-xl-tpl]").focus(); }
+      return;
+    }
+    if (step && el.dataset.xlTick) {
+      e.preventDefault();
+      const key = el.dataset.xlTick;
+      if (e.altKey) { xlMove(key, step); return; }
+      const next = xl.cols[xl.cols.findIndex((c) => c.key === key) + step];
+      if (next) { el.tabIndex = -1; xl.focusCol = next.key; const n = $("xlCols").querySelector(`[data-xl-tick="${next.key}"]`); n.tabIndex = 0; n.focus(); }
+    }
+  });
+  pop.addEventListener("keydown", (e) => {
+    if (!xl || state.pendingConfirm) return;
+    const items = [...pop.querySelectorAll("button")], at = items.indexOf(e.target);
+    if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); const id = pop.dataset.xlAnchor; closePopover(); xlFocus("more:" + id); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); items[(at + 1) % items.length].focus(); }
+  });
+  // The Delete question closes without a word to its caller: put the focus back into this dialog.
+  new MutationObserver(() => { if (xl && xl.back && $("pwConfirmModal").classList.contains("hidden")) { const b = xl.back; xl.back = null; if (document.activeElement === document.body) xlFocus(b); } }).observe($("pwConfirmModal"), { attributes: true, attributeFilter: ["class"] });
+  $("exportOrdersBtn").onclick = () => openExport("orders", $("exportOrdersBtn"));
+  $("repExportBtn").onclick = () => openExport("repItems", $("repExportBtn"));
 
   function renderAll() {
     syncWorkspaceDocks();
