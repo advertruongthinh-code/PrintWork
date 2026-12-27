@@ -14,7 +14,7 @@ export async function openOffice() {
     harness.on("exit", (code) => reject(new Error("harness exited " + code)));
     harness.stdout.on("data", (b) => { const m = /http:\/\/127\.0\.0\.1:\d+/.exec(String(b)); if (m) resolve(m[0]); });
   });
-  const chrome = await launchChrome(1440, 900);
+  const chrome = await launchChrome(1440, 900).catch((e) => { harness.kill(); throw e; });
   const page = await chrome.newPage();
   // A click aims at where its target is now: no transition may be moving it (harness/browser.mjs does the same).
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
