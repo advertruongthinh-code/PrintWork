@@ -107,6 +107,7 @@ const DAY = 86400000;
 function resetOffice(dataset, actorId, theme, url) {
   updating = {};
   const actor = fixture.actors.find((a) => a.id === actorId) || fixture.actors[1];
+  streams.clear(); // those of the page before
   office = {
     dataset,
     actor,
@@ -553,7 +554,7 @@ const server = http.createServer(async (req, res) => {
     if (c.drop_streams) streams.forEach((s) => s.destroy());
     if (office.admin) office.admin.control(c);
     if (c.event) push(c.event, c.data);
-    return send(res, 200, { writes: office.writes, loads: office.loads });
+    return send(res, 200, { writes: office.writes, loads: office.loads, streams: streams.size });
   }
   // img requests: the identity is in the query. A 1x1 PNG stands for the server's image.
   const image = /^\/local\/api\/orders\/(\d+)\/thumbnail$/.exec(path);
