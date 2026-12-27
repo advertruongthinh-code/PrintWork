@@ -29,6 +29,7 @@ Chủ dự án duyệt ngày 2026-12-05. Phụ lục này cập nhật phần S7
 - Bảng có mọi trạng thái thuộc phạm vi xem. Lệnh đang Hoàn thành lọc theo `done_at`. Trạng thái khác lọc theo ngày nhận, dù có `done_at` cũ. Lệnh thiếu mốc tương ứng không vào khoảng lọc. Trang Báo cáo & Chốt tháng giữ nghiệp vụ riêng.
 - Excel xuất theo ID được chọn giao với tập kết quả còn hợp lệ. Nếu chưa chọn dòng nào, xuất hết tập đã lọc kể cả ngoài trang đã tải. Nếu đã chọn nhưng không còn dòng hợp lệ, báo để người dùng chọn lại. Bảng và Excel dùng chung quyền truy cập, điều kiện lọc và quy tắc tìm kiếm trên toàn tập.
 - `GET /api/order-statistics?from=YYYY-MM-DD&through=YYYY-MM-DD` chỉ dành cho vai trò Văn phòng, dùng phân trang `limit`/`cursor` cùng cấu trúc trả về của danh sách lệnh, gồm cả `delivery_seq`, `last_dispatched_at` và `delivery_summary` của [giao lệnh ba mốc](printwork-v1x-delivery-milestones.md). Client tải đủ các trang trước khi cho xuất Excel. Các API danh sách lệnh và báo cáo tháng hiện có giữ hợp đồng riêng.
+- Mỗi dòng `live_items` của `GET /api/reports/monthly` có `file_version` và `expected_delivery_at` đọc từ lệnh hiện tại, cùng đơn vị giây Unix và quy ước `null` như danh sách lệnh. `items` của bản chốt không gửi hai trường này vì bản chốt không lưu chúng.
 
 ## Lịch Tuần (#42) và nghiệm thu (#36)
 
