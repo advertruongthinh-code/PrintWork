@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as fullPath } from "node:path";
 import { fileURLToPath } from "node:url";
-import { connect, resolveChrome } from "../cdp-client.mjs";
+import { connect, createProfile, removeProfile, resolveChrome } from "../cdp-client.mjs";
 import { startHarness, waitLine } from "./start.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -23,19 +23,19 @@ export async function startDesktop(actor) {
   if (!existsSync(exe)) throw new Error("Built Desktop not found, run: dotnet build client/PrintWork.sln --configuration Release (missing " + exe + ")");
   const temp = mkdtempSync(join(tmpdir(), "pw-desktop-")); // its data folder goes here, so killing it leaves nothing behind
   const app = spawn(exe, ["--qa", "--mock", "--headless", "--qa-actor=" + actor], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, TEMP: temp, TMP: temp } });
-  const bootUrl = await waitLine(app, app.stdout, /"boot_url":"([^"]+)"/);
   const stop = async () => {
     const exited = app.exitCode === null ? new Promise((resolve) => app.once("exit", resolve)) : null;
     app.kill();
     await exited;
     rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   };
+  const bootUrl = await waitLine(app, app.stdout, /"boot_url":"([^"]+)"/).catch(async (e) => { await stop(); throw e; });
   return { origin: new URL(bootUrl).origin, bootUrl, temp, stop };
 }
 
 export async function launch(start = harnessHost) {
   const exe = resolveChrome();
-  const profile = mkdtempSync(join(tmpdir(), "pw-webui-"));
+  const profile = createProfile();
   const chrome = spawn(exe, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run",
     "--no-default-browser-check", "--force-color-profile=srgb", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   const starting = start();
@@ -49,6 +49,7 @@ export async function launch(start = harnessHost) {
   } catch (e) {
     chrome.kill();
     starting.then((h) => h.stop(), () => {}); // the one that did start, or the test file would not end
+    await removeProfile(profile);
     throw e;
   }
   const { send, on, close: disconnect } = link;
@@ -132,12 +133,7 @@ export async function launch(start = harnessHost) {
     send("Browser.close").catch(() => {}); // the socket may drop before the reply arrives, so only the exit is awaited
     await exited;
     disconnect();
-    await host.stop();
-    try {
-      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    } catch (e) {
-      // A browser child process can hold the profile a little longer; the folder sits in the temp folder.
-    }
+    try { await host.stop(); } finally { await removeProfile(profile); }
   }
   return { open, close, host };
 }

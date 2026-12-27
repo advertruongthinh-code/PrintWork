@@ -1,5 +1,6 @@
 using System;
 using System.CodeDom.Compiler;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -8,6 +9,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
+using Xunit;
 
 namespace PrintWork.Core.Tests
 {
@@ -117,6 +119,14 @@ namespace PrintWork.Core.Tests
 
     internal sealed class TempDirScope : IDisposable
     {
+        private static readonly ConcurrentBag<string> Ended = new();
+
+        static TempDirScope()
+        {
+            AppDomain.CurrentDomain.DomainUnload += (_, _) => Sweep();
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => Sweep();
+        }
+
         public TempDirScope()
         {
             Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "pw-test-" + Guid.NewGuid().ToString("N"));
@@ -127,17 +137,49 @@ namespace PrintWork.Core.Tests
 
         public void Dispose()
         {
+            Delete(Path);
+            Ended.Add(Path);
+        }
+
+        /// <summary>Background work that outlives its test writes a log line, which brings the folder back.</summary>
+        internal static void Sweep()
+        {
+            foreach (string path in Ended)
+            {
+                Delete(path);
+            }
+        }
+
+        private static void Delete(string path)
+        {
             try
             {
-                if (Directory.Exists(Path))
+                if (Directory.Exists(path))
                 {
-                    Directory.Delete(Path, recursive: true);
+                    Directory.Delete(path, recursive: true);
                 }
             }
             catch
             {
                 // Ignore cleanup error in temp directory.
             }
+        }
+    }
+
+    public sealed class TempDirScopeTests
+    {
+        [Fact]
+        public void Sweep_removes_a_folder_that_came_back_and_keeps_one_in_use()
+        {
+            using var inUse = new TempDirScope();
+            var ended = new TempDirScope();
+            ended.Dispose();
+            Directory.CreateDirectory(Path.Combine(ended.Path, "logs"));
+
+            TempDirScope.Sweep();
+
+            Assert.False(Directory.Exists(ended.Path));
+            Assert.True(Directory.Exists(inUse.Path));
         }
     }
 }
