@@ -1,6 +1,5 @@
 using System;
 using System.Globalization;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -54,7 +53,7 @@ namespace PrintWork.Deployer.Remote.Nas
 
             // Only the tail is kept, so a log that grew past the limit rotates itself instead of blocking every later run.
             string existing = await _shell.ReadTailTextAsync(_layout.DeployLogFile, MaxLogBytes, ct).ConfigureAwait(false) ?? string.Empty;
-            await _files.WriteAtomicAsync(_layout.DeployLogFile, new UTF8Encoding(false).GetBytes(existing + line + "\n"), "0600", _uid, _gid, ct).ConfigureAwait(false);
+            await _shell.WriteStateFileAsync(_layout.DeployLogFile, existing + line + "\n", ct).ConfigureAwait(false);
         }
 
         /// <summary>

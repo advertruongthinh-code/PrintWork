@@ -16,6 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="PrintWork.Deployer" />
     <InternalsVisibleTo Include="PrintWork.Deployer.Remote.Tests" />
   </ItemGroup>
 

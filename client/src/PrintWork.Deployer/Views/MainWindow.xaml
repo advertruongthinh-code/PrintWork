@@ -16,6 +16,19 @@
         SnapsToDevicePixels="True"
         UseLayoutRounding="True">
     <DockPanel>
+        <Border DockPanel.Dock="Top"
+                Background="{DynamicResource StatusSyncBgBrush}"
+                BorderBrush="{DynamicResource HairlineBorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="24,8"
+                Visibility="{Binding HasPendingRun, Converter={StaticResource BooleanVisibility}}">
+            <TextBlock Text="{Binding PendingRunWarning}"
+                       Foreground="{DynamicResource StatusSyncInkBrush}"
+                       FontSize="12.5"
+                       FontWeight="Medium"
+                       TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite" />
+        </Border>
         <Border DockPanel.Dock="Bottom"
                 Background="{DynamicResource StatusSyncBgBrush}"
                 BorderBrush="{DynamicResource HairlineBorderBrush}"

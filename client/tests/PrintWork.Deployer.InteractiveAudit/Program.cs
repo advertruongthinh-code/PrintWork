@@ -89,6 +89,20 @@ namespace PrintWork.Deployer.InteractiveAudit
                     "Tab from the NAS address should land on the SSH port.");
             }
 
+            if (screen is 5 or 9)
+            {
+                // The data tab, on screen 9 with a repair command under its message.
+                TextBox? command = controls.OfType<TextBox>().SingleOrDefault();
+                Require((command is not null) == (screen == 9), "The repair command must show exactly when there is one.");
+                if (command is not null)
+                {
+                    command.Focus();
+                    command.SelectAll();
+                    Require(command.IsKeyboardFocused && command.IsReadOnly && command.SelectedText.StartsWith("sudo install ", StringComparison.Ordinal),
+                        "The repair command must be read only, and selectable with the keyboard.");
+                }
+            }
+
             if (screen == 7)
             {
                 Require(!controls.OfType<Button>().Any(button => button.IsDefault),
