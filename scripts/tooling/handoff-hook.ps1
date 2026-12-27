@@ -6,11 +6,15 @@ param(
   [Parameter(Mandatory)]
   [ValidateSet('SessionStart', 'PreInvocation', 'PostToolUse', 'Stop', 'Failure', 'Interrupt', 'StatusLine')]
   [string]$Event,
-  [string]$Root = (Join-Path $PSScriptRoot '../..')
+  [string]$Root = (Join-Path $PSScriptRoot '../..'),
+  [int]$DeadlineSeconds = 30
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# The host's timeout (10 s) may end only the shell around this process, so a hook that hangs ends itself.
+$deadline = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds($DeadlineSeconds))
+[void]$deadline.Token.Register([Delegate]::CreateDelegate([Action], [Diagnostics.Process]::GetCurrentProcess(), 'Kill'))
 $helper = Join-Path $PSScriptRoot 'handoff.ps1'
 $rootPath = (Resolve-Path -LiteralPath $Root).Path
 . (Join-Path $PSScriptRoot 'compute-fingerprints.ps1')
