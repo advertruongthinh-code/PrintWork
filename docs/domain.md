@@ -19,7 +19,7 @@ PrintWork là hệ thống quản lý lệnh sản xuất cho hoạt động in 
 
 Xác thực bằng tài khoản domain trên NAS qua Kerberos. Role lấy từ bảng ánh xạ `role-mapping.json` theo `objectSid` của tài khoản và của các nhóm mà tài khoản thuộc về (kể cả nhóm lồng nhau). Không còn dựa vào OU. Mô tả đầy đủ ở mục [Phân vai trò theo SID](#phân-vai-trò-theo-sid).
 
-Role được tính một lần lúc đăng nhập và giữ cố định trong phiên (8 đến 12 giờ) tới khi phiên hết hạn hoặc bị thu hồi. Đổi nhóm trong AD không có hiệu lực ngay; muốn cắt quyền tức thì thì Quản lý dùng `Thu hồi phiên`, hoặc bảng ánh xạ đổi và container khởi động lại (mọi phiên cũ bị thu hồi; hiện làm tay, Deployer sẽ tự làm). LDAP lỗi lúc đăng nhập thì từ chối đăng nhập.
+Role được tính một lần lúc đăng nhập và giữ cố định trong phiên (8 đến 12 giờ) tới khi phiên hết hạn hoặc bị thu hồi. Đổi nhóm trong AD không có hiệu lực ngay; muốn cắt quyền tức thì thì Quản lý dùng `Thu hồi phiên`, hoặc đổi bảng ánh xạ: lưu trong PrintWork thì chỉ người bị đổi quyền phải đăng nhập lại, còn đổi tệp rồi khởi động lại container thì mọi phiên cũ bị thu hồi (hiện làm tay, Deployer sẽ tự làm). LDAP lỗi lúc đăng nhập thì từ chối đăng nhập.
 
 Điều phối viên và nhân viên in phải chọn lý do khi đổi trạng thái rời Done hoặc sang Đã hủy. Quản lý sản xuất không phải nhập; hệ thống ghi `Quản lý sản xuất - <display_name>`. `display_name` lấy tại thời điểm tạo event và không cập nhật lại.
 
@@ -29,6 +29,7 @@ Role được tính một lần lúc đăng nhập và giữ cố định trong 
 - Lúc đăng nhập, server lấy `objectSid` của tài khoản cùng `tokenGroups` (đã gồm nhóm lồng nhau) và đối chiếu với bảng. Nhiều mục cùng một role là hợp lệ. Hai role khác nhau cho cùng một tài khoản thì từ chối với `ad_role_conflict` (403); không mục nào khớp thì từ chối với `ad_role_unmapped` (403). Không có role mặc định.
 - Server nạp tệp một lần lúc khởi động. Tệp mất hoặc hỏng thì mọi đăng nhập đúng thông tin bị từ chối (503 `ad_unavailable`) trong khi `/api/health` vẫn trả 200 với `role_mapping.loaded = false`. Sửa tay tệp không có hiệu lực cho tới khi khởi động lại container. Quản lý sản xuất có thể xem và cập nhật bảng ánh xạ qua `GET/PUT /api/admin/role-mapping` (chỉ qua `office_lan`, thiết kế chi tiết tại [Client v2 WebUI](designs/printwork-client-v2-webui.md)). Khi PUT gặp tệp đã sửa tay mà chưa nạp (lệch bản RAM đang hiệu lực) thì trả `409 role_mapping_drift`, không ghi; khởi động lại container để nạp bản trên đĩa. PUT chỉ nhận phiên đăng nhập trong vòng `15` phút; phiên cũ hơn bị thu hồi và trả `401 session_revoked` để Quản lý đăng nhập lại, nhờ đó Server đọc lại nhóm AD (người vừa bị gỡ khỏi nhóm Quản lý không tự cấp lại quyền bằng phiên cũ).
 - Mỗi phiên lưu mã băm của bảng đang nạp. Mã băm khác, thiếu, hoặc bảng chưa nạp được thì phiên bị thu hồi ở request kế tiếp (`session_revoked`). Lần nâng cấp đầu tiên lên bản có cơ chế này thu hồi mọi phiên cũ một lần; người dùng đăng nhập lại.
+- Quản lý lưu bảng qua `PUT /api/admin/role-mapping` thì chỉ người bị đổi quyền phải đăng nhập lại (chủ dự án duyệt ngày 2026-12-26). Trong chính giao dịch lưu, server tính lại vai trò của từng phiên đang mở theo bảng mới, từ danh sách SID đã lưu lúc đăng nhập. Phiên được giữ và chuyển sang mã băm mới khi nó thuộc bảng ngay trước đó và vai trò tính lại đúng bằng vai trò đang có; người đang lưu cũng theo quy tắc này. Phiên đổi vai trò, mất ánh xạ, xung đột, thiếu hoặc hỏng danh sách SID, hoặc mang mã băm khác thì bị thu hồi ngay. Sửa tay tệp rồi khởi động lại container, hoặc nâng cấp bằng Deployer có đổi bảng, vẫn thu hồi mọi phiên.
 - Mã băm là SHA-256 của dạng chuẩn hóa (JSON gọn, các mục sắp theo `sid`, bỏ `updated_utc` và `display_name_snapshot`), nên đổi tên hiển thị không làm thu hồi phiên. Vector kiểm chứng dùng chung ở `server/tests/fixtures/role_mapping_vectors.json`.
 - Mỗi phiên bị thu hồi do đổi bảng ghi một dòng `admin_audit_log` với `actor_username` bắt đầu bằng `system:` (ví dụ `system:role-mapping-change`). Cột `network_zone` là bắt buộc nên các dòng `system:` ghi `office_lan` theo quy ước; giá trị này không phản ánh nguồn thật của thao tác.
 - Không gán nhóm quá rộng (ví dụ Domain Users, Authenticated Users): cả domain sẽ vào được PrintWork. Khi triển khai Client v2 (ADR #128), Server chặn thêm mới hoặc đổi vai trò của SID rộng (tập `RoleMappingValidator.IsBroad`) bằng `400 validation_failed`; mục SID rộng đã có trong bản đang hiệu lực được giữ để PUT chỉ đổi nhãn không bị chặn. Deployer cảnh báo nhóm rộng.
@@ -80,7 +81,7 @@ Lấy `objectSid` trên DS923+ bằng SSH (cần `sudo`, và PATH của SSH khô
 - Chưa hoàn thành đã phát hành sang Hoàn thành: nhân viên in không cần lý do; role khác cần lý do, trừ quản lý.
 - Hoàn thành về Chưa hoàn thành: nhân viên văn phòng, bắt buộc lý do, trừ quản lý.
 - Chưa hoàn thành hoặc Hoàn thành sang Đã hủy: nhân viên văn phòng, bắt buộc lý do, trừ quản lý.
-- Đã hủy là dead end: không chuyển đi đâu, không sửa, chỉ xóa.
+- Đã hủy là dead end: không chuyển đi đâu, không sửa, chỉ xóa. Lệnh chưa hủy được xóa thẳng khi client gửi `cancel_first`, xem mục Xóa lệnh.
 
 Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server ghi đè **Thời điểm hoàn thành** (`done_at`). Khi mở lại hoặc hủy, giữ mốc để tra cứu. Lệnh đang Hoàn thành mới được sửa mốc theo quyền, lý do và quy tắc chốt tháng. UI và Excel dùng ngày giờ 12h AM/PM theo giờ Việt Nam. Chi tiết và các quy tắc mới cho Danh mục, Thống kê và Lịch Tuần nằm trong [phụ lục S7–S8 đã duyệt](designs/printwork-v1x-catalog-and-order-statistics.md).
 
@@ -96,7 +97,13 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 ## Xóa lệnh
 
 - Lệnh nháp chưa phát hành (`v0`, `file_version = 0`, `published_at IS NULL`): Quản lý sản xuất hoặc Điều phối viên có thể xóa trực tiếp (`DELETE /api/orders/{id}?expected_revision=N`) mà không cần lý do. Hệ thống xóa cứng khỏi `orders` (giải phóng tệp Dropzone đang gắn nếu có), giữ nguyên `order_sequences`, ghi nhật ký `deletion_audit_log` (ảnh chụp JSON chi tiết lệnh, `reason = NULL`) và phát sự kiện `order_deleted` chỉ tới Văn phòng.
-- Lệnh đã phát hành (`v1+`) hoặc Đã hủy sau phát hành: chỉ nhân viên văn phòng xóa được; nhân viên in không có quyền; xóa bắt buộc lý do và giữ lại ảnh chụp báo cáo tháng đã chốt.
+- Lệnh đã phát hành ở cả ba trạng thái (lệnh chưa hủy cần `cancel_first`, xem dòng dưới): chỉ nhân viên văn phòng xóa được, một lệnh hoặc hàng loạt; nhân viên in không có quyền; bắt buộc lý do, trừ quản lý. Nháp đã hủy cũng xóa theo đường này; nháp chưa hủy bị từ chối và dùng đường xóa nháp ở trên.
+- Trường `cancel_first` trong thân yêu cầu của `POST /api/orders/{id}/soft-delete` và `/api/orders/batch/soft-delete`, một giá trị cho cả lượt gọi. `true`: xóa được cả lệnh chưa hủy theo các dòng dưới. Thiếu hoặc `false` (client 0.8.0 chưa cập nhật): chỉ xóa lệnh đã hủy, lệnh khác trả `422 order_immutable_in_status` và giữ nguyên.
+- Xóa lệnh chưa hủy thì hệ thống hủy trước rồi xóa trong cùng một bước: nhật ký có đủ `cancelled` và `soft_deleted` cùng lý do, `revision` tăng 2 (lệnh đã hủy sẵn tăng 1), tệp PrintWork đã đưa vào `SanXuat` được chuyển vào thùng rác như khi hủy, trừ tệp lệnh khác còn dùng.
+- Thẻ lệnh biến khỏi màn hình xưởng, nhân viên in phụ trách nhận cảnh báo "Lệnh đã bị hủy". Máy mất kết nối mà PrintWork vẫn mở nhận cảnh báo đó khi nối lại, dù lệnh đã xóa; cảnh báo thay tệp, đổi máy in và mở lại của lệnh đã xóa thì không gửi lại. Văn phòng nối lại còn nhận cả cảnh báo xung đột hoàn thành lúc mất mạng của lệnh đã xóa. Lệnh đã hủy từ trước rồi mới xóa thì không báo thêm lần nữa.
+- Nhân viên in bấm Hoàn thành lúc mất mạng cho lệnh vừa bị xóa: server trả xung đột `409 offline_complete_conflict`, lệnh vẫn là đã xóa và máy xưởng không gửi lại.
+- Không có chức năng khôi phục lệnh đã xóa. Dữ liệu và nhật ký của lệnh vẫn nằm trong database để tra cứu.
+- Báo cáo tháng đã chốt giữ nguyên ảnh chụp và được đánh dấu có thay đổi sau chốt; tháng chưa chốt không còn tính lệnh đã xóa.
 
 ## Đóng sổ
 
@@ -114,6 +121,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 - Có hai chế độ xem: lịch sử gồm mọi version của lệnh kèm lý do và người sửa; hiện tại chỉ dữ liệu mới nhất.
 - Xuất số liệu thủ công chọn khoảng ngày A đến B, không đổi trạng thái, cũng có hai chế độ xem.
 - Định dạng CSV UTF-8 có BOM và XLSX, mở được bằng LibreOffice.
+- Bảng hiện hành của tháng hiện phiên bản tệp (`file_version`) và thời điểm giao dự kiến (`expected_delivery_at`) lấy từ lệnh hiện tại; các bản đã chốt giữ nguyên dữ liệu lúc chốt và không lưu hai giá trị này. Tệp Excel của bản đã chốt lấy hai cột này từ lệnh hiện tại.
 - Mỗi dòng báo cáo đã chốt đóng băng thêm `post_process_names`: tên các gia công của lệnh tại thời điểm chốt, sắp theo tên và nối bằng `, ` (rỗng nếu không có). Migration `0007` điền ngược giá trị này cho các dòng cũ từ tên danh mục hiện có.
 - Kiểm tra lệch sau chốt so sánh theo định danh bất biến (máy in, vật liệu, tập gia công, kích thước, số lượng, diện tích), không so tên hiển thị, nên đổi tên danh mục không gây báo lệch giả.
 - PrintWork xuất số liệu, không tính lương. Lương do quản lý tính dựa trên nhiều nguồn.
@@ -127,7 +135,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 - Kiểm tra phía server cho mọi thao tác có lý do, cả endpoint đơn lẻ và `/api/orders/batch/*` (dùng chung một hàm `validate_reason`):
   - `manager_override` chỉ dành cho vai trò Quản lý sản xuất; vai trò khác gửi mã này nhận `403 forbidden_role`. Quản lý không gửi mã thì hệ thống tự ghi `manager_override`.
   - Mã `custom` bắt buộc có `reason_text` với ít nhất 5 ký tự chữ hoặc số sau khi cắt khoảng trắng đầu cuối; chuỗi chỉ gồm dấu câu như `.....` bị `400 validation_failed`.
-  - Mỗi thao tác chỉ nhận nhóm mã của nó (cộng `custom` và `manager_override`): sửa lệnh (`customer_file_updated`, `print_defect_reprint`, `printer_maintenance_switch`, `printer_load_balance`, `data_entry_correction`), thay tệp (`customer_file_updated`, `print_defect_reprint`, `data_entry_correction`), đổi máy in (`printer_maintenance_switch`, `printer_load_balance`, `data_entry_correction`), hoàn thành (`late_completion_cover`, `data_entry_correction`), mở lại (`print_defect_reprint`, `customer_file_updated`, `data_entry_correction`), hủy và xóa lệnh đã hủy (`customer_cancelled`, `duplicate_order`, `data_entry_correction`). Mã sai nhóm trả `400 validation_failed`.
+  - Mỗi thao tác chỉ nhận nhóm mã của nó (cộng `custom` và `manager_override`): sửa lệnh (`customer_file_updated`, `print_defect_reprint`, `printer_maintenance_switch`, `printer_load_balance`, `data_entry_correction`), thay tệp (`customer_file_updated`, `print_defect_reprint`, `data_entry_correction`), đổi máy in (`printer_maintenance_switch`, `printer_load_balance`, `data_entry_correction`), hoàn thành (`late_completion_cover`, `data_entry_correction`), mở lại (`print_defect_reprint`, `customer_file_updated`, `data_entry_correction`), hủy và xóa lệnh (`customer_cancelled`, `duplicate_order`, `data_entry_correction`). Mã sai nhóm trả `400 validation_failed`.
 
 ## Danh mục máy in, vật liệu và gia công
 
@@ -180,7 +188,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 - Database SQLite nằm trong `Setup/PrintWork/data`, loại khỏi ShareSync; WAL và SHM không để công cụ đồng bộ chạm vào.
 - Script DSM chạy `sqlite3 .backup` ra `Setup/PrintWork/backup` hằng ngày, giữ 14 bản; Hyper Backup chép thư mục này lên Google Drive. Không có job backup trong app.
 - Bản ngoài không chứa keytab; phục hồi phải tạo lại keytab và đăng nhập thử.
-- **Sao lưu có nhãn phiên bản (Deployer, đã duyệt thiết kế, chưa phát hành):** mỗi bản là `printwork-db-<app_version>-s<schema>-<yyyyMMddTHHmmssZ>.sqlite` trong `backup/`, kèm tệp mô tả (`app_version`, `schema_version`, `deployment_id`, `sha256`, kết quả `integrity_check`). Deployer chỉ quản lý các tệp có tiền tố `printwork-db-`, mặc định giữ 14 bản gần nhất, bổ sung chứ không thay script DSM. Tự chạy trước nâng cấp và trước khi xóa Mức 2, Mức 3. Từ Migration `0008` (Client v2 Lát 0), bản sao lưu DB chứa tập SID của phiên còn hoạt động (`ad_sids_json`) và bảng `role_mapping_history` ghi lại nội dung ánh xạ sau mỗi lần PUT.
+- **Sao lưu có nhãn phiên bản (Deployer, đã duyệt thiết kế, chưa phát hành):** mỗi bản là `printwork-db-<app_version>-s<schema>-<yyyyMMddTHHmmssZ>.sqlite` trong `backup/`, kèm tệp mô tả (`app_version`, `schema_version`, `deployment_id`, `sha256`, kết quả `integrity_check`). Deployer chỉ quản lý các tệp có tiền tố `printwork-db-`, mặc định giữ 14 bản gần nhất, bổ sung chứ không thay script DSM. Tự chạy trước nâng cấp và trước khi xóa Mức 2, Mức 3. Từ Migration `0008` (Client v2 Lát 0), bản sao lưu DB chứa tập SID của phiên còn hoạt động (`ad_sids_json`; phiên hết hạn được xóa tập SID ở lượt dọn mỗi giờ) và bảng `role_mapping_history` ghi lại nội dung ánh xạ sau mỗi lần PUT.
 - **Khôi phục (Deployer, chưa phát hành):** chỉ nhận bản có mô tả hợp lệ (`sha256` khớp, `integrity_check = ok`) và `schema_version` không lớn hơn `max_schema_version` của image sẽ chạy. Trình tự: tạo bản `pre-restore`, thay SQLite, thu hồi mọi phiên, khởi động, kiểm tra như lúc triển khai.
 - **Xóa 3 mức (Deployer, chưa phát hành):** Mức 1 xóa bản sao lưu; Mức 2 gỡ PrintWork khỏi NAS và giữ dữ liệu; Mức 3 xóa luôn database đang chạy. Mức 2 và 3 tự tạo bản `pre-delete` đã kiểm chứng và yêu cầu gõ lại tên NAS; Mức 3 thêm cụm xác nhận riêng. Sau Mức 3, `DEPLOYMENT_ID` đổi nên máy xưởng còn hàng đợi chưa gửi sẽ bị từ chối.
 - **Bản sao cấu hình `deploy-state/` (Deployer, chưa phát hành):** Deployer chép `.env`, compose và `role-mapping.json` vào `${PRINTWORK_HOME}/deploy-state/<mốc thời gian>/` (ngoài `backup/`, thuộc `root:root 0700`, bị che trong container server). Nhật ký từng lượt triển khai nằm cùng thư mục; còn lượt chưa đóng thì Deployer chặn triển khai mới cho tới khi chủ dự án xử lý. `.env` chứa token Cloudflare nên nên loại thư mục này khỏi Hyper Backup. Ngoài bản chép này (nằm cùng NAS), từ Migration `0008` lịch sử nội dung ánh xạ sau mỗi lần PUT còn nằm trong bảng `role_mapping_history` của DB.
@@ -220,7 +228,8 @@ Một gói **Portable duy nhất (`PrintWork-Portable-<ver>-x64.zip`)** giải n
 - **bản giao**: một lần đẩy lệnh đã phát hành tới máy của nhân viên in.
 - **phiên bản báo cáo**: mỗi lần lập hoặc cập nhật báo cáo tháng tạo một bản mới, bản cũ giữ nguyên.
 - **đóng sổ**: gói dữ liệu một khoảng tháng ra khỏi database chính, mở lại để xem read-only.
-- **xóa hẳn**: xóa lệnh và event khỏi database; ảnh chụp báo cáo đã chốt vẫn còn.
+- **xóa hẳn**: gỡ bản ghi khỏi database. Chỉ áp dụng cho nháp chưa phát hành (dấu vết còn trong `deletion_audit_log`) và mục danh mục chưa được dùng.
+- **xóa lệnh**: ẩn lệnh đã phát hành khỏi mọi danh sách; dữ liệu, lịch sử và ảnh chụp báo cáo đã chốt vẫn còn, xem mục Xóa lệnh.
 - **mốc giao**: một trong ba dấu đã gửi, đã nhận, đã xem.
 - **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 - **SID (`objectSid`)**: mã định danh bất biến của tài khoản hoặc nhóm trong Active Directory, dạng `S-1-5-21-...`; đổi tên không làm đổi SID.

@@ -11,6 +11,7 @@
     ],
     "hash": "string",
     "revision": "string",
+    "revokes_changed_only": "boolean",
     "schema_version": "integer",
     "updated_utc|null": "string"
   }
