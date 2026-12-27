@@ -8,7 +8,7 @@ const DAY: i64 = 86_400_000;
 const REQUIRED: [&str; 5] = ["code", "customer", "performer", "area", "doneAt"];
 
 /// Closes a month with `orders` completed orders, one a day, and returns the URI of its file.
-async fn closed_month(h: &TestHarness, boss: &Pc<'_>, orders: i64) -> String {
+pub(super) async fn closed_month(h: &TestHarness, boss: &Pc<'_>, orders: i64) -> String {
     for day in 1..=orders {
         seed_order(h, Some(at(MONTH, day * DAY)));
     }
@@ -17,7 +17,7 @@ async fn closed_month(h: &TestHarness, boss: &Pc<'_>, orders: i64) -> String {
 }
 
 /// Without a body there is no content type either, as in the client.
-async fn export(pc: &Pc<'_>, uri: &str, body: impl Into<Option<Value>>) -> Vec<u8> {
+pub(super) async fn export(pc: &Pc<'_>, uri: &str, body: impl Into<Option<Value>>) -> Vec<u8> {
     let body = body.into();
     let bare = body.is_none();
     let mut req = pc.request("POST", uri, body);
@@ -85,7 +85,7 @@ fn sheet(file: &[u8], number: u8) -> Vec<Vec<String>> {
 }
 
 /// The column with this header, without the header.
-fn column(file: &[u8], header: &str) -> Vec<String> {
+pub(super) fn column(file: &[u8], header: &str) -> Vec<String> {
     let rows = sheet(file, 2);
     let col = must_some(rows[0].iter().position(|h| h == header), header);
     rows[1..].iter().map(|r| r[col].clone()).collect()

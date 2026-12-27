@@ -557,6 +557,7 @@ impl Db {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let src = load_order_row(&tx, source_order_id)?;
+        check_text_limits(src.customer_name.as_deref(), src.notes.as_deref())?;
         validate_catalog_pair(&tx, src.printer_id, src.material_id)?;
         let pp_ids = load_order_post_process_ids(&tx, source_order_id)?;
         let now = now_ms();
@@ -939,6 +940,12 @@ impl Db {
             Some(v) => clean_opt_text(Some(v.clone())),
             None => cur.notes.clone(),
         };
+        check_text_limits(
+            next_customer
+                .as_deref()
+                .filter(|_| next_customer != cur.customer_name),
+            next_notes.as_deref().filter(|_| next_notes != cur.notes),
+        )?;
 
         let (next_path_source, next_file_rel) = match &patch.manual_file_rel_path {
             Some(raw) => {
@@ -3154,6 +3161,7 @@ impl Db {
             match run_in_savepoint(&tx, &sp, |tx| {
                 let src = load_order_row(tx, item.id)?;
                 check_revision(src.revision, item.expected_revision)?;
+                check_text_limits(src.customer_name.as_deref(), src.notes.as_deref())?;
                 validate_catalog_pair(tx, src.printer_id, src.material_id)?;
                 let pp_ids = load_order_post_process_ids(tx, item.id)?;
                 let code = allocate_order_code(tx, now)?;
@@ -3514,12 +3522,10 @@ impl Db {
         let validated_customer = match &input.customer_name {
             Some(v) => {
                 let t = v.trim();
-                let len = t.chars().count();
-                if len == 0 || len > 200 {
-                    return Err(AppError::validation(
-                        "customer_name must be 1..200 characters",
-                    ));
+                if t.is_empty() {
+                    return Err(AppError::validation("customer_name cannot be empty"));
                 }
+                check_text_limits(Some(t), None)?;
                 Some(t.to_string())
             }
             None => None,
@@ -3692,11 +3698,7 @@ impl Db {
                                 }
                                 None
                             } else {
-                                if trimmed.chars().count() > 2000 {
-                                    return Err(AppError::validation(
-                                        "notes must be 1..2000 characters",
-                                    ));
-                                }
+                                check_text_limits(None, Some(trimmed))?;
                                 Some(trimmed.to_string())
                             }
                         } else {
@@ -3706,11 +3708,7 @@ impl Db {
                                 }
                                 _ => trimmed.to_string(),
                             };
-                            if combined.chars().count() > 2000 {
-                                return Err(AppError::validation(
-                                    "combined notes exceed 2000 characters",
-                                ));
-                            }
+                            check_text_limits(None, Some(&combined))?;
                             Some(combined)
                         }
                     }
@@ -4288,6 +4286,23 @@ fn compute_optional_area(
     }
 }
 
+/// The length limits of an order's free text. A caller that edits passes only what changes, so that an order
+/// stored with longer text before the limits stays editable.
+fn check_text_limits(customer: Option<&str>, notes: Option<&str>) -> Result<(), AppError> {
+    let over = |text: Option<&str>, max| text.is_some_and(|t| t.chars().count() > max);
+    if over(customer, 200) {
+        return Err(AppError::validation(
+            "customer_name must be at most 200 characters",
+        ));
+    }
+    if over(notes, 2000) {
+        return Err(AppError::validation(
+            "notes must be at most 2000 characters",
+        ));
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn insert_draft_row(
     tx: &Transaction<'_>,
@@ -4307,6 +4322,7 @@ fn insert_draft_row(
         clean_opt_text(input.performer_display_name.clone()).or_else(|| perf_user.clone());
     let recv_date = clean_opt_text(input.received_date.clone());
     let notes = clean_opt_text(input.notes.clone());
+    check_text_limits(customer.as_deref(), notes.as_deref())?;
     let area = compute_optional_area(input.width_mm, input.height_mm, input.quantity)?;
     let dim_unit = input.dim_unit.unwrap_or(DimUnit::Mm);
     let area_unit = input.area_unit.unwrap_or(AreaUnit::M2);
