@@ -180,7 +180,7 @@ export function initOrders(app) {
     area: "num cell-primary", received: "num cell-muted", doneAt: "num cell-muted", seenAt: "num cell-muted", dims: "num cell-secondary", qty: "num cell-primary",
     ds923: "cell-secondary", ds918: "cell-secondary", zone: "cell-secondary", note: "cell-muted", delivery: "cell-muted"
   };
-  const DASHED = new Set(["performer", "assignee", "received", "doneAt", "seenAt", "delivery", "dims", "note"]);
+  const DASHED = new Set(["assignee", "received", "doneAt", "seenAt", "delivery", "dims", "note"]);
   function cellOf(r, c) {
     if (c.key === "status") return { k: "s" + r.status, make: (td) => td.appendChild(badge(r.status)) };
     if (c.key === "delivery" && r.delivery) return { k: "d" + JSON.stringify(r.delivery_summary), make: (td) => td.appendChild(summaryPills(r.delivery_summary)) };

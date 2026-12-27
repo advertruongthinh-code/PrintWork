@@ -265,6 +265,7 @@ test("completed orders stay selected, and nothing can be sent again before the t
   assert.deepEqual([await picked(), await barOff()], [two, [true, true, true, false]]); // a completed order is reopened first
   await app.click("#ordBatchStateBtn");
   assert.deepEqual(await app.eval("['complete', 'reopen'].map((a) => Boolean(document.querySelector('#sharedPopover [data-batch=' + a + ']')))"), [false, true]);
+  assert.equal(await app.eval("document.querySelectorAll('#sharedPopover .pop-item-count').length"), 0); // a count only where some orders are left out
   assert.equal(await app.eval("document.querySelectorAll('#rpContent .badge-done').length"), 2);
   assert.equal((await batches()).length, 1);
 });

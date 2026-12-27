@@ -504,7 +504,7 @@ test("an empty draft has empty fields and no area yet", async () => {
   assert.deepEqual(await app.eval("[...['rpPrinterBtn', 'rpMaterialBtn', 'rpPerformerBtn', 'rpAreaReadout'].map((id) => document.getElementById(id).textContent), document.querySelector('#rpPreviewBox svg').textContent.includes('\u2014')]"), ["", "", "", "0.00 m\u00b2", false]);
   // Told by name: an empty button is still named by its label.
   assert.match(await app.eval("document.getElementById('rpPrinterBtn').getAttribute('aria-labelledby')"), /rpPrinterBtnLbl/);
-  assert.deepEqual(await app.eval("['printer', 'material'].map((k) => document.querySelector('#ordersTbody tr.selected td[data-col-key=' + k + ']').textContent)"), ["", ""]);
+  assert.deepEqual(await app.eval("['printer', 'material', 'performer'].map((k) => document.querySelector('#ordersTbody tr.selected td[data-col-key=' + k + ']').textContent)"), ["", "", ""]);
 });
 
 const openTrayDraft = async () => {

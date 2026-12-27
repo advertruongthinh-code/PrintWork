@@ -162,7 +162,8 @@ export function createBatchBar(ctx) {
     if (btn.classList.contains("is-open")) { closePopover(); return; }
     const item = (label, list, action, o) => {
       if (!list.length) return null;
-      const b = popItem(label, { count: o.count || list.length, onClick: () => { closePopover(); run(action, label, list, Object.assign({ ask: true }, o)); } });
+      const n = o.count || list.length;
+      const b = popItem(label, { count: n < rows.length ? n : undefined, onClick: () => { closePopover(); run(action, label, list, Object.assign({ ask: true }, o)); } });
       b.dataset.batch = action;
       b.disabled = action === "duplicate" && unreadable;
       if (o.danger) b.classList.add("pw-ico-danger");
