@@ -1,6 +1,7 @@
 //! HTTP router, AppState, request-context/version-gate middleware, and bearer session extractor.
 
 pub mod catalogs;
+pub mod deliveries;
 pub mod orders;
 pub mod system;
 
@@ -329,6 +330,7 @@ pub fn build_router(
             post(orders::change_printer),
         )
         .route("/api/orders/{id}/seen", post(orders::mark_seen))
+        .route("/api/deliveries/ack", post(deliveries::ack_deliveries))
         .route("/api/orders/{id}/complete", post(orders::complete_order))
         .route(
             "/api/orders/{id}/done-at",

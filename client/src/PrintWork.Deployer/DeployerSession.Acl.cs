@@ -357,11 +357,17 @@ namespace PrintWork.Deployer
             }
         }
 
-        private bool ConfirmAclChange(string title, string summary, IReadOnlyList<string> entries)
+        private bool ConfirmAclChange(string title, string summary, IReadOnlyList<string> entries) =>
+            _confirm(title, summary, entries, CancellationToken.None);
+
+        // The window closes unanswered when the deadline ends, so it cannot outlast the deploy lock that is held behind it.
+        private bool ConfirmChange(string title, string summary, IReadOnlyList<string> entries, CancellationToken deadline)
         {
             Window window = MakeAclConfirmWindow(title, summary, entries);
             window.Owner = _window();
-            return window.ShowDialog() == true;
+            using CancellationTokenRegistration close = deadline.Register(() =>
+                window.Dispatcher.BeginInvoke(new Action(() => { if (window.IsVisible) window.Close(); })));
+            return window.ShowDialog() == true && !deadline.IsCancellationRequested;
         }
 
         internal static Window MakeAclConfirmWindow(string title, string summary, IReadOnlyList<string> entries)
@@ -394,7 +400,11 @@ namespace PrintWork.Deployer
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 300,
             };
             System.Windows.Automation.AutomationProperties.SetName(details, LocExtension.Get(title));
-            panel.Children.Add(details);
+            if (entries.Count > 0)
+            {
+                panel.Children.Add(details);
+            }
+
             window.Content = panel;
             window.Loaded += (_, _) => cancel.Focus();
             return window;

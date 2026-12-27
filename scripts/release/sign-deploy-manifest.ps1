@@ -65,6 +65,7 @@ if (-not ($packages | Where-Object { $_.name -eq $serverName })) {
 # List packages in ordinal name order, the same order as the signed payload.
 $packages = @([System.Linq.Enumerable]::OrderBy([object[]]$packages, [Func[object, string]]{ param($x) [string]$x.name }, [StringComparer]::Ordinal))
 $payload = Get-DeployManifestPayload $Version $Sequence $MinDeployerVersion $packages
+Assert-DeployerFloor $MinDeployerVersion (Get-MaxSchemaVersion $MigrationsDir) $Version
 $signature = ConvertTo-DeploySignature $privateKey $payload
 $publicKeyXml = Get-PinnedPublicKeyXml $TrustedKeysFile
 if (-not (Test-DeploySignature $publicKeyXml $payload $signature)) {

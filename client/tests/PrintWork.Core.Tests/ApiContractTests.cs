@@ -77,6 +77,7 @@ namespace PrintWork.Core.Tests
         {
             ["GET /api/admin/role-mapping"] = "no client screen yet (Client v2, slice 3)",
             ["PUT /api/admin/role-mapping"] = "no client screen yet (Client v2, slice 3)",
+            ["POST /api/deliveries/ack"] = "no client call yet (Client v2, slice 3, ADR #211)",
         };
 
         // Declared by the client but in no response, with the reason.

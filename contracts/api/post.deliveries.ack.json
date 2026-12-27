@@ -1,0 +1,19 @@
+{
+  "endpoint": "POST /api/deliveries/ack",
+  "response": {
+    "results": [
+      {
+        "current_delivery_seq|null": "integer",
+        "current_file_version|null": "integer",
+        "delivery_id": "string",
+        "error_code?": "string",
+        "ignored_stale": "boolean",
+        "message?": "string",
+        "milestone": "string",
+        "revision|null": "integer",
+        "status": "string",
+        "status_code?": "integer"
+      }
+    ]
+  }
+}

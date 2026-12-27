@@ -35,16 +35,18 @@ namespace PrintWork.Deployer.Remote.Tests
             return "{\"schema_version\":1,\"entries\":[" + string.Join(",", entries) + "]}";
         }
 
-        private static DeployRequest Request()
+        private static DeployRequest Request(DeployMode mode = DeployMode.Upgrade)
         {
             string Entry(string name) => "{\"name\":\"" + name + "\",\"size\":5,\"sha256\":\"" + new string('a', 64) + "\"";
             string json = "{\"schema_version\":1,\"version\":\"1.1.0\",\"sequence\":7,\"min_deployer_version\":\"1.0.0\",\"created_utc\":\"2026-11-29T00:00:00Z\",\"packages\":["
-                + Entry("printwork-server-1.1.0.tar.gz") + ",\"max_schema_version\":6}," + Entry("printwork-thumbs-1.1.0.tar.gz") + "},"
+                + Entry("printwork-server-1.1.0.tar.gz") + ",\"max_schema_version\":8}," + Entry("printwork-thumbs-1.1.0.tar.gz") + "},"
                 + Entry("PrintWork-Portable-1.1.0-x64.zip") + "}," + Entry("release-manifest.json") + "}],\"signature\":\"AAAA\"}";
             var verified = new ManifestVerification(DeployManifest.Parse(json), new string('a', 64));
             return new DeployRequest(
-                new ModeDecision(DeployMode.Upgrade, DeploymentIdSource.KeepFromEnv), verified, "printwork-server-1.1.0.tar.gz", "PrintWork-Portable-1.1.0-x64.zip",
-                "1.0.0", "1.0.0", null, "1.1.0", false, 2, "manager", "11111111-1111-4111-8111-111111111111", false, false);
+                new ModeDecision(mode, mode == DeployMode.Upgrade ? DeploymentIdSource.KeepFromEnv : DeploymentIdSource.Generate),
+                verified, "printwork-server-1.1.0.tar.gz", "PrintWork-Portable-1.1.0-x64.zip",
+                mode == DeployMode.Upgrade ? "1.0.0" : null, mode == DeployMode.Upgrade ? "1.0.0" : null, null, "1.1.0", false, 2, "manager",
+                mode == DeployMode.Upgrade ? "11111111-1111-4111-8111-111111111111" : null, false, false);
         }
 
         // A scripted DS923+: every folder and package exists unless it is listed in Missing.
@@ -153,13 +155,24 @@ namespace PrintWork.Deployer.Remote.Tests
             return new DeployChecks(ssh, workshop, new RemoteCapabilities(), new NasLayout(Home, "/volume1"), new DeployOperationsOptions { Env = e, RoleMappingJson = mapping });
         }
 
-        private static async Task<CheckReport> Preflight(Nas nas, string? mapping = null)
+        private static async Task<CheckReport> Preflight(Nas nas, string? mapping = null, DeployMode? mode = null)
         {
             var ssh = new FakeSshSession(nas.Answer);
-            return await Checks(ssh, null, mapping).PreflightAsync(Request(), CancellationToken.None);
+            DeployMode resolved = mode ?? (mapping is null ? DeployMode.Upgrade : DeployMode.Bootstrap);
+            return await Checks(ssh, null, mapping).PreflightAsync(Request(resolved), CancellationToken.None);
         }
 
         // ---- P1 ------------------------------------------------------------------------------------------
+
+        [Fact]
+        public async Task Upgrade_mode_rejects_non_null_role_mapping_json_in_preflight()
+        {
+            var ssh = new FakeSshSession(new Nas().Answer);
+            CheckReport r = await Checks(ssh, null, Mapping(ManagerSid, "manager")).PreflightAsync(Request(DeployMode.Upgrade), CancellationToken.None);
+            Assert.True(r.IsBlocked);
+            Assert.Contains(r.Errors, e => e.Contains("Upgrade"));
+            Assert.Empty(ssh.Commands);
+        }
 
         [Fact]
         public async Task A_healthy_nas_with_a_resolvable_mapping_passes_preflight_cleanly()
@@ -281,7 +294,7 @@ namespace PrintWork.Deployer.Remote.Tests
         public async Task Preflight_changes_nothing_on_the_nas()
         {
             var ssh = new FakeSshSession(new Nas().Answer);
-            await Checks(ssh, null, Mapping(ManagerSid, "manager")).PreflightAsync(Request(), CancellationToken.None);
+            await Checks(ssh, null, Mapping(ManagerSid, "manager")).PreflightAsync(Request(DeployMode.Bootstrap), CancellationToken.None);
             Assert.DoesNotContain(ssh.Commands, c => c.Program == Docker);
             Assert.All(ssh.Commands.Where(c => c.Program == "sh"), c => Assert.True(c.Args[1].StartsWith("[ -d", StringComparison.Ordinal) || c.Args[1].StartsWith("[ -e", StringComparison.Ordinal)));
         }
