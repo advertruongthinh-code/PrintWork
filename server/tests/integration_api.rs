@@ -38,6 +38,7 @@ use printwork_server::role_mapping::{
 use printwork_server::routes::{AppState, build_router};
 
 mod api_contract;
+mod selective_revoke;
 
 fn must<T, E: std::fmt::Display>(res: Result<T, E>, ctx: &str) -> T {
     match res {
@@ -6737,7 +6738,8 @@ async fn lat0_role_mapping_label_vs_perm_change_and_precedence() {
     .await;
     assert_eq!(rm_still_ram["revision"], rev1);
 
-    // Restore matching disk bytes, then perform a permission-changing PUT -> revokes ALL active sessions!
+    // Restore matching disk bytes, then perform a permission-changing PUT -> revokes only the session
+    // whose role cannot be resolved again (the legacy one, without stored SIDs).
     must(
         std::fs::write(&h.role_mapping_path, &original_disk_bytes),
         "restore disk bytes",
@@ -6762,34 +6764,32 @@ async fn lat0_role_mapping_label_vs_perm_change_and_precedence() {
     )
     .await;
     assert_eq!(st_perm, StatusCode::OK, "{res_perm}");
-    assert_eq!(res_perm["reauth_required"], true);
-    let revoked_count = must_some(res_perm["sessions_revoked"].as_u64(), "sessions_revoked");
-    assert!(
-        revoked_count >= 3,
-        "expected boss1, boss2, coord revoked; got {revoked_count}"
-    );
+    assert_eq!(res_perm["reauth_required"], false);
+    assert_eq!(res_perm["sessions_revoked"], 1);
     assert_ne!(res_perm["hash"], hash0);
 
-    // SessionRevoked events emitted on hub and all old tokens rejected with 401 session_revoked.
-    let mut revoked_events = 0usize;
+    // One SessionRevoked event, for the legacy session; its token is rejected with 401 session_revoked.
+    let mut revoked_events = Vec::new();
     while let Ok(ev) = sse_rx.try_recv() {
         if ev.event_type == ServerEventType::SessionRevoked {
-            revoked_events += 1;
+            revoked_events.push(ev.session_id);
         }
     }
-    assert_eq!(revoked_events, revoked_count as usize);
+    assert_eq!(revoked_events, [Some(legacy_sess.id)]);
+    let (st, val) = send(&office, "GET", "/api/auth/me", Some(legacy_tok), None).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED, "{val}");
+    assert_eq!(val["error_code"], "session_revoked");
 
     for old_tok in [&boss1, &boss2, &coord] {
         let (st, val) = send(&office, "GET", "/api/auth/me", Some(old_tok), None).await;
-        assert_eq!(st, StatusCode::UNAUTHORIZED, "{val}");
-        assert_eq!(val["error_code"], "session_revoked");
+        assert_eq!(st, StatusCode::OK, "{val}");
     }
-    // Every revoked session had ad_sids_json cleared to NULL.
+    // Every revoked session, and only those, had ad_sids_json cleared to NULL.
     let all_sessions = must(h.db.list_sessions(), "list sessions");
     assert!(
         all_sessions
             .iter()
-            .all(|s| s.revoked_at.is_some() && s.ad_sids_json.is_none())
+            .all(|s| s.revoked_at.is_some() == s.ad_sids_json.is_none())
     );
 
     // Role mapping history recorded both label-only and permission-changing commits.
@@ -7457,7 +7457,19 @@ async fn lat0_after_auth_session_race_across_write_families() {
 
         gate.wait_reached().await;
 
-        // While the target write is paused right after AuthSession, run a permission-changing PUT.
+        // While the target write is paused right after AuthSession, run a PUT that takes its actor's role:
+        // coordinators become operators. The paused manager's session has no SIDs to keep it.
+        let conn = must(
+            rusqlite::Connection::open(h._root.path().join("printwork.db")),
+            "open db",
+        );
+        must(
+            conn.execute(
+                "UPDATE sessions SET ad_sids_json = NULL WHERE token_hash = ?1",
+                [printwork_server::auth::sha256_hex(boss.as_bytes())],
+            ),
+            "drop stored SIDs",
+        );
         let boss_put_tok = must_some(
             login_via(&office, "boss", "secret").await.1["token"].as_str(),
             "boss put",
@@ -7474,15 +7486,14 @@ async fn lat0_after_auth_session_race_across_write_families() {
                 "expected_revision": rev0,
                 "entries": [
                     { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "manager", "display_name_snapshot": "Mgr" },
-                    { "sid": SID_COORDINATOR_GROUP, "kind": "group", "role": "coordinator", "display_name_snapshot": null },
-                    { "sid": SID_OPERATOR_GROUP, "kind": "group", "role": "operator", "display_name_snapshot": null },
-                    { "sid": "S-1-5-21-1-2-3-8888", "kind": "user", "role": "operator", "display_name_snapshot": "Added" }
+                    { "sid": SID_COORDINATOR_GROUP, "kind": "group", "role": "operator", "display_name_snapshot": null },
+                    { "sid": SID_OPERATOR_GROUP, "kind": "group", "role": "operator", "display_name_snapshot": null }
                 ]
             })),
         )
         .await;
         assert_eq!(st_put, StatusCode::OK, "PUT during {case}: {val_put}");
-        assert_eq!(val_put["reauth_required"], true);
+        assert_eq!(val_put["reauth_required"], false);
 
         // Drain the SessionRevoked events emitted by PUT.
         while rx.try_recv().is_ok() {}
