@@ -31,7 +31,7 @@ Phương án đã loại: long-poll giữ kết nối, vì xưởng chỉ có v�
 * Trạng thái một máy suy từ mốc giờ, không lưu riêng: `superseded`, rồi `seen`, `received`, `sent`.
 * Khi nâng cấp, mọi lệnh đã phát hành nhận `delivery_seq = 1`, `last_dispatched_at` lấy `file_published_at`, thiếu thì lấy `published_at`. Dấu `seen_at` cũ giữ nguyên, không gán cho máy nào.
 
-**Nâng cấp và hoàn tác.** Máy chủ chạy tuần tự `7 -> 8 -> 9`. Trước khi phát hành, Deployer phải khai báo `max_schema_version = 9` và đường nâng `7 -> 8 -> 9`, `8 -> 9`, `9 -> 9`. Máy chủ chỉ biết `v8` tự từ chối cơ sở dữ liệu `v9`: ưu tiên sửa tiến, chỉ phục hồi bản sao lưu `v8` khi đã dừng ghi, đối chiếu phát sinh và chủ dự án duyệt. Chỉ nâng `min_supported_version` khi mọi máy xưởng đã lên bản hỗ trợ ADR này.
+**Nâng cấp và hoàn tác.** Máy chủ chạy tuần tự `7 -> 8 -> 9`. Gói Server của ADR này khai `max_schema_version = 9`; Deployer nhận các đường nâng `7 -> 8 -> 9`, `8 -> 9`, `9 -> 9`. Deployer nhận gói tới lược đồ 10, các đường lên 10 ghi ở [tài liệu Deployer](printwork-v1x-deployer-and-ad-role-mapping.md). Máy chủ chỉ biết `v8` tự từ chối cơ sở dữ liệu `v9`: ưu tiên sửa tiến, chỉ phục hồi bản sao lưu `v8` khi đã dừng ghi, đối chiếu phát sinh và chủ dự án duyệt. Chỉ nâng `min_supported_version` khi mọi máy xưởng đã lên bản hỗ trợ ADR này.
 
 ### Đợt giao
 

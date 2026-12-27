@@ -210,6 +210,9 @@ namespace PrintWork.Deployer.Remote.Tests
         [InlineData(7, 8, 7)]
         [InlineData(7, 9, 8)]
         [InlineData(8, 9, 8)]
+        [InlineData(7, 10, 8)]
+        [InlineData(7, 10, 9)]
+        [InlineData(8, 10, 9)]
         [InlineData(9, 10, 9)]
         public async Task P7_does_not_pass_a_server_that_left_the_database_below_the_schema_of_its_package(int oldSchema, int packageSchema, int reached)
         {

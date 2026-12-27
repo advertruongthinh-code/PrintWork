@@ -78,6 +78,12 @@ namespace PrintWork.Deployer.Remote.Tests
             PollDelay = (_, __) => Task.CompletedTask,
         };
 
+        private static Task RunHere(Action action)
+        {
+            action();
+            return Task.CompletedTask;
+        }
+
         private static async Task ConnectAsync(DeployerSession session)
         {
             session.Connect.Host = "192.0.2.10";
@@ -172,11 +178,7 @@ namespace PrintWork.Deployer.Remote.Tests
             _nas.Db = (StatefulNas.DeploymentId, oldSchema, 0, "order-1");
             using DeployerSession session = Open();
             session.ConfirmRollback = () => true;
-            session.OnUiThread = action =>
-            {
-                action();
-                return Task.CompletedTask;
-            };
+            session.OnUiThread = RunHere;
             await ConnectAsync(session);
             await DeployAsync(session);
             Assert.True(session.CanRollback, session.RollbackFeedback);
@@ -195,6 +197,27 @@ namespace PrintWork.Deployer.Remote.Tests
                 Assert.Equal(left, _nas.Fingerprint());
                 Assert.DoesNotContain(_nas.Commands.Skip(before), c => c.Args.FirstOrDefault() is "stop" or "restart" or "compose");
             }
+        }
+
+        [Fact]
+        public async Task A_manual_rollback_that_is_not_confirmed_changes_nothing()
+        {
+            _nas.SchemaOf["1.0.0"] = 8;
+            _nas.Db = (StatefulNas.DeploymentId, 8, 0, "order-1");
+            using DeployerSession session = Open();
+            Assert.Null(session.ConfirmRollback);
+            session.ConfirmRollback = () => false;
+            session.OnUiThread = RunHere;
+            await ConnectAsync(session);
+            await DeployAsync(session);
+            Assert.True(session.CanRollback, session.RollbackFeedback);
+            string left = _nas.Fingerprint();
+
+            // Without this wait a rollback would stop by itself: its copies of the configuration need a new second.
+            await Task.Delay(TimeSpan.FromSeconds(1.1));
+            await session.RollbackAsync();
+            Assert.Equal(left, _nas.Fingerprint());
+            Assert.True(session.CanRollback);
         }
 
         [Fact]
