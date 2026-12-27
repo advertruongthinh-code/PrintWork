@@ -86,8 +86,7 @@ impl Default for ExportLabels {
 }
 
 /// What a client may choose for the details sheet; empty means every column, by completion time.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Default)]
 pub struct ExportLayout {
     /// Keys of `COLUMNS`, in file order.
     pub columns: Option<Vec<String>>,
@@ -223,7 +222,7 @@ enum SortValue<'a> {
 }
 
 /// Letters and signs, then tone marks, then case: a later part only decides when the earlier ones are equal.
-type CollationKey = (Vec<u32>, Vec<usize>, Vec<bool>);
+type CollationKey = (Vec<u32>, Vec<u8>, Vec<bool>);
 
 /// Everything that `Intl.Collator("vi")` puts before the digits, in its order.
 const SIGNS: &str =
@@ -233,16 +232,19 @@ const TONES: &str = "\u{300}\u{309}\u{303}\u{301}\u{323}";
 
 /// Orders text as `Intl.Collator("vi")`, the collator of the client's tables.
 // shortcut: signs outside SIGNS go between it and the digits, letters outside a-z and U+0111 after z, both by code
-// point, and marks foreign to Vietnamese are all one rank; use a collation crate when such names must match the client.
+// point, marks foreign to Vietnamese are all one rank, and only the first 256 characters count (a long note must not
+// take many times its size in memory); use a collation crate when such names must match the client.
 fn collation_key(raw: &str) -> CollationKey {
     const SIGN: u32 = 0x100;
     const DIGIT: u32 = 0x20_0000;
     const LETTER: u32 = 0x20_0100;
     const FOREIGN: u32 = 0x30_0000;
+    const MAX_CHARS: usize = 256;
     // Four places for each letter: a, a with breve, a with circumflex; d, d with stroke; and so on.
     let letter = |c: char| LETTER + 4 * (c as u32 - 'a' as u32);
     let (mut letters, mut tones, mut upper) = (Vec::new(), Vec::new(), Vec::new());
-    for c in raw.nfkd() {
+    // Bounded twice: one character can become 18, and a run of marks is buffered whole.
+    for c in raw.chars().take(MAX_CHARS).nfkd().take(MAX_CHARS) {
         if is_combining_mark(c) {
             let place = match (c, letters.last()) {
                 ('\u{306}', Some(l)) if *l == letter('a') => 1,
@@ -254,7 +256,12 @@ fn collation_key(raw: &str) -> CollationKey {
             };
             match letters.last_mut() {
                 Some(l) if place > 0 => *l += place,
-                _ => tones.push(1 + TONES.chars().position(|t| t == c).unwrap_or(TONES.len())),
+                _ => tones.push(
+                    TONES
+                        .chars()
+                        .position(|t| t == c)
+                        .map_or(u8::MAX, |t| 1 + t as u8),
+                ),
             }
             continue;
         }
@@ -597,6 +604,16 @@ mod tests {
             format_vn_datetime(midnight + 12 * 60 * 60 * 1_000),
             "01/01/1970 12:00 PM"
         );
+    }
+
+    #[test]
+    fn a_collation_key_is_bounded_whatever_the_text() {
+        // Plain, a run of marks, and one character that decomposes into 18.
+        for unit in ["a", "\u{301}", "\u{fdfa}"] {
+            let key = collation_key(&unit.repeat(1_000));
+            assert!(key.0.len() + key.1.len() <= 512, "{unit:?}");
+            assert!(key == collation_key(&unit.repeat(256)), "{unit:?}");
+        }
     }
 
     #[test]

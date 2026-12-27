@@ -29,7 +29,8 @@ use crate::events::{AlertKind, ServerEvent, ServerEventType};
 use crate::files::{DropzoneFileItem, DropzoneFileState, inspect_file_identity};
 use crate::nas_probe::DualNasStatus;
 use crate::reports::{
-    ExportLabels, ExportLayout, ExportMode, generate_xlsx_to_temp_file, stream_temp_xlsx_response,
+    ExportLabels, ExportLayout, ExportMode, SortLevel, generate_xlsx_to_temp_file,
+    stream_temp_xlsx_response,
 };
 use crate::routes::deliveries::{
     DeliveryView, DeviceDelivery, catch_up_deliveries, device_deliveries,
@@ -2073,14 +2074,13 @@ pub struct ExportXlsxRequest {
     pub labels: ExportLabels,
 }
 
-/// A closed month is always exported whole: `filters` is accepted and has no effect.
+/// Fields not named here are ignored, `filters` of released clients too: a closed month is always exported whole.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct MonthlyXlsxRequest {
-    pub filters: OrderListQuery,
     pub labels: ExportLabels,
-    #[serde(flatten)]
-    pub layout: ExportLayout,
+    pub columns: Option<Vec<String>>,
+    pub sort: Option<Vec<SortLevel>>,
 }
 
 pub async fn export_monthly_xlsx(
@@ -2096,7 +2096,10 @@ pub async fn export_monthly_xlsx(
         &state.tmp_dir,
         &rows,
         &req.labels,
-        &req.layout,
+        &ExportLayout {
+            columns: req.columns,
+            sort: req.sort,
+        },
         ExportMode::FinalizedMonthly { finalize_zone },
         is_manager_scope(&auth.scope),
     )?;

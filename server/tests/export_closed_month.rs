@@ -16,8 +16,14 @@ async fn closed_month(h: &TestHarness, boss: &Pc<'_>, orders: i64) -> String {
     format!("/api/reports/monthly/{}/xlsx", report["id"])
 }
 
-async fn export(pc: &Pc<'_>, uri: &str, body: Value) -> Vec<u8> {
-    let req = pc.request("POST", uri, Some(body));
+/// Without a body there is no content type either, as in the client.
+async fn export(pc: &Pc<'_>, uri: &str, body: impl Into<Option<Value>>) -> Vec<u8> {
+    let body = body.into();
+    let bare = body.is_none();
+    let mut req = pc.request("POST", uri, body);
+    if bare {
+        req.headers_mut().remove(header::CONTENT_TYPE);
+    }
     let resp = must(pc.h.router.clone().oneshot(req).await, "oneshot");
     let status = resp.status();
     let bytes = must(resp.into_body().collect().await, "collect").to_bytes();
@@ -103,7 +109,7 @@ async fn a_closed_month_file_has_the_chosen_columns_in_the_chosen_order() {
     );
 
     // Without the new fields: the file of every client so far.
-    let usual = export(&boss, &uri, json!({})).await;
+    let usual = export(&boss, &uri, None).await;
     #[rustfmt::skip]
     let all = [
         ["OrderCode", "Customer", "Coordinator", "Operator", "Printer", "Material", "PostProcesses", "WidthMm", "HeightMm",
@@ -117,6 +123,16 @@ async fn a_closed_month_file_has_the_chosen_columns_in_the_chosen_order() {
     let summary = sheet(&usual, 1);
     assert_eq!(summary[1], ["In 01", "#2", "#12.015"]);
     assert_eq!(summary[2][0], "FinalizeNetworkZone");
+
+    for body in [
+        json!({}),
+        json!({ "columns": null, "sort": null }),
+        json!({ "filters": "whatever an old client sends", "later": [1] }),
+    ] {
+        let file = export(&boss, &uri, body.clone()).await;
+        assert_eq!(sheet(&file, 2), all, "{body}");
+        assert_eq!(sheet(&file, 1), summary, "{body}");
+    }
 
     let every_key = json!([
         "code",
@@ -164,16 +180,23 @@ async fn a_closed_month_file_has_the_chosen_columns_in_the_chosen_order() {
     assert_eq!(sheet(&file, 2), expected);
     assert_eq!(sheet(&file, 1), summary[..2]);
 
-    // The other export route does not know the new fields.
+    // The other export route does not know the new fields, and gives managers the zone as the last column.
     let other = "/api/exports/xlsx";
-    let plain = export(&boss, other, json!({})).await;
-    let file = export(
-        &boss,
-        other,
-        json!({ "columns": ["zone"], "sort": chosen["sort"] }),
-    )
-    .await;
-    assert_eq!(sheet(&file, 2), sheet(&plain, 2));
+    sql(
+        &h,
+        "UPDATE orders SET last_network_zone = 'workshop_lan' WHERE code = 'SEED-1'",
+    );
+    let live = json!({
+        "filters": { "month": MONTH }, "columns": ["zone"], "sort": chosen["sort"]
+    });
+    let file = export(&boss, other, live.clone()).await;
+    let rows = sheet(&file, 2);
+    let zone = NetworkZone::WorkshopLan.display_vi();
+    assert_eq!(rows[0], [&all[0][..], &["LastNetworkZone"]].concat());
+    let row = must_some(rows.iter().find(|r| r[0] == "SEED-1"), "SEED-1");
+    assert_eq!(*row, [&all[2][..], &[zone]].concat());
+    let file = export(&coord, other, live).await;
+    assert_eq!(sheet(&file, 2)[0], all[0]);
 }
 
 #[tokio::test]
