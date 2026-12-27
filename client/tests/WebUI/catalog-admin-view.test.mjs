@@ -568,12 +568,16 @@ test("two cells of a row changed faster than the server answers are both saved",
 
 // Another browser tab comes to the front, and the page back again.
 async function away() {
+  await app.page.send("Page.bringToFront"); // Chrome 109 opens the page without the focus of the window, and then leaving it is no blur
   const { targetId } = await app.page.send("Target.createTarget", { url: "about:blank" });
-  await app.page.send("Target.activateTarget", { targetId });
-  await app.until(() => app.eval("!document.hasFocus()"), "window left");
-  await new Promise((r) => setTimeout(r, 200));
-  await app.page.send("Page.bringToFront");
-  await app.page.send("Target.closeTarget", { targetId });
+  try {
+    await app.page.send("Target.activateTarget", { targetId });
+    await app.until(() => app.eval("!document.hasFocus()"), "window left");
+    await new Promise((r) => setTimeout(r, 200));
+  } finally { // a tab left in front would slow every later test: the page would stay hidden
+    await app.page.send("Page.bringToFront");
+    await app.page.send("Target.closeTarget", { targetId });
+  }
   await app.until(() => app.eval("document.hasFocus()"), "window back");
 }
 

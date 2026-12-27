@@ -1110,7 +1110,8 @@ test("what happens before the late cards are drawn: a new order, a changed first
   const from = await app.eval(readyBox + ".scrollTop");
   const at = await app.center('[data-col="ready"] .kanban-col-body');
   await app.page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: 1500 });
-  await app.until(async () => (await app.eval(readyBox + ".scrollTop")) > from + 1400, "wheel");
+  // All of it: Chrome 109 scrolls the wheel over many frames, and a card read on the way may leave the view by the rest.
+  await app.until(async () => (await app.eval(readyBox + ".scrollTop")) > from + 1499, "wheel");
   const own = await firstInView();
   await freeFrames();
   await settled();

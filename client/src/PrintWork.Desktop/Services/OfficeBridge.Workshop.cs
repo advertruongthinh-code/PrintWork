@@ -635,18 +635,7 @@ namespace PrintWork.Desktop.Services
                 {
                     return;
                 }
-                foreach (OrderAlertEventRecord alert in ready.Alerts.NewAlerts)
-                {
-                    PushEvent(new ServerEventMessage
-                    {
-                        Type = "order_urgent_alert",
-                        OrderId = alert.OrderId,
-                        EventId = alert.EventId,
-                        AlertKind = alert.AlertKind,
-                        FileVersion = alert.FileVersion,
-                        NetworkZone = alert.NetworkZone,
-                    });
-                }
+                PushAlerts(session, ready.Alerts.NewAlerts);
             }
             finally
             {

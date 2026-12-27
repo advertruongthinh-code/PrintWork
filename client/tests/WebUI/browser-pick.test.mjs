@@ -27,3 +27,10 @@ test("the harness connects without the global WebSocket", async () => {
     if (saved) globalThis.WebSocket = saved;
   }
 });
+
+test("a command to a browser that is gone fails instead of waiting for ever", async () => {
+  const chrome = await launchChrome(800, 600);
+  const page = await chrome.newPage().finally(() => chrome.close());
+  const late = new Promise((r) => { setTimeout(r, 5000, "still waiting"); });
+  await assert.rejects(Promise.race([page.send("Runtime.evaluate", { expression: "1" }), late]), /DevTools connection closed/);
+});

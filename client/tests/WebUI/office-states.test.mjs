@@ -30,9 +30,10 @@ const filter = async (query, n) => {
 };
 const exportOff = () => app.eval("document.getElementById('exportOrdersBtn').disabled");
 
+// The button reloads the page: for a moment there is no documentElement.
 for (const [name, path, lost, ready] of [
-  ["office", "/office/office2000-coord-1/?rows=20", "*/js/views/shell.js", "document.documentElement.dataset.pwBooted === '1'"],
-  ["office", "/office/office2000-coord-1/?rows=20", "*/js/core/store.js", "document.documentElement.dataset.pwBooted === '1'"],
+  ["office", "/office/office2000-coord-1/?rows=20", "*/js/views/shell.js", "document.documentElement && document.documentElement.dataset.pwBooted === '1'"],
+  ["office", "/office/office2000-coord-1/?rows=20", "*/js/core/store.js", "document.documentElement && document.documentElement.dataset.pwBooted === '1'"],
   ["sign-in", "/ui/lan-ok/", "*/js/login.js", "document.getElementById('loginForm') && document.documentElement.classList.contains('pw-ready')"]
 ]) {
   test("the " + name + " page says so when " + lost + " is lost on the way, and its button loads it again", async () => {
@@ -49,7 +50,7 @@ for (const [name, path, lost, ready] of [
 }
 
 for (const [name, path, ready] of [
-  ["office", "/office/office2000-coord-1/?rows=20", "document.documentElement.dataset.pwBooted === '1'"],
+  ["office", "/office/office2000-coord-1/?rows=20", "document.documentElement && document.documentElement.dataset.pwBooted === '1'"],
   ["sign-in", "/ui/lan-ok/", "document.getElementById('loginForm') && document.documentElement.classList.contains('pw-ready')"]
 ]) {
   test("the " + name + " page still says so when its texts are lost every time", async () => {
@@ -229,6 +230,24 @@ test("a refused session or a taken-over window empties the page even when the si
     await app.click("body > .pw-empty-state .btn");
     await app.until(() => app.eval("document.readyState === 'complete' && Boolean(document.querySelector('input[type=password]'))"), error_code + " sign-in page");
   }
+});
+
+test("an alert that comes while the page still loads, or between two streams, is shown once", async () => {
+  await app.page.navigate(app.base + "/office/office2000-coord-1/?theme=light&rows=60&catalogsDelay=1500");
+  await app.until(async () => (await app.control({})).loads.some((l) => l.startsWith("/local/api/order-statistics")), "orders read");
+  const [a, b] = (await app.orders()).rows;
+  const named = (r) => app.until(async () => ((await notice("alerts")) || "").includes(r.code), "the alert of " + r.code); // the line comes first, the name of the order after it
+  const alert = (r) => push("order_urgent_alert", { order_id: r.id, alert_kind: "printer_changed", event_id: r.id });
+  await alert(a);
+  assert.equal(await app.eval("document.documentElement.dataset.pwBooted || null"), null); // it came before the page listens
+  await named(a);
+  await click("alerts", 2);
+  assert.equal(await notice("alerts"), null); // none waited behind it
+  await app.control({ faults: { stream: 1 }, drop_streams: true });
+  await shows("stream");
+  await alert(b);
+  await gone("stream");
+  await named(b);
 });
 
 test("a broken event stream shows until it is back, also when the host refused it once", async () => {

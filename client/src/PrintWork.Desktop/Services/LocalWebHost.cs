@@ -271,6 +271,7 @@ namespace PrintWork.Desktop.Services
                 foreach (WindowLease lease in _windows.Values)
                 {
                     lease.DocumentId = null;
+                    lease.Held.Clear(); // another account may be next
                     if (lease.Stream is not null)
                     {
                         streams.Add(lease.Stream);
@@ -284,6 +285,7 @@ namespace PrintWork.Desktop.Services
             }
         }
 
+        /// <summary>A window without a stream, whose page is still loading, gets the event as soon as its stream opens.</summary>
         public void Broadcast(string eventName, object payload)
         {
             string frame = "event: " + eventName + "\ndata: " +
@@ -297,7 +299,14 @@ namespace PrintWork.Desktop.Services
                     if (lease.Stream is not null)
                     {
                         streams.Add(lease.Stream);
+                        continue;
                     }
+                    // shortcut: a window that was closed keeps its newest 500 events, unregister it on close when more than one can pile up.
+                    if (lease.Held.Count == 500)
+                    {
+                        lease.Held.RemoveAt(0);
+                    }
+                    lease.Held.Add(frame);
                 }
             }
             foreach (SseStream s in streams)
@@ -719,6 +728,9 @@ namespace PrintWork.Desktop.Services
                     // One stream per document: a reconnect replaces the previous socket.
                     superseded = lease!.Stream;
                     lease.Stream = sse;
+                    // Under the lock, so that nothing broadcast from now on gets ahead of them.
+                    _ = sse.WriteAsync(string.Concat(lease.Held));
+                    lease.Held.Clear();
                 }
             }
             if (!current)
@@ -912,6 +924,7 @@ namespace PrintWork.Desktop.Services
         {
             public string? DocumentId { get; set; }
             public SseStream? Stream { get; set; }
+            public List<string> Held { get; } = new();
         }
 
         private sealed class SseStream

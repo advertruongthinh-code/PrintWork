@@ -36,16 +36,16 @@ export async function launchChrome(width, height) {
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--window-size=" + width + "," + height, "about:blank"
   ], { stdio: "ignore" });
   const portFile = join(dir, "DevToolsActivePort");
-  for (let i = 0; i < 200 && !existsSync(portFile); i++) await sleep(50);
   let lines = [];
-  for (let i = 0; i < 40; i++) {
-    lines = existsSync(portFile) ? readFileSync(portFile, "utf8").split(/\r?\n/) : [];
-    if (lines.length >= 2 && lines[1]) break;
+  for (let i = 0; i < 400 && !lines[1]; i++) {
     await sleep(50);
+    try { lines = readFileSync(portFile, "utf8").split(/\r?\n/); } catch (e) { /* not there yet, or busy: Chrome is writing it */ }
   }
-  if (!lines[0]) { proc.kill(); throw new Error("Chrome did not write DevToolsActivePort"); }
+  // A browser left running would keep the test file from ending, and its error from being told.
+  const failed = (e) => { proc.kill(); throw e; };
+  if (!lines[1]) failed(new Error("Chrome did not write DevToolsActivePort"));
   const port = Number(lines[0]);
-  const browser = await connect(port, lines[1]);
+  const browser = await connect(port, lines[1]).catch(failed);
   return {
     browser,
     async newPage(url) {
@@ -79,6 +79,7 @@ export function connect(port, path) {
     let fragments = [];
     const client = {
       send(method, params, sessionId) {
+        if (sock.destroyed) return Promise.reject(new Error(method + ": DevTools connection closed"));
         const id = nextId++;
         writeFrame(sock, Buffer.from(JSON.stringify({ id, method, params: params || {}, sessionId })));
         return new Promise((res, rej) => pending.set(id, { res, rej, method }));
@@ -118,7 +119,9 @@ export function connect(port, path) {
     sock.on("connect", () => {
       sock.write("GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n");
     });
-    sock.on("error", (e) => { if (!open) reject(e); pending.forEach((p) => p.rej(e)); });
+    const lost = (e) => { if (!open) reject(e); pending.forEach((p) => p.rej(e)); pending.clear(); };
+    sock.on("error", lost);
+    sock.on("close", () => lost(new Error("DevTools connection closed" + (open ? "" : " before it was up")))); // without it a test would wait for ever
     sock.on("data", (chunk) => {
       buf = Buffer.concat([buf, chunk]);
       if (!open) {

@@ -14,7 +14,7 @@ export async function openOffice() {
     harness.on("exit", (code) => reject(new Error("harness exited " + code)));
     harness.stdout.on("data", (b) => { const m = /http:\/\/127\.0\.0\.1:\d+/.exec(String(b)); if (m) resolve(m[0]); });
   });
-  const chrome = await launchChrome(1440, 900);
+  const chrome = await launchChrome(1440, 900).catch((e) => { harness.kill(); throw e; });
   const page = await chrome.newPage();
   // A click aims at where its target is now: no transition may be moving it (harness/browser.mjs does the same).
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
@@ -27,7 +27,7 @@ export async function openOffice() {
     page,
     eval: (js) => page.eval(js),
     async until(fn, label) {
-      for (const end = Date.now() + 8000; ;) {
+      for (const end = Date.now() + 20000; ;) { // long: at low priority on a busy PC one step can stand still for seconds
         const v = await fn();
         if (v) return v;
         if (Date.now() > end) throw new Error("Timed out: " + label + (errors.length ? "\n" + errors.join("\n") : ""));
