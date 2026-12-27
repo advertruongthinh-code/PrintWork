@@ -75,11 +75,12 @@ export function createFilterBar(o) {
     return counts;
   }
   // People search and see the labels; the engine maps them to the row's keys.
+  const map = (keys, label) => ({ __proto__: null, ...Object.fromEntries(Object.keys(keys).map((k) => [k, label(k)])) }); // "constructor" is a value like any other
   const labels = {
-    status: Object.fromEntries(Object.keys(STATUS_META).map((k) => [k, t(STATUS_META[k].key)])),
-    zone: Object.fromEntries(Object.keys(ZONE_KEYS).map((k) => [k, zoneLabel(k)])),
-    ds923: Object.fromEntries(Object.keys(NAS_KEYS).map((k) => [k, nasLabel("ds923", k)])),
-    ds918: Object.fromEntries(Object.keys(NAS_KEYS).map((k) => [k, nasLabel("ds918", k)]))
+    status: map(STATUS_META, (k) => t(STATUS_META[k].key)),
+    zone: map(ZONE_KEYS, zoneLabel),
+    ds923: map(NAS_KEYS, (k) => nasLabel("ds923", k)),
+    ds918: map(NAS_KEYS, (k) => nasLabel("ds918", k))
   };
   // Every column of the table can be asked for; free text searches the visible ones only.
   const compileOpts = () => ({ todayIso: store.todayIso, actor: store.user, labels, allowedFields: cols.map((c) => c.key), visibleFields: cols.filter((c) => c.visible).map((c) => c.key) });
@@ -214,7 +215,7 @@ export function createFilterBar(o) {
     const values = tk.values.map((v) => {
       const { shown, label } = valueText(tk, v);
       const next = /^@today\.\.@today\+(\d+)$/i.exec(shown);
-      const said = next ? t("Export_WordNextDays", next[1]) : { "@me": t("Export_WordMe"), "@week": t("Export_WordWeek"), "@today": t("Export_WordToday") }[shown.toLowerCase()] || label || shown;
+      const said = next ? t("Export_WordNextDays", next[1]) : { __proto__: null, "@me": t("Export_WordMe"), "@week": t("Export_WordWeek"), "@today": t("Export_WordToday") }[shown.toLowerCase()] || label || shown;
       const side = tk.valueType === "date" && { "<": "Export_WordBefore", ">": "Export_WordAfter" }[v.op];
       return side ? t(side, said) : (v.op && v.op !== "=" && v.op !== ".." ? v.op + " " : "") + said;
     }).join(", ");

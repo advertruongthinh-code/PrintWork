@@ -211,15 +211,17 @@ export function mondayOf(iso) {
 export const dueIso = (row) => (row.due_sort === null || row.due_sort === undefined ? null : isoFromMs(row.due_sort * 1000));
 
 // ---------- Central state ----------
+// Without a prototype: a filter may ask any of these for "constructor".
 export const STATUS_META = {
+  __proto__: null,
   draft: { key: "Status_draft", cls: "badge-draft", ink: "--st-draft-ink" },
   sync: { key: "Status_pending_sync", cls: "badge-sync", ink: "--st-sync-ink" },
   ready: { key: "Kanban_Ready", cls: "badge-ready", ink: "--st-ready-ink" },
   done: { key: "Status_done", cls: "badge-done", ink: "--st-done-ink" },
   cancelled: { key: "Status_cancelled", cls: "badge-cancelled", ink: "--st-cancel-ink" }
 };
-export const ZONE_KEYS = { office_lan: "Zone_office_lan", workshop_lan: "Zone_workshop_lan", external_internet: "Zone_external_internet" };
-export const NAS_KEYS = { awaiting_file: "Nas_awaiting_file", in_dropzone: "Nas_in_dropzone", syncing: "Nas_syncing", ready: "Nas_ready", cleaned_or_missing: "Nas_cleaned_or_missing", probe_unavailable: "Nas_probe_unavailable" };
+export const ZONE_KEYS = { __proto__: null, office_lan: "Zone_office_lan", workshop_lan: "Zone_workshop_lan", external_internet: "Zone_external_internet" };
+export const NAS_KEYS = { __proto__: null, awaiting_file: "Nas_awaiting_file", in_dropzone: "Nas_in_dropzone", syncing: "Nas_syncing", ready: "Nas_ready", cleaned_or_missing: "Nas_cleaned_or_missing", probe_unavailable: "Nas_probe_unavailable" };
 // On DS918+ in_dropzone stands for "never released", the state of every draft.
 export const nasLabel = (colKey, v) => (colKey === "ds918" && v === "in_dropzone" ? t("Nas_not_published") : v && NAS_KEYS[v] ? t(NAS_KEYS[v]) : v || "\u2014");
 export const zoneLabel = (v) => (v && ZONE_KEYS[v] ? t(ZONE_KEYS[v]) : v || "\u2014");
