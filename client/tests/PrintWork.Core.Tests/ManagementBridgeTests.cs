@@ -66,6 +66,9 @@ namespace PrintWork.Core.Tests
 
             f.SignIn("mgr-1");
             Assert.All(Items(await MonthAsync(f), "live_items"), i => Assert.True(i.TryGetProperty("last_network_zone", out _)));
+            // The server closed the first version itself, so from no network.
+            Assert.Equal(new[] { "office_lan", null }, Items(await MonthAsync(f, "2026-11"), "reports")
+                .Select(r => r.TryGetProperty("network_zone", out JsonElement zone) ? zone.GetString() : null));
             foreach (string bad in new[] { "2026-13", "2026-1", "12-2026", "all" })
             {
                 Assert.Equal("validation_failed", await f.ErrorAsync("GET", "reports/monthly?year_month=" + bad, null, 400));
@@ -91,6 +94,39 @@ namespace PrintWork.Core.Tests
             Assert.False(File.Exists(target));
             Assert.Equal("matched", Text(await MonthAsync(f), "reconciliation"));
             await f.SendAsync("POST", "reports/monthly/2026-99/finalize", null, 404);
+        }
+
+        // The cases of server/tests/monthly_closing.rs.
+        [Fact]
+        public async Task The_mock_counts_a_changed_order_once_in_the_versions_the_server_does()
+        {
+            using BridgeFixture f = Office(out _, "mgr-1");
+            async Task ChangeAsync(string method, long id, string action, string extra = "", int expected = 200)
+            {
+                long revision = (await f.SendAsync("GET", "orders/" + id, null, 200)).GetProperty("row").GetProperty("revision").GetInt64();
+                await f.SendAsync(method, "orders/" + id + action, JsonDocument.Parse("{\"expected_revision\":" + revision + extra + "}").RootElement, expected);
+            }
+            async Task<string> CountsAsync(string month = "2026-12") => string.Join(" ", Items(await MonthAsync(f, month), "reports")
+                .Select(r => r.GetProperty("changed_orders").GetInt64() + (r.GetProperty("has_post_finalize_changes").GetBoolean() ? "!" : "")));
+
+            await ChangeAsync("POST", 15, "/reopen");
+            await f.SendAsync("POST", "reports/monthly/2026-12/finalize", null, 201);
+            await ChangeAsync("PATCH", 15, "", ",\"notes\":\"x\"");
+            await ChangeAsync("POST", 15, "/cancel");
+            Assert.Equal("0", await CountsAsync()); // reopened before the closing: no version holds it
+
+            await ChangeAsync("POST", 9, "/reopen");
+            await ChangeAsync("PATCH", 9, "", ",\"notes\":\"x\"");
+            Assert.Equal("1!", await CountsAsync());
+            await f.SendAsync("POST", "reports/monthly/2026-12/finalize", null, 201);
+            await ChangeAsync("POST", 9, "/cancel");
+            Assert.Equal("0 1!", await CountsAsync());
+
+            await ChangeAsync("POST", 5, "/soft-delete", ",\"cancel_first\":true", 204);
+            Assert.Equal("1! 2!", await CountsAsync());
+            await ChangeAsync("PATCH", 4, "/done-at", ",\"done_at\":" + DateTimeOffset.Parse("2026-11-20T10:00:00+07:00").ToUnixTimeMilliseconds());
+            Assert.Equal("2! 3!", await CountsAsync());
+            Assert.Equal("1! 2!", await CountsAsync("2026-11"));
         }
 
         [Fact]
@@ -389,6 +425,8 @@ namespace PrintWork.Core.Tests
             // Only what the page changes goes to the server, which keeps the rest.
             Assert.Equal(new[] { "{\"file_retention_days\":45}", "{\"monthly_auto_close\":true}" }, f.Http.Bodies("PUT /api/admin/settings"));
             await f.SendAsync("PUT", "admin/settings", new { }, 400);
+            await f.SendAsync("PUT", "admin/settings", new { file_retention_days = 366, monthly_auto_close = false }, 400); // both or none
+            Assert.True((await f.SendAsync("GET", "admin/settings", null, 200)).GetProperty("monthly_auto_close").GetBoolean());
             Assert.Equal("QA.LOCAL", Text(await f.SendAsync("GET", "admin/diagnostics", null, 200), "ad_realm"));
 
             JsonElement sessions = await f.SendAsync("GET", "admin/sessions", null, 200);

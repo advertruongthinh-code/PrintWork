@@ -331,7 +331,7 @@ namespace PrintWork.Desktop.Services
                 }
                 RequireReason(body);
             }
-            long? doneBefore = order.DoneAt;
+            string? monthBefore = order.Status == "done" ? MonthOf(order.DoneAt) : null; // a reopened order keeps its time but counts in no month
             string? performer = order.PerformerUsername;
             string spec = PrintSpec(order);
             switch (action)
@@ -407,8 +407,10 @@ namespace PrintWork.Desktop.Services
             {
                 order.DeliverySummary = OfficeQaDataset.SummaryWithoutPc(order, order.DeliverySummary?.WaveReason);
             }
-            MarkReports(order.Id, doneBefore);
-            MarkReports(order.Id, order.DoneAt);
+            if (action is "complete" or "done-at" or "reopen" or "cancel" or "soft-delete")
+            {
+                MarkReports(order.Id, monthBefore, order.Status == "done" ? MonthOf(order.DoneAt) : null);
+            }
         }
 
         /// <summary>The fields whose change is a new delivery wave, as print_spec_changed of the server.</summary>

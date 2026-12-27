@@ -370,6 +370,10 @@ test("the closing history says who closed each version and how many orders chang
   await app.click("#repPrevBtn");
   await app.until(async () => (await loadedMonth()) === "2026-10", "October");
   assert.equal(await count(), "");
+  await app.click("#repPrevBtn");
+  await app.click("#repPrevBtn");
+  await app.until(async () => (await loadedMonth()) === "2026-08", "August");
+  assert.deepEqual(await rows(), [["Rev 1 (Th\u1ee7 c\u00f4ng)", minh, old[2]]]);
 });
 
 const notice = (key) => app.eval("(document.querySelector('[data-notice=\"" + key + "\"]') || {}).textContent || ''");

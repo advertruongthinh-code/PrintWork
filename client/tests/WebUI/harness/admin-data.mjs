@@ -88,10 +88,9 @@ export function createAdminMock(fixture, office, url) {
         },
         {
           id: 201, year_month: "2026-12", revision_no: 1,
-          created_by_username: "system", created_by_display_name: "H\u1ec7 th\u1ed1ng",
+          created_by_username: "system:auto", created_by_display_name: "H\u1ec7 th\u1ed1ng",
           total_orders: Math.max(0, decItems.length - 1), total_area_mm2: Math.max(0, decArea - 2000000),
-          has_post_finalize_changes: true, kind: "auto", changed_orders: 1, created_at: Date.parse("2026-12-12T17:10:00+07:00"),
-          network_zone: "office_lan"
+          has_post_finalize_changes: true, kind: "auto", changed_orders: 1, created_at: Date.parse("2026-12-12T17:10:00+07:00")
         }
       ]
     },
@@ -133,7 +132,16 @@ export function createAdminMock(fixture, office, url) {
         }
       ]
     },
-    "2026-10": { live_items: [], reports: [] }
+    "2026-10": { live_items: [], reports: [] },
+    // Changed before migration 0010 counted: a known kind without a number.
+    "2026-08": {
+      live_items: [],
+      reports: [{
+        id: 197, year_month: "2026-08", revision_no: 1, created_by_username: "minh.pm", created_by_display_name: "Ph\u1ea1m Minh",
+        total_orders: 1, total_area_mm2: 6000000, has_post_finalize_changes: true, kind: "manual", created_at: Date.parse("2026-09-01T08:00:00+07:00"),
+        network_zone: "office_lan"
+      }]
+    }
   };
 
   const nowMs = Date.now();
@@ -266,7 +274,7 @@ export function createAdminMock(fixture, office, url) {
       const { year_month, addItem } = c.mutateReportLive;
       if (!state.months[year_month]) state.months[year_month] = { live_items: [], reports: [] };
       if (addItem) state.months[year_month].live_items.unshift(addItem);
-      state.months[year_month].reports.forEach((r) => { r.has_post_finalize_changes = true; if (r.kind) r.changed_orders += 1; });
+      state.months[year_month].reports.forEach((r) => { r.has_post_finalize_changes = true; if (r.changed_orders !== undefined) r.changed_orders += 1; });
     }
   }
 

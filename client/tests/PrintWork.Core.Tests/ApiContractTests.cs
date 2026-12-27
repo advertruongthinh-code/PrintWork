@@ -144,6 +144,7 @@ namespace PrintWork.Core.Tests
         [InlineData("GET /api/orders/{id}", "orders/1")]
         [InlineData("GET /api/orders/{id}", "orders/3")]
         [InlineData("GET /api/order-statistics", "order-statistics?limit=500&from=2026-12-01&through=2026-12-31")]
+        [InlineData("GET /api/reports/monthly", "reports/monthly?year_month=2026-11")]
         [InlineData("GET /api/reports/monthly", "reports/monthly?year_month=2026-12")]
         [InlineData("GET /api/catalogs/printers", "catalogs/printers")]
         [InlineData("GET /api/catalogs/materials", "catalogs/materials")]

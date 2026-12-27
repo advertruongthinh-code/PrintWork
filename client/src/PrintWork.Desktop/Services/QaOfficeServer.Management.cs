@@ -26,6 +26,7 @@ namespace PrintWork.Desktop.Services
         private readonly Dictionary<long, List<long>> _matrix = new();
         private List<MonthlyReportRecord> _reports = new();
         private readonly HashSet<(long Report, long Order)> _changedOrders = new();
+        private readonly HashSet<(long Report, long Order)> _closedOrders = new();
         private List<SessionRecord> _sessions = new();
         private RoleMappingResponse _mapping = new();
         private long _retentionDays = 30;
@@ -37,6 +38,8 @@ namespace PrintWork.Desktop.Services
             _token = 0;
             _retentionDays = 30;
             _autoClose = false;
+            _changedOrders.Clear();
+            _closedOrders.Clear();
             _matrix.Clear();
             _data.Printers.ForEach(p => _matrix[p.Id] = _data.Materials.Select(m => m.Id).ToList());
             foreach (PrinterRecord p in _data.Printers)
@@ -60,7 +63,7 @@ namespace PrintWork.Desktop.Services
                 Id = no,
                 YearMonth = closed.ToString("yyyy-MM", CultureInfo.InvariantCulture),
                 RevisionNo = no,
-                CreatedByUsername = no == 1 ? "system" : closer.Username,
+                CreatedByUsername = no == 1 ? "system:auto" : closer.Username,
                 CreatedByDisplayName = no == 1 ? "H\u1ec7 th\u1ed1ng" : closer.DisplayName,
                 TotalOrders = 10 + no,
                 TotalAreaMm2 = 48_000_000 + no * 1_500_000,
@@ -68,8 +71,9 @@ namespace PrintWork.Desktop.Services
                 Kind = no == 1 ? "auto" : "manual",
                 ChangedOrders = no == 1 ? 1 : 0,
                 CreatedAt = (no == 1 ? firstDay.AddHours(24).AddMinutes(-1) : firstDay.AddHours(32.5)).ToUnixTimeMilliseconds(), // as in the mockup
-                NetworkZone = "office_lan",
+                NetworkZone = no == 1 ? null : "office_lan", // the server closes a month from no network
             }).ToList();
+            _reports.ForEach(r => _closedOrders.UnionWith(Month(r.YearMonth).LiveItems.Select(i => (r.Id, i.OrderId))));
 
             _sessions = actors.Select((a, i) => Session(100 + i, a.Username, a.DisplayName, a.Role, a.Role == "operator" ? "workshop_lan" : "office_lan")).ToList();
             _sessions.Add(Session(120, closer.Username, closer.DisplayName, closer.Role, "external_internet"));
@@ -116,9 +120,14 @@ namespace PrintWork.Desktop.Services
                 case "GET admin/settings":
                     return Json(200, Settings());
                 case "PUT admin/settings":
-                    long days = (long?)body["file_retention_days"] ?? _retentionDays;
-                    _retentionDays = days is >= 1 and <= 3650 ? days : throw new BridgeException(400, "validation_failed");
-                    _autoClose = (bool?)body["monthly_auto_close"] ?? _autoClose;
+                    long? days = (long?)body["file_retention_days"];
+                    bool? autoClose = (bool?)body["monthly_auto_close"];
+                    if ((days is null && autoClose is null) || days is < 0 or > 365)
+                    {
+                        throw new BridgeException(400, "validation_failed");
+                    }
+                    _retentionDays = days ?? _retentionDays;
+                    _autoClose = autoClose ?? _autoClose;
                     return Json(200, Settings());
                 case "GET admin/sessions":
                     return Json(200, new SessionsListResponse { Items = _sessions });
@@ -231,16 +240,16 @@ namespace PrintWork.Desktop.Services
                 NetworkZone = "office_lan",
             };
             _reports.Add(report);
+            _closedOrders.UnionWith(view.LiveItems.Select(i => (report.Id, i.OrderId)));
             // A closed month keeps neither value.
             view.LiveItems.ForEach(i => (i.FileVersion, i.ExpectedDeliveryAt) = (null, null));
             return new MonthlyReportDetail { Report = ForRole(report), Items = view.LiveItems };
         }
 
-        /// <summary>A done order changed, came or went: versions already closed for its month no longer match. Each order counts once.</summary>
-        private void MarkReports(long orderId, long? doneAt)
+        /// <summary>As record_changed_order of the server: the versions of these months and those that hold the order. Each order counts once.</summary>
+        private void MarkReports(long orderId, params string?[] months)
         {
-            string? month = MonthOf(doneAt);
-            foreach (MonthlyReportRecord report in _reports.Where(r => r.YearMonth == month))
+            foreach (MonthlyReportRecord report in _reports.Where(r => months.Contains(r.YearMonth) || _closedOrders.Contains((r.Id, orderId))))
             {
                 report.HasPostFinalizeChanges = true;
                 report.ChangedOrders += _changedOrders.Add((report.Id, orderId)) ? 1 : 0;
@@ -251,8 +260,8 @@ namespace PrintWork.Desktop.Services
         {
             MonthlyReportRecord report = _reports.Find(r => r.Id == id) ?? throw new BridgeException(404, "not_found");
             byte[] bytes = ClientXlsxExporter.BuildXlsxBytes(LiveReportExportService.BuildDocument(Month(report.YearMonth).LiveItems, (int)report.TotalOrders,
-                report.YearMonth, _me.RoleCode == "manager", DesktopLocalizationProvider.Instance, report.CreatedByDisplayName,
-                DateTimeOffset.FromUnixTimeMilliseconds(report.CreatedAt)));
+                report.YearMonth, _me.RoleCode == "manager", DesktopLocalizationProvider.Instance, _me.DisplayName,
+                DateTimeOffset.FromUnixTimeMilliseconds(_nowMs))); // the file does not say who closed the month, or when
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
         }
 
