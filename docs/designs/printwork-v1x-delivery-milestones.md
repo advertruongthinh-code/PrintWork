@@ -3,6 +3,9 @@ source:
   - server/src/db/deliveries.rs
   - server/src/routes/deliveries.rs
   - server/migrations/0009_order_deliveries.sql
+  - client/src/PrintWork.Core/Services/WorkshopDeliveryService.cs
+  - client/src/PrintWork.Core/Services/SeenAckOutboxService.cs
+  - client/src/PrintWork.Desktop/WebUI/js/views/delivery.js
 ---
 # Giao lệnh ba mốc: đã gửi, đã nhận, đã xem (ADR #211)
 
@@ -11,7 +14,7 @@ source:
 * **Điều chỉnh sau rà soát, chủ dự án đồng ý ngày 2026-12-25:** mỗi đợt theo dõi tối đa `8` máy của một thợ; bỏ hai chỉ mục riêng của Migration `0009`; chấp nhận giới hạn của `POST /api/orders/{id}/seen` khi có đợt mới cùng phiên bản tệp
 * **Nghiệp vụ:** [docs/domain.md](../domain.md), mục Giao lệnh tới máy xưởng
 * **Mẫu giao diện đã duyệt:** [printwork-client-v2-delivery-mockup.html](mockups/printwork-client-v2-delivery-mockup.html)
-* **Tiến độ:** phần Server (mục 2 đến 4) đã có trong mã. Phần máy trạm (mục 5, 6) là hợp đồng cho Client v2, chưa có trong mã.
+* **Tiến độ:** phần Server (mục 2 đến 4) và phần máy trạm của Client v2 (mục 5, 6) đã có trong mã. Còn chạy ma trận mục 7 với Server thật.
 
 ## 1. Quyết định của chủ dự án (2026-12-25)
 
@@ -116,13 +119,14 @@ Thợ không còn phụ trách lệnh, hoặc lệnh đã xóa, nhận `null` �
 
 * **`received` không lưu đĩa.** Lệnh có `my_delivery.state == "sent"` thì `WorkshopDeliveryService` gửi ack `received`. Nối lại thì Server trả lại `sent` nếu chưa ghi nhận.
 * **`seen` lưu bền** trong `SeenAckOutboxService` (tệp tách theo người, máy và cụm). Ghi mục trước khi gửi. Chỉ lần gửi ngay đầu tiên khi đang trực tuyến mang `queued_offline = false`; mọi lần gửi lại mang `true`. Xét `my_delivery.seen_at`, không xét `orders.seen_at`, để máy thứ hai vẫn gửi dấu riêng.
-* **Xóa mục** chỉ theo `results[]` (`applied`, `already_applied`, `ignored_stale`, hoặc `rejected` kèm ghi log). Cả yêu cầu nhận `404`, `5xx` hoặc hết giờ thì giữ mục. Gặp `401`, `403 network_zone_forbidden`, `409 deployment_mismatch`, `426` thì tạm dừng hàng đợi, giữ nguyên tệp.
+* **Xóa mục** chỉ theo `results[]` (`applied`, `already_applied`, `ignored_stale`, hoặc `rejected` kèm ghi log). Cả yêu cầu nhận `404`, `5xx` hoặc hết giờ thì giữ mục. Gặp `401`, `403 network_zone_forbidden`, `409 deployment_mismatch`, `426` thì dừng lượt gửi đó và giữ nguyên tệp; lượt sau (sau `15` giây hoặc khi nối lại) chỉ gửi khi `GET /api/auth/me` đã được chấp nhận. Phiên bị thu hồi hoặc máy phải cập nhật thì chờ tới khi đăng nhập lại.
+* **Gửi lại:** ack lỗi hoặc bị tạm dừng thì sau `15` giây máy kiểm lại phiên rồi gửi lại, kể cả khi kênh đẩy còn nối; mỗi lúc chỉ một lượt chờ, đăng xuất thì hủy.
 * **Phản hồi không có `my_delivery`** (Server cũ, máy không có mã hoặc máy ngoài giới hạn `8` máy): dùng `ApiClient.MarkSeenAsync` cho lệnh đó, không giữ cờ theo phiên.
-* **Thứ tự khi nối lại:** kiểm phiên và vùng mạng; xả `seen`; đọc danh sách chờ in rồi ack `received`; xả hàng đợi Hoàn thành; nạp bù cảnh báo. Lỗi ack không chặn Hoàn thành.
+* **Thứ tự khi nối lại:** kiểm phiên và vùng mạng; xả `seen`; nạp và lưu bảng lệnh rồi ack `received`; xả hàng đợi Hoàn thành; nạp bù cảnh báo. Lỗi ack không chặn Hoàn thành.
 
 ## 6. Giao diện và chuỗi
 
-Bảng Lệnh sản xuất giữ cột `seenAt` ("Đã xem tại xưởng") và thêm cột `delivery`, ẩn mặc định (`20 -> 21` cột). Bộ lọc nâng cao chưa có trường cho cột này. Hai khóa lỗi đã có trong mã; các khóa còn lại thêm cùng phần giao diện.
+Bảng Lệnh sản xuất giữ cột `seenAt` ("Đã xem tại xưởng") và thêm cột `delivery`, ẩn mặc định (`20 -> 21` cột). Bộ lọc nâng cao chưa có trường cho cột này. Các khóa dưới đây đã có trong mã.
 
 | Khóa `Strings.resx` | Chữ |
 | --- | --- |
