@@ -72,7 +72,8 @@ namespace PrintWork.Core.Tests
             var store = new LocalConfigStore(tmp.Path);
             using LocalWebHost host = NewHost();
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            var left = new Rectangle(area.X + 10, area.Y + 20, Math.Min(area.Width, 1100), Math.Min(area.Height, 700) - 20);
+            // 5: on a 1024 px screen (CI) the window has its least width and only the unseen 8 px border may leave the screen.
+            var left = new Rectangle(area.X + 5, area.Y + 20, Math.Min(area.Width, 1100), Math.Min(area.Height, 700) - 20);
             var browser = new TaskCompletionSource<bool>();
             using (var windows = new HostWindowManager(host, store, devTools: false))
             using (var form = new NativeBridgeControllerTests.QuietForm())
