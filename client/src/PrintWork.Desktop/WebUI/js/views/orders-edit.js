@@ -1,7 +1,7 @@
 // Inline edit of one Orders row (mockup startInlineOrderEdit). The form starts from the order detail, every write carries the revision
 // that was read, and a 409 shows both versions: nothing is overwritten until the user picks one.
 import { API, $, t, el, ico, call, isStale, errorText, store, fmtDate, isoFromMs, dimFromMm, dimToMm, loadCatalogs } from "../core/store.js";
-import { FIELDS, same, catalog, materialsFor, withPrinter, valuesOf, keepInput, changedKeys, problems, saveRequests, sendRequests } from "../core/order-fields.js";
+import { FIELDS, MAX_LENGTH, same, catalog, materialsFor, withPrinter, valuesOf, keepInput, changedKeys, problems, saveRequests, sendRequests } from "../core/order-fields.js";
 import { setNotice } from "../core/notice-bar.js";
 import { closePopover, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { openMenu } from "../core/popover-menu.js";
@@ -31,6 +31,7 @@ export function createRowEditor(ctx) {
   function input(field, value, aria, onInput) {
     const i = el("input", "inline-edit-inp");
     i.type = "text";
+    if (MAX_LENGTH[field]) i.maxLength = MAX_LENGTH[field];
     i.value = value;
     i.dataset.editField = field;
     i.setAttribute("aria-label", aria);

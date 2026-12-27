@@ -41,6 +41,7 @@ mod api_contract;
 mod export_closed_month;
 mod export_templates;
 mod monthly_closing;
+mod order_text_limits;
 mod printer_material;
 mod selective_revoke;
 
