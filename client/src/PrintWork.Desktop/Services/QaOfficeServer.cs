@@ -109,6 +109,7 @@ namespace PrintWork.Desktop.Services
                         o.PathSourceType = "dropzone";
                     }
                     o.LastNetworkZone = role == "manager" ? o.LastNetworkZone : null;
+                    o.DeliverySummary = role == "operator" ? null : o.DeliverySummary;
                     o.ThumbKey = ThumbKey(o);
                 }
                 _data.Printers.ForEach(p => p.Active = true);
@@ -213,7 +214,7 @@ namespace PrintWork.Desktop.Services
                     return Json(200, new SeenResult { OrderId = order.Id, FileVersion = order.FileVersion, SeenAt = order.SeenAt, Revision = order.Revision });
             }
             Apply(action, order, (long?)body["expected_revision"] ?? 0, body);
-            return Json(200, DetailOf(order));
+            return action is "delete" or "soft-delete" ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(string.Empty) } : Json(200, DetailOf(order));
         }
 
         private DeliveryAckResult Ack(JsonNode item)
@@ -331,6 +332,8 @@ namespace PrintWork.Desktop.Services
                 RequireReason(body);
             }
             long? doneBefore = order.DoneAt;
+            string? performer = order.PerformerUsername;
+            string spec = PrintSpec(order);
             switch (action)
             {
                 case "patch":
@@ -346,7 +349,7 @@ namespace PrintWork.Desktop.Services
                     break;
                 case "publish":
                 case "replace-file":
-                    if (action == "publish" && order.PathSourceType is null)
+                    if (action == "publish" && (order.PathSourceType is null || order.MaterialId is null))
                     {
                         throw new BridgeException(400, "validation_failed");
                     }
@@ -375,13 +378,42 @@ namespace PrintWork.Desktop.Services
                     break;
                 default:
                     _data.Orders.Remove(order);
+                    if (cancelFirst && order.Status != "cancelled")
+                    {
+                        order.Status = "cancelled"; // cancelled, then deleted: two revisions
+                        order.Revision++;
+                    }
                     break;
             }
             order.Revision++;
             order.UpdatedAt = Tick();
+            string? wave = action switch
+            {
+                "replace-file" => "file_replaced",
+                "change-printer" or "batch/change-printer" => "printer_changed",
+                "reopen" => "reopened",
+                "patch" when order.PerformerUsername != performer => "reassigned",
+                "patch" when PrintSpec(order) != spec => "spec_changed",
+                _ => null,
+            };
+            if (action == "publish" || (published && wave is not null))
+            {
+                order.SeenAt = null;
+                order.DeliverySeq = (order.DeliverySeq ?? 0) + 1;
+                order.LastDispatchedAt = order.UpdatedAt;
+                order.DeliverySummary = OfficeQaDataset.SummaryWithoutPc(order, wave);
+            }
+            else if (order.Status == "cancelled" || order.DeliverySummary is { TargetDeviceCount: 0 })
+            {
+                order.DeliverySummary = OfficeQaDataset.SummaryWithoutPc(order, order.DeliverySummary?.WaveReason);
+            }
             MarkReports(order.Id, doneBefore);
             MarkReports(order.Id, order.DoneAt);
         }
+
+        /// <summary>The fields whose change is a new delivery wave, as print_spec_changed of the server.</summary>
+        private static string PrintSpec(OrderListItemResponse o) =>
+            string.Join("|", o.MaterialId, o.WidthMm, o.HeightMm, o.Quantity, string.Join(",", o.PostProcessIds.OrderBy(id => id)));
 
         private static bool IsDraft(OrderRecord o) => o.Status == "pending" && o.PublishedAt is null;
 
@@ -524,6 +556,7 @@ namespace PrintWork.Desktop.Services
                 EventType = type,
                 ActorUsername = username,
                 ActorDisplayName = displayName,
+                AfterJson = "{}",
                 CreatedAt = at,
             });
             Event("draft_created", o.AssigneeUsername, o.AssigneeDisplayName, o.CreatedAt);

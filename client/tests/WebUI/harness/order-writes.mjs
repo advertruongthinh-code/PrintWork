@@ -89,6 +89,7 @@ export function writeOrder(o, action, body, role, old) {
     if (action === "soft-delete" && o.status !== "cancelled") {
       if (!published || body.cancel_first !== true) return fail(422, "order_immutable_in_status");
       o.cancelled_first = true;
+      o.revision = (o.revision || 1) + 1; // cancelled, then deleted
     }
     o.deleted = true;
   } else if (action === "reopen") o.status = "pending";
