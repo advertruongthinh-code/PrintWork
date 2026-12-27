@@ -218,17 +218,69 @@ fn chosen_columns(
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum SortValue<'a> {
     Number(i64),
-    /// Folded text, then the text itself so that equal cells stay together, then a username.
-    Text(String, &'a str, &'a str),
+    /// The text itself keeps equal cells together where the collation sees no difference, then a username.
+    Text(CollationKey, &'a str, &'a str),
 }
 
-/// Lower case without diacritics; U+0111 (d with stroke) sorts after every other d.
-fn fold(raw: &str) -> String {
-    raw.nfd()
-        .filter(|c| !is_combining_mark(*c))
-        .flat_map(char::to_lowercase)
-        .collect::<String>()
-        .replace('\u{111}', "d\u{10ffff}")
+/// Letters and signs, then tone marks, then case: a later part only decides when the earlier ones are equal.
+type CollationKey = (Vec<u32>, Vec<usize>, Vec<bool>);
+
+/// Everything that `Intl.Collator("vi")` puts before the digits, in its order.
+const SIGNS: &str =
+    "\t\n\r _-\u{2013}\u{2014},;:!?.'\"()[]{}@*/\\&#%\u{2022}`^\u{b0}+\u{d7}<=>|~$\u{20ab}";
+/// Grave, hook above, tilde, acute, dot below.
+const TONES: &str = "\u{300}\u{309}\u{303}\u{301}\u{323}";
+
+/// Orders text as `Intl.Collator("vi")`, the collator of the client's tables.
+// shortcut: signs outside SIGNS go between it and the digits, letters outside a-z and U+0111 after z, both by code
+// point, and marks foreign to Vietnamese are all one rank; use a collation crate when such names must match the client.
+fn collation_key(raw: &str) -> CollationKey {
+    const SIGN: u32 = 0x100;
+    const DIGIT: u32 = 0x20_0000;
+    const LETTER: u32 = 0x20_0100;
+    const FOREIGN: u32 = 0x30_0000;
+    // Four places for each letter: a, a with breve, a with circumflex; d, d with stroke; and so on.
+    let letter = |c: char| LETTER + 4 * (c as u32 - 'a' as u32);
+    let (mut letters, mut tones, mut upper) = (Vec::new(), Vec::new(), Vec::new());
+    for c in raw.nfkd() {
+        if is_combining_mark(c) {
+            let place = match (c, letters.last()) {
+                ('\u{306}', Some(l)) if *l == letter('a') => 1,
+                ('\u{302}', Some(l)) if *l == letter('a') => 2,
+                ('\u{302}', Some(l)) if *l == letter('e') || *l == letter('o') => 1,
+                ('\u{31b}', Some(l)) if *l == letter('o') => 2,
+                ('\u{31b}', Some(l)) if *l == letter('u') => 1,
+                _ => 0,
+            };
+            match letters.last_mut() {
+                Some(l) if place > 0 => *l += place,
+                _ => tones.push(1 + TONES.chars().position(|t| t == c).unwrap_or(TONES.len())),
+            }
+            continue;
+        }
+        let low = c.to_lowercase().next().unwrap_or(c);
+        // Curly quotes are variants of the straight ones.
+        let (plain, variant) = match low {
+            '\u{2018}' => ('\'', 1),
+            '\u{2019}' => ('\'', 2),
+            '\u{201c}' => ('"', 1),
+            '\u{201d}' => ('"', 2),
+            _ => (low, 0),
+        };
+        letters.push(match plain {
+            '0'..='9' => DIGIT + low as u32,
+            'a'..='z' => letter(low),
+            '\u{111}' => letter('d') + 1,
+            _ if low.is_alphanumeric() => FOREIGN + low as u32,
+            _ => match SIGNS.chars().position(|s| s == plain) {
+                Some(at) => at as u32,
+                None => SIGN + low as u32,
+            },
+        });
+        tones.push(variant);
+        upper.push(low != c);
+    }
+    (letters, tones, upper)
 }
 
 /// `None` is an empty cell.
@@ -256,7 +308,7 @@ fn sort_value<'a>(row: &'a ExportRow, key: &str) -> Option<SortValue<'a>> {
         "doneAt" => return Some(SortValue::Number(row.done_at)),
         _ => return None,
     };
-    (!raw.trim().is_empty()).then(|| SortValue::Text(fold(raw), raw, username))
+    (!raw.is_empty()).then(|| SortValue::Text(collation_key(raw), raw, username))
 }
 
 /// Stable, so rows that compare equal keep the order they came in. Empty cells are last in both

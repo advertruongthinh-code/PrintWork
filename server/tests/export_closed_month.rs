@@ -215,6 +215,13 @@ async fn a_closed_month_file_refuses_bad_columns_and_sorts_before_making_a_file(
         assert_eq!(answer["error_code"], "validation_failed", "{body}");
     }
 
+    // The wrong JSON type stops at the parser, whose answer is plain text.
+    for columns in [json!("code"), json!([1]), json!({ "code": 1 })] {
+        let body = json!({ "columns": columns });
+        let (status, _) = boss.send("POST", &uri, Some(body.clone())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+
     let worker = Pc::login(&h, "in01", "PC-01").await;
     for body in [good, with("zone")] {
         let (status, answer) = worker.send("POST", &uri, Some(body)).await;
@@ -243,7 +250,7 @@ const ITEMS: (&str, &str) = ("monthly_report_items", "order_id");
 const ORDERS: (&str, &str) = ("orders", "id");
 
 #[tokio::test]
-async fn a_closed_month_file_sorts_text_without_diacritics_and_leaves_blanks_last() {
+async fn a_closed_month_file_sorts_every_text_column_and_leaves_blanks_last() {
     let h = TestHarness::new(0);
     h.seed_catalogs();
     let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
@@ -261,13 +268,13 @@ async fn a_closed_month_file_sorts_text_without_diacritics_and_leaves_blanks_las
         let names = ["\u{110}\u{f4}ng", "dz", "", "\u{c1}nh", "\u{e2}n", "E"];
         let sets = names.map(|name| format!("{field} = '{name}'"));
         set_each(&h, table, id, &sets.each_ref().map(String::as_str));
-        for (dir, expected) in [("asc", [5, 4, 2, 1, 6, 3]), ("desc", [6, 1, 2, 4, 5, 3])] {
+        for (dir, expected) in [("asc", [4, 5, 2, 1, 6, 3]), ("desc", [6, 1, 2, 5, 4, 3])] {
             let sort = json!([{ "key": key, "dir": dir }]);
             assert_eq!(order_of(&boss, &uri, sort).await, expected, "{key} {dir}");
         }
     }
 
-    // Names that differ only in diacritics stay in separate groups; people with one name are told apart by username.
+    // People with one name are told apart by username.
     let people = [
         ("in02", "L\u{e2}n"),
         ("in01", "Lan"),
@@ -385,5 +392,49 @@ async fn a_closed_month_file_sorts_numbers_and_dates_by_value_and_keeps_ties_in_
             let sort = json!([{ "key": key, "dir": dir }]);
             assert_eq!(order_of(&boss, &uri, sort).await, expected, "{key} {dir}");
         }
+    }
+}
+
+/// In the order of `new Intl.Collator("vi")`, the collator of the client's `table-controller.js` (node, ICU 78.3).
+/// It puts a decomposed name level with its composed twin; there the bytes decide.
+#[rustfmt::skip]
+const COLLATED: [&str; 71] = [
+    "_x", "(x)", "10", "9", "an", "An", "AN", "\u{e0}n", "\u{1ea3}n", "\u{e3}n", "\u{e1}n", "\u{c1}n", "\u{1ea1}n",
+    "anh", "\u{c1}nh", "ao", "az", "\u{103}n", "\u{e2}n", "\u{1ea5}n", "b", "Bar \"B\"", "Bar \u{201c}B\u{201d}", "Bar \"C\"", "B\u{ec}nh", "B\u{ed}nh", "d", "dz",
+    "\u{111}a", "\u{110}a", "\u{111}\u{f4}ng", "\u{110}\u{f4}ng", "\u{110}o\u{302}ng Ha\u{300}",
+    "\u{110}\u{f4}ng H\u{e0}", "e", "\u{ea}", "\u{ea} a", "In 02", "In 10", "In 2", "In-02", "In02", "Lan", "Lan Anh",
+    "Lan-Anh", "LanAnh", "L\u{e2}n", "Nguyen Binh", "Nguy\u{1ec5}n", "Nguy\u{1ec5}n An",
+    "Nguye\u{302}\u{303}n Bo\u{323}\u{302}", "Nguy\u{1ec5}n B\u{1ed9}", "Nguy\u{ea}n Chi", "o", "oz", "\u{f4}",
+    "\u{1ed9}", "\u{1a1}", "\u{1edb}", "\u{1a1}a", "O\u{31b}\u{301}t", "\u{1eda}t", "p", "Tr\u{e2}n",
+    "Tr\u{1ea7}n D\u{169}ng", "Tr\u{1ea7}n \u{110}\u{1ee9}c", "u", "uz", "\u{1b0}", "\u{1b0}a", "v",
+];
+
+#[tokio::test]
+async fn a_closed_month_file_sorts_names_as_the_client_tables_do() {
+    let h = TestHarness::new(0);
+    h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    for second in 0..COLLATED.len() as i64 {
+        seed_order(&h, Some(at(MONTH, second * 1000)));
+    }
+    let report = close(&boss, MONTH).await;
+    let uri = format!("/api/reports/monthly/{}/xlsx", report["id"]);
+    // Far from the expected order: 25 and 71 have no common factor.
+    let mixed: Vec<&str> = (0..COLLATED.len())
+        .map(|i| COLLATED[(i * 25 + 11) % COLLATED.len()])
+        .collect();
+    let sets: Vec<String> = mixed
+        .iter()
+        .map(|name| format!("customer_name = '{name}'"))
+        .collect();
+    let sets: Vec<&str> = sets.iter().map(String::as_str).collect();
+    set_each(&h, ITEMS.0, ITEMS.1, &sets);
+
+    let mut expected = COLLATED.to_vec();
+    for dir in ["asc", "desc"] {
+        let sort = json!([{ "key": "customer", "dir": dir }]);
+        let file = export(&boss, &uri, json!({ "sort": sort })).await;
+        assert_eq!(column(&file, "Customer"), expected, "{dir}");
+        expected.reverse();
     }
 }
