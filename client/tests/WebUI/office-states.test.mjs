@@ -232,6 +232,23 @@ test("a refused session or a taken-over window empties the page even when the si
   }
 });
 
+test("an alert that comes while the page still loads, or between two streams, is shown once", async () => {
+  await app.page.navigate(app.base + "/office/office2000-coord-1/?theme=light&rows=60&catalogsDelay=1500");
+  await app.until(async () => (await app.control({})).loads.some((l) => l.startsWith("/local/api/order-statistics")), "orders read");
+  const [a, b] = (await app.orders()).rows;
+  const alert = (r) => push("order_urgent_alert", { order_id: r.id, alert_kind: "printer_changed", event_id: r.id });
+  await alert(a);
+  assert.equal(await app.eval("document.documentElement.dataset.pwBooted || null"), null); // it came before the page listens
+  assert.ok((await shows("alerts")).includes(a.code));
+  await click("alerts", 2);
+  assert.equal(await notice("alerts"), null); // none waited behind it
+  await app.control({ faults: { stream: 1 }, drop_streams: true });
+  await shows("stream");
+  await alert(b);
+  await gone("stream");
+  assert.ok((await shows("alerts")).includes(b.code));
+});
+
 test("a broken event stream shows until it is back, also when the host refused it once", async () => {
   await app.open({ rows: 60 });
   await app.control({ faults: { stream: 1 }, drop_streams: true });

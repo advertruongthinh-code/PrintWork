@@ -436,17 +436,30 @@ namespace PrintWork.Desktop.Services
             }
             // On an error the service keeps its mark and the next stream_ready retries.
             AlertCatchUpResult caught = await _alerts.OnStreamReadyAsync(actor.Username, ev.AlertThroughEventId, ct).ConfigureAwait(false);
-            foreach (OrderAlertEventRecord alert in caught.NewAlerts.Where(a => a.AlertKind == "offline_conflict"))
+            PushAlerts(session, caught.NewAlerts.Where(a => a.AlertKind == "offline_conflict"));
+        }
+
+        /// <summary>The host keeps events for a page that is still loading, so an alert of a session that just ended must not come after its end.</summary>
+        private void PushAlerts(string session, IEnumerable<OrderAlertEventRecord> alerts)
+        {
+            foreach (OrderAlertEventRecord alert in alerts)
             {
-                PushEvent(new ServerEventMessage
+                lock (_lock)
                 {
-                    Type = "order_urgent_alert",
-                    OrderId = alert.OrderId,
-                    EventId = alert.EventId,
-                    AlertKind = alert.AlertKind,
-                    FileVersion = alert.FileVersion,
-                    NetworkZone = alert.NetworkZone,
-                });
+                    if (_session != session)
+                    {
+                        return;
+                    }
+                    PushEvent(new ServerEventMessage
+                    {
+                        Type = "order_urgent_alert",
+                        OrderId = alert.OrderId,
+                        EventId = alert.EventId,
+                        AlertKind = alert.AlertKind,
+                        FileVersion = alert.FileVersion,
+                        NetworkZone = alert.NetworkZone,
+                    });
+                }
             }
         }
 

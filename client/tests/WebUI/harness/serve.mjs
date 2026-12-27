@@ -49,7 +49,7 @@ let settings = null;
 // Office state: source orders (OrderRecord shape), signed-in actor, tray files.
 let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-16", dropzone: [], generation: 1, faults: {}, writes: [], loads: [], urgent: new Set(), saved: null };
 const streams = new Set();
-let early = null; // events for an Office page that is still connecting its stream: tests mean a page that hears them (the real host does not keep them)
+let early = null; // events that wait, as in LocalWebHost, while the Office page has no stream; null on the other pages
 const layouts = new Map();
 let documentNo = 0; // one id per served page, so a late save of the page before is refused as the host does
 let held = null; // while set, GET routes, update/check and the end of update/start wait for it
@@ -156,7 +156,7 @@ function listResponse(orders, all) {
 }
 const push = (event, data) => {
   const text = "event: " + event + "\ndata: " + JSON.stringify(data || {}) + "\n\n";
-  if (early) early.push(text); else streams.forEach((s) => s.write(text));
+  if (early && !Array.from(streams).some((s) => s.document === documentId())) early.push(text); else streams.forEach((s) => s.write(text));
 };
 const ALERT_KIND = { reopen: "order_reopened", cancel: "order_cancelled", "change-printer": "printer_changed", "replace-file": "file_replaced", "soft-delete": "order_cancelled" };
 // Same order as OfficeBridge: new rows first (local.refresh per scope), then the server events in the shapes of
@@ -521,10 +521,11 @@ const server = http.createServer(async (req, res) => {
     res.write(": open\n\n");
     if (softUpdate()) res.write("event: server.hello\ndata: " + JSON.stringify({ latest_version: "0.9.2", min_supported_version: "0.7.0" }) + "\n\n");
     const hb = setInterval(() => res.write(": hb\n\n"), 15000);
+    res.document = url.searchParams.get("document");
     streams.add(res);
-    if (early && url.searchParams.get("document") === documentId()) {
+    if (early && res.document === documentId()) {
       early.forEach((text) => res.write(text));
-      early = null;
+      early = [];
     }
     req.on("close", () => { clearInterval(hb); streams.delete(res); });
     return;
