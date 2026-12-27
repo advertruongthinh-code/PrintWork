@@ -401,6 +401,7 @@ export function initInspector(app) {
     const n = el(tag, cls);
     n.id = id;
     if (tag === "input") n.type = "text";
+    if (fields.MAX_LENGTH[key]) n.maxLength = fields.MAX_LENGTH[key];
     n.value = codec ? codec.show(draft[key]) : draft[key];
     if (label) n.setAttribute("aria-label", label);
     n.addEventListener("input", () => { draft[key] = codec ? codec.read(n.value) : n.value; syncState(); });

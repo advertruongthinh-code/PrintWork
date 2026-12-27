@@ -984,7 +984,7 @@
                                                        Foreground="{DynamicResource SelectionBadgeInkBrush}"
                                                        ToolTip="{res:Loc Key=Detail_AreaPreview}" Typography.NumeralAlignment="Tabular" />
                                             <TextBox x:Name="InspectorCustomerBox" Style="{StaticResource InspectorPropertyInput}"
-                                                     Text="{Binding CustomerName, UpdateSourceTrigger=PropertyChanged}"
+                                                     Text="{Binding CustomerName, UpdateSourceTrigger=PropertyChanged}" MaxLength="200"
                                                      IsEnabled="{Binding IsOfficeEditable}" FontSize="15" FontWeight="SemiBold"
                                                      hc:InfoElement.Placeholder="{res:Loc Key=Detail_Customer}"
                                                      AutomationProperties.Name="{res:Loc Key=Detail_Customer}" />
@@ -1191,7 +1191,7 @@
                                     </Grid>
 
                                     <TextBlock Text="{res:Loc Key=Detail_Notes}" Style="{StaticResource FieldLabelText}" />
-                                    <TextBox Text="{Binding Notes, UpdateSourceTrigger=PropertyChanged}"
+                                    <TextBox Text="{Binding Notes, UpdateSourceTrigger=PropertyChanged}" MaxLength="2000"
                                              IsEnabled="{Binding IsOfficeEditable}"
                                              MinHeight="44"
                                              Height="48"

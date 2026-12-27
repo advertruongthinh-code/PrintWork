@@ -472,6 +472,7 @@ function Read-PrintWorkNormalizedTranscript {
     [AllowEmptyString()]
     [string]$TranscriptPath,
     [int]$TailLines = 800,
+    [long]$MaxBytes = 16MB,
     # Lines the caller already picked out of the file at TranscriptPath; parsed instead of the file's tail.
     [string[]]$Lines
   )
@@ -481,7 +482,21 @@ function Read-PrintWorkNormalizedTranscript {
   if (-not (Test-PrintWorkSafeTranscriptPath $TranscriptPath)) {
     return ,$records.ToArray()
   }
-  if ($null -eq $Lines) { $Lines = @(Get-Content -LiteralPath $TranscriptPath -Tail $TailLines -Encoding UTF8) }
+  if ($null -eq $Lines) {
+    # Get-Content -Tail needs minutes for one line of 1 MB (a picture as text): its time grows with the square of the line length.
+    $stream = [IO.File]::Open($TranscriptPath, 'Open', 'Read', [IO.FileShare]'ReadWrite, Delete')
+    $reader = [IO.StreamReader]::new($stream, [Text.UTF8Encoding]::new($false))
+    try {
+      if ($stream.Length -gt $MaxBytes) {
+        # One byte early, so that a cut right at the start of a line drops only the line break before it.
+        [void]$stream.Seek(-$MaxBytes - 1, 'End')
+        [void]$reader.ReadLine()
+      }
+      $Lines = @(@(while ($null -ne ($text = $reader.ReadLine())) { $text }) | Select-Object -Last $TailLines)
+    } finally {
+      $reader.Dispose()
+    }
+  }
 
   $errPattern = 'Language server status:\s*error|language server manager is not initialized|not allowed in this context|tool .* is not allowed'
   $mcpUnavailPattern = '(?i)not allowed in this context|tool .* is not allowed'

@@ -476,6 +476,48 @@ try {
 
   # Issue #66: a session in a linked worktree keeps handoff state in the main checkout.
   . (Join-Path $PSScriptRoot 'compute-fingerprints.ps1')
+
+  # The transcript tail is read in bounded time (a picture is one line of several MB) and keeps the last lines whole.
+  $readTail = {
+    param([string]$path, [string]$readArgs = '')
+    $command = ". '$PSScriptRoot/compute-fingerprints.ps1'; `$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new(`$false); ((Read-PrintWorkNormalizedTranscript -TranscriptPath '$path' $readArgs) | ForEach-Object { `$_.Text }) -join '|'"
+    $start = [Diagnostics.ProcessStartInfo]::new($pwsh)
+    foreach ($argument in @('-NoProfile', '-Command', $command)) { $start.ArgumentList.Add($argument) }
+    $start.RedirectStandardOutput = $true
+    $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $child = [Diagnostics.Process]::Start($start)
+    $output = $child.StandardOutput.ReadToEndAsync()
+    if (-not $child.WaitForExit(20000)) { $child.Kill($true); throw 'Reading the transcript tail took more than 20 s' }
+    $output.Result.Trim()
+  }
+  $e = "`u{1EBF}" # three bytes in UTF-8
+  $line = { param([string]$text) '{"source":"USER","content":"' + $text + '"}' }
+  $tailTx = Join-Path $fixture 'tail-tx.jsonl'
+  $picture = '{"type":"attachment","data":"' + ('A' * 3MB) + '"}'
+  [IO.File]::WriteAllLines($tailTx, [string[]]@((& $line "first$e"), $picture, $picture, (& $line "mid$e"), $picture, (& $line "last$e")))
+  $tailText = & $readTail $tailTx
+  Assert-That ($tailText -ceq "first$e|mid$e|last$e") "A transcript with long lines must keep its short lines, got '$tailText'"
+  $tailText = & $readTail $tailTx '-TailLines 3'
+  Assert-That ($tailText -ceq "mid$e|last$e") "TailLines must count whole lines, got '$tailText'"
+  # Each cut position around a line start and inside a three-byte character.
+  [IO.File]::WriteAllText($tailTx, (@((& $line "first$e"), (& $line "mid$e"), (& $line "last$e")) -join "`r`n"))
+  $lastTwo = [Text.Encoding]::UTF8.GetByteCount((& $line "mid$e") + "`r`n" + (& $line "last$e"))
+  foreach ($extra in 0, 1, 2, 4, 5, 6, 7) {
+    $entries = Read-PrintWorkNormalizedTranscript -TranscriptPath $tailTx -MaxBytes ($lastTwo + $extra)
+    Assert-That ((@($entries | ForEach-Object { $_.Text }) -join '|') -ceq "mid$e|last$e") "A cut $extra byte(s) before a line must drop only the cut line"
+  }
+  $entries = Read-PrintWorkNormalizedTranscript -TranscriptPath $tailTx -MaxBytes ($lastTwo - 1)
+  Assert-That ((@($entries | ForEach-Object { $_.Text }) -join '|') -ceq "last$e") 'A line cut at its first byte must be dropped'
+
+  # A hook that hangs (here: stdin never closes) must end itself; a host that gives up may leave the process running.
+  $start = [Diagnostics.ProcessStartInfo]::new($pwsh)
+  foreach ($argument in @('-NoProfile', '-File', $hookScript, '-Provider', 'claude', '-Event', 'Stop', '-Root', $fixture, '-DeadlineSeconds', '2')) { $start.ArgumentList.Add($argument) }
+  $start.RedirectStandardInput = $true
+  $hung = [Diagnostics.Process]::Start($start)
+  $ended = $hung.WaitForExit(20000)
+  if (-not $ended) { $hung.Kill($true) }
+  # A hook that fails to start exits with 1; a killed one reports -1 on Windows and 137 on Linux.
+  Assert-That ($ended -and $hung.ExitCode -notin 0, 1) "A hung handoff hook must end itself at its deadline (exit $($hung.ExitCode))"
   Assert-That ([IO.Path]::GetFullPath((Get-PrintWorkSharedRoot $fixture)).TrimEnd('\', '/') -eq [IO.Path]::GetFullPath($fixture).TrimEnd('\', '/')) 'A standalone checkout must keep its own handoff state'
   $wtRepo = Join-Path ([IO.Path]::GetTempPath()) ('pw-wt-' + [guid]::NewGuid().ToString('N'))
   try {

@@ -41,6 +41,8 @@ export function keepInput(theirs, form, keys) {
   return out;
 }
 
+// The server's limits on text (check_text_limits); it counts characters, so it takes all that an input takes.
+export const MAX_LENGTH = { customer: 200, note: 2000 };
 // key -> [label, text for people]
 export const FIELDS = {
   customer: ["Col_Customer", (v) => v.customer],

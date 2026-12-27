@@ -19,7 +19,7 @@ fn set_active(h: &TestHarness, table: &str, id: i64, active: bool) {
 }
 
 /// A complete draft of in01 with its file attached.
-async fn draft(pc: &Pc<'_>, printer: i64, material: i64) -> i64 {
+pub(super) async fn draft(pc: &Pc<'_>, printer: i64, material: i64) -> i64 {
     let file = format!("{}.tif", uuid::Uuid::new_v4().simple());
     must(
         std::fs::write(pc.h.dropzone_dir.join(&file), b"tif"),
@@ -34,7 +34,12 @@ async fn draft(pc: &Pc<'_>, printer: i64, material: i64) -> i64 {
 }
 
 /// Sends `body` with the current revision and a reason; `action` is empty for PATCH.
-async fn change(pc: &Pc<'_>, id: i64, action: &str, mut body: Value) -> (StatusCode, Value) {
+pub(super) async fn change(
+    pc: &Pc<'_>,
+    id: i64,
+    action: &str,
+    mut body: Value,
+) -> (StatusCode, Value) {
     let conn = raw_db(pc.h);
     let revision: i64 = must(
         conn.query_row("SELECT revision FROM orders WHERE id = ?1", [id], |r| {
@@ -55,7 +60,7 @@ async fn change(pc: &Pc<'_>, id: i64, action: &str, mut body: Value) -> (StatusC
         .await
 }
 
-async fn accepted(pc: &Pc<'_>, id: i64, action: &str, body: Value) -> Value {
+pub(super) async fn accepted(pc: &Pc<'_>, id: i64, action: &str, body: Value) -> Value {
     let step = format!("{action} {body}");
     let (status, detail) = change(pc, id, action, body).await;
     assert_eq!(status, StatusCode::OK, "{step}: {detail}");
@@ -63,7 +68,14 @@ async fn accepted(pc: &Pc<'_>, id: i64, action: &str, body: Value) -> Value {
 }
 
 /// The request fails with this status and code, and leaves the order and its history alone.
-async fn refused(pc: &Pc<'_>, id: i64, action: &str, body: Value, status: u16, code: &str) {
+pub(super) async fn refused(
+    pc: &Pc<'_>,
+    id: i64,
+    action: &str,
+    body: Value,
+    status: u16,
+    code: &str,
+) {
     let step = format!("{action} {body}");
     let state = || {
         let sql = "SELECT revision || '/' || printer_id || '/' || COALESCE(material_id, '-') || '/' ||
