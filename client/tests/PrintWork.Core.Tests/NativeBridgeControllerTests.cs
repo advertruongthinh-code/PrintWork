@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -112,6 +114,154 @@ namespace PrintWork.Core.Tests
             Assert.Equal(!answers, workshop.Hidden);
         }
 
+        private const string ShippedDeployment = "0ce294a0-70ba-401f-848d-87b55d711189";
+        private const string WrongDeployment = "fb96629e-184d-49ab-ac56-52d26d921e54";
+
+        /// <summary>The real backend on the catalog the client ships; <paramref name="health"/> gives the id a host answers, null for no answer.</summary>
+        private async Task WithShippedCatalogAsync(Func<string, string?> health, Func<ApiClient, NativeBridgeController, Task> act, string? extraServer = null, bool lastOnTunnel = false)
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var catalog = new ConfiguredEndpointCatalog(TrustedRouteTests.ShippedCatalog(), store);
+            if (extraServer is not null)
+            {
+                store.SaveUserEndpoints(store.LoadUserEndpoints().Append(new UserEndpointEntry { Id = "custom", Label = "By hand", BaseUrl = extraServer }));
+                catalog.Reload();
+            }
+            if (lastOnTunnel)
+            {
+                store.SaveConfig(new ClientConfig { SelectedEndpointId = "public-tunnel" });
+            }
+            string quick = lastOnTunnel ? "pw.truongthinhads.vn" : "10.0.0.10";
+            var asked = new HashSet<string>();
+            using var api = new ApiClient(store, "1.0.0", new UpdateRouteTests.RouteHandler(r =>
+            {
+                string host = r.RequestUri!.Host;
+                bool first;
+                lock (asked)
+                {
+                    first = asked.Add(host);
+                }
+                if (r.RequestUri.AbsolutePath == "/api/auth/login")
+                {
+                    return Task.FromResult(StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"token\":\"t\",\"session_id\":7,\"deployment_id\":\"" +
+                        ShippedDeployment + "\",\"expires_at\":1,\"actor\":{\"username\":\"in01\",\"display_name\":\"QA\",\"role_code\":\"operator\"}}"));
+                }
+                if (r.RequestUri.AbsolutePath != "/api/health" || health(host) is not string id)
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+                }
+                // The others are still on their way when this one has answered.
+                return first && host != quick ? new TaskCompletionSource<HttpResponseMessage>().Task
+                    : Task.FromResult(StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + id + "\"}"));
+            }), catalog);
+            var backend = new CoreBridgeBackend(api, store, new UpdateService(api, store), () => null, () => { }, () => new string[0]);
+            await act(api, new NativeBridgeController(backend, (_, _) => true));
+        }
+
+        private static async Task<JsonElement> SendAsync(NativeBridgeController bridge, string method, string path, object? body)
+        {
+            LocalResponse response = await bridge.HandleAsync(Request(method, path, body, Document), CancellationToken.None);
+            Assert.Equal(200, response.Status);
+            return JsonDocument.Parse(response.Body).RootElement.Clone();
+        }
+
+        private static async Task<JsonElement> RouteAsync(NativeBridgeController bridge, string id) =>
+            (await SendAsync(bridge, "GET", "/local/api/routes", null)).GetProperty("routes").EnumerateArray().Single(r => r.GetProperty("endpoint_id").GetString() == id);
+
+        [Theory]
+        [InlineData("lan-office")]
+        [InlineData("public-tunnel")]
+        public Task A_built_in_server_signs_in_without_any_question(string id) =>
+            WithShippedCatalogAsync(_ => ShippedDeployment, async (_, bridge) =>
+            {
+                Assert.Equal("online", (await RouteAsync(bridge, id)).GetProperty("status").GetString());
+                JsonElement ready = await SendAsync(bridge, "POST", "/local/api/auth/login", new { step = "probe", endpoint_id = id });
+                Assert.Equal("ready", ready.GetProperty("status").GetString());
+                JsonElement auth = await SendAsync(bridge, "POST", "/local/api/auth/login", new
+                {
+                    step = "credentials", endpoint_id = id, offer_id = ready.GetProperty("offer_id").GetString(), username = "in01", password = "x", remember = false,
+                });
+                Assert.Equal("authenticated", auth.GetProperty("status").GetString());
+            });
+
+        [Fact]
+        public Task A_workshop_pc_whose_own_server_is_off_signs_in_through_the_remote_one() =>
+            WithShippedCatalogAsync(host => host == "pw.truongthinhads.vn" ? ShippedDeployment : null, async (_, bridge) =>
+            {
+                // The route of the last sign-in, now off: it is the one Core keeps.
+                Assert.Equal("offline", (await SendAsync(bridge, "POST", "/local/api/auth/login", new { step = "probe", endpoint_id = "lan-workshop" })).GetProperty("status").GetString());
+
+                Assert.True((await RouteAsync(bridge, "lan-workshop")).GetProperty("hidden").GetBoolean());
+                Assert.Equal("online", (await RouteAsync(bridge, "public-tunnel")).GetProperty("status").GetString());
+                Assert.Equal("ready", (await SendAsync(bridge, "POST", "/local/api/auth/login", new { step = "probe", endpoint_id = "public-tunnel" })).GetProperty("status").GetString());
+            });
+
+        [Fact]
+        public Task The_workshop_server_is_back_in_the_list_of_a_pc_that_moved_to_the_remote_one() =>
+            WithShippedCatalogAsync(host => host == "10.0.0.10" ? null : ShippedDeployment, async (_, bridge) =>
+            {
+                JsonElement workshop = await RouteAsync(bridge, "lan-workshop");
+                Assert.Equal("pending_deployment_confirm", workshop.GetProperty("status").GetString()); // not in the shipped catalog yet
+                Assert.False(workshop.GetProperty("hidden").GetBoolean());
+            }, lastOnTunnel: true);
+
+        [Fact]
+        public Task A_server_added_by_hand_still_asks_while_the_built_in_ones_answer() =>
+            WithShippedCatalogAsync(_ => ShippedDeployment, async (_, bridge) =>
+            {
+                Assert.Equal("pending_deployment_confirm", (await RouteAsync(bridge, "custom")).GetProperty("status").GetString());
+                JsonElement offer = await SendAsync(bridge, "POST", "/local/api/auth/login", new { step = "probe", endpoint_id = "custom" });
+                Assert.Equal("pending_deployment_confirm", offer.GetProperty("status").GetString());
+                JsonElement ready = await SendAsync(bridge, "POST", "/local/api/auth/login", new
+                {
+                    step = "confirm_deployment", endpoint_id = "custom", offer_id = offer.GetProperty("offer_id").GetString(), accept = true,
+                });
+                Assert.Equal("ready", ready.GetProperty("status").GetString());
+            }, extraServer: "https://custom.example.test");
+
+        [Fact]
+        public Task A_wrong_built_in_server_is_blocked_and_the_list_carries_both_ids() =>
+            WithShippedCatalogAsync(host => host == "10.0.0.10" ? WrongDeployment : null, async (_, bridge) =>
+            {
+                JsonElement route = await RouteAsync(bridge, "lan-office");
+                Assert.Equal("deployment_mismatch", route.GetProperty("status").GetString());
+                Assert.Equal(ShippedDeployment, route.GetProperty("expected_deployment_id").GetString());
+                Assert.Equal(WrongDeployment, route.GetProperty("observed_deployment_id").GetString());
+                JsonElement probe = await SendAsync(bridge, "POST", "/local/api/auth/login", new { step = "probe", endpoint_id = "lan-office" });
+                Assert.Equal("deployment_mismatch", probe.GetProperty("status").GetString());
+                Assert.False(probe.TryGetProperty("offer_id", out JsonElement _));
+            });
+
+        [Fact]
+        public Task A_changed_certificate_is_in_the_list_and_a_missing_windows_root_is_named() =>
+            WithShippedCatalogAsync(_ => null, async (api, bridge) =>
+            {
+                using RSA caKey = RSA.Create(2048);
+                using X509Certificate2 ca = TrustedRouteTests.CreateInternalCa(caKey);
+                using X509Certificate2 office = TrustedRouteTests.CreateLanLeaf("nas-adver-tt-hq.synology.me", ca, caKey);
+                using X509Certificate2 first = TrustedRouteTests.CreateLanLeaf("10.1.2.3", ca, caKey);
+                using X509Certificate2 second = TrustedRouteTests.CreateLanLeaf("10.1.2.3", ca, caKey);
+                TrustedEndpoint Endpoint(string id) => api.Routes.Endpoints.Single(e => e.Id == id);
+
+                // An ordinary user must not be asked about a certificate of a built-in server.
+                Assert.False(api.ValidateRouteCertificate(Endpoint("lan-office"), office, null));
+                Assert.Null(api.GetPendingLanCertificate(Endpoint("lan-office")));
+                JsonElement route = await RouteAsync(bridge, "lan-office");
+                Assert.Equal("offline", route.GetProperty("status").GetString());
+                Assert.Equal("public_root", route.GetProperty("reason").GetString());
+
+                Assert.False(api.ValidateRouteCertificate(Endpoint("custom"), first, null));
+                Assert.True(api.ConfirmLanCertificate(Endpoint("custom"), CertificatePinValidator.ComputeCertificateSha256Hex(first)));
+                Assert.False(api.ValidateRouteCertificate(Endpoint("custom"), second, null));
+                route = await RouteAsync(bridge, "custom");
+                Assert.Equal("lan_cert_mismatch", route.GetProperty("status").GetString());
+                JsonElement certificate = route.GetProperty("certificate");
+                Assert.Equal(CertificatePinValidator.ComputeCertificateSha256Hex(second), certificate.GetProperty("fingerprint").GetString());
+                Assert.Equal(CertificatePinValidator.ComputeCertificateSha256Hex(first), certificate.GetProperty("previous_fingerprint").GetString());
+                Assert.Equal("CN=nas-office-fixture", certificate.GetProperty("subject").GetString());
+            }, extraServer: "https://10.1.2.3:8443");
+
         [Theory]
         [InlineData("1.1.0", "0.9.0", "checking preparing", "failed")]
         [InlineData("1.0.0", "0.9.0", "checking", "up_to_date")]
@@ -153,12 +303,12 @@ namespace PrintWork.Core.Tests
 
         [Theory]
         [InlineData("{\"endpoint_id\":\"slow\"}", 200, "optional_available", "slow.example.test")]
-        [InlineData("{\"endpoint_id\":\"other\"}", 200, "manifest_error", "")] // confirmed once, answers as another deployment now
+        [InlineData("{\"endpoint_id\":\"other\"}", 200, "optional_available", "other.example.test")] // its server was installed again: the update brings the new id
         [InlineData("{\"endpoint_id\":\"lan-workshop\"}", 200, "manifest_error", "")] // reachable, never confirmed
         [InlineData("{\"endpoint_id\":\"unknown\"}", 200, "manifest_error", "")]
         [InlineData("", 200, "optional_available", "fast.example.test")]
         [InlineData("{\"origin\":\"https://evil.example.test\"}", 400, "idle", "")]
-        public async Task A_version_check_asks_the_chosen_server_only_when_it_is_confirmed(string body, int status, string state, string asked)
+        public async Task A_version_check_asks_the_chosen_server_only_when_it_is_built_in_or_confirmed(string body, int status, string state, string asked)
         {
             const string deployment = "77dd6a1d-342f-4ae7-a534-b27334063f13";
             using var tmp = new TempDirScope();
@@ -727,7 +877,7 @@ namespace PrintWork.Core.Tests
             Assert.Equal(64, cert.GetProperty("fingerprint").GetString()!.Length);
             Assert.Equal(64, cert.GetProperty("previous_fingerprint").GetString()!.Length);
             Assert.NotEqual(cert.GetProperty("fingerprint").GetString(), cert.GetProperty("previous_fingerprint").GetString());
-            Assert.False(probe.TryGetProperty("offer_id", out _));
+            Assert.False(probe.TryGetProperty("offer_id", out JsonElement _));
         }
 
         private async Task<string> ReadyOfferAsync()

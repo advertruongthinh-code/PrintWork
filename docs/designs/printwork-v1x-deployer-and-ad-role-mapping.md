@@ -403,6 +403,23 @@ P10 Kiểm DS918+, nâng ngưỡng, mở khóa: DS918+ chỉ đọc (SMB/ACL San
 *   Số liệu "lệnh chưa hoàn thành" đọc chỉ đọc từ bản sao lưu vừa tạo. Hàng đợi lệnh chưa gửi của máy xưởng nằm trên máy xưởng và server không đếm được; Deployer hiển thị cảnh báo bắt buộc đọc rằng máy xưởng có thể còn lệnh chưa gửi và sẽ bị từ chối sau Mức 3 vì `DEPLOYMENT_ID` đổi.
 *   Sau Mức 3, Bootstrap sinh `DEPLOYMENT_ID` mới; Deployer xuất lại `trusted-endpoints.json` mẫu và cảnh báo rõ. Cách giữ ID cũ là khôi phục từ bản sao lưu (bên dưới).
 
+<a id="thay-danh-muc-dia-chi"></a>
+**Thay danh mục địa chỉ trên máy trạm** *(#242, chủ dự án duyệt 2026-12-27)*
+
+Nâng cấp và khôi phục từ bản sao lưu giữ nguyên `DEPLOYMENT_ID` nên không cần làm gì. Chỉ khi cài lại từ đầu (sau Mức 3) mã mới khác mã client đang tin cậy, và mọi máy trạm báo "Không đăng nhập được vì máy chủ không đúng. Hãy báo quản trị viên.". Quản trị viên chọn một trong hai cách:
+
+1.  **Phát hành bản client mới.** Sửa `expected_deployment_id` trong `client/src/PrintWork.Desktop/trusted-endpoints.json`, đặt `catalog_version` thành ngày sửa dạng `YYYYMMDD` và lớn hơn số cũ, rồi phát hành. Máy trạm bị chặn đăng nhập vẫn nhận được bản cập nhật, vì với địa chỉ có trong danh mục kênh cập nhật không so `DEPLOYMENT_ID`.
+2.  **Chép tệp xuống từng máy (tay hoặc GPO).** Lấy `%LOCALAPPDATA%\PrintWork\Deployer\export\trusted-endpoints.json` do Deployer xuất sau lần cài, chép vào `%ProgramData%\PrintWork\` trên máy trạm rồi mở lại PrintWork. Client chỉ nhận tệp khi đủ ba điều kiện:
+    *   `catalog_version` lớn hơn số trong bản client đang chạy. Bằng nhau cũng bị bỏ qua, nên Deployer chạy đúng ngày phát hành client thì phải tăng số bằng tay.
+    *   Thư mục `PrintWork` và tệp do `Administrators` hoặc `SYSTEM` sở hữu, không tài khoản nào khác có quyền ghi. Thư mục mới tạo trong `%ProgramData%` cho `Users` thêm tệp theo thừa kế, nên phải tắt thừa kế và chỉ để `Users` đọc.
+    *   Tệp có đủ mọi địa chỉ đang dùng, vì nó thay toàn bộ danh mục nhúng. Địa chỉ thiếu trong tệp sẽ bị coi là địa chỉ tự thêm và hỏi xác nhận.
+
+Kiểm tra: đăng nhập không còn hộp hỏi nào. Nếu vẫn bị chặn, mở "Chi tiết cho quản trị viên" và so "Mã đã tin cậy" với `DEPLOYMENT_ID` mới; còn mã cũ nghĩa là client chưa nhận tệp. Máy chủ LAN dùng chứng chỉ tự ký thì cách nên dùng là khai dấu trong `pins` của tệp này, vì địa chỉ có trong danh mục không còn hỏi xác nhận lần đầu và không dùng dấu người dùng từng tin cậy trên máy. Bản client phát hành sau có `catalog_version` lớn hơn sẽ thay tệp đã chép.
+
+**Mức TLS của DSM cho reverse proxy PrintWork** *(#242, đo trên DS923+ ngày 2026-12-27)*
+
+Reverse proxy của PrintWork trên cả NAS văn phòng và NAS xưởng phải dùng mức "Intermediate compatibility", đặt ở `Control Panel > Security > Advanced > Custom Settings`. Client cố định TLS 1.2 để chạy được trên Windows 7, còn mức "Modern compatibility" chỉ nhận TLS 1.3. Để mức "Modern" thì kết nối hỏng trước khi client thấy chứng chỉ: cửa sổ đăng nhập Web báo "Không phản hồi trên tuyến đã chọn.", cửa sổ WPF cũ báo "Chưa xác minh được tuyến máy chủ. Kiểm tra mạng rồi dò lại.", và nhật ký client không có dòng chứng chỉ bị từ chối.
+
 **Khôi phục tối thiểu** *(do tài liệu này đề xuất; chủ dự án duyệt giữ ngày 2026-11-28)*
 
 *   Chỉ khôi phục bản có tệp mô tả hợp lệ (`sha256` khớp, `integrity_check = ok`). `schema_version` của bản sao lưu không được lớn hơn `max_schema_version` của image sẽ chạy (lấy từ `deploy-manifest.json`); lớn hơn thì chặn.
@@ -636,7 +653,7 @@ Các mục này chốt những quyết định mà người triển khai không 
 | Cờ ẩn nút Lát 5 | `enable_high_risk_features` (boolean, mặc định `false`) trong `%LOCALAPPDATA%\PrintWork\Deployer\settings.json`; do chủ dự án tự sửa tay (hoặc qua ô tick ở tab `Nâng cao`) sau khi E2E-3 và E2E-5 đạt; bản phát hành luôn mặc định `false` |
 | Xác nhận ma trận quyền | `${PRINTWORK_HOME}/deploy-state/permission-matrix-confirmed.json` (hash ma trận và thời điểm xác nhận); không nằm trong `role-mapping.json` để không đổi lược đồ của nó |
 | Token Cloudflare | giữ trong `.env` (`CLOUDFLARE_TUNNEL_TOKEN`, như compose hiện tại), `.env` quyền `0600`; không ghi vào `/secrets` |
-| `trusted-endpoints.json` mẫu | Deployer chỉ xuất tệp (vào `%LOCALAPPDATA%\PrintWork\Deployer\export\trusted-endpoints.json`) để quản trị tự chép tới `%ProgramData%\PrintWork\` trên máy trạm. Mỗi vùng có URL: `id` = `office-lan`, `workshop-lan`, `external-internet`; `label` tiếng Việt; `origin` = URL HTTPS (đường dẫn `/`); `expected_dns_name` = host của URL; `expected_deployment_id` = `DEPLOYMENT_ID`; `pins` = mảng rỗng (ghim TOFU do client tự lưu ở `tofu-pins.json`); `catalog_version` = ngày phát hành dạng số `YYYYMMDD` (lớn hơn mọi bản nhúng, vì `RouteSelector.cs` chỉ nhận danh mục máy khi `catalog_version` lớn hơn bản nhúng). Test `ConfigGenerator` nạp tệp bằng chính `TrustedEndpointCatalog.Parse` |
+| `trusted-endpoints.json` mẫu | Deployer chỉ xuất tệp (vào `%LOCALAPPDATA%\PrintWork\Deployer\export\trusted-endpoints.json`) để quản trị tự chép tới `%ProgramData%\PrintWork\` trên máy trạm. Mỗi vùng có URL: `id` = `office-lan`, `workshop-lan`, `external-internet`; `label` tiếng Việt; `origin` = URL HTTPS (đường dẫn `/`); `expected_dns_name` = host của URL, riêng URL là địa chỉ IP thì lấy tên chứng chỉ của đúng địa chỉ đó trong danh mục client đang phát hành (địa chỉ IP không có trong danh mục ấy thì không xuất tệp và báo quản trị viên nhập tên ghi trên chứng chỉ thay cho địa chỉ số); `expected_deployment_id` = `DEPLOYMENT_ID`; `pins` = mảng rỗng (`tofu-pins.json` trên máy trạm không còn tính cho địa chỉ trong danh mục, nên máy chủ LAN dùng chứng chỉ tự ký phải được quản trị viên khai dấu vào đây trước khi chép tệp); `catalog_version` = ngày phát hành dạng số `YYYYMMDD` (lớn hơn mọi bản nhúng, vì `RouteSelector.cs` chỉ nhận danh mục máy khi `catalog_version` lớn hơn bản nhúng). Test `ConfigGenerator` nạp tệp bằng chính `TrustedEndpointCatalog.Parse` |
 | `krb5.conf` mẫu | `[libdefaults] default_realm = <AD_REALM>`, `[realms] <AD_REALM> = { kdc = <AD_DC_HOST> }`, `[domain_realm]` ánh xạ `.<domain>` và `<domain>`; sinh từ tab `Nâng cao` |
 
 **DC-7. Giao diện chung bộ màu với Desktop.**

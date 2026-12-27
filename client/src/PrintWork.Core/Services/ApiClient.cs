@@ -54,6 +54,7 @@ namespace PrintWork.Core.Services
         private readonly ITrustedEndpointCatalog _catalog;
         private readonly ConcurrentDictionary<TrustedEndpoint, ObservedLanCertificate> _pendingLanCertificates = new();
         private readonly ConcurrentDictionary<TrustedEndpoint, byte> _untrustedRoots = new();
+        private readonly ConcurrentDictionary<string, string> _refusedCertificates = new();
         private readonly bool _fixtureTransport;
         private readonly HttpMessageHandler? _handler;
         private SessionContext? _session;
@@ -209,20 +210,37 @@ namespace PrintWork.Core.Services
             System.Security.Cryptography.X509Certificates.X509Chain? chain)
         {
             _untrustedRoots.TryRemove(endpoint, out _);
+            bool builtIn = IsBuiltIn(endpoint);
             bool trusted = CertificatePinValidator.ValidateCertificate(endpoint, cert, chain,
                 _catalog is ConfiguredEndpointCatalog ? _configStore : null,
                 _catalog is ConfiguredEndpointCatalog
                     // The latest certificate wins; ConfirmLanCertificate accepts only the fingerprint that is still on offer.
                     ? (target, observed) => _pendingLanCertificates[target] = observed
                     : (Action<TrustedEndpoint, ObservedLanCertificate>?)null,
-                target => _untrustedRoots.TryAdd(target, 0));
+                target => _untrustedRoots.TryAdd(target, 0),
+                builtIn: builtIn);
             if (trusted)
             {
                 // The route is trusted again (pin matched): an old offer or lan_cert_mismatch is stale.
                 _pendingLanCertificates.TryRemove(endpoint, out _);
             }
+            else if (builtIn && cert is not null)
+            {
+                // The window cannot tell a refused certificate from silence in every case; the log can. Once until the certificate changes, not per probe.
+                string origin = endpoint.Origin.GetLeftPart(UriPartial.Authority);
+                string digest = CertificatePinValidator.ComputeCertificateSha256Hex(cert);
+                if (!_refusedCertificates.TryGetValue(origin, out string last) || last != digest)
+                {
+                    _refusedCertificates[origin] = digest;
+                    _configStore.LogWarning($"Refused the certificate of the built-in server {origin}: SHA-256 {digest}");
+                }
+            }
             return trusted;
         }
+
+        /// <summary>The address comes from the trusted catalog, not from a person who typed it.</summary>
+        internal bool IsBuiltIn(TrustedEndpoint endpoint) =>
+            (_catalog as ConfiguredEndpointCatalog)?.IsAdministratorOrigin(endpoint.Origin) == true;
 
         public bool HasUntrustedPublicRoot(TrustedEndpoint endpoint) => _untrustedRoots.ContainsKey(endpoint);
 
@@ -271,6 +289,24 @@ namespace PrintWork.Core.Services
 
         public Task<ActiveEndpointState> RefreshRoutesAsync(CancellationToken ct = default)
             => Routes.RefreshAsync(_configStore.LoadConfig().SelectedEndpointId, SessionDeploymentId, ct);
+
+        /// <summary>
+        /// For the sign-in list: <see cref="RefreshRoutesAsync"/> stops at the first LAN server it can use, which leaves the others unmeasured.
+        /// They are asked here; with <paramref name="onlyId"/>, only that one.
+        /// </summary>
+        public async Task<ActiveEndpointState> RefreshListedRoutesAsync(string? onlyId, CancellationToken ct = default)
+        {
+            ActiveEndpointState state = await RefreshRoutesAsync(ct).ConfigureAwait(false);
+            if (state.ActiveDataEndpoint is null)
+            {
+                return state; // nothing to stop at: every server had its full time
+            }
+            EndpointProbeResult[] late = await Routes.ProbeRecoveryRoutesAsync(state.Probes
+                .Where(probe => probe.RoundtripMs is null && (onlyId is null || probe.Endpoint.Id == onlyId))
+                .Select(probe => probe.Endpoint), ct).ConfigureAwait(false);
+            return new ActiveEndpointState(state.ActiveDataEndpoint, state.ActiveUpdateEndpoint,
+                state.Probes.Select(probe => late.FirstOrDefault(answer => answer.Endpoint == probe.Endpoint) ?? probe).ToArray());
+        }
 
         public bool RestoreRememberedEndpoint(RememberedSession saved)
         {
@@ -448,7 +484,10 @@ namespace PrintWork.Core.Services
             return await SendJsonAsync<HealthResponse>(req, ct);
         }
 
-        /// <summary><paramref name="chosen"/>: ask this route and no other, and only when it is confirmed and answers as the confirmed deployment.</summary>
+        /// <summary>
+        /// <paramref name="chosen"/>: ask this route and no other. One added by hand has to be confirmed and to answer as the confirmed deployment;
+        /// a built-in one only has to answer, because after a reinstall of its server the update is what brings the new id.
+        /// </summary>
         public Task<ReleaseManifestResponse> GetVersionAsync(CancellationToken ct = default, TrustedEndpoint? chosen = null)
             => WithinAsync(VersionTimeLimit, ct, (limit, stalled) => UnlessAsync(stalled, ReadVersionAsync(chosen, limit.Token)));
 
@@ -459,10 +498,13 @@ namespace PrintWork.Core.Services
                 return await SendAsync<ReleaseManifestResponse>(HttpMethod.Get, "/api/version", null, includeAuth: false, ct);
             }
 
-            if (chosen is not null && (chosen.ExpectedDeploymentId == Guid.Empty ||
-                !(await Routes.ProbeRecoveryRoutesAsync(new[] { chosen }, ct))[0].DeploymentMatches))
+            if (chosen is not null)
             {
-                throw RouteUnavailable();
+                EndpointProbeResult answer = (await Routes.ProbeRecoveryRoutesAsync(new[] { chosen }, ct))[0];
+                if (!(IsBuiltIn(chosen) ? answer.RoundtripMs.HasValue : chosen.ExpectedDeploymentId != Guid.Empty && answer.DeploymentMatches))
+                {
+                    throw RouteUnavailable();
+                }
             }
             if (chosen is null && Routes.State.ActiveDataEndpoint is TrustedEndpoint active)
             {
@@ -1082,7 +1124,9 @@ namespace PrintWork.Core.Services
 
             string selectedId = confirmedEndpoint?.Id ?? _configStore.LoadConfig().SelectedEndpointId;
             ActiveEndpointState state = Routes.State;
-            if (!preflight && deploymentId.HasValue && state.ActiveDataEndpoint?.ExpectedDeploymentId == deploymentId)
+            bool Allowed(TrustedEndpoint route) => !deploymentId.HasValue || session is null || IsSessionRoute(session, route);
+            if (!preflight && deploymentId.HasValue && state.ActiveDataEndpoint?.ExpectedDeploymentId == deploymentId &&
+                Allowed(state.ActiveDataEndpoint))
             {
                 return state.ActiveDataEndpoint;
             }
@@ -1091,11 +1135,33 @@ namespace PrintWork.Core.Services
             if (state.ActiveDataEndpoint is not null &&
                 (confirmedEndpoint is null || ReferenceEquals(confirmedEndpoint, state.ActiveDataEndpoint)))
             {
-                return state.ActiveDataEndpoint;
+                if (Allowed(state.ActiveDataEndpoint))
+                {
+                    return state.ActiveDataEndpoint;
+                }
+                EndpointProbeResult[] own = await Routes.ProbeRecoveryRoutesAsync(Routes.Endpoints.Where(
+                    route => route.ExpectedDeploymentId == deploymentId && Allowed(route)), ct);
+                if (BestMatches(own).FirstOrDefault() is { } best)
+                {
+                    Routes.PinDataEndpoint(best);
+                    return best;
+                }
+                throw RouteUnavailable();
             }
 
             throw Routes.HasDeploymentMismatch(state, selectedId, deploymentId) ? DeploymentMismatch() : RouteUnavailable();
         }
+
+        /// <summary>A session goes to the built-in servers and to the one it was opened on, not to every address with the same deployment id.</summary>
+        private bool IsSessionRoute(SessionContext session, TrustedEndpoint route) =>
+            _catalog is not ConfiguredEndpointCatalog || IsBuiltIn(route) ||
+            string.Equals(session.ConfirmedCustomOrigin, route.Origin.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+
+        internal static IEnumerable<TrustedEndpoint> BestMatches(IEnumerable<EndpointProbeResult> probes) => probes
+            .Where(probe => probe.DeploymentMatches)
+            .OrderByDescending(probe => probe.Endpoint.IsLanRoute)
+            .ThenBy(probe => probe.RoundtripMs ?? long.MaxValue)
+            .Select(probe => probe.Endpoint);
 
         private void RequireVerifiedRecoveryRoute(SessionContext session, TrustedEndpoint? endpoint)
         {
@@ -1177,18 +1243,10 @@ namespace PrintWork.Core.Services
             TrustedEndpoint[] eligible = Routes.Endpoints.Where(endpoint =>
                 endpoint.ExpectedDeploymentId == deploymentId &&
                 (rejectedOrigin is null || !RouteSelector.SameOrigin(endpoint.Origin, rejectedOrigin)) &&
-                (_catalog is not ConfiguredEndpointCatalog configured ||
-                 configured.IsAdministratorOrigin(endpoint.Origin) ||
-                 string.Equals(session.ConfirmedCustomOrigin, endpoint.Origin.GetLeftPart(UriPartial.Authority),
-                     StringComparison.OrdinalIgnoreCase))).ToArray();
+                IsSessionRoute(session, endpoint)).ToArray();
             EndpointProbeResult[] probes = await Routes.ProbeRecoveryRoutesAsync(eligible, ct).ConfigureAwait(false);
-            IEnumerable<TrustedEndpoint> candidates = probes
-                .Where(p => p.DeploymentMatches)
-                .OrderByDescending(p => p.Endpoint.IsLanRoute)
-                .ThenBy(p => p.RoundtripMs ?? long.MaxValue)
-                .Select(p => p.Endpoint);
 
-            foreach (TrustedEndpoint candidate in candidates)
+            foreach (TrustedEndpoint candidate in BestMatches(probes))
             {
                 if (!ReferenceEquals(session, Volatile.Read(ref _session)))
                 {

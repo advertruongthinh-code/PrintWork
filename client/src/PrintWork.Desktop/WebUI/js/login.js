@@ -84,6 +84,7 @@ const ui = {
   form: $("loginForm"), username: $("usernameInput"), password: $("passwordInput"), pwToggle: $("pwToggle"),
   remember: $("rememberChk"), probeBtn: $("probeBtn"), routeShell: $("routeListShell"), routeList: $("routeList"),
   routeThumb: $("routeScrollThumb"), formMsg: $("formMsg"), submit: $("submitBtn"),
+  adminSection: $("adminSection"), adminToggle: $("adminToggle"), adminDetails: $("adminDetails"),
   settingsBody: $("settingsBody"), settingsThumb: $("settingsScrollThumb"), epList: $("epList"), addEpBtn: $("addEpBtn"), epForm: $("epForm"),
   epName: $("epNameInput"), epUrl: $("epUrlInput"), epErr: $("epFormErr"), epCancel: $("epFormCancel"), epSave: $("epFormSave"),
   settingsMsg: $("settingsMsg"), saveSettings: $("saveSettingsBtn"), modal: $("pwModal"), modalCard: $("pwModalCard"),
@@ -92,7 +93,7 @@ const ui = {
 };
 
 const state = {
-  view: "login", theme: "auto", routes: [], revision: null, selectedId: null, probing: false, busy: false,
+  view: "login", theme: "auto", routes: [], revision: null, selectedId: null, pickedId: null, probing: false, busy: false,
   authenticated: false, draft: [], draftRevision: null, editingIndex: -1, settings: null,
   update: null, updateRequired: false, userStartedUpdate: false, currentVersion: null, softVersion: null,
   checkShown: false, updateFound: false, viewBeforeUpdate: "login"
@@ -203,7 +204,7 @@ function renderRouteList() {
     if (hasLatency(r)) right.appendChild(el("span", "", r.latency_ms + " ms"));
     btn.append(left, right);
     btn.addEventListener("click", () => {
-      state.selectedId = r.endpoint_id;
+      state.selectedId = state.pickedId = r.endpoint_id;
       renderRouteList();
       syncSubmitState();
       const sel = ui.routeList.querySelector('[aria-selected="true"]');
@@ -217,7 +218,24 @@ function renderRouteList() {
     });
     ui.routeList.appendChild(btn);
   });
+  renderAdminDetails(selectedRoute());
   syncRouteScrollbar();
+}
+
+// What an administrator compares when the server is wrong. Folded each time: everybody else needs only the sentence above it.
+function renderAdminDetails(r) {
+  const rows = !r ? [] : r.status === "deployment_mismatch"
+    ? [[t("Cert_Server"), r.origin, true], [t("Deploy_ExpectedId"), r.expected_deployment_id, true], [t("Deploy_ObservedId"), r.observed_deployment_id, true]]
+    : r.status === "lan_cert_mismatch" ? certRows(r) : [];
+  ui.adminDetails.replaceChildren(...kvRows(rows));
+  ui.form.classList.toggle("is-blocked", rows.length > 0);
+  ui.adminSection.classList.toggle("hidden", !rows.length);
+  showAdminDetails(false);
+}
+function showAdminDetails(open) {
+  ui.adminToggle.setAttribute("aria-expanded", String(open));
+  ui.adminDetails.classList.toggle("hidden", !open);
+  if (open) ui.adminDetails.scrollIntoView({ block: "nearest" });
 }
 
 // Overlay scrollbar thumb (0 px gutter): the native bar is hidden in CSS.
@@ -258,9 +276,12 @@ function takeEndReason() {
     if (Object.prototype.hasOwnProperty.call(END_TEXT, reason)) endText = END_TEXT[reason]();
   } catch (e) { /* storage is off: nothing to show */ }
 }
-const clearMsg = () => { endText = ""; setMsg("", ""); };
+// The reason a server is blocked stays while the user types: the button stays off as well.
+const clearMsg = () => { endText = ""; if (!selectedRoute()) setMsg("", ""); syncSubmitState(); };
 
-const BLOCKING = ["probing", "offline", "deployment_mismatch"];
+const WRONG_SERVER = ["deployment_mismatch", "lan_cert_mismatch"];
+const BLOCKING = ["probing", "offline", ...WRONG_SERVER];
+const offlineText = (r) => t(r && r.reason === "public_root" ? "Login_PublicRootRequired" : "Login_RouteUnreachable");
 function syncControls() {
   const r = selectedRoute();
   ui.probeBtn.disabled = state.busy || state.probing;
@@ -274,12 +295,13 @@ function syncSubmitState() {
   const r = selectedRoute();
   if (state.authenticated || !r) return;
   const status = r.status;
-  if (status === "pending_lan_cert") setMsg("warn", t("Login_CertPendingHint"));
-  else if (status === "pending_deployment_confirm") setMsg("warn", t("Login_DeploymentPendingHint"));
-  else if (status === "lan_cert_mismatch") setMsg("error", t("Login_CertMismatchHint"));
-  else if (status === "deployment_mismatch") setMsg("error", t("Login_DeploymentMismatch"));
-  else if (status === "offline") setMsg("error", t("Login_RouteUnreachable"));
-  else setMsg(endText ? "warn" : "", endText);
+  // This runs on every key: writing the same text again makes a screen reader repeat it.
+  const say = (kind, text) => { if (ui.formMsg.textContent !== text) setMsg(kind, text); };
+  if (status === "pending_lan_cert") say("warn", t("Login_CertPendingHint"));
+  else if (status === "pending_deployment_confirm") say("warn", t("Login_DeploymentPendingHint"));
+  else if (WRONG_SERVER.includes(status)) say("error", t("Login_WrongServer"));
+  else if (status === "offline") say("error", offlineText(r));
+  else say(endText ? "warn" : "", endText);
 }
 
 async function loadRoutes() {
@@ -323,6 +345,15 @@ function formatDate(s) {
   return isNaN(d.getTime()) ? String(s || "") : d.toLocaleDateString("vi-VN");
 }
 
+// [label, value, mono] -> rows of a .kv-list; a row without a value is left out.
+function kvRows(rows) {
+  return rows.filter(([, value]) => value).map(([label, value, mono]) => {
+    const row = el("div", "kv-row");
+    row.append(el("dt", "", label), el("dd", mono ? "mono" : "", value));
+    return row;
+  });
+}
+
 // Resolves with the value of the pressed button, cfg.cancelValue on Esc / backdrop, or "expired" when the offer times out.
 function openModal(cfg) {
   return new Promise((resolve) => {
@@ -334,12 +365,7 @@ function openModal(cfg) {
     if (cfg.text) bar.appendChild(el("p", "confirm-bar-text", cfg.text));
     if (cfg.rows && cfg.rows.length) {
       const dl = el("dl", "kv-list");
-      cfg.rows.forEach(([label, value, mono]) => {
-        if (!value) return;
-        const row = el("div", "kv-row");
-        row.append(el("dt", "", label), el("dd", mono ? "mono" : "", value));
-        dl.appendChild(row);
-      });
+      dl.append(...kvRows(cfg.rows));
       bar.appendChild(dl);
     }
     const foot = el("div", "confirm-foot");
@@ -394,16 +420,13 @@ function openModal(cfg) {
 }
 
 function confirmOffer(d) {
-  const cert = d.certificate || {};
   const lan = d.status === "pending_lan_cert";
-  const validity = validityOf(cert);
   return openModal({
     tone: "warn",
     title: t(lan ? "Cert_Title" : "Deploy_Title"),
     text: t(lan ? "Cert_IntroFormat" : "Deploy_IntroFormat", hostOf(d.origin)),
     rows: lan
-      ? [[t("Cert_Server"), d.origin, true], [t("Cert_Subject"), cert.subject], [t("Cert_Issuer"), cert.issuer],
-        [t("Cert_Validity"), validity], [t("Cert_Fingerprint"), formatFingerprint(cert.fingerprint), true]]
+      ? certRows(d)
       : [[t("Cert_Server"), d.origin, true], [t("Deploy_Id"), d.deployment_id || d.observed_deployment_id, true]],
     expiresMs: Number(d.expires_in_ms) || 0,
     cancelValue: false,
@@ -411,22 +434,13 @@ function confirmOffer(d) {
   });
 }
 
-function validityOf(cert) {
-  return cert.not_before || cert.not_after ? formatDate(cert.not_before) + " - " + formatDate(cert.not_after) : "";
-}
-
-function showCertMismatch(d) {
+// d: a route or a probe with its certificate. Two fingerprints when the certificate is not the trusted one.
+function certRows(d) {
   const cert = d.certificate || {};
-  return openModal({
-    tone: "danger",
-    title: t("Cert_MismatchTitle"),
-    text: t("Cert_MismatchIntro"),
-    rows: [[t("Cert_Server"), d.origin, true], [t("Cert_Subject"), cert.subject], [t("Cert_Issuer"), cert.issuer],
-      [t("Cert_Validity"), validityOf(cert)], [t("Cert_PinnedFingerprint"), formatFingerprint(cert.previous_fingerprint), true],
-      [t("Cert_ObservedFingerprint"), formatFingerprint(cert.fingerprint), true]],
-    cancelValue: false,
-    buttons: [{ label: t("Btn_Close"), value: false }]
-  });
+  const validity = cert.not_before || cert.not_after ? formatDate(cert.not_before) + " - " + formatDate(cert.not_after) : "";
+  return [[t("Cert_Server"), d.origin, true], [t("Cert_Subject"), cert.subject], [t("Cert_Issuer"), cert.issuer], [t("Cert_Validity"), validity],
+    [t("Cert_PinnedFingerprint"), formatFingerprint(cert.previous_fingerprint), true],
+    [t(cert.previous_fingerprint ? "Cert_ObservedFingerprint" : "Cert_Fingerprint"), formatFingerprint(cert.fingerprint), true]];
 }
 
 // ---------- sign-in ----------
@@ -444,18 +458,23 @@ async function onAuthenticated() {
   // The host owns the hand-off to the main window after a successful session.
 }
 
-async function onLoginError(res) {
+async function onLoginError(res, say) {
   const code = res.data.error_code;
   if (res.status === 426 || code === "client_upgrade_required") { await refreshUpdateStatus(); return; }
-  if (code === "stale_offer" || code === "network_zone_forbidden") await loadRoutes();
-  setMsg(code === "stale_offer" ? "warn" : "error", code === "stale_offer" ? t("Login_StaleOffer") : errorText(res));
+  const key = { stale_offer: "Login_StaleOffer", deployment_mismatch: "Login_WrongServer", network_zone_forbidden: "Err_network_zone_forbidden_login" }[code];
+  if (key) await loadRoutes();
+  say(code === "stale_offer" ? "warn" : "error", key ? t(key) : errorText(res));
 }
 
 async function runLogin(endpointId, username, password, remember) {
+  // The list stays usable meanwhile: an answer about this server is not written under another one the user picked.
+  // When its row left the list and the selection moved by itself, the sign-in still says how it ended.
+  state.pickedId = endpointId;
+  const say = (kind, text) => { if (state.pickedId === endpointId) setMsg(kind, text); };
   let res = await call("POST", API.login, { endpoint_id: endpointId, step: "probe" });
   let sentCredentials = false;
   for (let guard = 0; guard < 6; guard++) {
-    if (!res.ok) return onLoginError(res);
+    if (!res.ok) return onLoginError(res, say);
     const d = res.data;
     if (d.status === "authenticated") return await onAuthenticated();
     if (d.status === "ready" && !sentCredentials) {
@@ -465,25 +484,24 @@ async function runLogin(endpointId, username, password, remember) {
     }
     if (d.status === "pending_lan_cert" || d.status === "pending_deployment_confirm") {
       const accept = await confirmOffer(d);
-      if (accept === "expired") { await loadRoutes(); setMsg("warn", t("Login_StaleOffer")); return; }
+      if (accept === "expired") { await loadRoutes(); say("warn", t("Login_StaleOffer")); return; }
       const step = d.status === "pending_lan_cert" ? "confirm_lan_cert" : "confirm_deployment";
       res = await call("POST", API.login, { endpoint_id: endpointId, step, offer_id: d.offer_id, accept });
       if (!accept) { await loadRoutes(); return; }
       continue;
     }
     await loadRoutes();
-    if (d.status === "lan_cert_mismatch") { await showCertMismatch(d); return; }
-    setMsg("error", d.status === "deployment_mismatch" ? t("Login_DeploymentMismatch") : t("Login_RouteUnreachable"));
+    say("error", WRONG_SERVER.includes(d.status) ? t("Login_WrongServer") : offlineText(state.routes.find((r) => r.endpoint_id === endpointId)));
     return;
   }
-  setMsg("error", t("Err_internal_error"));
+  say("error", t("Err_internal_error"));
 }
 
 async function onSubmit(e) {
   e.preventDefault();
   if (state.busy || state.authenticated) return;
   const r = selectedRoute();
-  if (!r || r.status === "offline") { setMsg("error", t("Login_RouteUnreachable")); return; }
+  if (!r || r.status === "offline") { setMsg("error", offlineText(r)); return; }
   const username = ui.username.value.trim();
   const password = ui.password.value;
   if (!username || !password.trim()) { setMsg("error", t("Login_NeedCredentials")); return; }
@@ -953,6 +971,7 @@ function bind() {
   });
   ui.form.addEventListener("submit", onSubmit);
   ui.probeBtn.addEventListener("click", probeAgain);
+  ui.adminToggle.addEventListener("click", () => showAdminDetails(ui.adminToggle.getAttribute("aria-expanded") !== "true"));
   ui.username.addEventListener("input", clearMsg);
   ui.password.addEventListener("input", clearMsg);
   ui.pwToggle.addEventListener("click", () => {

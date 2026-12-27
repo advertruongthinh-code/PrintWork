@@ -90,10 +90,18 @@ namespace PrintWork.Core.Services
             return BitConverter.ToString(sha.ComputeHash(bytes, offset, count)).Replace("-", string.Empty);
         }
 
-        public static bool ValidateCertificate(TrustedEndpoint endpoint, X509Certificate? cert, X509Chain? offeredChain,
+        internal delegate bool PublicChainCheck(X509Certificate2 leaf, X509Chain? offeredChain, bool checkRevocation, out bool untrustedRoot);
+
+        /// <summary>
+        /// <paramref name="builtIn"/>: the address comes from the trusted catalog, so its name and its chain decide and nobody is asked. The chain
+        /// has to end at a root that Windows trusts for the whole machine: a public one, or one that an administrator installed.
+        /// Only tests pass <paramref name="publicChain"/>: an invented certificate has no such chain.
+        /// </summary>
+        internal static bool ValidateCertificate(TrustedEndpoint endpoint, X509Certificate? cert, X509Chain? offeredChain,
             LocalConfigStore? pinStore = null, Action<TrustedEndpoint, ObservedLanCertificate>? observeLanCertificate = null,
-            Action<TrustedEndpoint>? observeUntrustedRoot = null)
+            Action<TrustedEndpoint>? observeUntrustedRoot = null, bool builtIn = false, PublicChainCheck? publicChain = null)
         {
+            publicChain ??= HasTrustedPublicChain;
             if (cert is null)
             {
                 return false;
@@ -119,7 +127,7 @@ namespace PrintWork.Core.Services
 
                 if (!endpoint.IsLanRoute)
                 {
-                    bool trusted = HasTrustedPublicChain(leaf, offeredChain, checkRevocation: true, out bool untrustedRoot);
+                    bool trusted = publicChain(leaf, offeredChain, true, out bool untrustedRoot);
                     if (!trusted && untrustedRoot)
                     {
                         observeUntrustedRoot?.Invoke(endpoint);
@@ -131,18 +139,32 @@ namespace PrintWork.Core.Services
                     return true;
                 }
                 string digest = ComputeCertificateSha256Hex(leaf);
-                if (pinStore?.TryGetTofuPin(GetPinKey(endpoint.Origin), out TofuPinEntry? pin) == true && pin is not null)
-                {
-                    if (FixedTimeAsciiEquals(pin.CertSha256, digest))
-                    {
-                        return true;
-                    }
-                    observeLanCertificate?.Invoke(endpoint, new ObservedLanCertificate(leaf, digest, pin.CertSha256));
-                    return false;
-                }
-                if (HasTrustedPublicChain(leaf, offeredChain, checkRevocation: false, out _))
+                TofuPinEntry? pin = null;
+                bool pinned = pinStore?.TryGetTofuPin(GetPinKey(endpoint.Origin), out pin) == true && pin is not null;
+                bool samePin = pinned && FixedTimeAsciiEquals(pin!.CertSha256, digest);
+                // The user can write the pin file, so for a built-in address a pin neither lets a certificate in nor keeps a valid renewal out.
+                if (samePin && !builtIn)
                 {
                     return true;
+                }
+                bool missingRoot = false;
+                if ((builtIn || !pinned) && publicChain(leaf, offeredChain, false, out missingRoot))
+                {
+                    return true;
+                }
+                if (builtIn && missingRoot)
+                {
+                    observeUntrustedRoot?.Invoke(endpoint);
+                    return false;
+                }
+                if (pinned && !samePin)
+                {
+                    observeLanCertificate?.Invoke(endpoint, new ObservedLanCertificate(leaf, digest, pin!.CertSha256));
+                    return false;
+                }
+                if (builtIn)
+                {
+                    return false;
                 }
                 if (pinStore?.AllowsFirstUseTrust(endpoint.Origin.DnsSafeHost) != true)
                 {

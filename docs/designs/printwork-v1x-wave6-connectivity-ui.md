@@ -32,7 +32,7 @@ Wave 6 nâng cấp khả năng kết nối từ xa, quản trị danh sách máy
 ## 2. Vấn đề cần giải quyết
 
 1. **Phụ thuộc Tailscale & thiếu ưu tiên tuyến LAN trong `RouteSelector`:** Người dùng ngoài văn phòng hiện phải cài Tailscale; `RouteSelector.RefreshAsync` hiện sắp xếp thuần theo RTT mà chưa có cửa sổ ưu tiên tuyến LAN nội bộ trước tuyến public qua Tunnel, đồng thời `LocalConfigStore.TryNormalizeBaseUrl` chưa tự gắn `:8443` cho host/IP nội bộ khi thiếu cổng.
-2. **Thiếu giao diện quản trị danh sách máy chủ & tách kho pin TLS:** `trusted-endpoints.json` hiện đang rỗng và chỉ đọc; cần cho phép người dùng sửa danh sách endpoint hoặc khôi phục 3 địa chỉ công ty mặc định trong `SettingsDialog` mà không làm mất `tofu-pins.json`.
+2. **Thiếu giao diện quản trị danh sách máy chủ & tách kho pin TLS:** `trusted-endpoints.json` khi viết đặc tả này còn rỗng và chỉ đọc (đã điền ở #242); cần cho phép người dùng sửa danh sách endpoint hoặc khôi phục 3 địa chỉ công ty mặc định trong `SettingsDialog` mà không làm mất `tofu-pins.json`.
 3. **Bảng màu và thanh kéo `GridSplitter` chưa đồng nhất theo chuẩn 2026:** `Dark.xaml` và `Light.xaml` chưa theo bảng màu VS Code 2026; `LoginWindow` chưa có pill đổi theme; 2 trong 4 view có `GridSplitter` chưa lưu chiều rộng và cả 4 view chưa hỗ trợ nhấp đúp đặt lại kích thước mặc định.
 4. **Thiếu hướng dẫn sử dụng ngay tại chỗ khi mất mạng:** Máy trạm xưởng cần tra cứu quy trình vận hành ngoại tuyến ngay trong ứng dụng và đồng bộ màu sắc theo theme đang bật.
 
@@ -59,11 +59,12 @@ Wave 6 nâng cấp khả năng kết nối từ xa, quản trị danh sách máy
 ## 5. Điều chỉnh hợp đồng tài liệu sống (so với `printwork-v1x-ux-overhaul.md`)
 
 1. **Từ `trusted-endpoints.json` chỉ đọc sang `endpoints.json` có CRUD trong `SettingsDialog`:**
-   - `client/src/PrintWork.Desktop/trusted-endpoints.json` (và GPO `%ProgramData%\PrintWork\trusted-endpoints.json` nếu có) giữ vai trò **nguồn hạt giống mặc định** của công ty (gồm `10.0.0.10:8443`, `192.168.1.10:8443`, `pw.truongthinhads.vn` kèm `expected_deployment_id`).
+   - `client/src/PrintWork.Desktop/trusted-endpoints.json` (và GPO `%ProgramData%\PrintWork\trusted-endpoints.json` nếu có) giữ vai trò **nguồn hạt giống mặc định** của công ty (gồm `10.0.0.10:8443` và `pw.truongthinhads.vn` kèm `expected_deployment_id`; `192.168.1.10:8443` nằm trong danh sách mặc định nhưng chưa có trong danh mục, xem #242).
    - Khi khởi chạy lần đầu, `LocalConfigStore` sao chép danh sách mặc định sang `%LOCALAPPDATA%\PrintWork\endpoints.json`. Nút `Khôi phục mặc định` thay danh sách đang sửa và chỉ ghi khi bấm `Lưu`. Người dùng chỉ thực hiện CRUD danh sách máy chủ trong `SettingsDialog` (hoặc sửa trực tiếp `endpoints.json`), không sửa trên `LoginWindow`.
 2. **Bảo toàn ràng buộc an toàn đăng nhập (`deployment_id`):**
    - Khác với suy diễn bỏ qua tiền kiểm, Wave 6 **giữ nguyên bắt buộc** kiểm tra `deployment_id` trả về từ `GET /api/health` trước khi gửi mật khẩu AD.
-   - Với endpoint do người dùng tự thêm không trùng `expected_deployment_id` mặc định, `LoginWindow` hiển thị hộp thoại xác nhận tường minh (nêu rõ `deployment_id` và địa chỉ đích) trước khi cho phép đăng nhập.
+   - Địa chỉ có sẵn trong danh mục không hỏi xác nhận. Với endpoint do người dùng tự thêm không trùng `expected_deployment_id` mặc định, `LoginWindow` hiển thị hộp thoại xác nhận tường minh (nêu rõ `deployment_id` và địa chỉ đích) trước khi cho phép đăng nhập.
+   - Tuyến đang chọn không trả lời mà một địa chỉ có sẵn trả lời đúng mã thì `LoginWindow` tự chuyển sang địa chỉ có sẵn đó. Đang chọn địa chỉ có sẵn thì không bao giờ tự chuyển sang địa chỉ tự thêm, dù địa chỉ đó trả lời nhanh hơn: `LoginWindow` dò riêng các địa chỉ có sẵn, không địa chỉ nào trả lời thì báo "Chưa xác minh được tuyến máy chủ. Kiểm tra mạng rồi dò lại." và tắt nút Đăng nhập. Người dùng chọn một tuyến chưa đo thì `LoginWindow` dò ngay và giữ nguyên lựa chọn, không cần bấm `Dò máy chủ` (#242).
 3. **Tách `tofu-pins.json` & mở khóa Split TLS cho domain Cloudflare:**
    - Pin chứng chỉ tự ký LAN được lưu riêng tại `%LOCALAPPDATA%\PrintWork\tofu-pins.json`, độc lập với `endpoints.json`.
    - Với `pw.truongthinhads.vn` (tuyến public), bỏ khóa cứng Let's Encrypt `ISRG Root X1/X2`, dùng xác thực chuỗi Root CA của hệ điều hành.
@@ -126,7 +127,7 @@ flowchart LR
   - **Tie-breaker:** Khi nhiều tuyến LAN cùng đạt, ưu tiên tuyến có `RoundtripMs` nhỏ nhất, sau đó theo thứ tự cấu hình trong `endpoints.json`.
   - **Telemetry tuyến:** Bổ sung thuộc tính `ActiveTransportKind` (`LAN` | `Tunnel` | `Offline`) và sự kiện thay đổi tuyến để hiển thị badge trạng thái trên Shell và `LoginWindow`.
 - **Phân tách TLS (Split TLS) & Root CA Windows 7 (`CertificatePinValidator.cs`):**
-  - **Nhánh LAN:** Đọc/ghi dấu vân tay vào `%LOCALAPPDATA%\PrintWork\tofu-pins.json`.
+  - **Nhánh LAN:** Địa chỉ tự thêm đọc/ghi dấu vân tay vào `%LOCALAPPDATA%\PrintWork\tofu-pins.json`. Địa chỉ có sẵn trong danh mục không dùng tệp này, chỉ xét tên và chuỗi chứng chỉ (#242).
   - **Nhánh Public (domain public như `pw.truongthinhads.vn`):** Dùng `X509Chain` theo chuỗi Root CA hệ điều hành (`RevocationMode.Online` trên mạng khả dụng, fallback `NoCheck` không làm gãy mạng nội bộ bị chặn CRL), bỏ khóa cứng `ISRG Root X1/X2`.
   - **Windows 7 Root CA:** Vì bộ cài Inno Setup chạy với `PrivilegesRequired=lowest`, việc nạp bộ Root CA Cloudflare Universal SSL (`ISRG Root X1`, `ISRG Root X2`, `GTS Root R1`, `GTS Root R4`) vào `LocalMachine\Root` được thực hiện qua script chuẩn bị máy trạm quyền Admin (tách khỏi bộ cài thường). Nếu máy Win 7 cập nhật auto-update chưa nạp CA bị lỗi `UntrustedRoot`, client hiển thị cảnh báo rõ nguyên nhân cho IT.
 - **Tin cậy `CF-Connecting-IP` phía Server (`server/src/auth.rs`):**
@@ -260,7 +261,7 @@ Giá trị `null` trong ví dụ biểu thị chưa có UUID triển khai do qu�
 - **Kiểm chứng:** `docker compose config`, `GET https://pw.truongthinhads.vn/api/health` (`200 OK`), kiểm chứng luồng SSE/WebSocket giữ kết nối qua Tunnel `> 120s`, và xác nhận `https://www.truongthinhads.vn` trả `200 OK`.
 
 ### Slice 6D — `endpoints.json`, `tofu-pins.json`, CRUD Cài đặt, Auto-HTTPS, Split TLS & `CF-Connecting-IP`
-- `client/src/PrintWork.Desktop/trusted-endpoints.json`: Điền 3 endpoint mặc định công ty kèm `expected_deployment_id`.
+- `client/src/PrintWork.Desktop/trusted-endpoints.json`: Điền endpoint mặc định công ty kèm `expected_deployment_id` (hai tuyến DS923+ ở #242, tuyến xưởng còn chờ tên chứng chỉ).
 - `client/src/PrintWork.Core/Services/LocalConfigStore.cs`: Mở rộng `TryNormalizeBaseUrl` (quy tắc gắn `:8443` vs `:443`), thêm đọc/ghi nguyên tử `endpoints.json` và phục hồi mặc định.
 - `client/src/PrintWork.Core/Services/CertificatePinValidator.cs`: Tách `tofu-pins.json`, rẽ nhánh Split TLS (LAN TOFU vs public OS Root CA), bỏ khóa cứng Let's Encrypt.
 - `client/src/PrintWork.Core/Services/RouteSelector.cs`, `ApiClient.cs`, `App.xaml.cs`, `LoginViewModel.cs`: Nạp danh mục từ `endpoints.json` kết hợp bắt buộc tiền kiểm `deployment_id`.

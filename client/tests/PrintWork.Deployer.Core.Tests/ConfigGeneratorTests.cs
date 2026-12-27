@@ -184,6 +184,22 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Fact]
+        public void A_numeric_address_takes_its_certificate_name_from_the_catalog_the_client_ships()
+        {
+            string json = ConfigGenerator.GenerateTrustedEndpoints(Id, new[]
+            {
+                new EndpointSpec("office-lan", "Van phong", "https://10.0.0.10:8443/"),
+                new EndpointSpec("external-internet", "Ben ngoai", "https://pw.example.com/"),
+            }, 20261228);
+            Assert.Equal(new[] { "nas-adver-tt-hq.synology.me", "pw.example.com" }, TrustedEndpointCatalog.Parse(json).Endpoints.Select(e => e.ExpectedDnsName));
+
+            DeployerException unknown = Assert.Throws<DeployerException>(() =>
+                ConfigGenerator.GenerateTrustedEndpoints(Id, new[] { new EndpointSpec("workshop-lan", "Xuong", "https://10.9.9.9:8443/") }, 20261228));
+            Assert.Equal(DeployerErrorCode.ConfigInvalid, unknown.Code);
+            Assert.Contains("10.9.9.9", unknown.Message, StringComparison.Ordinal);
+        }
+
+        [Fact]
         public void The_endpoint_catalog_rejects_http_a_bad_id_and_a_bad_version()
         {
             var ok = new[] { new EndpointSpec("a", "A", "https://pw.example.vn/") };

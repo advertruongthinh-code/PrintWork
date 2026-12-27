@@ -176,11 +176,15 @@ namespace PrintWork.Deployer.Core.Services
                 {
                     Check(Uri.TryCreate(e.Url, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttps, "endpoint " + e.Id + " needs an https URL");
                     Uri origin = new Uri(e.Url);
+                    // A numeric address says nothing about the name on the certificate; the catalog the client ships does.
+                    string? name = origin.HostNameType == UriHostNameType.Dns ? origin.DnsSafeHost
+                        : ShippedEndpoints().FirstOrDefault(known => known.Origin.GetLeftPart(UriPartial.Authority) == origin.GetLeftPart(UriPartial.Authority))?.ExpectedDnsName;
+                    Check(name is not null, "endpoint " + e.Id + " (" + origin.Host + ") needs the name on its certificate: use that name as the address");
                     w.WriteStartObject();
                     w.WriteString("id", e.Id);
                     w.WriteString("label", e.Label);
                     w.WriteString("origin", origin.GetLeftPart(UriPartial.Authority) + "/");
-                    w.WriteString("expected_dns_name", origin.DnsSafeHost);
+                    w.WriteString("expected_dns_name", name);
                     w.WriteString("expected_deployment_id", deploymentId);
                     w.WriteStartArray("pins");
                     w.WriteEndArray();
@@ -202,6 +206,13 @@ namespace PrintWork.Deployer.Core.Services
             }
 
             return json;
+        }
+
+        private static IReadOnlyList<TrustedEndpoint> ShippedEndpoints()
+        {
+            using Stream json = typeof(ConfigGenerator).Assembly.GetManifestResourceStream("trusted-endpoints.json")!;
+            using var reader = new StreamReader(json);
+            return TrustedEndpointCatalog.Parse(reader.ReadToEnd()).Endpoints;
         }
 
         public static string GenerateRoleMapping(IEnumerable<RoleMappingEntry> entries, DateTime updatedUtc)
