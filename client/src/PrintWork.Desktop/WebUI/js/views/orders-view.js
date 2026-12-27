@@ -11,7 +11,7 @@ import { createRowEditor } from "./orders-edit.js";
 import { createFilterBar } from "./filter-bar.js";
 import { DELIVERY_ORDER, summaryPills, summaryText } from "./delivery.js";
 import { openColumnMenu, openGroupMenu, openColumnPicker } from "./orders-menus.js";
-import { openExport, refreshExport, exportOpen, focusExport } from "./export-dialog.js";
+import { openExport, refreshExport, exportOpen, focusExport, dropPick } from "./export-dialog.js";
 
 // Mockup DEFAULT_ORDERS_COLS (order, widths, default visibility).
 const COLS = [
@@ -37,8 +37,7 @@ export function initOrders(app) {
   let scope = "current_week";
   let custom = null;
   let shown = null; // {scope, custom} of the rows on screen
-  let loadError = "";
-  let failedText = ""; // the last load brought nothing: which period, and why
+  let failure = null; // {text, why}: the last load brought nothing; only a load that comes clears it
   let loading = false;
   let selected = [];
 
@@ -52,7 +51,7 @@ export function initOrders(app) {
     gridLabel: t("Tab_Orders"),
     filteredKeys: () => filter.filteredKeys(),
     readOnlyCols: READ_ONLY,
-    emptyText: () => loadError || t("Office_EmptyOrders"),
+    emptyText: () => (failure && !shown ? failure.why : t("Office_EmptyOrders")),
     sortValue: (r, key) => {
       if (key === "area") return r.area_sort;
       if (key === "due") return r.due_sort;
@@ -70,7 +69,8 @@ export function initOrders(app) {
     cell: cellOf,
     groupLabel: (r, key) => cellText(r, key) || t("Filter_BlankItem"),
     groupNode,
-    onSelect: (ids, anchorId, live) => {
+    onSelect: (ids, anchorId, live, gone) => {
+      if (!gone) dropPick(exportView);
       selected = ids;
       syncBatch();
       syncExportBadge();
@@ -261,6 +261,11 @@ export function initOrders(app) {
     ({ scope, custom } = p);
     $("ordersScopeLabel").textContent = scopeText(p);
   }
+  function chooseScope(p) {
+    dropPick(exportView);
+    setScope(p);
+    reload();
+  }
   $("ordersScopeBtn").addEventListener("click", (e) => {
     e.stopPropagation();
     const btn = e.currentTarget;
@@ -272,7 +277,7 @@ export function initOrders(app) {
         active: scope === s,
         desc: s === "open" ? t("Office_Scope_OpenDesc") : b && scopeDesc(s, b),
         count: scopeCount(s, b),
-        onClick: () => { closePopover(); setScope({ scope: s, custom }); reload(); }
+        onClick: () => { closePopover(); chooseScope({ scope: s, custom }); }
       });
       item.dataset.scope = s;
       items.push(item);
@@ -302,8 +307,7 @@ export function initOrders(app) {
       ev.stopPropagation();
       closePopover();
       const [from, through] = [range.from, range.through].sort();
-      setScope({ scope: "custom", custom: { from, through } });
-      reload();
+      chooseScope({ scope: "custom", custom: { from, through } });
     });
     form.appendChild(apply);
     items.push(popSep(), form);
@@ -332,13 +336,13 @@ export function initOrders(app) {
     when: () => (scope === "open" ? t("Export_WhenOpen") : scope === "all_server" ? t("Export_WhenAll") : scope === "custom" ? t("Export_WhenDays", fmtShort(custom.from), fmtShort(custom.through)) : t(SCOPE_KEYS[scope])),
     get period() { return { scope, custom }; },
     setPeriod(p) {
-      if (p.scope === scope && (scope !== "custom" || p.custom === custom) && !loadError) return;
+      if (p.scope === scope && (scope !== "custom" || p.custom === custom) && !failure) return;
       setScope(p);
       reload();
     },
     knows: (s) => SCOPES.includes(s),
     select: (ids) => table.select(ids, ids.length ? ids[0] : null),
-    status: () => ({ loading, failed: loading ? "" : failedText, locked: exportLock() || (table.late ? t("Office_ExportUnsynced") : "") }),
+    status: () => ({ loading, failed: failure && !loading ? failure.text : "", locked: exportLock() || (table.late ? t("Office_ExportUnsynced") : "") }),
     reload,
     send: ({ ids, columns }) => call("POST", API.exportXlsx, {
       load_id: store.loadId, scope: ids.length ? "selection" : "filtered", rows: table.view.map((r) => ({ id: r.id, revision: r.revision })), selected_ids: ids, columns
@@ -358,7 +362,6 @@ export function initOrders(app) {
     const res = await answer;
     if (!res) return; // a newer load runs
     loading = false;
-    failedText = res.ok ? "" : t("Office_LoadFailed", scopeText(want)) + " " + errorText(res);
     if (res.ok) {
       shown = want;
       wrap.dataset.loadedScope = scope; // read by the QA interaction suite
@@ -368,13 +371,14 @@ export function initOrders(app) {
       return;
     }
     afterLoad(false);
-    loadError = errorText(res);
+    const text = t("Office_LoadFailed", scopeText(want));
+    failure = { text: text + " " + errorText(res), why: errorText(res) };
     if (shown) setScope(shown); // the label always names the rows under it
     else table.render();
     syncExportBadge();
     setNotice("orders-load", {
-      tab: "orders", danger: true, text: t("Office_LoadFailed", scopeText(want)),
-      detail: loadError + (shown ? " " + t("Office_LoadKept", scopeText(shown)) : ""),
+      tab: "orders", danger: true, text,
+      detail: failure.why + (shown ? " " + t("Office_LoadKept", scopeText(shown)) : ""),
       actions: [[t("Update_Retry"), () => { setScope(want); reload(); }]]
     });
   }
@@ -423,7 +427,7 @@ export function initOrders(app) {
     }
   });
   store.on("rows", () => {
-    loadError = "";
+    if (loading) failure = null; // a row changed here brings no load
     partialNotice("orders", store, reload);
     filter.apply(true);
     syncBatch();

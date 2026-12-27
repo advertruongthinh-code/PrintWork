@@ -577,6 +577,7 @@ test("keyboard: the focus stays inside, the shortcuts of the page rest, radio gr
   await app.eval("(document.getElementById('exportOrdersBtn').focus(), true)");
   await app.key("Enter");
   await app.until(isOpen, "dialog");
+  await app.until(async () => !(await has("#xlMineLoading")), "own templates"); // their arrival redraws the list under the Tab key
   assert.equal(await focused(), "tpl:table");
   await app.key("b", { ctrl: true });
   await app.key("a", { ctrl: true });
@@ -748,6 +749,73 @@ test("the dialog closed while the table is still on its way back: the picked row
     const after2 = await app.eval("Number(document.getElementById('exportOrdersBadge').textContent)");
     if (other) assert.deepEqual([now.length, after2], [1, 1]);
     else assert.deepEqual([after2, await list("#ordersTbody tr.selected", "Number(n.dataset.id)")], [2, mine]);
+  }
+});
+
+test("a selection or a period chosen after the dialog closed ends the way back: the old rows do not return", async () => {
+  for (const [way, act] of [["failed", "row"], ["failed", "period"], ["slow", "row"]]) {
+    await app.open({ rows: 60 });
+    await pick(1, 3);
+    await openExport();
+    await tpl("waiting");
+    await app.control({ faults: { load: way === "slow" ? { delay_ms: 1500, times: 1 } : { status: 503, error_code: "server_unreachable", times: 1 } } });
+    await app.click('#xlTpls [data-xl-tpl="table"]');
+    if (way === "failed") await settled();
+    await app.key("Escape");
+    if (act === "row") {
+      await pick(0);
+      await app.key("Escape");
+      assert.deepEqual(await list("#ordersTbody tr.selected"), [], way);
+    }
+    if (way === "failed") await setPeriod("all_server");
+    else await app.until(() => has('#ordersTableWrap[data-loaded-scope="all_server"]'), "the table is back");
+    assert.deepEqual([await text("#exportOrdersBadge"), await list("#ordersTbody tr.selected", "n.dataset.id")], ["0", []], way + ", " + act);
+  }
+
+  await openReports();
+  const row = (i, o) => app.click('#repItemsTbody tr[data-row-idx="' + i + '"] td[data-col-key="customer"]', o);
+  await row(0);
+  await row(1, { ctrl: true });
+  await openExport("#repExportBtn");
+  await tpl("payroll");
+  await app.control({ faults: { reports: { status: 503, error_code: "server_unreachable", times: 2 } }, event: "local.refresh", data: { scope: "reports" } });
+  await app.until(async () => (await why()) === await T("Export_WhyFailed"), "the reason");
+  await tpl("table");
+  await app.key("Escape");
+  await row(2);
+  await row(2, { ctrl: true });
+  await app.click('[data-notice="reports-load"] button');
+  await app.until(() => has("#repItemsTableWrap[data-loaded-month]"), "reports loaded again");
+  assert.deepEqual(await list("#repItemsTbody tr.selected", "n.dataset.id"), []);
+});
+
+test("a row that changes after a failed load: picking the template again still loads", async () => {
+  await app.open({ rows: 60 });
+  await app.control({ faults: { load: { status: 503, error_code: "server_unreachable", times: 2 } } });
+  await app.click("#ordersScopeBtn");
+  await app.click('#sharedPopover [data-scope="current_month"]');
+  await app.until(() => has('[data-notice="orders-load"]'), "load failed");
+  await openExport(); // tries again, in vain
+  await settled();
+  await app.eval("import('/js/core/store.js').then(({ store, removeRows }) => { removeRows([store.rows[0].id]); return true; })");
+  assert.deepEqual([await locked(), await why()], [true, await T("Export_WhyFailed")]);
+  await tpl("table");
+  assert.deepEqual([await count(), await locked()], [60, false]);
+});
+
+test("closed month: the dialog closed while the export waits for the templates says nothing, unless they did not come", async () => {
+  for (const status of [undefined, 503]) {
+    await openReports();
+    await app.click('#repSnapTbody tr[data-snap-id="201"]');
+    await app.control({ faults: { templates: { delay_ms: 600, status, error_code: status && "server_unreachable" } } });
+    await app.click("#repExportBtn");
+    await app.until(isOpen, "dialog");
+    await app.click("#xlGoBtn");
+    await app.key("Escape");
+    assert.equal(await isOpen(), false);
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(Boolean(await text("#toastMsg")), Boolean(status));
+    assert.deepEqual(await writes("/xlsx"), []);
   }
 });
 

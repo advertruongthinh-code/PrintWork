@@ -11,7 +11,7 @@ import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import { createFilterBar, filterBarNode } from "./filter-bar.js";
 import { openColumnMenu, openGroupMenu, openColumnPicker } from "./orders-menus.js";
-import { openExport, refreshExport } from "./export-dialog.js";
+import { openExport, refreshExport, dropPick } from "./export-dialog.js";
 import { REPORT_COLUMNS } from "./export-templates.js";
 
 const EP = {
@@ -422,7 +422,8 @@ export function initReports(app) {
     cell: cellOf,
     groupLabel: (r, key) => cellText(r, key) || t("Filter_BlankItem"),
     groupNode,
-    onSelect: (ids, _anchor, live) => {
+    onSelect: (ids, _anchor, live, gone) => {
+      if (!gone) dropPick(exportView);
       selectedIds = ids;
       syncActionButtons();
       if (!live && app.layout.tab === "reports") app.views.inspector.showFor(ids, { rows }); // rows also leave a hidden table
@@ -858,6 +859,7 @@ export function initReports(app) {
     if ($("repMonthLabel")) $("repMonthLabel").textContent = fmtMonthLabel(ym);
   }
   function switchMonth(nextYm) {
+    dropPick(exportView);
     yearMonth = nextYm;
     setMonthLabel(yearMonth);
     snapSel.clear();

@@ -17,6 +17,10 @@ let ui = null; // its fixed nodes, built on first use
 let pick = null; // {view, ids}: rows to select once their load is there; it outlives a dialog closed before that
 
 export const exportOpen = () => Boolean(d);
+// The person chose other rows or another period after the dialog closed: those count.
+export function dropPick(view) {
+  if (!d && pick && pick.view === view) pick = null;
+}
 
 // attrs: null, undefined and false leave the attribute out.
 function mk(tag, className, attrs, ...kids) {
@@ -79,7 +83,7 @@ function settle(view) {
   const ids = pick.ids.filter((id) => shown.has(id));
   pick = null;
   if (!d || d.view !== view) {
-    if (ids.length && !view.table.selected.length) view.select(ids); // rows picked after the dialog closed win
+    if (ids.length) view.select(ids);
     return;
   }
   d.quiet = true;
@@ -499,7 +503,7 @@ async function go() {
   if (d.sending) return;
   d.sending = true;
   paint();
-  const stop = (res) => {
+  const stop = (res) => { // res: the answer to blame, or null
     if (d === mine) {
       d.sending = false;
       paint();
@@ -509,7 +513,7 @@ async function go() {
   // Whether the server knows the columns of a closed month is only told with the templates.
   if (closed && d.supported === undefined) {
     const res = await loadOwn();
-    if (d !== mine || !mine.supported) { stop(mine.supported === false ? null : res); return; } // all columns after all: show them before anything is saved
+    if (d !== mine || !mine.supported) { stop(hasList(res) ? null : res); return; } // all columns after all: show them before anything is saved
   }
   const ids = !closed && d.rows === "picked" ? pickedRows().map((r) => r.id) : [];
   const n = closed ? Number(snap.total_orders) : ids.length || view.table.view.length;
@@ -633,7 +637,7 @@ export function openExport(view, opener, snap, onSnap) {
   if (view.filter.state.text.trim()) view.filter.commit(); // what is typed counts, and a refusal of it locks the export
   closePopover();
   d = { view, opener, snap: snap || null, src: onSnap ? "snap" : "live", tpl: "table", rows: "filtered", format: "xlsx", cols: [], gone: [], lacking: [], block: "", err: "", own: null, form: null, drag: null };
-  if (view.table.selected.length) pick = null; // picked since the last dialog: those count
+  if (pick && !pick.ids.length) pick = null; // of a template that did not load: the rows still selected count
   d.before = d.now = tableState();
   ui.modal.classList.remove("hidden");
   apply("table");
