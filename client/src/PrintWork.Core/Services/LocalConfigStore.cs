@@ -1181,7 +1181,10 @@ namespace PrintWork.Core.Services
                         IsDefault = true,
                         Kind = endpoint.IsLanRoute ? "lan" : "tunnel",
                         ExpectedDeploymentId = endpoint.ExpectedDeploymentId,
-                    }).ToArray();
+                    })
+                    // The shipped catalog has no workshop server yet; a new workshop PC still needs its row.
+                    .Concat(CreateDefaultUserEndpoints().Where(row => row.Id == "lan-workshop" && trusted.All(endpoint => endpoint.Id != row.Id)))
+                    .ToArray();
                 }
             }
         }

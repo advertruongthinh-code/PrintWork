@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -545,6 +546,106 @@ namespace PrintWork.Core.Tests
             Assert.Null(state.ActiveDataEndpoint);
         }
 
+        [Fact]
+        public void The_shipped_catalog_names_the_office_and_remote_servers_and_keeps_every_default_row()
+        {
+            TrustedEndpointCatalog shipped = ShippedCatalog();
+            Assert.InRange(shipped.CatalogVersion, 20261227, 20991231);
+            Assert.Equal(new[]
+            {
+                "lan-office https://10.0.0.10:8443/ nas-adver-tt-hq.synology.me",
+                "public-tunnel https://pw.truongthinhads.vn/ pw.truongthinhads.vn",
+            }, shipped.Endpoints.Select(e => e.Id + " " + e.Origin + " " + e.ExpectedDnsName));
+            Assert.All(shipped.Endpoints, e => Assert.Equal(Guid.Parse("0ce294a0-70ba-401f-848d-87b55d711189"), e.ExpectedDeploymentId));
+            Assert.All(shipped.Endpoints, e => Assert.Empty(e.Pins));
+
+            // A new PC lists the same servers, under the same names, as before the catalog had entries.
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            string[] Rows() => store.GetDefaultUserEndpoints().Select(e => e.Id + " " + e.Label + " " + e.BaseUrl).OrderBy(row => row).ToArray();
+            string[] before = Rows();
+            var catalog = new ConfiguredEndpointCatalog(shipped, store);
+            Assert.Equal(before, Rows());
+            Assert.Equal(Guid.Empty, Assert.Single(catalog.Endpoints, e => e.Id == "lan-workshop").ExpectedDeploymentId);
+
+            // A list the user reordered and renamed keeps its trust by address; another address has none.
+            store.SaveUserEndpoints(new[]
+            {
+                new UserEndpointEntry { Id = "custom-1", Label = "Home", BaseUrl = "https://pw.truongthinhads.vn" },
+                new UserEndpointEntry { Id = "lan-office", Label = "Our NAS", BaseUrl = "https://10.0.0.10:8443" },
+                new UserEndpointEntry { Id = "public-tunnel", Label = "Other", BaseUrl = "https://10.0.0.11:8443" },
+            });
+            Assert.True(catalog.Reload());
+            Assert.Equal(new[] { "pw.truongthinhads.vn True", "nas-adver-tt-hq.synology.me True", "10.0.0.11 False" },
+                catalog.Endpoints.Select(e => e.ExpectedDnsName + " " + (e.ExpectedDeploymentId != Guid.Empty)));
+        }
+
+        [Fact]
+        public async Task A_session_whose_server_was_confirmed_by_hand_is_restored_on_the_shipped_catalog()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            TrustedEndpointCatalog shipped = ShippedCatalog();
+            Guid deployment = shipped.Endpoints[0].ExpectedDeploymentId;
+            using var handler = new StubHttpHandler((_, _) => Health(deployment.ToString("D")));
+            using var api = new ApiClient(store, "1.0.0", handler, new ConfiguredEndpointCatalog(shipped, store));
+            var saved = new RememberedSession
+            {
+                CanonicalUsername = "in01", SessionId = 42, DeploymentId = deployment, ConfirmedCustomOrigin = "https://pw.truongthinhads.vn",
+            };
+
+            Assert.True(api.RestoreRememberedEndpoint(saved));
+            Assert.True(await api.TryRestoreSessionAsync("fixture-session", deployment, 42, "in01", saved.ConfirmedCustomOrigin));
+            saved.DeploymentId = Guid.Parse(OtherDeployment);
+            Assert.False(api.RestoreRememberedEndpoint(saved));
+        }
+
+        [Theory]
+        [InlineData(true, true, true, "trusted")] // renewed: name and public chain are valid, the old pin must not lock people out
+        [InlineData(true, true, false, "mismatch")]
+        [InlineData(true, false, true, "trusted")]
+        [InlineData(true, false, false, "missing_root")] // Windows 7 without the root: named, never asked
+        [InlineData(false, true, true, "mismatch")] // added by hand: as strict as before
+        [InlineData(false, false, true, "trusted")]
+        [InlineData(false, false, false, "offer")]
+        public void A_built_in_lan_address_follows_its_name_and_public_chain_and_asks_nobody(bool builtIn, bool oldPin, bool publicChain, string expected)
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using RSA caKey = RSA.Create(2048);
+            using X509Certificate2 ca = CreateInternalCa(caKey);
+            using X509Certificate2 leaf = CreateLanLeaf("nas.example.test", ca, caKey);
+            using X509Certificate2 otherName = CreateLanLeaf("other.example.test", ca, caKey);
+            TrustedEndpoint endpoint = Assert.Single(TrustedEndpointCatalog.Parse(
+                "{\"catalog_version\":1,\"endpoints\":[{\"id\":\"lan\",\"label\":\"LAN\",\"origin\":\"https://10.0.0.10:8443\"," +
+                "\"expected_dns_name\":\"nas.example.test\",\"expected_deployment_id\":\"" + Deployment + "\",\"pins\":[]}]}").Endpoints);
+            if (oldPin)
+            {
+                store.SaveTofuPin(CertificatePinValidator.GetPinKey(endpoint.Origin), new string('A', 64));
+            }
+            string outcome = "refused";
+            bool Chain(X509Certificate2 _, X509Chain? offered, bool revocation, out bool untrustedRoot)
+            {
+                untrustedRoot = !publicChain;
+                return publicChain;
+            }
+            bool Validate(X509Certificate2 cert) => CertificatePinValidator.ValidateCertificate(endpoint, cert, null, store,
+                (_, seen) => outcome = seen.IsMismatch ? "mismatch" : "offer", _ => outcome = "missing_root", builtIn, Chain);
+
+            Assert.False(Validate(otherName));
+            Assert.Equal("refused", outcome);
+            Assert.Equal(expected == "trusted", Validate(leaf));
+            Assert.Equal(expected == "trusted" ? "refused" : expected, outcome);
+        }
+
+        /// <summary>The catalog inside PrintWork.Desktop.exe, without the machine catalog of this PC.</summary>
+        internal static TrustedEndpointCatalog ShippedCatalog()
+        {
+            using Stream json = typeof(PrintWork.Desktop.App).Assembly.GetManifestResourceStream("PrintWork.Desktop.trusted-endpoints.json")!;
+            using var reader = new StreamReader(json);
+            return TrustedEndpointCatalog.Parse(reader.ReadToEnd());
+        }
+
         private static TrustedEndpoint CreateOfficeLanEndpoint(LocalConfigStore store)
         {
             store.SaveUserEndpoints(new[] { new UserEndpointEntry { Id = "lan-office", BaseUrl = "10.0.0.10" } });
@@ -553,7 +654,7 @@ namespace PrintWork.Core.Tests
             return Assert.Single(catalog.Endpoints);
         }
 
-        private static X509Certificate2 CreateInternalCa(RSA key)
+        internal static X509Certificate2 CreateInternalCa(RSA key)
         {
             var request = new CertificateRequest("CN=fixture-internal-ca", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
@@ -561,12 +662,19 @@ namespace PrintWork.Core.Tests
             return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-2), DateTimeOffset.UtcNow.AddDays(30));
         }
 
-        private static X509Certificate2 CreateLanLeaf(string ip, X509Certificate2 ca, RSA caKey)
+        internal static X509Certificate2 CreateLanLeaf(string host, X509Certificate2 ca, RSA caKey)
         {
             using RSA key = RSA.Create(2048);
             var request = new CertificateRequest("CN=nas-office-fixture", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             var san = new SubjectAlternativeNameBuilder();
-            san.AddIpAddress(IPAddress.Parse(ip));
+            if (IPAddress.TryParse(host, out IPAddress? ip))
+            {
+                san.AddIpAddress(ip);
+            }
+            else
+            {
+                san.AddDnsName(host);
+            }
             request.CertificateExtensions.Add(san.Build());
             request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
                 new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, critical: false));

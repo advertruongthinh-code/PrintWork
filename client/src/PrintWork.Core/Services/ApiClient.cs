@@ -215,7 +215,8 @@ namespace PrintWork.Core.Services
                     // The latest certificate wins; ConfirmLanCertificate accepts only the fingerprint that is still on offer.
                     ? (target, observed) => _pendingLanCertificates[target] = observed
                     : (Action<TrustedEndpoint, ObservedLanCertificate>?)null,
-                target => _untrustedRoots.TryAdd(target, 0));
+                target => _untrustedRoots.TryAdd(target, 0),
+                builtIn: (_catalog as ConfiguredEndpointCatalog)?.IsAdministratorOrigin(endpoint.Origin) == true);
             if (trusted)
             {
                 // The route is trusted again (pin matched): an old offer or lan_cert_mismatch is stale.
@@ -271,6 +272,24 @@ namespace PrintWork.Core.Services
 
         public Task<ActiveEndpointState> RefreshRoutesAsync(CancellationToken ct = default)
             => Routes.RefreshAsync(_configStore.LoadConfig().SelectedEndpointId, SessionDeploymentId, ct);
+
+        /// <summary>
+        /// For the sign-in list: <see cref="RefreshRoutesAsync"/> stops at the first LAN server it can use, which leaves the others unmeasured.
+        /// They are asked here; with <paramref name="onlyId"/>, only that one.
+        /// </summary>
+        public async Task<ActiveEndpointState> RefreshListedRoutesAsync(string? onlyId, CancellationToken ct = default)
+        {
+            ActiveEndpointState state = await RefreshRoutesAsync(ct).ConfigureAwait(false);
+            if (state.ActiveDataEndpoint is null)
+            {
+                return state; // nothing to stop at: every server had its full time
+            }
+            EndpointProbeResult[] late = await Routes.ProbeRecoveryRoutesAsync(state.Probes
+                .Where(probe => probe.RoundtripMs is null && (onlyId is null || probe.Endpoint.Id == onlyId))
+                .Select(probe => probe.Endpoint), ct).ConfigureAwait(false);
+            return new ActiveEndpointState(state.ActiveDataEndpoint, state.ActiveUpdateEndpoint,
+                state.Probes.Select(probe => late.FirstOrDefault(answer => answer.Endpoint == probe.Endpoint) ?? probe).ToArray());
+        }
 
         public bool RestoreRememberedEndpoint(RememberedSession saved)
         {
