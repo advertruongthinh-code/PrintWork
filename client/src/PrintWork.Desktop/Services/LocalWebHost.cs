@@ -468,6 +468,11 @@ namespace PrintWork.Desktop.Services
                         await ServeLifecycleStreamAsync(stream, request).ConfigureAwait(false);
                         return;
                     }
+                    if (parsed.Path.StartsWith("/local/api/", StringComparison.Ordinal) && !IsCurrentDocument(request.WindowId, request.DocumentId))
+                    {
+                        // The body may take seconds: a page whose session ended meanwhile must not write as the next account.
+                        rejection = LocalResponse.Error(409, "stale_window");
+                    }
                 }
 
                 LocalResponse response;
