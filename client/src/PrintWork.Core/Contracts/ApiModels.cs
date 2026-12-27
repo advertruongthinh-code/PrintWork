@@ -1650,6 +1650,9 @@ namespace PrintWork.Core.Contracts
         [JsonPropertyName("col_material")]
         public string ColMaterial { get; set; } = string.Empty;
 
+        [JsonPropertyName("col_post_processes")]
+        public string ColPostProcesses { get; set; } = string.Empty;
+
         [JsonPropertyName("col_width_mm")]
         public string ColWidthMm { get; set; } = string.Empty;
 
@@ -1667,6 +1670,9 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("col_received_date")]
         public string ColReceivedDate { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_expected_delivery")]
+        public string ColExpectedDelivery { get; set; } = string.Empty;
 
         [JsonPropertyName("col_completed_at")]
         public string ColCompletedAt { get; set; } = string.Empty;
@@ -1688,6 +1694,29 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("labels")]
         public ExportLabels Labels { get; set; } = new();
+    }
+
+    /// <summary>File of a closed month. Without columns and sort the server writes every column in its own order; older servers ignore both.</summary>
+    public sealed class MonthlyXlsxRequest
+    {
+        [JsonPropertyName("labels")]
+        public ExportLabels Labels { get; set; } = new();
+
+        [JsonPropertyName("columns")]
+        public List<string>? Columns { get; set; }
+
+        [JsonPropertyName("sort")]
+        public List<ExportSortLevel>? Sort { get; set; }
+    }
+
+    public sealed class ExportSortLevel
+    {
+        [JsonPropertyName("key")]
+        public string Key { get; set; } = string.Empty;
+
+        /// <summary>asc or desc.</summary>
+        [JsonPropertyName("dir")]
+        public string Dir { get; set; } = string.Empty;
     }
 
     public sealed class PrinterRecord

@@ -372,6 +372,43 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public void BuildDocument_WithColumns_KeepsTheTotalsOfTheRows_AndTheUsualColumnsWithoutThem()
+        {
+            var loc = new TestLocalizationProvider();
+            var items = new[] { Item(1, areaMm2: 333_333), Item(2, areaMm2: 333_333), Item(3, areaMm2: 333_333) };
+            items[0].AssigneeUsername = "ha.lt";
+            FilteredExportDocument Build(bool zone, params string[]? columns) =>
+                LiveReportExportService.BuildDocument(items, 5, "2026-12", zone, loc, "Mgr", FixedNow, columns: columns);
+
+            FilteredExportDocument usual = Build(true, null);
+            Assert.Equal(new[]
+            {
+                LocalizationKeys.ColCode, LocalizationKeys.ColFileVersion, LocalizationKeys.ColDoneAt, LocalizationKeys.ColPerformer, LocalizationKeys.ColPrinter,
+                LocalizationKeys.ColCustomer, LocalizationKeys.ColMaterial, LocalizationKeys.ColDimensions, LocalizationKeys.ColQuantity, LocalizationKeys.ColAreaM2,
+                LocalizationKeys.ColExpectedDelivery, LocalizationKeys.ColLastNetworkZone,
+            }.Select(loc.Get), usual.Columns.Select(c => c.Header));
+            Assert.Equal(usual.Columns.Take(11).Select(c => c.Header), Build(false, null).Columns.Select(c => c.Header));
+
+            string[] every = { "zone", "assignee", "due", "area", "qty", "dims", "material", "customer", "printer", "performer", "doneAt", "version", "code" };
+            FilteredExportDocument chosen = Build(true, every);
+            Assert.Equal(loc.Get(LocalizationKeys.KanbanAssignee), chosen.Columns[1].Header);
+            Assert.Equal("ha.lt", chosen.Rows[0][1].TextValue); // no display name: the account, as in the table
+            Assert.Equal(new[] { "area", "qty" }, every.Where((_, i) => chosen.Columns[i].IsNumeric && chosen.Rows[0][i].IsNumeric));
+            // Every other column is the usual one, moved.
+            Assert.Equal(usual.Columns.Select(c => c.Header).OrderBy(h => h), chosen.Columns.Where((_, i) => i != 1).Select(c => c.Header).OrderBy(h => h));
+            Assert.Equal(usual.Rows[0].Select(c => c.TextValue ?? c.NumericValue.ToString()).OrderBy(t => t),
+                chosen.Rows[0].Where((_, i) => i != 1).Select(c => c.TextValue ?? c.NumericValue.ToString()).OrderBy(t => t));
+
+            foreach (FilteredExportDocument doc in new[] { usual, chosen, Build(false, LiveReportExportService.RequiredColumns.ToArray()) })
+            {
+                Assert.Equal(usual.MetadataRows, doc.MetadataRows);
+                Assert.Contains(doc.MetadataRows, kv => kv.Key == loc.Get(LocalizationKeys.ExportMetaTotalAreaM2) && kv.Value == "1.00");
+            }
+            AssertInvalid(() => Build(false, every));
+            AssertInvalid(() => Build(true, every.Where(c => c != "performer").ToArray()));
+        }
+
+        [Fact]
         public async Task LoadAsync_Handles_ReportSnapshotItem_Without_Revision_Or_Optional_Fields()
         {
             const string rawJson = "{\"year_month\":\"2026-12\",\"reports\":[],\"live_items\":[{\"order_id\":7,\"order_code\":\"PW-7\",\"quantity\":1,\"area_mm2\":500000,\"done_at\":1796146200000}]}";

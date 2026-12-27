@@ -91,15 +91,21 @@ namespace PrintWork.Desktop.Services
             return LocalResponse.Json(201, ServerJson(closed));
         }
 
-        /// <summary>The whole closed version, built by the server. The list is read again before the file appears, so a wrong ID never publishes.</summary>
+        /// <summary>Every row of the closed version, built by the server with the chosen columns and sort. The list is read again before the file appears, so a wrong ID never publishes.</summary>
         private async Task<LocalResponse> SaveClosedReportAsync(Call c)
         {
             if (!_closedReports.TryGetValue(c.Id, out MonthlyReportRecord? report))
             {
                 throw new BridgeException(404, "not_found");
             }
+            MonthlyXlsxRequest request = c.Request.Body.Length == 0 ? new MonthlyXlsxRequest() : Read<MonthlyXlsxRequest>(c.Request);
+            // The server checks keys and sort, but it is asked only after the save dialog.
+            if (request.Columns is not null && LiveReportExportService.RequiredColumns.Except(request.Columns).Any())
+            {
+                throw new BridgeException(400, "validation_failed");
+            }
+            request.Labels = LocalizationKeys.BuildExportLabels(_loc);
             MeResponse me = await RequireServerOfficeAsync(c.Ct).ConfigureAwait(false);
-            var request = new ExportXlsxRequest { Labels = LocalizationKeys.BuildExportLabels(_loc) };
             return await SaveFileAsync(FormattableString.Invariant($"printwork-report-{report.YearMonth}-r{report.RevisionNo}.xlsx"), () => RequireCurrent(c),
                 temp => _api.ExportMonthlyXlsxToFileAsync(report.Id, request, temp, c.Ct),
                 async () =>
@@ -123,6 +129,7 @@ namespace PrintWork.Desktop.Services
                 throw new BridgeException(400, "validation_failed");
             }
             MeResponse me = await RequireServerOfficeAsync(c.Ct).ConfigureAwait(false);
+            RequireZoneRight(me, body.Columns);
             LiveReportSnapshot snap = _reports.GetValidSnapshot(body.LoadId, me.RoleCode);
             FilteredExportDocument document = _reports.BuildDocument(new LiveReportExportRequest
             {
@@ -131,6 +138,7 @@ namespace PrintWork.Desktop.Services
                 Scope = selection ? "selected" : "filtered",
                 OrderIds = body.OrderIds,
                 SelectedIds = body.SelectedIds,
+                Columns = body.Columns,
             }, me.RoleCode, _loc, me.DisplayName);
             return await SaveFileAsync($"printwork-report-{snap.YearMonth}.{body.Format}", () => _reports.GetValidSnapshot(body.LoadId, me.RoleCode),
                 temp =>
@@ -237,6 +245,9 @@ namespace PrintWork.Desktop.Services
 
             [JsonPropertyName("selected_ids")]
             public List<long> SelectedIds { get; set; } = new();
+
+            [JsonPropertyName("columns")]
+            public List<string>? Columns { get; set; }
         }
     }
 }

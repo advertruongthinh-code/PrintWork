@@ -488,7 +488,7 @@ namespace PrintWork.Core.Tests
                 new List<OrderListItemResponse> { WebSource(1, 1_000_001), WebSource(2, 1_000_001), WebSource(3, null) },
                 truncated: false, unsynced: false);
             var projector = new WebOrderProjector(includeZone: false);
-            var columns = new[] { "code", "area", "status" };
+            var columns = new[] { "code", "area", "status", "customer" };
 
             FilteredExportDocument doc = ClientXlsxExporter.BuildOrderSnapshotDocument(
                 snapshot, new long[] { 3, 1, 2 }, columns, projector, loc, "Ha", DateTimeOffset.FromUnixTimeSeconds(0));
@@ -504,7 +504,7 @@ namespace PrintWork.Core.Tests
             Assert.Equal("invalid_export_request", Assert.Throws<OrderSnapshotException>(() => ClientXlsxExporter.BuildOrderSnapshotDocument(
                 snapshot, new long[] { 1, 1 }, columns, projector, loc, "Ha", DateTimeOffset.FromUnixTimeSeconds(0))).ErrorCode);
             Assert.Equal("invalid_export_request", Assert.Throws<OrderSnapshotException>(() => ClientXlsxExporter.BuildOrderSnapshotDocument(
-                snapshot, new long[] { 1 }, new[] { "code", "zone" }, projector, loc, "Ha", DateTimeOffset.FromUnixTimeSeconds(0))).ErrorCode);
+                snapshot, new long[] { 1 }, new[] { "code", "customer", "status", "zone" }, projector, loc, "Ha", DateTimeOffset.FromUnixTimeSeconds(0))).ErrorCode);
 
             var truncated = new OrderSnapshot(OrderSnapshotScope.All, 8, snapshot.Items, truncated: true, unsynced: false);
             Assert.Equal("stale_view", Assert.Throws<OrderSnapshotException>(() => ClientXlsxExporter.BuildOrderSnapshotDocument(
@@ -523,18 +523,19 @@ namespace PrintWork.Core.Tests
             FilteredExportDocument Build(params string[] columns) => ClientXlsxExporter.BuildOrderSnapshotDocument(
                 snapshot, new long[] { 1, 2 }, columns, new WebOrderProjector(includeZone: true), loc, "Ha", DateTimeOffset.FromUnixTimeSeconds(0), "cm", "cm2");
 
-            FilteredExportDocument doc = Build("status", "version", "area", "dims");
-            Assert.Equal(new[] { "loc:Status_pending_sync", "v2", null, "250\u00d7100 cm" }, doc.Rows[0].Select(c => c.TextValue));
+            FilteredExportDocument doc = Build("status", "version", "area", "dims", "code", "customer");
+            Assert.Equal(new[] { "loc:Status_pending_sync", "v2", null, "250\u00d7100 cm" }, doc.Rows[0].Take(4).Select(c => c.TextValue));
             Assert.Equal(25_000m, doc.Rows[0][2].NumericValue);
             Assert.Equal(new[] { "loc:Status_draft", "\u2014" }, doc.Rows[1].Take(2).Select(c => c.TextValue));
             Assert.Equal("loc:Office_AreaColUnit:loc:Kpi_TotalAreaShort|cm\u00b2", doc.Columns[2].Header);
 
             // Same header keys as the table itself.
             string js = File.ReadAllText(Path.Combine(FindDesktopDir(), "WebUI", "js", "views", "orders-view.js"));
+            IReadOnlyList<FilteredExportColumn> all = Build(WebOrderProjector.ColumnKeys.ToArray()).Columns;
             foreach (string key in WebOrderProjector.ColumnKeys.Where(k => k != "area"))
             {
                 string label = System.Text.RegularExpressions.Regex.Match(js, "\\[\"" + key + "\", \"([A-Za-z0-9_]+)\"").Groups[1].Value;
-                Assert.Equal("loc:" + label, Build(key).Columns[0].Header);
+                Assert.Equal("loc:" + label, all[WebOrderProjector.ColumnKeys.ToList().IndexOf(key)].Header);
             }
         }
 

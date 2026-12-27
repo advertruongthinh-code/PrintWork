@@ -65,12 +65,39 @@ namespace PrintWork.Core.Services
         public string? Scope { get; set; }
         public IReadOnlyList<long> OrderIds { get; set; } = Array.Empty<long>();
         public IReadOnlyList<long>? SelectedIds { get; set; }
+        /// <summary>Column keys in file order; null writes the usual columns.</summary>
+        public IReadOnlyList<string>? Columns { get; set; }
     }
 
     // Manages immutable monthly live-report snapshots bound to load_id, session and role,
     // plus shared CSV/XLSX document construction and chart aggregation for Web v2 and WPF.
     public sealed class LiveReportExportService
     {
+        /// <summary>Column keys no file of a month, open or closed, may leave out.</summary>
+        public static readonly IReadOnlyList<string> RequiredColumns = Array.AsReadOnly(new[] { "code", "customer", "performer", "area", "doneAt" });
+
+        private const string Dash = "\u2014"; // a hyphen would get the apostrophe of the formula guard
+
+        // Keys as in COLS of WebUI/js/views/reports-view.js, without the status: every row of a report is done.
+        private static readonly (string Key, string Header, bool Numeric, Func<ReportSnapshotItem, ILocalizationProvider, FilteredExportCell> Cell)[] Columns =
+        {
+            ("code", LocalizationKeys.ColCode, false, (i, _) => FilteredExportCell.Text(i.OrderCode)),
+            ("version", LocalizationKeys.ColFileVersion, false, (i, _) => FilteredExportCell.Text(i.FileVersion is int v ? FormattableString.Invariant($"V{v}") : Dash)),
+            ("doneAt", LocalizationKeys.ColDoneAt, false, (i, _) => FilteredExportCell.Text(ViewModelHelpers.FormatDoneAt(i.DoneAt))),
+            ("performer", LocalizationKeys.ColPerformer, false, (i, _) => FilteredExportCell.Text(i.PerformerDisplayName)),
+            ("printer", LocalizationKeys.ColPrinter, false, (i, _) => FilteredExportCell.Text(i.PrinterName)),
+            ("customer", LocalizationKeys.ColCustomer, false, (i, _) => FilteredExportCell.Text(i.CustomerName)),
+            ("material", LocalizationKeys.ColMaterial, false, (i, _) => FilteredExportCell.Text(i.MaterialName)),
+            ("dims", LocalizationKeys.ColDimensions, false, (i, _) => FilteredExportCell.Text(i.WidthMm > 0 && i.HeightMm > 0 ? $"{i.WidthMm} x {i.HeightMm} mm" : Dash)),
+            ("qty", LocalizationKeys.ColQuantity, true, (i, _) => FilteredExportCell.Number(i.Quantity, isInteger: true)),
+            ("area", LocalizationKeys.ColAreaM2, true, (i, _) => FilteredExportCell.Number(i.AreaMm2 / 1_000_000m)),
+            ("due", LocalizationKeys.ColExpectedDelivery, false, (i, _) => FilteredExportCell.Text(
+                i.ExpectedDeliveryAt is null ? Dash : ClientXlsxExporter.FormatExpectedDelivery12h(i.ExpectedDeliveryAt))),
+            ("assignee", LocalizationKeys.KanbanAssignee, false, (i, _) => FilteredExportCell.Text(
+                string.IsNullOrWhiteSpace(i.AssigneeDisplayName) ? i.AssigneeUsername : i.AssigneeDisplayName)),
+            ("zone", LocalizationKeys.ColLastNetworkZone, false, (i, loc) => FilteredExportCell.Text(loc.Get(LocalizationKeys.NetworkZoneKey(i.LastNetworkZone)))),
+        };
+
         private readonly ApiClient _api;
         private readonly Func<DateTimeOffset> _clock;
         private readonly object _lock = new();
@@ -314,7 +341,8 @@ namespace PrintWork.Core.Services
                 exportedBy,
                 _clock(),
                 // order_ids are all rows the table shows; the page does not send the condition itself.
-                loc.Get(request.OrderIds.Count < snapshot.Items.Count ? LocalizationKeys.ExportFiltersOn : LocalizationKeys.ExportFiltersNone));
+                loc.Get(request.OrderIds.Count < snapshot.Items.Count ? LocalizationKeys.ExportFiltersOn : LocalizationKeys.ExportFiltersNone),
+                request.Columns);
         }
 
         public static FilteredExportDocument BuildDocument(
@@ -325,7 +353,8 @@ namespace PrintWork.Core.Services
             ILocalizationProvider loc,
             string exportedBy,
             DateTimeOffset now,
-            string? clientFilterSummary = null)
+            string? clientFilterSummary = null,
+            IReadOnlyList<string>? columns = null)
         {
             if (items is null)
             {
@@ -336,62 +365,22 @@ namespace PrintWork.Core.Services
                 throw new ArgumentNullException(nameof(loc));
             }
 
-            var columnList = new List<FilteredExportColumn>
+            // Without columns: what the file always had, in that order.
+            columns ??= Columns.Select(c => c.Key).Where(k => k != "assignee" && (k != "zone" || includeZone)).ToList();
+            if (RequiredColumns.Except(columns).Any() || columns.Distinct().Count() != columns.Count ||
+                columns.Any(k => Columns.All(c => c.Key != k) || (k == "zone" && !includeZone)))
             {
-                new FilteredExportColumn(loc.Get(LocalizationKeys.ColCode)),
-                new FilteredExportColumn(loc.Get(LocalizationKeys.ColFileVersion)),
-                new FilteredExportColumn(loc.Get(LocalizationKeys.ColDoneAt)),
-                new FilteredExportColumn(loc.Get(LocalizationKeys.ColPerformer)),
-                new FilteredExportColumn(loc.Get(LocalizationKeys.ColPrinter)),
-                new FilteredExportColumn(loc.Get(LocalizationKeys.ColCustomer)),
-                new FilteredExportColumn(loc.Get(LocalizationKeys.ColMaterial)),
-                new FilteredExportColumn(loc.Get(LocalizationKeys.ColDimensions)),
-                new FilteredExportColumn(loc.Get(LocalizationKeys.ColQuantity), isNumeric: true),
-                new FilteredExportColumn(loc.Get(LocalizationKeys.ColAreaM2), isNumeric: true),
-                new FilteredExportColumn(loc.Get(LocalizationKeys.ColExpectedDelivery)),
-            };
-            if (includeZone)
-            {
-                columnList.Add(new FilteredExportColumn(loc.Get(LocalizationKeys.ColLastNetworkZone)));
+                throw new OrderSnapshotException("invalid_export_request");
             }
 
-            // Sum integer mm2 before dividing and rounding to 2 decimals.
-            long totalMm2 = 0;
-            var rows = new List<IReadOnlyList<FilteredExportCell>>(items.Count);
-            foreach (ReportSnapshotItem item in items)
-            {
-                totalMm2 += item.AreaMm2;
-                string dims = item.WidthMm > 0 && item.HeightMm > 0
-                    ? $"{item.WidthMm} x {item.HeightMm} mm"
-                    : "\u2014"; // a hyphen would get the apostrophe of the formula guard
-                var cells = new List<FilteredExportCell>
-                {
-                    FilteredExportCell.Text(item.OrderCode),
-                    FilteredExportCell.Text(item.FileVersion is int version ? FormattableString.Invariant($"V{version}") : "\u2014"),
-                    FilteredExportCell.Text(ViewModelHelpers.FormatDoneAt(item.DoneAt)),
-                    FilteredExportCell.Text(item.PerformerDisplayName),
-                    FilteredExportCell.Text(item.PrinterName),
-                    FilteredExportCell.Text(item.CustomerName),
-                    FilteredExportCell.Text(item.MaterialName),
-                    FilteredExportCell.Text(dims),
-                    FilteredExportCell.Number(item.Quantity, isInteger: true),
-                    FilteredExportCell.Number(item.AreaMm2 / 1_000_000m),
-                    FilteredExportCell.Text(item.ExpectedDeliveryAt is null ? "\u2014" : ClientXlsxExporter.FormatExpectedDelivery12h(item.ExpectedDeliveryAt)),
-                };
-                if (includeZone)
-                {
-                    cells.Add(FilteredExportCell.Text(loc.Get(LocalizationKeys.NetworkZoneKey(item.LastNetworkZone))));
-                }
-                rows.Add(cells.ToArray());
-            }
-
+            var chosen = columns.Select(k => Columns.First(c => c.Key == k)).ToList();
             DateTimeOffset vnNow = now.ToOffset(FilterValueHelper.VietnamOffset);
             string clientFilters = string.IsNullOrWhiteSpace(clientFilterSummary) ? loc.Get(LocalizationKeys.ExportFiltersNone) : clientFilterSummary!;
 
             return new FilteredExportDocument
             {
-                Columns = columnList.ToArray(),
-                Rows = rows,
+                Columns = chosen.Select(c => new FilteredExportColumn(loc.Get(c.Header), c.Numeric)).ToArray(),
+                Rows = items.Select(item => (IReadOnlyList<FilteredExportCell>)chosen.Select(c => c.Cell(item, loc)).ToArray()).ToList(),
                 MetadataRows = new[]
                 {
                     new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaExportedBy), exportedBy),
@@ -400,7 +389,8 @@ namespace PrintWork.Core.Services
                     new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaServerFilters), $"year_month={yearMonth}"),
                     new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaClientFilters), clientFilters),
                     new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaRowScope), $"{items.Count} / {totalMonthItems}"),
-                    new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaTotalAreaM2), WebOrderProjector.FormatAreaM2(totalMm2)),
+                    // Integer mm2 of the source rows, summed before rounding, whatever columns the file has.
+                    new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaTotalAreaM2), WebOrderProjector.FormatAreaM2(items.Sum(i => i.AreaMm2))),
                     new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaTruncatedNote), "\u2014"),
                 },
             };

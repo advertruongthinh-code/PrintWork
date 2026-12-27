@@ -62,6 +62,9 @@ namespace PrintWork.Core.Services
         private const string NsPkgRel = "http://schemas.openxmlformats.org/package/2006/relationships";
         private const string NsContentTypes = "http://schemas.openxmlformats.org/package/2006/content-types";
 
+        /// <summary>Column keys no export of the order table may leave out.</summary>
+        public static readonly IReadOnlyList<string> RequiredOrderColumns = Array.AsReadOnly(new[] { "code", "customer", "status" });
+
         private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
         public static string FormatExpectedDelivery12h(long? epochSeconds)
@@ -108,7 +111,7 @@ namespace PrintWork.Core.Services
             {
                 throw new OrderSnapshotException("stale_view");
             }
-            if (columnKeys.Count == 0 ||
+            if (RequiredOrderColumns.Except(columnKeys).Any() ||
                 columnKeys.Distinct(StringComparer.Ordinal).Count() != columnKeys.Count ||
                 columnKeys.Any(k => !WebOrderProjector.ColumnKeys.Contains(k) || (k == "zone" && !projector.IncludeZone)))
             {

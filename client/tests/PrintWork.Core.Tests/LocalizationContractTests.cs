@@ -179,6 +179,10 @@ namespace PrintWork.Core.Tests
             Assert.Equal(resx[LocalizationKeys.ExcelSheetSummary], labels.SheetSummary);
             Assert.Equal(resx[LocalizationKeys.ExcelSheetDetails], labels.SheetDetails);
             Assert.Equal(resx[LocalizationKeys.ExcelColNotes], labels.ColNotes);
+            Assert.Equal(resx[LocalizationKeys.ColPostProcesses], labels.ColPostProcesses);
+            Assert.Equal(resx[LocalizationKeys.ColExpectedDelivery], labels.ColExpectedDelivery);
+            // The server has an English name for every label the client leaves out.
+            Assert.All(typeof(ExportLabels).GetProperties(), p => Assert.Contains((string)p.GetValue(labels), resx.Values));
             Assert.False(string.Equals(labels.SheetSummary, "Summary", StringComparison.Ordinal));
         }
 

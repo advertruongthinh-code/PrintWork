@@ -144,6 +144,41 @@ namespace PrintWork.Core.Tests
             }
         }
 
+        [Theory]
+        [InlineData(2000, false)]
+        [InlineData(2001, true)]
+        public async Task Open_ReadsOnlyThePendingStream_AndLosesItsLoadIdOverTheRowLimit(int rows, bool truncated)
+        {
+            var server = new FakeServer();
+            server.Streams["pending"].AddRange(Orders(rows));
+            server.Streams["done"].AddRange(Orders(3, 5000, "done"));
+            (StubHttpHandler handler, ApiClient api, TempDirScope tmp) = Create(server);
+            using (tmp)
+            using (api)
+            {
+                var store = new OrderSnapshotStore(api);
+                OrderSnapshot snap = (await store.LoadAsync(OrderSnapshotScope.Open))!;
+                Assert.Equal(OrderSnapshotStore.MaxRows, snap.Items.Count);
+                Assert.Equal(truncated, snap.LoadId is null);
+                Assert.All(handler.Requests, r => Assert.Contains("status=pending", r.PathAndQuery, StringComparison.Ordinal));
+                if (truncated)
+                {
+                    return;
+                }
+
+                // Completed or cancelled leaves the set, a pending order of any day belongs to it.
+                foreach (string status in new[] { "done", "cancelled" })
+                {
+                    server.Details[1] = new FakeOrder { Id = 1, CreatedAt = 1_000_001, Revision = 2, Status = status, DoneAt = 1_797_354_000_000 };
+                    OrderSnapshotUpdate update = await RefreshAsync(store, 1);
+                    Assert.True(update.NeedsFullReload);
+                    Assert.False(update.Changed);
+                }
+                server.Details[1] = new FakeOrder { Id = 1, CreatedAt = 1_000_001, Revision = 3, ReceivedDate = "2020-01-01" };
+                Assert.True((await RefreshAsync(store, 1)).Changed);
+            }
+        }
+
         [Fact]
         public async Task DuplicateIdAt2000_ReadsOnToANewIdBeforeDecidingTruncation()
         {

@@ -349,6 +349,7 @@ namespace PrintWork.Core.Tests
         [InlineData("PUT", "/local/api/catalogs/printers/1/materials", 64 * 1024)]
         [InlineData("POST", "/local/api/reports/monthly/2026-12/finalize", 1024)]
         [InlineData("POST", "/local/api/reports/monthly/3/xlsx", 1024)]
+        [InlineData("PUT", "/local/api/export-templates/0b6f0c4e-7d5a-4f0e-9a39-6f1f4c1f0a01", 64 * 1024)]
         [InlineData("POST", "/local/api/admin/sessions/3/revoke", 1024)]
         [InlineData("POST", "/local/api/admin/sessions/revoke-all", 1024)]
         [InlineData("POST", "/local/api/admin/sessions/batch-revoke", 64 * 1024)]

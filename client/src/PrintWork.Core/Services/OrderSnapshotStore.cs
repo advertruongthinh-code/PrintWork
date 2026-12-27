@@ -25,17 +25,21 @@ namespace PrintWork.Core.Services
 
     public sealed class OrderSnapshotScope
     {
-        private OrderSnapshotScope(DateTime? from, DateTime? through, bool isWorkshop = false)
+        private OrderSnapshotScope(DateTime? from, DateTime? through, bool isWorkshop = false, bool isOpen = false)
         {
             From = from;
             Through = through;
             IsWorkshop = isWorkshop;
+            IsOpen = isOpen;
         }
 
         public static OrderSnapshotScope All { get; } = new(null, null);
 
         // The operator's working set: the server default of /api/orders (its 30-day window included).
         public static OrderSnapshotScope Workshop { get; } = new(null, null, isWorkshop: true);
+
+        // Every order that is still pending, drafts included, however old.
+        public static OrderSnapshotScope Open { get; } = new(null, null, isOpen: true);
 
         // Office period: both days inclusive, Vietnam calendar days.
         public static OrderSnapshotScope Period(DateTime from, DateTime through)
@@ -50,10 +54,15 @@ namespace PrintWork.Core.Services
         public DateTime? From { get; }
         public DateTime? Through { get; }
         public bool IsWorkshop { get; }
-        public bool IsAll => From is null && !IsWorkshop;
+        public bool IsOpen { get; }
+        public bool IsAll => From is null && !IsWorkshop && !IsOpen;
 
         public bool Contains(OrderRecord order)
         {
+            if (IsOpen)
+            {
+                return order.Status == "pending";
+            }
             if (From is not DateTime from || Through is not DateTime through)
             {
                 return true;
@@ -114,7 +123,7 @@ namespace PrintWork.Core.Services
         public OrderSnapshot? Snapshot { get; set; }
     }
 
-    // One store per table. Loads one order set (Office period via /api/order-statistics, All via three status streams, Workshop via one),
+    // One store per table. Loads one order set (Office period via /api/order-statistics, All via three status streams, Open and Workshop via one),
     // publishes only results that survived the generation, event and session checks, and applies single-row updates.
     public sealed class OrderSnapshotStore
     {
@@ -404,9 +413,9 @@ namespace PrintWork.Core.Services
                     new OrderListQuery { Status = status, Limit = PageLimit, Cursor = cursor }, token))).ToList()
                 : new List<PageStream>
                 {
-                    new((cursor, token) => scope.IsWorkshop
-                        ? _api.ListOrdersAsync(new OrderListQuery { Limit = PageLimit, Cursor = cursor }, token)
-                        : _api.ListOrderStatisticsAsync(scope.From!.Value, scope.Through!.Value, cursor, token)),
+                    new((cursor, token) => scope.From is null
+                        ? _api.ListOrdersAsync(new OrderListQuery { Status = scope.IsOpen ? "pending" : null, Limit = PageLimit, Cursor = cursor }, token)
+                        : _api.ListOrderStatisticsAsync(scope.From.Value, scope.Through!.Value, cursor, token)),
                 };
             var result = new FetchResult();
             var byIndex = new Dictionary<long, int>();
