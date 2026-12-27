@@ -262,7 +262,7 @@ test("the report has file version and expected delivery where the mockup has the
   assert.deepEqual(await reportCells("due"), ["05/12 11:00 AM", "10/12 10:00 AM", "14/12 05:00 PM", "05/01 12:30 AM", "\u2014"]);
   await app.click("#repItemsClearSorts");
 
-  for (const [query, ids] of [["phien_ban:v1", ["PW-015", "PW-005"]], ["giao_du_kien:2027-01-05", ["PW-099"]], ["giao_du_kien:>=2026-12-10", ["PW-099", "PW-015", "PW-004"]], ["no:giao_du_kien", ["PW-005"]]]) {
+  for (const [query, ids] of [["phien_ban:v1", ["PW-2026-000015", "PW-2026-000005"]], ["giao_du_kien:2027-01-05", ["PW-099"]], ["giao_du_kien:>=2026-12-10", ["PW-099", "PW-2026-000015", "PW-2026-000004"]], ["no:giao_du_kien", ["PW-2026-000005"]]]) {
     await filterReport(query, ids.length);
     assert.deepEqual((await reportCells("code")).sort(), ids.slice().sort(), query);
     await app.click("#repItemsSearchClear");
@@ -308,7 +308,7 @@ test("an older server without the two fields leaves dashes and no false version 
       await app.click("#repItemsClearSorts");
     }
   }
-  for (const [query, codes] of [["no:phien_ban", ["PW-098"]], ["has:phien_ban", ["PW-004", "PW-005", "PW-009", "PW-015"]], ["no:giao_du_kien", ["PW-005", "PW-098"]], ["giao_du_kien:<2027-01-01", ["PW-004", "PW-009", "PW-015"]]]) {
+  for (const [query, codes] of [["no:phien_ban", ["PW-098"]], ["has:phien_ban", ["PW-2026-000004", "PW-2026-000005", "PW-2026-000009", "PW-2026-000015"]], ["no:giao_du_kien", ["PW-098", "PW-2026-000005"]], ["giao_du_kien:<2027-01-01", ["PW-2026-000004", "PW-2026-000009", "PW-2026-000015"]]]) {
     await filterReport(query, codes.length);
     assert.deepEqual((await reportCells("code")).sort(), codes, query);
     await app.click("#repItemsSearchClear");
@@ -637,6 +637,8 @@ test("the detail panel shows only orders picked in the report, and the other scr
   assert.equal(await panelText(), EMPTY);
   await app.click("#repItemsTbody tr[data-row-idx='0']");
   const code = await app.eval("document.querySelector('#repItemsTbody tr.selected .cell-code').textContent");
+  // The row and the detail must have the same code; otherwise the heading shows the row's only while the detail loads.
+  assert.ok((await app.orders()).rows.some((r) => r.code === code), code + " in the order list");
   await app.until(async () => (await heading()).includes(code), "the report row");
   await app.click('#mainNav [data-tab="calendar"]');
   await app.until(async () => !(await heading()).includes(code), "not in the calendar");
