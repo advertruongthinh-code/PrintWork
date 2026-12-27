@@ -85,7 +85,9 @@ export function createAdminMock(fixture, office, url) {
   // the client does not know, + 2 items without file_version and expected_delivery_at, as an older server sends them, 2026-10 is empty (0 items, 0 snapshots).
   const decItems = (fixture.monthly && fixture.monthly.live_items ? fixture.monthly.live_items : []).map((x) => {
     const o = fixture.orders.find((y) => y.id === x.order_id);
-    return Object.assign({ file_version: o.file_version, expected_delivery_at: o.expected_delivery_at }, x);
+    const listed = office.orders.find((y) => y.id === x.order_id);
+    // Same code as in the order list, which the detail panel shows. Orders of the fixture dataset call it code.
+    return Object.assign({ file_version: o.file_version, expected_delivery_at: o.expected_delivery_at }, x, { order_code: listed.order_code || listed.code });
   });
   const decArea = decItems.reduce((s, i) => s + (Number(i.area_mm2) || 0), 0);
   const months = {
