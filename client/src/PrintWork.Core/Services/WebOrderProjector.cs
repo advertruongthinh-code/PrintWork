@@ -96,7 +96,8 @@ namespace PrintWork.Core.Services
                 Assignee = Blank(src.AssigneeDisplayName) ?? Blank(src.AssigneeUsername),
                 // The server has no state for a draft without a file; the name is the client's own.
                 Ds923 = src.PathSourceType is null && status == "draft" ? "awaiting_file" : src.NasStatus.Ds923,
-                Ds918 = src.NasStatus.Ds918,
+                // Never released, so never at the workshop: for a typed path the server says probe_unavailable, but nothing was lost.
+                Ds918 = src.PublishedAt is null ? "in_dropzone" : src.NasStatus.Ds918,
                 Note = Blank(src.Notes),
                 PerformerUsername = src.PerformerUsername,
                 AssigneeUsername = src.AssigneeUsername,

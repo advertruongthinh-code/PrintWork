@@ -42,7 +42,8 @@
   <data name="Role_operator" xml:space="preserve"><value>Nhân viên in</value></data>
 
   <data name="Nas_awaiting_file" xml:space="preserve"><value>Chờ tệp</value></data>
-  <data name="Nas_in_dropzone" xml:space="preserve"><value>Còn ở Dropzone</value></data>
+  <data name="Nas_in_dropzone" xml:space="preserve"><value>Trong khay nhập</value></data>
+  <data name="Nas_not_published" xml:space="preserve"><value>Chưa phát hành</value></data>
   <data name="Nas_syncing" xml:space="preserve"><value>Chờ đồng bộ</value></data>
   <data name="Nas_ready" xml:space="preserve"><value>Sẵn sàng</value></data>
   <data name="Nas_cleaned_or_missing" xml:space="preserve"><value>Đã dọn / Không thấy</value></data>

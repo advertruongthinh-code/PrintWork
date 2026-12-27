@@ -1205,14 +1205,14 @@
       "external_internet": "Internet ngoài"
     },
     "ds923": {
-      "in_dropzone": "Còn ở Dropzone",
+      "in_dropzone": "Trong khay nhập",
       "syncing": "Chờ đồng bộ",
       "ready": "Sẵn sàng",
       "cleaned_or_missing": "Đã dọn / Không thấy",
       "probe_unavailable": "Không kiểm tra được"
     },
     "ds918": {
-      "in_dropzone": "Còn ở Dropzone",
+      "in_dropzone": "Chưa phát hành",
       "syncing": "Chờ đồng bộ",
       "ready": "Sẵn sàng",
       "cleaned_or_missing": "Đã dọn / Không thấy",

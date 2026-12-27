@@ -348,11 +348,11 @@ export function initInspector(app) {
     block.appendChild(preview((ord.file_rel_path || ord.dropzone_rel_path || ".").split(".").pop().toUpperCase()));
     const sync = el("div", "rp-sync-row");
     const atWorkshop = role() === "operator" && (draft.status === "ready" || draft.status === "sync"); // the board's own check
-    const ds918 = atWorkshop ? (draft.status === "ready" ? "ready" : "syncing") : nas.ds918;
-    [["DS923+", !ord.path_source_type && draft.status === "draft" ? "awaiting_file" : nas.ds923, t("Kanban_Ds923Ready")], ["DS918+", ds918, t("Kanban_Ds918Ready")]].forEach(([name, v, there]) => {
+    const ds918 = atWorkshop ? (draft.status === "ready" ? "ready" : "syncing") : ord.published_at ? nas.ds918 : "in_dropzone";
+    [["DS923+", "ds923", !ord.path_source_type && draft.status === "draft" ? "awaiting_file" : nas.ds923, t("Kanban_Ds923Ready")], ["DS918+", "ds918", ds918, t("Kanban_Ds918Ready")]].forEach(([name, key, v, there]) => {
       const b = el("span", "badge " + (v === "ready" ? "badge-done" : v === "syncing" ? "badge-sync" : "badge-draft"));
       b.appendChild(el("span", "badge-dot"));
-      b.appendChild(el("span", null, v === "ready" ? there : name + ": " + nasLabel(v)));
+      b.appendChild(el("span", null, v === "ready" ? there : name + ": " + nasLabel(key, v)));
       sync.appendChild(b);
     });
     block.appendChild(sync);

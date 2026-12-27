@@ -1365,6 +1365,9 @@ namespace PrintWork.Core.Contracts
         /// <summary>Client only, see WebOrderProjector: a draft without a file.</summary>
         public const string NasAwaitingFile = "Nas_awaiting_file";
 
+        /// <summary>What in_dropzone means for DS918+: the order was never released to the workshop.</summary>
+        public const string NasNotPublished = "Nas_not_published";
+
         public static string NasStateKey(string nasState) => "Nas_" + nasState;
         public static string ReasonKey(string reasonCode) => "Reason_" + reasonCode;
         public static string OrderStatusKey(string status) => "Status_" + status;

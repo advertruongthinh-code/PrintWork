@@ -197,7 +197,7 @@ export function initArchives(app) {
       case "dims": return dimsMm(r) ? dimsMm(r).map(fmtDim).join("\u00d7") + " " + units.dim : r.dims || "";
       case "qty": return r.qty === null || r.qty === undefined ? "" : String(r.qty);
       case "finishes": return (r.finishes || []).join(", ");
-      case "ds923": case "ds918": return nasLabel(r[key]);
+      case "ds923": case "ds918": return nasLabel(key, r[key]);
       case "zone": return zoneLabel(r.zone);
       default: return r[key] || "";
     }

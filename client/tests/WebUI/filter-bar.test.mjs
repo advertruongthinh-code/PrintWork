@@ -218,6 +218,39 @@ test("the chip of no: says it in the two words of the mockup", async () => {
   await app.click("#ordersSearchClear");
 });
 
+test("the file states of a draft read as in the mockup in the table, the filter and the panel, and the codes still filter", async () => {
+  const v = VIEWS[0];
+  const NOT_RELEASED = "Ch\u01b0a ph\u00e1t h\u00e0nh";
+  const IN_TRAY = "Trong khay nh\u1eadp";
+  await v.open();
+  const columns = ["code", "customer", "ds923", "ds918"].map((key) => ({ key, width: 150, visible: true, frozen: false }));
+  await app.eval("import('/js/core/store.js').then((m) => m.call('PUT', m.API.uiLayout, " + JSON.stringify({ table_id: "orders", patch: { columns } }) + ")).then((r) => r.ok)");
+  await app.open({ rows: 60, actor: "mgr-1", keepLayout: true });
+  const rows = (await app.orders()).rows;
+  const drafts = rows.filter((r) => r.status === "draft");
+  assert.ok(drafts.length > 1 && drafts.length < rows.length);
+  // The code and the words both find every draft and nothing else.
+  for (const text of ["dong_bo_ds918:in_dropzone", 'dong_bo_ds918:"' + NOT_RELEASED + '"', "tep_ds923:in_dropzone", 'tep_ds923:"' + IN_TRAY + '"']) {
+    await type(v, text);
+    await app.key("Enter");
+    await app.until(async () => (await count(v)) === String(drafts.length), text);
+    assert.match(await app.eval("document.getElementById('ordersFilterChips').textContent"), new RegExp(text.includes("918") ? NOT_RELEASED : IN_TRAY));
+    const cells = await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).map((tr) => ['ds923', 'ds918'].map((k) => tr.querySelector('td[data-col-key=' + k + ']').textContent).join('|'))");
+    assert.deepEqual([...new Set(cells)], [IN_TRAY + "|" + NOT_RELEASED]);
+    await app.click("#ordersSearchClear");
+  }
+  await type(v, "dong_bo_ds918:probe_unavailable");
+  await app.key("Enter");
+  await app.until(async () => (await count(v)) === "0", "no draft counts as contact lost");
+  await app.click("#ordersSearchClear");
+  await type(v, "ma_lenh:=" + drafts[0].code);
+  await app.key("Enter");
+  await app.click('#ordersTbody tr[data-id="' + drafts[0].id + '"] td[data-col-key="customer"]');
+  await app.until(() => app.eval("document.getElementById('rpHeaderTitle').textContent.includes('" + drafts[0].code + "') && Boolean(document.querySelector('.rp-sync-row'))"), "detail");
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('.rp-sync-row .badge')).map((n) => n.textContent)"), ["DS923+: " + IN_TRAY, "DS918+: " + NOT_RELEASED]);
+  await app.click("#ordersSearchClear");
+});
+
 test("the form of a condition stays open after Apply, and the next Apply changes the same condition", async () => {
   const v = VIEWS[0];
   await v.open();
