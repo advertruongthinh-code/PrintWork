@@ -413,15 +413,12 @@ namespace PrintWork.Core.Tests
                     shown = status.Text;
                     during = () => gate.Dispatcher.Invoke(() => steps.Add(button.IsEnabled + " " + status.Text));
 
-                    SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+                    var handlers = new HandlerContext();
+                    SynchronizationContext.SetSynchronizationContext(handlers);
                     void Step(System.Windows.RoutedEvent raised)
                     {
-                        (raised == System.Windows.FrameworkElement.LoadedEvent ? gate : (System.Windows.UIElement)button).RaiseEvent(new System.Windows.RoutedEventArgs(raised));
-                        for (int i = 0; i < 100 && !button.IsEnabled; i++)
-                        {
-                            Thread.Sleep(20);
-                            gate.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
-                        }
+                        System.Windows.UIElement target = raised == System.Windows.FrameworkElement.LoadedEvent ? gate : button;
+                        handlers.RunToEnd(() => target.RaiseEvent(new System.Windows.RoutedEventArgs(raised)));
                         string label = ((System.Windows.Controls.StackPanel)button.Content).Children.OfType<System.Windows.Controls.TextBlock>().Single().Text;
                         steps.Add(button.IsEnabled + " " + label + ": " + status.Text);
                     }
@@ -438,8 +435,9 @@ namespace PrintWork.Core.Tests
                 }
             });
             ui.SetApartmentState(ApartmentState.STA);
+            ui.IsBackground = true;
             ui.Start();
-            ui.Join();
+            Assert.True(ui.Join(TimeSpan.FromMinutes(5)), "a handler of the gate never ended");
             Assert.Null(error);
             string T(string key) => DesktopLocalizationProvider.Instance.Get(key);
             Assert.Equal(T(LocalizationKeys.UpdateHandoffFailed), shown);
@@ -454,6 +452,24 @@ namespace PrintWork.Core.Tests
             string appCs = File.ReadAllText(Path.Combine(DesktopSource(), "App.xaml.cs"));
             Assert.Contains("HandoffFailed = failureKey => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null, failureKey)))", appCs);
             Assert.Contains("ExitForUpdateInstaller, failureKey: failureKey)", appCs);
+        }
+
+        /// <summary>Pumps the UI thread until the async void handler itself ends: its answer comes over the thread pool, which other tests can keep busy for seconds.</summary>
+        private sealed class HandlerContext : SynchronizationContext
+        {
+            private readonly System.Windows.Threading.Dispatcher _ui = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            private System.Windows.Threading.DispatcherFrame _frame = new();
+
+            public void RunToEnd(Action raise)
+            {
+                _frame = new System.Windows.Threading.DispatcherFrame();
+                raise();
+                System.Windows.Threading.Dispatcher.PushFrame(_frame);
+            }
+
+            public override void Post(SendOrPostCallback d, object? state) => _ui.BeginInvoke(d, state);
+
+            public override void OperationCompleted() => _frame.Continue = false;
         }
 
         private static string DesktopSource()
