@@ -1184,7 +1184,7 @@ namespace PrintWork.Core.Services
                     }).ToList();
                     // The shipped catalog has no workshop server yet; a new workshop PC still needs its row, in its usual place.
                     UserEndpointEntry workshop = CreateDefaultUserEndpoints().Single(row => row.Id == "lan-workshop");
-                    if (rows.All(row => row.Id != workshop.Id && row.BaseUrl != workshop.BaseUrl))
+                    if (rows.All(row => row.Id is not ("lan-workshop" or "workshop-lan") && row.BaseUrl != workshop.BaseUrl)) // the Deployer writes workshop-lan
                     {
                         rows.Insert(1, workshop);
                     }

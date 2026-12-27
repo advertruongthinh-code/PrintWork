@@ -173,9 +173,9 @@ namespace PrintWork.Core.ViewModels
             probe.ObservedDeploymentId is Guid deployment && TrustedEndpointCatalog.IsVersion4(deployment));
 
         /// <summary>The window says one plain sentence; what an administrator has to compare goes to the log.</summary>
-        private bool IsWrongServer(ActiveEndpointState state)
+        private bool IsWrongServer(ActiveEndpointState state, TrustedEndpoint? server)
         {
-            if (SelectedRoute is not { } route)
+            if (server is not { } route)
             {
                 return false;
             }
@@ -210,11 +210,19 @@ namespace PrintWork.Core.ViewModels
             get => _selectedEndpointId;
             set
             {
-                // A pick whose button stays off has to say why, or what comes next, without another click.
-                if (SelectEndpoint(value) && _requireTrustedRoutes && !IsBusy && !CanSubmit)
+                if (SelectEndpoint(value))
                 {
-                    PickedRouteCheck = LookAtRoutesAsync(picked: true, CancellationToken.None);
+                    LookAtPick();
                 }
+            }
+        }
+
+        /// <summary>A pick whose button stays off has to say why, or what comes next, without another click. During a sign-in it waits for the end.</summary>
+        private void LookAtPick()
+        {
+            if (_requireTrustedRoutes && !IsBusy && !CanSubmit)
+            {
+                PickedRouteCheck = LookAtRoutesAsync(picked: true, CancellationToken.None);
             }
         }
 
@@ -339,6 +347,10 @@ namespace PrintWork.Core.ViewModels
             if (_requireTrustedRoutes || _apiClient.Routes.IsConfigured)
             {
                 await DiscoverRoutesAsync(ct);
+                while (!PickedRouteCheck.IsCompleted)
+                {
+                    await PickedRouteCheck; // the version check looks at the routes as well and would cancel this look
+                }
             }
             if (!ct.IsCancellationRequested)
             {
@@ -355,6 +367,9 @@ namespace PrintWork.Core.ViewModels
             int look = ++_routeLook; // the latest look wins; an earlier one says nothing any more
             IsDiscoveringRoutes = true;
             ConnectionStatus = _loc.Get(LocalizationKeys.LoginCheckingRoutes);
+            // Only a person leaves a built-in server for one added by hand, however fast that one answers.
+            bool MayMoveTo(TrustedEndpoint target) =>
+                !picked && (SelectedRoute is not { } current || !_apiClient.IsBuiltIn(current) || _apiClient.IsBuiltIn(target));
             try
             {
                 SaveConnectionConfig();
@@ -363,7 +378,7 @@ namespace PrintWork.Core.ViewModels
                 {
                     return;
                 }
-                bool wrongServer = result.ActiveDataEndpoint is null && IsWrongServer(result);
+                bool wrongServer = result.ActiveDataEndpoint is null && IsWrongServer(result, SelectedRoute);
                 if (!picked && !wrongServer && result.ActiveDataEndpoint is null && !NeedsRouteConfirmation(SelectedEndpointId) &&
                     result.Probes.Where(probe => probe.DeploymentMatches && _apiClient.IsBuiltIn(probe.Endpoint))
                         .OrderByDescending(probe => probe.Endpoint.IsLanRoute).ThenBy(probe => probe.RoundtripMs)
@@ -377,7 +392,7 @@ namespace PrintWork.Core.ViewModels
                     {
                         return;
                     }
-                    wrongServer = result.ActiveDataEndpoint is null && IsWrongServer(result);
+                    wrongServer = result.ActiveDataEndpoint is null && IsWrongServer(result, SelectedRoute);
                 }
                 _endpointChoices = _apiClient.Routes.Endpoints.Select(endpoint =>
                 {
@@ -391,7 +406,7 @@ namespace PrintWork.Core.ViewModels
 
                 if (result.ActiveDataEndpoint is { } active)
                 {
-                    if (!picked)
+                    if (MayMoveTo(active))
                     {
                         _selectedEndpointId = active.Id;
                     }
@@ -400,10 +415,10 @@ namespace PrintWork.Core.ViewModels
                 }
                 else
                 {
-                    if (!picked && !NeedsRouteConfirmation(_selectedEndpointId))
+                    if (!NeedsRouteConfirmation(_selectedEndpointId))
                     {
                         TrustedEndpoint? candidate = _apiClient.Routes.Endpoints
-                            .Where(endpoint => NeedsRouteConfirmation(endpoint.Id))
+                            .Where(endpoint => NeedsRouteConfirmation(endpoint.Id) && MayMoveTo(endpoint))
                             .OrderByDescending(endpoint => endpoint.IsLanRoute)
                             .ThenBy(endpoint => result.Probes
                                 .FirstOrDefault(probe => probe.Endpoint.Id == endpoint.Id)?.RoundtripMs ?? long.MaxValue)
@@ -500,6 +515,8 @@ namespace PrintWork.Core.ViewModels
                 return null;
             }
 
+            string triedId = SelectedEndpointId;
+            LoginResponse? resp = null;
             IsBusy = true;
             try
             {
@@ -544,7 +561,7 @@ namespace PrintWork.Core.ViewModels
                         }
                     }
                 }
-                LoginResponse resp = await _apiClient.LoginAsync(Username.Trim(), password, ct, confirmed);
+                resp = await _apiClient.LoginAsync(Username.Trim(), password, ct, confirmed);
                 LoginSucceeded?.Invoke(this, resp);
                 return resp;
             }
@@ -569,10 +586,11 @@ namespace PrintWork.Core.ViewModels
             catch (Exception ex)
             {
                 _configStore.LogError($"Login failed for server: {ex.GetType().Name}");
-                ErrorMessage = IsWrongServer(_apiClient.Routes.State) || ex is ApiException { ErrorCode: "deployment_mismatch" }
+                TrustedEndpoint? tried = FindRoute(triedId); // the list stays usable meanwhile: the selection may be another server by now
+                ErrorMessage = IsWrongServer(_apiClient.Routes.State, tried) || ex is ApiException { ErrorCode: "deployment_mismatch" }
                     ? _loc.Get(LocalizationKeys.LoginWrongServer)
-                    : SelectedRoute is { } route && _apiClient.HasUntrustedPublicRoot(route) ? _loc.Get(LocalizationKeys.LoginPublicRootRequired)
-                    : ViewModelHelpers.TranslateException(ex, _loc, ServerBaseUrl);
+                    : tried is not null && _apiClient.HasUntrustedPublicRoot(tried) ? _loc.Get(LocalizationKeys.LoginPublicRootRequired)
+                    : ViewModelHelpers.TranslateException(ex, _loc, tried?.Origin.ToString() ?? ServerBaseUrl);
                 return null;
             }
             finally
@@ -580,6 +598,13 @@ namespace PrintWork.Core.ViewModels
                 IsBusy = false;
                 OnPropertyChanged(nameof(CanSubmit));
                 OnPropertyChanged(nameof(ActiveTransportBadgeText));
+                if (resp is null && SelectedEndpointId != triedId)
+                {
+                    string error = ErrorMessage.Length == 0 || FindRoute(triedId) is not { } tried ? ErrorMessage
+                        : LocalizeEndpointLabel(tried.Id, tried.Label, _loc) + ": " + ErrorMessage;
+                    LookAtPick();
+                    ErrorMessage = error; // the look cleared it, but this one is about the server that was tried
+                }
             }
         }
     }

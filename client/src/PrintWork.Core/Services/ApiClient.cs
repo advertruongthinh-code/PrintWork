@@ -226,7 +226,7 @@ namespace PrintWork.Core.Services
             }
             else if (builtIn && cert is not null)
             {
-                // The window cannot tell a refused certificate from silence in every case; the log can. Once per certificate, not per probe.
+                // The window cannot tell a refused certificate from silence in every case; the log can. Once until the certificate changes, not per probe.
                 string origin = endpoint.Origin.GetLeftPart(UriPartial.Authority);
                 string digest = CertificatePinValidator.ComputeCertificateSha256Hex(cert);
                 if (!_refusedCertificates.TryGetValue(origin, out string last) || last != digest)

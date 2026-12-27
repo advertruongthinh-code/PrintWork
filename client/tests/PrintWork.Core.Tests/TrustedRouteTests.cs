@@ -582,14 +582,16 @@ namespace PrintWork.Core.Tests
                 catalog.Endpoints.Select(e => e.ExpectedDnsName + " " + (e.ExpectedDeploymentId != Guid.Empty)));
         }
 
-        [Fact]
-        public void A_catalog_with_the_workshop_server_under_its_own_id_and_name_is_listed_as_written()
+        [Theory]
+        [InlineData("192.168.1.10")]
+        [InlineData("workshop.example.test")] // by name: the default numeric row would be the same server a second time
+        public void A_catalog_with_the_workshop_server_under_its_own_id_and_name_is_listed_as_written(string workshop)
         {
             using var tmp = new TempDirScope();
             string Entry(string id, string host) => "{\"id\":\"" + id + "\",\"label\":\"" + id + " by the administrator\",\"origin\":\"https://" + host +
                 ":8443\",\"expected_dns_name\":\"nas.example.test\",\"expected_deployment_id\":\"" + Deployment + "\",\"pins\":[]}";
             var catalog = new ConfiguredEndpointCatalog(TrustedEndpointCatalog.Parse("{\"catalog_version\":1,\"endpoints\":[" +
-                Entry("office-lan", "10.0.0.10") + "," + Entry("workshop-lan", "192.168.1.10") + "]}"), new LocalConfigStore(tmp.Path));
+                Entry("office-lan", "10.0.0.10") + "," + Entry("workshop-lan", workshop) + "]}"), new LocalConfigStore(tmp.Path));
 
             Assert.Equal(new[] { "office-lan by the administrator", "workshop-lan by the administrator" }, catalog.Endpoints.Select(e => e.Label));
         }
@@ -640,6 +642,85 @@ namespace PrintWork.Core.Tests
                     Assert.True(vm.CanSubmit);
                     Assert.Equal(string.Empty, vm.ConnectionStatus);
                 });
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task The_old_sign_in_never_leaves_a_built_in_server_for_one_added_by_hand(bool confirmed)
+        {
+            var asked = new List<string>();
+            await WithOldSignInAsync("lan-office", new[] { "echo.example.test" }, (host, _) =>
+            {
+                lock (asked)
+                {
+                    asked.Add(host);
+                }
+                return Task.FromResult(host == "echo.example.test" ? ShippedDeployment : null);
+            }, async (vm, api, _) =>
+            {
+                if (confirmed)
+                {
+                    Assert.NotNull(api.ConfirmDeployment((await api.RefreshRoutesAsync()).Probes.Single(p => p.Endpoint.Id == "echo")));
+                }
+
+                await vm.DiscoverRoutesAsync();
+
+                Assert.Equal("lan-office", vm.SelectedEndpointId);
+                asked.Clear();
+                Assert.Null(await vm.LoginAsync("fixture", confirm: _ => true));
+                Assert.DoesNotContain("echo.example.test", asked);
+            });
+        }
+
+        [Fact]
+        public async Task The_version_check_at_the_start_waits_for_the_server_the_user_just_picked()
+        {
+            var start = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pick = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var version = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await WithOldSignInAsync("lan-office", new[] { "custom.example.test" }, (host, count) =>
+            {
+                if (count == 3)
+                {
+                    version.TrySetResult(true);
+                }
+                return (count == 1 ? start : pick).Task;
+            }, async (vm, _, _) =>
+            {
+                Task startup = vm.InitializeConnectionAsync();
+                vm.SelectedEndpointId = "custom";
+                start.SetResult(ShippedDeployment);
+                Assert.NotSame(version.Task, await Task.WhenAny(version.Task, Task.Delay(300)));
+
+                pick.SetResult(ShippedDeployment);
+                await vm.PickedRouteCheck;
+                Assert.Equal("custom loc:Login_ServerFoundPendingPrompt True", vm.SelectedEndpointId + " " + vm.ConnectionStatus + " " + vm.CanSubmit);
+                await startup;
+            });
+        }
+
+        [Fact]
+        public async Task A_server_picked_during_a_sign_in_is_asked_when_that_one_failed_and_the_error_names_the_one_tried()
+        {
+            var office = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await WithOldSignInAsync("lan-office", new[] { "custom.example.test" }, (host, count) =>
+                host == "10.0.0.10" ? (count == 1 ? Task.FromResult<string?>(ShippedDeployment) : office.Task)
+                    : count == 1 ? new TaskCompletionSource<string?>().Task : Task.FromResult<string?>(ShippedDeployment), async (vm, _, _) =>
+                {
+                    await vm.DiscoverRoutesAsync();
+                    Task<LoginResponse?> signIn = vm.LoginAsync("fixture");
+                    vm.SelectedEndpointId = "custom";
+                    Assert.True(vm.PickedRouteCheck.IsCompleted); // a look now would take the route away from the sign-in
+
+                    office.SetResult(null);
+                    Assert.Null(await signIn);
+                    await vm.PickedRouteCheck;
+
+                    Assert.Equal("custom loc:Login_ServerFoundPendingPrompt True", vm.SelectedEndpointId + " " + vm.ConnectionStatus + " " + vm.CanSubmit);
+                    Assert.StartsWith("loc:Settings_EndpointOffice (10.0.0.10): loc:", vm.ErrorMessage);
+                    Assert.DoesNotContain("custom.example.test", vm.ErrorMessage);
+                });
+        }
 
         [Fact]
         public Task Picking_a_server_nothing_is_known_about_asks_it_and_offers_the_confirmation() =>
