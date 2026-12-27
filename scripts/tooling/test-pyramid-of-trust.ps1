@@ -196,6 +196,13 @@ try {
     throw "19a: Read-only turn should not be blocked by handoff-hook.ps1 (reason: $($r19a.reason))"
   }
 
+  # The tail that was read may start after the user's message and the edit: such a turn is not known to be read-only.
+  $cutTranscript = Join-Path $tmpDir 'cut-transcript.jsonl'
+  [IO.File]::WriteAllLines($cutTranscript, [string[]]@($roLines[1]), [Text.UTF8Encoding]::new($false))
+  $r19dJson = (@{ conversationId = 'cut-agent'; executionNum = 1; terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; transcriptPath = $cutTranscript } | ConvertTo-Json -Compress) |
+    & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $hhScript -Provider gemini -Event Stop -Root $hhRepo | Out-String
+  Assert-Decision ($r19dJson | ConvertFrom-Json) 'continue' '19d: A turn whose start was not read must still block Stop on uncovered dirty workspace'
+
   $mutTranscript = Join-Path $tmpDir 'mut-transcript.jsonl'
   $mutLines = @(
     (@{ type = 'user'; message = @{ content = @(@{ type = 'text'; text = 'Edit auth.rs' }) } } | ConvertTo-Json -Compress -Depth 6),
