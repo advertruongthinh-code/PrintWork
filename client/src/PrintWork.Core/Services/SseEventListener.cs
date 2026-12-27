@@ -26,6 +26,18 @@ namespace PrintWork.Core.Services
         ConnectedWs = 3,
     }
 
+    public sealed class ServerHello
+    {
+        public ServerHello(string latestVersion, string minSupportedVersion)
+        {
+            LatestVersion = latestVersion;
+            MinSupportedVersion = minSupportedVersion;
+        }
+
+        public string LatestVersion { get; }
+        public string MinSupportedVersion { get; }
+    }
+
     public sealed class SseEventListener : IDisposable
     {
         public static readonly int[] BackoffDelaysSeconds = { 2, 4, 8, 16, 30 };
@@ -67,6 +79,46 @@ namespace PrintWork.Core.Services
         public event EventHandler<string>? UpgradeRequired;
         public event EventHandler? DeploymentMismatch;
         public event EventHandler<string>? NetworkZoneRejected;
+
+        /// <summary>Raised for the <c>server.hello</c> event the server sends first on every events connection.</summary>
+        public event EventHandler<ServerHello>? ServerHelloReceived;
+
+        public const string ServerHelloType = "server.hello";
+
+        public static ServerHello? TryParseServerHello(string json)
+        {
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(json);
+                JsonElement root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object ||
+                    !root.TryGetProperty("type", out JsonElement type) || type.ValueKind != JsonValueKind.String ||
+                    type.GetString() != ServerHelloType ||
+                    !root.TryGetProperty("latest_version", out JsonElement latest) || latest.ValueKind != JsonValueKind.String ||
+                    !root.TryGetProperty("min_supported_version", out JsonElement min) || min.ValueKind != JsonValueKind.String)
+                {
+                    return null;
+                }
+                return new ServerHello(latest.GetString()!, min.GetString()!);
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+
+        private bool HandleServerHello(ServerEventMessage message, Func<string> rawJson)
+        {
+            if (message.Type != ServerHelloType)
+            {
+                return false;
+            }
+            if (TryParseServerHello(rawJson()) is { } hello)
+            {
+                ServerHelloReceived?.Invoke(this, hello);
+            }
+            return true;
+        }
 
         public void Start()
         {
@@ -544,6 +596,10 @@ namespace PrintWork.Core.Services
                 {
                     continue;
                 }
+                if (message is not null && HandleServerHello(message, () => line.Substring(5)))
+                {
+                    continue;
+                }
                 if (message is not null && receive(message))
                 {
                     ready = true;
@@ -696,9 +752,13 @@ namespace PrintWork.Core.Services
                 readingText = !fin;
                 if (fin)
                 {
-                    ServerEventMessage? message = JsonSerializer.Deserialize<ServerEventMessage>(
-                        messageBuffer.ToArray(), ApiClient.JsonOptions);
+                    byte[] text = messageBuffer.ToArray();
+                    ServerEventMessage? message = JsonSerializer.Deserialize<ServerEventMessage>(text, ApiClient.JsonOptions);
                     messageBuffer.Clear();
+                    if (message is not null && HandleServerHello(message, () => Encoding.UTF8.GetString(text)))
+                    {
+                        continue;
+                    }
                     if (message is not null && receive(message))
                     {
                         ready = true;

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using PrintWork.Core.Services;
 using Xunit;
 
@@ -14,6 +15,73 @@ namespace PrintWork.Core.Tests
     [Collection("PRINTWORK_DATA_DIR")]
     public sealed class LocalConfigStoreDataDirTests
     {
+        private static readonly Guid DeploymentA = Guid.Parse("77dd6a1d-342f-4ae7-a534-b27334063f13");
+        private static readonly Guid DeploymentB = Guid.Parse("fb96629e-184d-49ab-ac56-52d26d921e54");
+
+        [Fact]
+        public void UiLayoutIsSplitPerDeploymentAndAccountIncludingLongSimilarNames()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path, new Version(10, 0));
+            long session = store.BeginUiLayoutSession();
+            string longA = new string('a', 80) + "-one";
+            string longB = new string('a', 80) + "-two";
+            UiLayoutScope a = store.CreateUiLayoutScope(DeploymentA, longA, session, 1);
+            UiLayoutScope b = store.CreateUiLayoutScope(DeploymentA, longB, session, 2);
+            UiLayoutScope otherDeployment = store.CreateUiLayoutScope(DeploymentB, longA, session, 3);
+
+            Assert.True(a.TrySave(new UiPreferences { FrozenColumnCount = 1 }));
+            Assert.True(b.TrySave(new UiPreferences { FrozenColumnCount = 3 }));
+
+            Assert.Equal(1, a.Load().FrozenColumnCount);
+            Assert.Equal(3, b.Load().FrozenColumnCount);
+            Assert.Equal(2, otherDeployment.Load().FrozenColumnCount);
+            Assert.Equal(store.GetUiPrefsPath(DeploymentA, longA.ToUpperInvariant()), a.PrefsPath);
+            Assert.Equal(3, new[] { a.PrefsPath, b.PrefsPath, otherDeployment.PrefsPath }.Distinct().Count());
+        }
+
+        [Fact]
+        public void LegacySharedPreferencesAreImportedOncePerAccount()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path, new Version(10, 0));
+            store.SaveUiPreferences(new UiPreferences { ThemeMode = ThemeMode.Dark, DisplayDimUnit = "cm" });
+            long session = store.BeginUiLayoutSession();
+
+            UiLayoutScope first = store.CreateUiLayoutScope(DeploymentA, "in01", session, 1);
+            Assert.Equal(ThemeMode.Dark, first.Load().ThemeMode);
+            store.SaveUiPreferences(new UiPreferences { ThemeMode = ThemeMode.Light, DisplayDimUnit = "m" });
+
+            Assert.Equal("cm", store.CreateUiLayoutScope(DeploymentA, "IN01", session, 2).Load().DisplayDimUnit);
+        }
+
+        [Fact]
+        public void StaleWindowSessionOrPreResetSavesAreDropped()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path, new Version(10, 0));
+            long session = store.BeginUiLayoutSession();
+            UiLayoutScope window = store.CreateUiLayoutScope(DeploymentA, "in01", session, 1);
+            Assert.True(window.TrySave(new UiPreferences { ThemeMode = ThemeMode.Dark, DisplayAreaUnit = "cm2", FrozenColumnCount = 0 }));
+
+            int scheduled = window.ResetCount;
+            UiPreferences reset = window.ResetLayoutToDefaults()!;
+            Assert.Equal(ThemeMode.Dark, reset.ThemeMode);
+            Assert.Equal("cm2", reset.DisplayAreaUnit);
+            Assert.Equal(2, reset.FrozenColumnCount);
+            Assert.False(window.TrySave(new UiPreferences { FrozenColumnCount = 0 }, scheduled));
+
+            UiLayoutScope closed = store.CreateUiLayoutScope(DeploymentA, "in01", session, 2);
+            closed.Close();
+            Assert.False(closed.TrySave(new UiPreferences { FrozenColumnCount = 0 }));
+
+            store.BeginUiLayoutSession();
+            Assert.False(window.IsCurrent);
+            Assert.False(window.TrySave(new UiPreferences { FrozenColumnCount = 0 }));
+            Assert.Null(window.UpdateColumnPreferences(prefs => prefs.FrozenColumnCount = 0));
+            Assert.Equal(2, store.CreateUiLayoutScope(DeploymentA, "in01", store.UiLayoutSessionGeneration, 3).Load().FrozenColumnCount);
+        }
+
         [Fact]
         public void ResolveBaseDirectory_Prefers_Explicit_Directory()
         {

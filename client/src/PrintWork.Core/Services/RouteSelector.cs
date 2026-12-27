@@ -630,7 +630,10 @@ namespace PrintWork.Core.Services
 
                 body.Position = 0;
                 HealthResponse? health = await JsonSerializer.DeserializeAsync<HealthResponse>(body, ApiClient.JsonOptions, timeout.Token).ConfigureAwait(false);
-                return new EndpointProbeResult(endpoint, stopwatch.ElapsedMilliseconds, health?.DeploymentId);
+                // An empty or non-v4 deployment id is not a valid health answer: report no measurement.
+                return health?.DeploymentId is Guid observed && TrustedEndpointCatalog.IsVersion4(observed)
+                    ? new EndpointProbeResult(endpoint, stopwatch.ElapsedMilliseconds, observed)
+                    : new EndpointProbeResult(endpoint, null, null);
             }
             catch (Exception ex) when (ex is HttpRequestException || ex is IOException ||
                 ex is OperationCanceledException || ex is JsonException || ex is WebException)

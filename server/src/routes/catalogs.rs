@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::sha256_hex;
 use crate::db::catalogs::{CatalogDeleteAction, CatalogUpdate};
+use crate::db::sessions::parse_stored_session_sids;
 use crate::db::{
     AdminSettings, RoleMappingCommitInput, SessionRecord, recover_role_mapping_change,
 };
@@ -452,6 +453,8 @@ pub struct RoleMappingResponse {
     pub revision: String,
     pub hash: String,
     pub entries: Vec<RoleMappingEntryDto>,
+    /// Tells clients that a save signs out only the people whose role it changes.
+    pub revokes_changed_only: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -496,19 +499,6 @@ fn entries_to_dto(entries: &[MappingEntry]) -> Vec<RoleMappingEntryDto> {
         .collect()
 }
 
-fn parse_stored_session_sids(raw: Option<&str>) -> Option<Vec<Sid>> {
-    let text = raw?;
-    let items: Vec<String> = serde_json::from_str(text).ok()?;
-    if items.is_empty() {
-        return None;
-    }
-    let mut sids = Vec::with_capacity(items.len());
-    for item in items {
-        sids.push(Sid::parse(&item).ok()?);
-    }
-    Some(sids)
-}
-
 pub async fn get_role_mapping(
     State(state): State<AppState>,
     auth: AuthSession,
@@ -529,6 +519,7 @@ pub async fn get_role_mapping(
         revision: revision.to_string(),
         hash: hash.to_string(),
         entries: entries_to_dto(mapping.entries()),
+        revokes_changed_only: true,
     }))
 }
 
@@ -909,7 +900,7 @@ async fn put_role_mapping_locked(
         });
     }
 
-    // Phase D: single BEGIN IMMEDIATE commit (audit + history + optional revoke_all + committed phase).
+    // Phase D: single BEGIN IMMEDIATE commit (audit + history + changed sessions + committed phase).
     #[cfg(feature = "test-hooks")]
     if let Err((kind, err)) = hit_hook(
         &state,
@@ -923,7 +914,6 @@ async fn put_role_mapping_locked(
         });
     }
 
-    let hash_changed = new_hash != current_hash;
     let commit_input = RoleMappingCommitInput {
         operation_id: &operation_id,
         actor_username: &auth.username,
@@ -935,8 +925,7 @@ async fn put_role_mapping_locked(
         new_hash: &new_hash,
         old_json: &old_json,
         new_json: &new_json,
-        entry_count: new_mapping.entries().len(),
-        hash_changed,
+        new_mapping: &new_mapping,
     };
 
     let revoked_ids = match state.db.commit_role_mapping_change(&commit_input) {
@@ -1020,7 +1009,7 @@ async fn put_role_mapping_locked(
         revision: new_revision,
         hash: new_hash,
         entries: entries_to_dto(new_mapping.entries()),
-        reauth_required: hash_changed,
+        reauth_required: revoked_ids.contains(&auth.id),
         sessions_revoked: revoked_ids.len(),
     })
 }

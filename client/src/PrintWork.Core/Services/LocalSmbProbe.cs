@@ -30,16 +30,52 @@ namespace PrintWork.Core.Services
         string? BuildUncPath(string? relPath);
     }
 
+    public enum SmbOpenMode { Open, Reveal }
+
+    public enum SmbOpenResult { Opened, FileMissing, SmbUnreachable, InvalidPath }
+
+    public enum SmbRootKind { WorkshopSanXuat, OfficeSanXuat, OfficeDropzone }
+
+    /// <summary>A root chosen from <see cref="ClientConfig"/> plus a relative path that passed the path rules.</summary>
+    public sealed class VerifiedSmbTarget
+    {
+        internal VerifiedSmbTarget(string root, string relativePath, string fullPath)
+        {
+            Root = root;
+            RelativePath = relativePath;
+            FullPath = fullPath;
+        }
+
+        public string Root { get; }
+        public string RelativePath { get; }
+        public string FullPath { get; }
+
+        public static VerifiedSmbTarget? TryCreate(ClientConfig config, SmbRootKind kind, string? relativePath)
+        {
+            string root = (kind switch
+            {
+                SmbRootKind.OfficeSanXuat => config.OfficeSanXuatUncRoot,
+                SmbRootKind.OfficeDropzone => config.OfficeDropzoneUncRoot,
+                _ => config.WorkshopUncRoot,
+            } ?? string.Empty).Trim().TrimEnd('\\');
+            string? full = LocalSmbProbe.BuildUncPathUnderRoot(root, relativePath);
+            return full is null ? null : new VerifiedSmbTarget(root, relativePath!.Trim(), full);
+        }
+    }
+
     public sealed class SmbDiscoveryResult
     {
-        internal SmbDiscoveryResult(string? officeDropzoneUncRoot = null, string? workshopUncRoot = null)
+        internal SmbDiscoveryResult(string? officeDropzoneUncRoot = null, string? workshopUncRoot = null,
+            string? officeSanXuatUncRoot = null)
         {
             OfficeDropzoneUncRoot = officeDropzoneUncRoot;
             WorkshopUncRoot = workshopUncRoot;
+            OfficeSanXuatUncRoot = officeSanXuatUncRoot;
         }
 
         public string? OfficeDropzoneUncRoot { get; }
         public string? WorkshopUncRoot { get; }
+        public string? OfficeSanXuatUncRoot { get; }
     }
 
     public sealed class LocalSmbProbe : ILocalSmbProbe
@@ -48,43 +84,68 @@ namespace PrintWork.Core.Services
         private static readonly TimeSpan ProbeBudget = TimeSpan.FromMilliseconds(1200);
         private readonly LocalConfigStore _configStore;
         private readonly Func<TrustedEndpoint?>? _activeEndpoint;
+        private readonly Func<string, bool> _startExplorer;
 
         public LocalSmbProbe(LocalConfigStore configStore, Func<TrustedEndpoint?>? activeEndpoint = null)
+            : this(configStore, activeEndpoint, StartExplorerProcess)
+        {
+        }
+
+        internal LocalSmbProbe(LocalConfigStore configStore, Func<TrustedEndpoint?>? activeEndpoint,
+            Func<string, bool> startExplorer)
         {
             _configStore = configStore;
             _activeEndpoint = activeEndpoint;
+            _startExplorer = startExplorer;
         }
 
-        public string? BuildUncPath(string? relPath)
+        /// <summary>
+        /// Opens or reveals a verified target. Never falls back to another root or to the share root;
+        /// existence is checked within the probe budget and a timeout returns <see cref="SmbOpenResult.SmbUnreachable"/>.
+        /// </summary>
+        public async Task<SmbOpenResult> OpenVerifiedAsync(VerifiedSmbTarget target, SmbOpenMode mode, CancellationToken ct)
         {
-            if (string.IsNullOrWhiteSpace(relPath))
+            // Explorer runs whatever it opens: recheck the print-file rules right before handing it the path.
+            if (CanonicalFileUnderRoot(target.Root, target.RelativePath.Replace('/', '\\')) is null)
             {
-                return null;
+                return SmbOpenResult.InvalidPath;
+            }
+            string file = target.FullPath;
+            string? parent = Path.GetDirectoryName(file);
+            bool parentUnderRoot = parent is not null &&
+                parent.StartsWith(target.Root + "\\", StringComparison.OrdinalIgnoreCase);
+            int state = 0; // 1 file exists, 2 only a parent below the root exists
+            bool? finished = await ProbeWithinBudgetAsync(_ =>
+            {
+                state = File.Exists(file) ? 1 : parentUnderRoot && Directory.Exists(parent) ? 2 : 0;
+                return Task.FromResult(true);
+            }, ProbeBudget, ct);
+            if (finished != true)
+            {
+                return SmbOpenResult.SmbUnreachable;
             }
 
-            string trimmedRel = relPath!.Trim();
-            if (trimmedRel.StartsWith("\\", StringComparison.Ordinal) ||
-                trimmedRel.StartsWith("/", StringComparison.Ordinal) ||
-                trimmedRel.Contains("..") ||
-                trimmedRel.Contains(":") ||
-                trimmedRel.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+            string? args = state == 1
+                ? (mode == SmbOpenMode.Open ? $"\"{file}\"" : $"/select,\"{file}\"")
+                : state == 2 && mode == SmbOpenMode.Reveal ? $"\"{parent}\"" : null;
+            if (args is null)
             {
-                return null;
+                return SmbOpenResult.FileMissing;
             }
 
-            string normalized = trimmedRel.Normalize().Replace('/', '\\').TrimStart('\\');
-            if (normalized.Length == 0)
+            try
             {
-                return null;
+                return _startExplorer(args) ? SmbOpenResult.Opened : SmbOpenResult.SmbUnreachable;
             }
-
-            string root = _configStore.LoadConfig().WorkshopUncRoot.Trim().TrimEnd('\\');
-            if (string.IsNullOrEmpty(root) || !root.StartsWith(@"\\", StringComparison.Ordinal))
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception || ex is InvalidOperationException)
             {
-                return null;
+                _configStore.LogWarning("OpenVerifiedAsync could not start Explorer.");
+                return SmbOpenResult.SmbUnreachable;
             }
-            return $"{root}\\{normalized}";
         }
+
+        public string? BuildUncPath(string? relPath) =>
+            BuildUncPathUnderRoot(_configStore.LoadConfig().WorkshopUncRoot, relPath);
 
         public static string? BuildUncPathUnderRoot(string? rootUnc, string? relPath)
         {
@@ -92,29 +153,32 @@ namespace PrintWork.Core.Services
             {
                 return null;
             }
-
-            string trimmedRel = relPath!.Trim();
-            if (trimmedRel.StartsWith("\\", StringComparison.Ordinal) ||
-                trimmedRel.StartsWith("/", StringComparison.Ordinal) ||
-                trimmedRel.Contains("..") ||
-                trimmedRel.Contains(":") ||
-                trimmedRel.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
-            {
-                return null;
-            }
-
-            string normalized = trimmedRel.Normalize().Replace('/', '\\').TrimStart('\\');
-            if (normalized.Length == 0)
-            {
-                return null;
-            }
-
             string root = rootUnc!.Trim().TrimEnd('\\');
-            if (string.IsNullOrEmpty(root) || !root.StartsWith(@"\\", StringComparison.Ordinal))
+            return root.StartsWith(@"\\", StringComparison.Ordinal)
+                ? CanonicalFileUnderRoot(root, relPath!.Trim().Normalize().Replace('/', '\\'))
+                : null;
+        }
+
+        /// <summary>root\relative after Path.GetFullPath when the relative part passes the file rules and stays canonical under root; else null.</summary>
+        internal static string? CanonicalFileUnderRoot(string root, string relative)
+        {
+            if (!DropzonePathResolver.IsAllowedRelativeFile(relative.Split('\\')))
             {
                 return null;
             }
-            return $"{root}\\{normalized}";
+            try
+            {
+                // GetFullPath folds dot segments, trailing dots and spaces: any difference means the input was not canonical.
+                string full = Path.GetFullPath(root + "\\" + relative);
+                return string.Equals(full, Path.GetFullPath(root).TrimEnd('\\') + "\\" + relative, StringComparison.Ordinal)
+                    ? full
+                    : null;
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException ||
+                ex is PathTooLongException || ex is SecurityException)
+            {
+                return null;
+            }
         }
 
         public async Task<SmbDiscoveryResult> DiscoverSharesAsync(TrustedEndpoint? endpoint, CancellationToken ct = default)
@@ -126,10 +190,41 @@ namespace PrintWork.Core.Services
                 return new SmbDiscoveryResult();
             }
 
-            string? unc = ReadApprovedShare(endpoint!, office);
+            if (workshop)
+            {
+                return new SmbDiscoveryResult(workshopUncRoot: await VerifyShareAsync(
+                    ReadApprovedShare(endpoint!, WorkshopProductionValue, "SanXuat"), ct));
+            }
+
+            Task<string?> dropzone = VerifyShareAsync(ReadApprovedShare(endpoint!, OfficeDropzoneValue, "XuatFile"), ct);
+            Task<string?> production = VerifyShareAsync(ReadApprovedShare(endpoint!, OfficeProductionValue, "SanXuat"), ct);
+            return new SmbDiscoveryResult(officeDropzoneUncRoot: await dropzone, officeSanXuatUncRoot: await production);
+        }
+
+        // GPO value names under HKLM\SOFTWARE\Policies\PrintWork\SmbShares\<deployment-id>.
+        internal const string OfficeDropzoneValue = "OfficeDropzone";
+        internal const string OfficeProductionValue = "OfficeProduction";
+        internal const string WorkshopProductionValue = "WorkshopProduction";
+
+        /// <summary>GPO-approved share roots of every deployment these endpoints serve.</summary>
+        public static IReadOnlyCollection<string> ApprovedShareRoots(IEnumerable<TrustedEndpoint> endpoints) => endpoints
+            .Where(e => e.ExpectedDeploymentId != Guid.Empty)
+            .GroupBy(e => e.ExpectedDeploymentId)
+            .Select(g => g.First())
+            .SelectMany(e => new[]
+            {
+                ReadApprovedShare(e, OfficeDropzoneValue, "XuatFile"),
+                ReadApprovedShare(e, OfficeProductionValue, "SanXuat"),
+                ReadApprovedShare(e, WorkshopProductionValue, "SanXuat"),
+            })
+            .OfType<string>()
+            .ToList();
+
+        private static async Task<string?> VerifyShareAsync(string? unc, CancellationToken ct)
+        {
             if (unc is null)
             {
-                return new SmbDiscoveryResult();
+                return null;
             }
 
             bool? verified = await ProbeWithinBudgetAsync(async token =>
@@ -144,20 +239,16 @@ namespace PrintWork.Core.Services
                 token.ThrowIfCancellationRequested();
                 return Directory.Exists(unc);
             }, ProbeBudget, ct);
-            if (verified != true)
-            {
-                return new SmbDiscoveryResult();
-            }
-
-            return office ? new SmbDiscoveryResult(officeDropzoneUncRoot: unc) :
-                new SmbDiscoveryResult(workshopUncRoot: unc);
+            return verified == true ? unc : null;
         }
 
         public async Task<IReadOnlyCollection<string>> FindReadyWorkshopFilesAsync(
             IReadOnlyCollection<string> relativePaths, CancellationToken ct)
         {
             TrustedEndpoint? endpoint = _activeEndpoint?.Invoke();
-            string? unc = endpoint?.Origin.Host == "192.168.1.10" ? ReadApprovedShare(endpoint, office: false) : null;
+            string? unc = endpoint?.Origin.Host == "192.168.1.10"
+                ? ReadApprovedShare(endpoint, WorkshopProductionValue, "SanXuat")
+                : null;
             if (unc is null || relativePaths.Count == 0)
             {
                 return Array.Empty<string>();
@@ -196,13 +287,18 @@ namespace PrintWork.Core.Services
             }
 
             TrustedEndpoint? endpoint = _activeEndpoint?.Invoke();
-            string? unc = endpoint?.Origin.Host == "192.168.1.10" ? ReadApprovedShare(endpoint, office: false) : null;
+            string? unc = endpoint?.Origin.Host == "192.168.1.10"
+                ? ReadApprovedShare(endpoint, WorkshopProductionValue, "SanXuat")
+                : null;
             if (unc is null)
             {
                 return LocalSmbCheckResult.Unverified;
             }
 
-            string path = unc + "\\" + relPath!.Trim().Normalize().Replace('/', '\\');
+            if (BuildUncPathUnderRoot(unc, relPath) is not string path)
+            {
+                return LocalSmbCheckResult.InvalidPath;
+            }
             TimeSpan effectiveBudget = timeout.HasValue && timeout.Value < ProbeBudget ? timeout.Value : ProbeBudget;
             bool? exists = await ProbeWithinBudgetAsync(_ => Task.FromResult(File.Exists(path)), effectiveBudget, ct);
             if (!exists.HasValue)
@@ -281,7 +377,7 @@ namespace PrintWork.Core.Services
             }
         }
 
-        private static string? ReadApprovedShare(TrustedEndpoint endpoint, bool office)
+        private static string? ReadApprovedShare(TrustedEndpoint endpoint, string value, string share)
         {
             const string policyPath = @"SOFTWARE\Policies\PrintWork\SmbShares";
             const string hardenedPath = @"SOFTWARE\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths";
@@ -302,30 +398,29 @@ namespace PrintWork.Core.Services
                     return null;
                 }
 
-                string value = office ? "OfficeDropzone" : "WorkshopProduction";
-                string share = office ? "XuatFile" : "SanXuat";
-                if (!(policy.GetValue(value) is string configured) || !TryGetHardenedShare(configured, share, out string root))
-                {
-                    return null;
-                }
-
-                string? security = hardening.GetValue(root) as string;
-                if (security is null)
-                {
-                    return null;
-                }
-
-                string[] rules = security.Split(',').Select(part => part.Trim()).ToArray();
-                bool authenticated = rules.Count(rule => rule.StartsWith("RequireMutualAuthentication=", StringComparison.OrdinalIgnoreCase)) == 1 &&
-                    rules.Contains("RequireMutualAuthentication=1", StringComparer.OrdinalIgnoreCase);
-                bool signed = rules.Count(rule => rule.StartsWith("RequireIntegrity=", StringComparison.OrdinalIgnoreCase)) == 1 &&
-                    rules.Contains("RequireIntegrity=1", StringComparer.OrdinalIgnoreCase);
-                return authenticated && signed ? root : null;
+                return ValidateHardenedShare(policy.GetValue(value) as string, share, root => hardening.GetValue(root) as string);
             }
             catch (Exception ex) when (ex is IOException || ex is SecurityException || ex is UnauthorizedAccessException)
             {
                 return null;
             }
+        }
+
+        /// <summary>Accepts a GPO share only as a DNS-named \\host\share root with mutual auth and integrity hardening.</summary>
+        internal static string? ValidateHardenedShare(string? configured, string expectedShare, Func<string, string?> hardenedRule)
+        {
+            if (configured is null || !TryGetHardenedShare(configured, expectedShare, out string root) ||
+                hardenedRule(root) is not string security)
+            {
+                return null;
+            }
+
+            string[] rules = security.Split(',').Select(part => part.Trim()).ToArray();
+            bool authenticated = rules.Count(rule => rule.StartsWith("RequireMutualAuthentication=", StringComparison.OrdinalIgnoreCase)) == 1 &&
+                rules.Contains("RequireMutualAuthentication=1", StringComparer.OrdinalIgnoreCase);
+            bool signed = rules.Count(rule => rule.StartsWith("RequireIntegrity=", StringComparison.OrdinalIgnoreCase)) == 1 &&
+                rules.Contains("RequireIntegrity=1", StringComparer.OrdinalIgnoreCase);
+            return authenticated && signed ? root : null;
         }
 
         private static bool TryGetHardenedShare(string configured, string expectedShare, out string root)

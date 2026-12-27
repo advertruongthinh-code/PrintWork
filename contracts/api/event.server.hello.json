@@ -1,0 +1,8 @@
+{
+  "event": "server.hello",
+  "response": {
+    "latest_version": "string",
+    "min_supported_version": "string",
+    "type": "string"
+  }
+}

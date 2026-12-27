@@ -1,0 +1,145 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using PrintWork.Core.Contracts;
+using PrintWork.Core.Services;
+using Xunit;
+
+namespace PrintWork.Core.Tests
+{
+    public sealed class OfflineOutboxServiceTests
+    {
+        private static readonly Guid Deployment = Guid.Parse("77dd6a1d-342f-4ae7-a534-b27334063f13");
+        private static readonly Guid OtherDeployment = Guid.Parse("fb96629e-184d-49ab-ac56-52d26d921e54");
+
+        private static OfflineOutboxItem Item(string op, long orderId, long queuedAt) => new()
+        {
+            ClientOpId = op,
+            Username = "in01",
+            OrderId = orderId,
+            QueuedAtMs = queuedAt,
+        };
+
+        [Fact]
+        public void EnqueueKeepsOrderSkipsDuplicateOpIdsAndKeepsPreviousCopyAsBackup()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var outbox = new OfflineOutboxService(store, Deployment, "IN01");
+
+            Assert.True(outbox.TryEnqueue(new[] { Item("op-b", 2, 20) }));
+            Assert.True(outbox.TryEnqueue(new[] { Item("op-a", 1, 10), Item("op-b", 2, 20) }));
+
+            var reloaded = new OfflineOutboxService(store, Deployment, "in01");
+            Assert.Equal(OutboxStorageState.Ready, reloaded.StorageState);
+            Assert.Equal(new[] { "op-a", "op-b" }, reloaded.PendingInOrder().Select(i => i.ClientOpId));
+            string path = store.GetOfflineOutboxPath(Deployment, "in01");
+            Assert.Single(LocalConfigStore.DecodeOfflineOutbox(File.ReadAllBytes(path + ".bak"))!);
+            Assert.Empty(new OfflineOutboxService(store, OtherDeployment, "in01").Snapshot());
+            Assert.Empty(new OfflineOutboxService(store, Deployment, "in02").Snapshot());
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("[{\"client_op_id\":\"op-a\",\"order_id\":")]
+        [InlineData("null")]
+        public void UnreadableFileIsMovedAsideAndBackupIsRestored(string broken)
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var outbox = new OfflineOutboxService(store, Deployment, "in01");
+            outbox.TryEnqueue(new[] { Item("op-a", 1, 10) });
+            outbox.TryEnqueue(new[] { Item("op-b", 2, 20) });
+            string path = store.GetOfflineOutboxPath(Deployment, "in01");
+            File.WriteAllText(path, broken);
+
+            var recovered = new OfflineOutboxService(store, Deployment, "in01");
+
+            Assert.Equal(OutboxStorageState.RecoveredFromBackup, recovered.StorageState);
+            Assert.Equal("op-a", Assert.Single(recovered.Snapshot()).ClientOpId);
+            Assert.Single(Directory.GetFiles(tmp.Path, Path.GetFileName(path) + ".corrupt-*"));
+            Assert.Equal(OutboxStorageState.Ready, new OfflineOutboxService(store, Deployment, "in01").StorageState);
+        }
+
+        [Fact]
+        public void UnreadableFileWithoutUsableBackupLocksNewEntriesForThatScopeOnly()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            string path = store.GetOfflineOutboxPath(Deployment, "in01");
+            File.WriteAllText(path, "[{\"client_op_id\":");
+            File.WriteAllText(path + ".bak", "{");
+
+            var locked = new OfflineOutboxService(store, Deployment, "in01");
+
+            Assert.True(locked.IsLocked);
+            Assert.False(locked.CanSend);
+            Assert.False(locked.TryEnqueue(new[] { Item("op-a", 1, 10) }));
+            Assert.Throws<InvalidOperationException>(() => locked.Commit(new List<OfflineOutboxItem>()));
+            Assert.False(File.Exists(path));
+            Assert.Equal("{", File.ReadAllText(path + ".bak"));
+            Assert.True(new OfflineOutboxService(store, OtherDeployment, "in01").TryEnqueue(new[] { Item("op-x", 9, 1) }));
+        }
+
+        [Fact]
+        public void LeftoverTempFileFromInterruptedWriteDoesNotHideTheLastGoodQueue()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            new OfflineOutboxService(store, Deployment, "in01").TryEnqueue(new[] { Item("op-a", 1, 10) });
+            string path = store.GetOfflineOutboxPath(Deployment, "in01");
+            File.WriteAllText(path + ".tmp." + Guid.NewGuid().ToString("N"), "[{\"client_op_id\":\"op-");
+
+            var reloaded = new OfflineOutboxService(store, Deployment, "in01");
+
+            Assert.Equal(OutboxStorageState.Ready, reloaded.StorageState);
+            Assert.Equal("op-a", Assert.Single(reloaded.Snapshot()).ClientOpId);
+        }
+
+        [Fact]
+        public void SuspendedQueueResumesOnlyForTheSameAccountAndDeployment()
+        {
+            using var tmp = new TempDirScope();
+            var outbox = new OfflineOutboxService(new LocalConfigStore(tmp.Path), Deployment, "in01");
+
+            outbox.Suspend();
+            Assert.False(outbox.CanSend);
+            Assert.False(outbox.Resume(Deployment, "in02"));
+            Assert.False(outbox.Resume(OtherDeployment, "in01"));
+            Assert.False(outbox.CanSend);
+            Assert.True(outbox.Resume(Deployment, " IN01 "));
+            Assert.True(outbox.CanSend);
+        }
+
+        [Fact]
+        public void ApplyResponseRemovesSyncedMarksRejectedAndKeepsTransientFailures()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var outbox = new OfflineOutboxService(store, Deployment, "in01");
+            outbox.TryEnqueue(new[] { Item("op-a", 1, 10), Item("op-b", 2, 20), Item("op-c", 3, 30) });
+            List<OfflineOutboxItem> chunk = outbox.PendingInOrder();
+            BatchCompleteItemsRequest request = OfflineOutboxService.BuildRequest(chunk);
+            Assert.Equal(new[] { "op-a", "op-b", "op-c" }, request.Items.Select(i => i.ClientOpId));
+
+            OutboxApplyResult result = outbox.ApplyResponse(chunk, new BatchOrderResponse
+            {
+                Succeeded = new List<BatchOrderSucceeded> { new() { Id = 1, ClientOpId = "op-a" } },
+                Failed = new List<BatchOrderFailed>
+                {
+                    new() { Id = 2, ClientOpId = "op-b", StatusCode = 409, ErrorCode = "revision_conflict" },
+                    new() { Id = 3, ClientOpId = "op-c", StatusCode = 500, ErrorCode = "internal_error" },
+                },
+            }, fail => "conflict:" + fail.ErrorCode);
+
+            Assert.Equal(new[] { 1L }, result.SyncedOrderIds);
+            Assert.Equal(2L, Assert.Single(result.Conflicts).OrderId);
+            List<OfflineOutboxItem> stored = new OfflineOutboxService(store, Deployment, "in01").Snapshot();
+            Assert.Equal(new[] { "op-b", "op-c" }, stored.Select(i => i.ClientOpId));
+            Assert.Equal(OfflineOutboxItem.SyncStateConflict, stored[0].SyncState);
+            Assert.Equal("conflict:revision_conflict", stored[0].LastError);
+            Assert.Equal(OfflineOutboxItem.SyncStatePending, stored[1].SyncState);
+        }
+    }
+}

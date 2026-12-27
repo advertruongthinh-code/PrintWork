@@ -59,6 +59,12 @@ pub struct ReportSnapshotItem {
     pub done_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_network_zone: Option<NetworkZone>,
+    /// Live rows only: a closed report does not store it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_version: Option<i32>,
+    /// Live rows only: outer `None` leaves the field out, inner `None` sends null as the order payload does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_delivery_at: Option<Option<i64>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -353,9 +359,13 @@ fn insert_monthly_report_tx(
     tx: &Transaction<'_>,
     year_month: &str,
     closed_by: Option<(&str, &str, NetworkZone)>,
-    items: Vec<ReportSnapshotItem>,
+    mut items: Vec<ReportSnapshotItem>,
     now: i64,
 ) -> Result<MonthlyReportDetail, AppError> {
+    for item in &mut items {
+        item.file_version = None;
+        item.expected_delivery_at = None;
+    }
     let (kind, username, display_name, zone) = match closed_by {
         Some((username, display_name, zone)) => ("manual", username, display_name, Some(zone)),
         None => ("auto", SYSTEM_USERNAME, SYSTEM_DISPLAY_NAME, None),
@@ -498,7 +508,8 @@ fn query_done_rows_in_range(
                 ), ''),
                 COALESCE(o.width_mm, 0), COALESCE(o.height_mm, 0),
                 COALESCE(o.quantity, 0), COALESCE(o.area_mm2, 0),
-                o.done_at, o.last_network_zone
+                o.done_at, o.last_network_zone,
+                o.file_version, o.expected_delivery_at
          FROM orders o
          LEFT JOIN printers p ON p.id = o.printer_id
          LEFT JOIN materials m ON m.id = o.material_id
@@ -529,6 +540,8 @@ fn query_done_rows_in_range(
                 area_mm2: row.get(14)?,
                 done_at: row.get(15)?,
                 last_network_zone: zone_str.as_deref().and_then(|s| NetworkZone::parse(s).ok()),
+                file_version: Some(row.get(17)?),
+                expected_delivery_at: Some(row.get(18)?),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

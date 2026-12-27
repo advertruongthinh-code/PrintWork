@@ -5,6 +5,7 @@ using MahApps.Metro.IconPacks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
 using PrintWork.Desktop.Resources;
+using PrintWork.Desktop.Services;
 
 namespace PrintWork.Desktop.Views
 {
@@ -12,6 +13,7 @@ namespace PrintWork.Desktop.Views
     {
         private readonly ApiClient _apiClient;
         private readonly UpdateService _updateService;
+        private readonly LocalConfigStore _configStore;
         private readonly Action _exitForInstaller;
         private readonly bool _isMandatory;
         private readonly Action<ReleaseManifestResponse?>? _onMandatoryUpdateRequired;
@@ -21,20 +23,24 @@ namespace PrintWork.Desktop.Views
         public UpdateGateWindow(
             ApiClient apiClient,
             UpdateService updateService,
+            LocalConfigStore configStore,
             ReleaseManifestResponse? preloadedManifest,
             Action exitForInstaller,
             bool isMandatory = true,
-            Action<ReleaseManifestResponse?>? onMandatoryUpdateRequired = null)
+            Action<ReleaseManifestResponse?>? onMandatoryUpdateRequired = null,
+            string? failureKey = null)
         {
             InitializeComponent();
             _apiClient = apiClient;
             _updateService = updateService;
+            _configStore = configStore;
             _manifest = preloadedManifest;
             _exitForInstaller = exitForInstaller;
             _isMandatory = isMandatory;
             _onMandatoryUpdateRequired = onMandatoryUpdateRequired;
 
             CurrentVerText.Text = apiClient.ClientVersion;
+            StatusText.Text = failureKey is null ? string.Empty : DesktopLocalizationProvider.Instance.Get(failureKey);
             if (!_isMandatory)
             {
                 ApplyOptionalModeChrome();
@@ -141,7 +147,9 @@ namespace PrintWork.Desktop.Views
 
             try
             {
-                (bool ok, string? errorKey) = await _updateService.DownloadVerifyAndLaunchInstallerAsync(
+                (bool ok, string? errorKey) = await PortableUpdateHandoff.StartAsync(
+                    _updateService,
+                    _configStore,
                     _manifest,
                     _exitForInstaller,
                     progress,

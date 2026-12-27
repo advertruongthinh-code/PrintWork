@@ -912,6 +912,46 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.DoesNotContain(WrittenFiles.Of(ok.Ssh), f => f.Target == Home + "/data/role-mapping.json");
         }
 
+        [Theory]
+        [InlineData("7", 10, true)]
+        [InlineData("8", 10, true)]
+        [InlineData("9", 10, true)]
+        [InlineData("10", 10, true)]
+        [InlineData("11", 10, false)]
+        [InlineData("10", 11, false)]
+        [InlineData("11", 11, false)]
+        public async Task Schema_10_is_reached_from_7_to_10_and_schema_11_is_refused(string database, int package, bool accepted)
+        {
+            var rig = new Rig(maxSchema: package);
+            rig.Nas.SchemaVersion = database;
+            if (!accepted)
+            {
+                DeployerException ex = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.BackUpAsync(rig.Request, CancellationToken.None));
+                Assert.Equal(DeployerErrorCode.ManifestInvalid, ex.Code);
+                return;
+            }
+
+            DeploySnapshot snap = await rig.Ops.BackUpAsync(rig.Request, CancellationToken.None);
+            Assert.Equal(database, snap.SourceSchemaVersion?.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            await rig.Ops.WriteConfigAsync(rig.Request, snap, CancellationToken.None);
+        }
+
+        [Fact]
+        public async Task The_schema_path_is_checked_again_before_p5_writes_and_before_p6_starts()
+        {
+            var rig = new Rig(maxSchema: 10);
+            rig.Nas.SchemaVersion = "9";
+            DeploySnapshot snap = await rig.Ops.BackUpAsync(rig.Request, CancellationToken.None);
+            int before = rig.Ssh.Commands.Count;
+
+            DeployRequest older = new Rig(maxSchema: 8).Request;
+            DeployerException p5 = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.WriteConfigAsync(older, snap, CancellationToken.None));
+            DeployerException p6 = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.StartNewVersionAsync(older, CancellationToken.None));
+            Assert.Equal((DeployerErrorCode.ManifestInvalid, DeployPhase.P5), (p5.Code, p5.Phase));
+            Assert.Equal((DeployerErrorCode.ManifestInvalid, DeployPhase.P6), (p6.Code, p6.Phase));
+            Assert.DoesNotContain(rig.Ssh.Commands.Skip(before), c => c.Stdin is not null || c.Args.FirstOrDefault() == "compose");
+        }
+
         [Fact]
         public async Task Upgrade_rejects_non_null_role_mapping_json_at_p3_and_p5()
         {

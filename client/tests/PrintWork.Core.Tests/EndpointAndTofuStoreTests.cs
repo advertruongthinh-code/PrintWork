@@ -112,7 +112,7 @@ namespace PrintWork.Core.Tests
             string? observed = null;
 
             Assert.False(CertificatePinValidator.ValidateCertificate(endpoint, original, null, store,
-                (_, digest) => observed = digest));
+                (_, offer) => observed = offer.CertSha256));
             Assert.Equal(CertificatePinValidator.ComputeCertificateSha256Hex(original), observed);
             Assert.False(store.TryGetTofuPin(CertificatePinValidator.GetPinKey(endpoint.Origin), out _));
 
@@ -121,13 +121,59 @@ namespace PrintWork.Core.Tests
             Assert.False(CertificatePinValidator.ValidateCertificate(endpoint, replacement, null, store));
         }
 
-        private static X509Certificate2 CreateLanCertificate()
+        [Fact]
+        public void FirstUseTrustNeedsAnIpOrBuiltInHostAndIgnoresPinsUnderOtherNames()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            Assert.True(store.AllowsFirstUseTrust("10.1.2.3"));
+            Assert.True(store.AllowsFirstUseTrust("10.0.0.10"));
+            Assert.False(store.AllowsFirstUseTrust("nas"));
+            Assert.False(store.AllowsFirstUseTrust("nas.local"));
+            Assert.False(store.AllowsFirstUseTrust("nas.internal"));
+            Assert.Throws<ArgumentException>(() => store.SaveTofuPin("nas.local:8443", new string('A', 64)));
+
+            // A pin saved earlier under a DNS name must not block the shipped IP endpoints.
+            File.WriteAllText(store.TofuPinsPath,
+                "{\"schema_version\":1,\"pins\":{\"localhost:8443\":{\"cert_sha256\":\"" + new string('A', 64) + "\"}}}");
+            Assert.True(store.AllowsFirstUseTrust("127.0.0.1"));
+            Assert.True(store.AllowsFirstUseTrust("10.0.0.10"));
+            Assert.False(store.AllowsFirstUseTrust("localhost"));
+            Assert.False(store.AllowsFirstUseTrust("nas.local"));
+            store.SaveTofuPin("127.0.0.1:9443", new string('B', 64));
+            Assert.True(store.TryGetTofuPin("127.0.0.1:9443", out _));
+        }
+
+        [Fact]
+        public void LocalNameEndpointGetsNoFirstUseOffer()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            store.SaveUserEndpoints(new[] { new UserEndpointEntry { Id = "custom", BaseUrl = "nas.local" } });
+            var catalog = new ConfiguredEndpointCatalog(
+                TrustedEndpointCatalog.Parse("{\"catalog_version\":1,\"endpoints\":[]}"), store);
+            TrustedEndpoint endpoint = Assert.Single(catalog.Endpoints);
+            using var cert = CreateLanCertificate("nas.local");
+            bool offered = false;
+
+            Assert.False(CertificatePinValidator.ValidateCertificate(endpoint, cert, null, store, (_, _) => offered = true));
+            Assert.False(offered);
+        }
+
+        private static X509Certificate2 CreateLanCertificate(string? dnsName = null)
         {
             using var key = RSA.Create();
             key.KeySize = 2048;
             var request = new CertificateRequest("CN=lan-fixture", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             var san = new SubjectAlternativeNameBuilder();
-            san.AddIpAddress(IPAddress.Parse("10.1.2.3"));
+            if (dnsName is null)
+            {
+                san.AddIpAddress(IPAddress.Parse("10.1.2.3"));
+            }
+            else
+            {
+                san.AddDnsName(dnsName);
+            }
             request.CertificateExtensions.Add(san.Build());
             request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
                 new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, critical: false));

@@ -1,0 +1,456 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using PrintWork.Core.Contracts;
+using PrintWork.Core.Services;
+using PrintWork.Desktop.Services;
+using Xunit;
+
+namespace PrintWork.Core.Tests
+{
+    public sealed class NativeBridgeControllerTests
+    {
+        private const string Window = "0123456789abcdef0123456789abcdef";
+        private const string Document = "fedcba9876543210fedcba9876543210";
+
+        private readonly QaMockBackend _backend = new("1.0.0");
+        private DateTime _now = new(2026, 12, 25, 8, 0, 0, DateTimeKind.Utc);
+        private bool _documentAlive = true;
+        private readonly NativeBridgeController _bridge;
+
+        public NativeBridgeControllerTests()
+        {
+            _bridge = new NativeBridgeController(_backend, (_, _) => _documentAlive, () => _now);
+        }
+
+        [Theory]
+        [InlineData(@"\\10.0.0.10\SanXuat", true)]
+        [InlineData(@"\\NAS-HQ.adver-tt.local\XuatFile\", true)]
+        [InlineData(@"\\192.168.1.10\SanXuat\2026", true)]
+        [InlineData(@"\\evil.example\SanXuat", false)]
+        [InlineData(@"\\10.0.0.10@SSL\DavWWWRoot\SanXuat", false)]
+        [InlineData(@"\\10.0.0.10@443\SanXuat", false)]
+        [InlineData(@"\\10.0.0.10\DavWWWRoot", false)]
+        [InlineData(@"\\10.0.0.10", false)]
+        [InlineData(@"\\10.0.0.10\SanXuat\..\XuatFile", false)]
+        [InlineData(@"\\10.0.0.10\\SanXuat", false)]
+        [InlineData(@"\\?\UNC\10.0.0.10\SanXuat", false)]
+        [InlineData(@"C:\SanXuat", false)]
+        public void Smb_roots_must_stay_on_the_allowed_nas_hosts(string root, bool accepted)
+        {
+            var hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "10.0.0.10", "192.168.1.10", "nas-hq.adver-tt.local" };
+            Assert.Equal(accepted, CoreBridgeBackend.IsUncRoot(root, hosts));
+        }
+
+        [Fact]
+        public void Settings_accept_hosts_of_the_approved_gpo_shares_and_refuse_others()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((_, _) => new HttpResponseMessage(HttpStatusCode.NotFound)));
+            var backend = new CoreBridgeBackend(api, store, new UpdateService(api, store), () => null, () => { },
+                () => new[] { @"\\nas-hq.adver-tt.local\XuatFile" });
+            SettingsView settings = backend.GetSettings();
+            settings.ThemeMode = "light";
+
+            settings.OfficeDropzoneUncRoot = @"\\nas-hq.adver-tt.local\XuatFile";
+            Assert.Equal(settings.OfficeDropzoneUncRoot, backend.PutSettings(settings).OfficeDropzoneUncRoot);
+            settings.WorkshopUncRoot = @"\\unknown.adver-tt.local\SanXuat";
+            Assert.Equal("validation_failed", Assert.Throws<BridgeException>(() => backend.PutSettings(settings)).Code);
+            Assert.NotEqual(settings.WorkshopUncRoot, store.LoadConfig().WorkshopUncRoot);
+        }
+
+        [Fact]
+        public async Task Built_in_server_names_are_shown_with_accents_and_saved_back_unchanged()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var catalog = new ConfiguredEndpointCatalog(TrustedEndpointCatalog.Parse("{\"catalog_version\":1,\"endpoints\":[]}"), store);
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((_, _) => new HttpResponseMessage(HttpStatusCode.NotFound)), catalog);
+            var backend = new CoreBridgeBackend(api, store, new UpdateService(api, store), () => null, () => { }, () => new string[0]);
+            string[] stored = store.LoadUserEndpoints().Select(e => e.Label).ToArray();
+
+            RoutesView shown = await backend.GetRoutesAsync(CancellationToken.None);
+            string office = PrintWork.Desktop.Resources.DesktopLocalizationProvider.Instance.Get(LocalizationKeys.SettingsEndpointOffice) + " (10.0.0.10)";
+            Assert.Equal(office, shown.Routes.Single(r => r.EndpointId == "lan-office").Label);
+            Assert.DoesNotContain(shown.Routes, r => stored.Contains(r.Label));
+
+            List<RouteEdit> edits = shown.Routes.Select(r => new RouteEdit { EndpointId = r.EndpointId, Label = r.Label, Origin = r.Origin }).ToList();
+            shown = await backend.PutRoutesAsync(shown.Revision, edits, CancellationToken.None);
+            Assert.Equal(stored, store.LoadUserEndpoints().Select(e => e.Label));
+
+            edits[0].Label = "NAS moi";
+            shown = await backend.PutRoutesAsync(shown.Revision, edits, CancellationToken.None);
+            Assert.Equal("NAS moi", store.LoadUserEndpoints()[0].Label);
+            Assert.Equal("NAS moi", shown.Routes[0].Label);
+        }
+
+        [Fact]
+        public async Task First_login_on_office_lan_walks_certificate_deployment_then_credentials()
+        {
+            JsonElement probe = await LoginStepAsync(new { step = "probe", endpoint_id = "lan-office" }, 200);
+            Assert.Equal("pending_lan_cert", probe.GetProperty("status").GetString());
+            Assert.Equal(30000, probe.GetProperty("expires_in_ms").GetInt64());
+            JsonElement cert = probe.GetProperty("certificate");
+            Assert.Equal(64, cert.GetProperty("fingerprint").GetString()!.Length);
+            foreach (string field in new[] { "subject", "issuer", "not_before", "not_after" })
+            {
+                Assert.False(string.IsNullOrEmpty(cert.GetProperty(field).GetString()), field);
+            }
+            Assert.Equal(JsonValueKind.Null, cert.GetProperty("previous_fingerprint").ValueKind);
+
+            JsonElement deployment = await LoginStepAsync(new
+            {
+                step = "confirm_lan_cert", endpoint_id = "lan-office", offer_id = probe.GetProperty("offer_id").GetString(), accept = true,
+            }, 200);
+            Assert.Equal("pending_deployment_confirm", deployment.GetProperty("status").GetString());
+            Assert.True(Guid.TryParse(deployment.GetProperty("deployment_id").GetString(), out _));
+
+            JsonElement ready = await LoginStepAsync(new
+            {
+                step = "confirm_deployment", endpoint_id = "lan-office", offer_id = deployment.GetProperty("offer_id").GetString(), accept = true,
+            }, 200);
+            Assert.Equal("ready", ready.GetProperty("status").GetString());
+
+            JsonElement auth = await LoginStepAsync(new
+            {
+                step = "credentials", endpoint_id = "lan-office", offer_id = ready.GetProperty("offer_id").GetString(),
+                username = "qa.office", password = "secret", remember = false,
+            }, 200);
+            Assert.Equal("authenticated", auth.GetProperty("status").GetString());
+            Assert.Equal("coordinator", auth.GetProperty("user").GetProperty("role").GetString());
+        }
+
+        [Fact]
+        public async Task Offer_is_single_use()
+        {
+            string offer = await ReadyOfferAsync();
+            var credentials = new { step = "credentials", endpoint_id = "public-tunnel", offer_id = offer, username = "qa.office", password = "x", remember = false };
+            await LoginStepAsync(credentials, 200);
+            JsonElement replay = await LoginStepAsync(credentials, 409);
+            Assert.Equal("stale_offer", replay.GetProperty("error_code").GetString());
+        }
+
+        [Fact]
+        public async Task Expired_offer_restarts_at_probe()
+        {
+            string offer = await ReadyOfferAsync();
+            _now += NativeBridgeController.OfferLifetime + TimeSpan.FromSeconds(1);
+            await LoginStepAsync(new { step = "credentials", endpoint_id = "public-tunnel", offer_id = offer, username = "qa.office", password = "x", remember = false }, 409);
+        }
+
+        [Fact]
+        public async Task Offer_from_another_document_or_route_is_stale()
+        {
+            string offer = await ReadyOfferAsync();
+            var credentials = new { step = "credentials", endpoint_id = "public-tunnel", offer_id = offer, username = "qa.office", password = "x", remember = false };
+            await SendAsync("POST", "/local/api/auth/login", credentials, 409, document: "00000000000000000000000000000000");
+
+            string second = await ReadyOfferAsync();
+            await LoginStepAsync(new { step = "credentials", endpoint_id = "lan-office", offer_id = second, username = "qa.office", password = "x", remember = false }, 409);
+
+            string third = await ReadyOfferAsync();
+            _documentAlive = false;
+            await LoginStepAsync(new { step = "credentials", endpoint_id = "public-tunnel", offer_id = third, username = "qa.office", password = "x", remember = false }, 409);
+        }
+
+        [Fact]
+        public async Task Fields_of_another_step_or_missing_fields_are_rejected()
+        {
+            await LoginStepAsync(new { step = "probe", endpoint_id = "public-tunnel", password = "leak" }, 400);
+            await LoginStepAsync(new { step = "probe" }, 400);
+            await LoginStepAsync(new { step = "credentials", endpoint_id = "public-tunnel", offer_id = "x", username = "a", password = "b" }, 400);
+            await LoginStepAsync(new { step = "teleport", endpoint_id = "public-tunnel" }, 400);
+            await LoginStepAsync(new { step = "confirm_lan_cert", endpoint_id = "lan-office", offer_id = "x", accept = "yes" }, 400);
+        }
+
+        [Fact]
+        public async Task Declining_a_confirmation_cancels_without_trusting()
+        {
+            JsonElement probe = await LoginStepAsync(new { step = "probe", endpoint_id = "lan-office" }, 200);
+            JsonElement cancelled = await LoginStepAsync(new
+            {
+                step = "confirm_lan_cert", endpoint_id = "lan-office", offer_id = probe.GetProperty("offer_id").GetString(), accept = false,
+            }, 200);
+            Assert.Equal("cancelled", cancelled.GetProperty("status").GetString());
+            JsonElement again = await LoginStepAsync(new { step = "probe", endpoint_id = "lan-office" }, 200);
+            Assert.Equal("pending_lan_cert", again.GetProperty("status").GetString());
+        }
+
+        [Fact]
+        public async Task Server_error_codes_pass_through_unchanged()
+        {
+            string offer = await ReadyOfferAsync();
+            JsonElement zone = await LoginStepAsync(new
+            {
+                step = "credentials", endpoint_id = "public-tunnel", offer_id = offer, username = "qa.workshop", password = "x", remember = false,
+            }, 403);
+            Assert.Equal("network_zone_forbidden", zone.GetProperty("error_code").GetString());
+            Assert.Equal("Err_network_zone_forbidden", zone.GetProperty("message").GetString());
+        }
+
+        [Fact]
+        public async Task Routes_put_checks_revision_and_drops_pending_offers()
+        {
+            JsonElement routes = await SendAsync("GET", "/local/api/routes", null, 200);
+            string revision = routes.GetProperty("revision").GetString()!;
+            Assert.Equal(3, routes.GetProperty("routes").GetArrayLength());
+            Assert.True(routes.GetProperty("routes")[2].GetProperty("hidden").GetBoolean());
+
+            string offer = await ReadyOfferAsync();
+            var body = new
+            {
+                expected_revision = revision,
+                routes = new[]
+                {
+                    new { endpoint_id = "public-tunnel", label = "Remote", origin = "https://pw.truongthinhads.vn" },
+                    new { endpoint_id = "lan-office", label = "Office", origin = "https://10.0.0.10:8443" },
+                    new { endpoint_id = "lan-workshop", label = "Workshop", origin = "https://192.168.1.10:8443" },
+                },
+            };
+            JsonElement saved = await SendAsync("PUT", "/local/api/routes", body, 200);
+            Assert.Equal("public-tunnel", saved.GetProperty("routes")[0].GetProperty("endpoint_id").GetString());
+            JsonElement stale = await SendAsync("PUT", "/local/api/routes", body, 409);
+            Assert.Equal("stale_routes", stale.GetProperty("error_code").GetString());
+            await LoginStepAsync(new { step = "credentials", endpoint_id = "public-tunnel", offer_id = offer, username = "qa.office", password = "x", remember = false }, 409);
+        }
+
+        [Fact]
+        public async Task Qa_mock_adds_renames_and_deletes_servers_like_core()
+        {
+            string revision = (await SendAsync("GET", "/local/api/routes", null, 200)).GetProperty("revision").GetString()!;
+            var added = new { endpoint_id = "custom-1", label = "New", origin = "https://new.adver-tt.local:8443" };
+            var office = new { endpoint_id = "lan-office", label = "Office 2", origin = "https://10.0.0.10:8443" };
+
+            JsonElement saved = await SendAsync("PUT", "/local/api/routes", new { expected_revision = revision, routes = new[] { added, office } }, 200);
+
+            JsonElement read = await SendAsync("GET", "/local/api/routes", null, 200);
+            Assert.Equal(new[] { "custom-1:New", "lan-office:Office 2" }, read.GetProperty("routes").EnumerateArray()
+                .Select(r => r.GetProperty("endpoint_id").GetString() + ":" + r.GetProperty("label").GetString()));
+            revision = saved.GetProperty("revision").GetString()!;
+            await SendAsync("PUT", "/local/api/routes", new { expected_revision = revision, routes = new[] { added, added } }, 400);
+            await SendAsync("PUT", "/local/api/routes", new { expected_revision = revision, routes = new[] { added }.Take(0) }, 400);
+        }
+
+        [Fact]
+        public async Task Settings_round_trip_three_unc_roots_and_reject_bad_theme()
+        {
+            JsonElement settings = await SendAsync("GET", "/local/api/settings", null, 200);
+            Assert.Equal(@"\\10.0.0.10\SanXuat", settings.GetProperty("office_sanxuat_unc_root").GetString());
+            var update = new
+            {
+                workshop_unc_root = @"\\192.168.1.10\SanXuat",
+                office_dropzone_unc_root = @"\\10.0.0.10\XuatFile",
+                office_sanxuat_unc_root = @"\\10.0.0.10\SanXuat",
+                theme_mode = "dark",
+            };
+            Assert.Equal("dark", (await SendAsync("PUT", "/local/api/settings", update, 200)).GetProperty("theme_mode").GetString());
+            await SendAsync("PUT", "/local/api/settings", new
+            {
+                update.workshop_unc_root, update.office_dropzone_unc_root, update.office_sanxuat_unc_root, theme_mode = "neon",
+            }, 400);
+        }
+
+        [Fact]
+        public async Task Unknown_path_is_404_and_wrong_method_is_405()
+        {
+            await SendAsync("GET", "/local/api/nope", null, 404);
+            await SendAsync("DELETE", "/local/api/routes", null, 405);
+        }
+
+        [Fact]
+        public async Task Update_lock_allows_only_the_update_view()
+        {
+            var locked = new NativeBridgeController(new LockedBackend(_backend), (_, _) => true);
+            LocalResponse blocked = await locked.HandleAsync(Request("GET", "/local/api/routes", null, Document), CancellationToken.None);
+            Assert.Equal(426, blocked.Status);
+            LocalResponse status = await locked.HandleAsync(Request("GET", "/local/api/update/status", null, Document), CancellationToken.None);
+            Assert.Equal(200, status.Status);
+        }
+
+        [Theory]
+        [InlineData(new string[0], true)]
+        [InlineData(new[] { "--minimized" }, true)]
+        [InlineData(new[] { "--webui" }, true)]
+        [InlineData(new[] { "--qa", "--mock", "--headless", "--qa-scenario=office-2000" }, true)]
+        [InlineData(new[] { "--ui-smoke", "out" }, true)]
+        [InlineData(new[] { "--webui", "--legacy-wpf" }, false)]
+        [InlineData(new[] { "--mock" }, false)]
+        [InlineData(new[] { "--headless" }, false)]
+        [InlineData(new[] { "--qa-actor=coordinator" }, false)]
+        [InlineData(new[] { "--qa", "--qa-scenario=office-2000" }, false)]
+        [InlineData(new[] { "--ui-smoke", "out", "--qa" }, false)]
+        [InlineData(new[] { "--qa", "--mock", "--minimized", "--headless" }, false)]
+        [InlineData(new[] { "--apply-portable-update", "--run-id", "0123456789abcdef0123456789abcdef", "--pipe-in", "1", "--pipe-out", "2", "--webui" }, false)]
+        [InlineData(new[] { "--apply-portable-update", "--run-id", "../../etc", "--pipe-in", "1", "--pipe-out", "2" }, false)]
+        [InlineData(new[] { "--apply-portable-update", "--run-id", "0123456789abcdef0123456789abcdef", "--pipe-in", "1", "--pipe-out", "2" }, true)]
+        [InlineData(new[] { "--minimized", "--minimized" }, false)]
+        [InlineData(new[] { "--target", "C:\\" }, false)]
+        public void Startup_flags_follow_the_exit_code_2_rules(string[] args, bool valid)
+        {
+            Assert.Equal(valid, StartupOptions.TryParse(args, out _, out string error));
+            Assert.Equal(valid, error.Length == 0);
+        }
+
+        [Fact]
+        public void Web_ui_is_opt_in_until_the_3a_gate()
+        {
+            Assert.Equal(UiSurface.Wpf, HostWindowManager.DefaultUiSurface);
+            Assert.True(StartupOptions.TryParse(new[] { "--webui" }, out StartupOptions web, out _));
+            Assert.Equal(UiSurface.Web, web.Surface);
+            Assert.True(StartupOptions.TryParse(new string[0], out StartupOptions plain, out _));
+            Assert.Equal(UiSurface.Wpf, plain.Surface);
+            Assert.True(HostWindowManager.IsWin7(new Version(6, 1, 7601)));
+            Assert.False(HostWindowManager.IsWin7(new Version(6, 2, 9200)));
+        }
+
+        [Fact]
+        public async Task WebView2_failing_after_the_window_opened_reports_a_failure_not_a_close_by_the_user()
+        {
+            using var tmp = new TempDirScope();
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            using var windows = new HostWindowManager(host, new LocalConfigStore(tmp.Path), devTools: false);
+            var failures = new List<string>();
+            int closedByUser = 0;
+            windows.WebWindowFailed += failures.Add;
+            windows.WebWindowClosedByUser += () => closedByUser++;
+            using var form = new System.Windows.Forms.Form(); // never shown
+            var browser = new TaskCompletionSource<bool>();
+
+            Task run = windows.RunWindow(form, host.RegisterWindow(), () => browser.Task);
+            Assert.Empty(failures);
+            browser.SetException(new System.Runtime.InteropServices.COMException("browser gone"));
+            await run;
+
+            Assert.Equal(new[] { LocalizationKeys.HostWebView2Failed }, failures);
+            Assert.Equal(0, closedByUser);
+            Assert.True(form.IsDisposed);
+
+            // A window the program closed first stays silent.
+            using var second = new System.Windows.Forms.Form();
+            var late = new TaskCompletionSource<bool>();
+            run = windows.RunWindow(second, host.RegisterWindow(), () => late.Task);
+            windows.Close();
+            late.SetException(new System.Runtime.InteropServices.COMException("closed"));
+            await run;
+            Assert.Single(failures);
+        }
+
+        [Theory]
+        [InlineData("\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --single-argument %1", @"C:\Program Files\Google\Chrome\Application\chrome.exe")]
+        [InlineData(@"C:\CocCoc\browser.exe -- ""%1""", @"C:\CocCoc\browser.exe")]
+        [InlineData("\"C:\\x\\chrome.exe", null)]
+        [InlineData("rundll32.dll,OpenURL %1", null)]
+        [InlineData(null, null)]
+        public void Default_browser_command_yields_only_the_executable(string? command, string? exe)
+        {
+            Assert.Equal(exe, HostWindowManager.ExeFromCommand(command));
+        }
+
+        [Fact]
+        public void Default_browser_needs_the_chromium_version_folder()
+        {
+            using var tmp = new TempDirScope();
+            string exe = System.IO.Path.Combine(tmp.Path, "browser.exe");
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(tmp.Path, "109.0.5414.120"));
+            Assert.True(HostWindowManager.HasChromiumLayout(exe, "109.0.5414.120"));
+            Assert.False(HostWindowManager.HasChromiumLayout(exe, "115.0.2"));
+            Assert.False(HostWindowManager.HasChromiumLayout(exe, null));
+        }
+
+        [Fact]
+        public void App_profile_preferences_turn_off_password_saving_and_keep_other_settings()
+        {
+            using var tmp = new TempDirScope();
+            string prefs = System.IO.Path.Combine(tmp.Path, "Default", "Preferences");
+            HostWindowManager.DisablePasswordManager(tmp.Path);
+            System.IO.File.WriteAllText(prefs, "{\"profile\":{\"name\":\"x\",\"password_manager_enabled\":true},\"browser\":{\"a\":1}}");
+
+            HostWindowManager.DisablePasswordManager(tmp.Path);
+
+            JsonElement root = JsonDocument.Parse(System.IO.File.ReadAllText(prefs)).RootElement;
+            Assert.False(root.GetProperty("credentials_enable_service").GetBoolean());
+            Assert.False(root.GetProperty("profile").GetProperty("password_manager_enabled").GetBoolean());
+            Assert.Equal("x", root.GetProperty("profile").GetProperty("name").GetString());
+            Assert.False(root.GetProperty("autofill").GetProperty("profile_enabled").GetBoolean());
+            Assert.Equal(1, root.GetProperty("browser").GetProperty("a").GetInt32());
+        }
+
+        [Fact]
+        public async Task Changed_lan_certificate_shows_both_fingerprints_and_offers_nothing_to_confirm()
+        {
+            var bridge = new NativeBridgeController(new QaMockBackend("1.0.0", "cert-mismatch"), (_, _) => true, () => _now);
+            LocalResponse response = await bridge.HandleAsync(Request("POST", "/local/api/auth/login",
+                new { step = "probe", endpoint_id = "lan-office" }, Document), CancellationToken.None);
+            JsonElement probe = JsonDocument.Parse(response.Body).RootElement;
+            Assert.Equal("lan_cert_mismatch", probe.GetProperty("status").GetString());
+            JsonElement cert = probe.GetProperty("certificate");
+            Assert.Equal(64, cert.GetProperty("fingerprint").GetString()!.Length);
+            Assert.Equal(64, cert.GetProperty("previous_fingerprint").GetString()!.Length);
+            Assert.NotEqual(cert.GetProperty("fingerprint").GetString(), cert.GetProperty("previous_fingerprint").GetString());
+            Assert.False(probe.TryGetProperty("offer_id", out _));
+        }
+
+        private async Task<string> ReadyOfferAsync()
+        {
+            JsonElement ready = await LoginStepAsync(new { step = "probe", endpoint_id = "public-tunnel" }, 200);
+            Assert.Equal("ready", ready.GetProperty("status").GetString());
+            return ready.GetProperty("offer_id").GetString()!;
+        }
+
+        private Task<JsonElement> LoginStepAsync(object body, int expectedStatus) =>
+            SendAsync("POST", "/local/api/auth/login", body, expectedStatus);
+
+        private async Task<JsonElement> SendAsync(string method, string path, object? body, int expectedStatus, string document = Document)
+        {
+            LocalResponse response = await _bridge.HandleAsync(Request(method, path, body, document), CancellationToken.None);
+            Assert.Equal(expectedStatus, response.Status);
+            return response.Body.Length == 0 ? default : JsonDocument.Parse(response.Body).RootElement.Clone();
+        }
+
+        private static LocalRequest Request(string method, string path, object? body, string document) =>
+            new(method, path, new Dictionary<string, string>(), new List<KeyValuePair<string, string>>(),
+                body is null ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(JsonSerializer.Serialize(body)))
+            {
+                WindowId = Window,
+                DocumentId = document,
+            };
+
+        private sealed class LockedBackend : IBridgeBackend
+        {
+            private readonly IBridgeBackend _inner;
+
+            public LockedBackend(IBridgeBackend inner) => _inner = inner;
+
+            public event Action<UpdateStatusView>? UpdateStatusChanged
+            {
+                add => _inner.UpdateStatusChanged += value;
+                remove => _inner.UpdateStatusChanged -= value;
+            }
+
+            public string RoutesRevision => _inner.RoutesRevision;
+            public bool IsUpdateRequired => true;
+            public Task<RoutesView> GetRoutesAsync(CancellationToken ct) => _inner.GetRoutesAsync(ct);
+            public Task<RoutesView> PutRoutesAsync(string expectedRevision, IReadOnlyList<RouteEdit> routes, CancellationToken ct) => _inner.PutRoutesAsync(expectedRevision, routes, ct);
+            public Task<ProbeOutcome> ProbeAsync(string endpointId, CancellationToken ct) => _inner.ProbeAsync(endpointId, ct);
+            public bool ConfirmLanCertificate(string endpointId, string fingerprint) => _inner.ConfirmLanCertificate(endpointId, fingerprint);
+            public bool ConfirmDeployment(string endpointId, Guid deploymentId) => _inner.ConfirmDeployment(endpointId, deploymentId);
+            public Task<AuthResult> LoginAsync(string endpointId, string username, string password, bool remember, CancellationToken ct) => _inner.LoginAsync(endpointId, username, password, remember, ct);
+            public Task<AuthResult?> ResumeAsync(CancellationToken ct) => _inner.ResumeAsync(ct);
+            public Task LogoutAsync(CancellationToken ct) => _inner.LogoutAsync(ct);
+            public Task<AuthResult?> GetMeAsync(CancellationToken ct) => _inner.GetMeAsync(ct);
+            public SettingsView GetSettings() => _inner.GetSettings();
+            public SettingsView PutSettings(SettingsView settings) => _inner.PutSettings(settings);
+            public UpdateStatusView GetUpdateStatus() => _inner.GetUpdateStatus();
+            public Task<UpdateStatusView> CheckForUpdateAsync(CancellationToken ct) => _inner.CheckForUpdateAsync(ct);
+            public UpdateStatusView StartUpdate() => _inner.StartUpdate();
+            public void RequestExit() => _inner.RequestExit();
+        }
+    }
+}

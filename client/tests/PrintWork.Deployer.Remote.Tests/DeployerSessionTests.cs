@@ -78,6 +78,12 @@ namespace PrintWork.Deployer.Remote.Tests
             PollDelay = (_, __) => Task.CompletedTask,
         };
 
+        private static Task RunHere(Action action)
+        {
+            action();
+            return Task.CompletedTask;
+        }
+
         private static async Task ConnectAsync(DeployerSession session)
         {
             session.Connect.Host = "192.0.2.10";
@@ -161,6 +167,57 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.True(_nas.Running && _nas.Container == "1.0.0");
             Assert.False(next.HasPendingRun);
             Assert.Null(next.Package.SelectedVersion);
+        }
+
+        [Theory]
+        [InlineData(7, false)]
+        [InlineData(8, true)]
+        public async Task A_manual_rollback_is_refused_once_the_new_version_has_migrated_the_database(int oldSchema, bool allowed)
+        {
+            _nas.SchemaOf["1.0.0"] = oldSchema;
+            _nas.Db = (StatefulNas.DeploymentId, oldSchema, 0, "order-1");
+            using DeployerSession session = Open();
+            session.ConfirmRollback = () => true;
+            session.OnUiThread = RunHere;
+            await ConnectAsync(session);
+            await DeployAsync(session);
+            Assert.True(session.CanRollback, session.RollbackFeedback);
+            Assert.Equal(("1.1.0", 8), (_nas.Container, _nas.Db.Schema));
+            string left = _nas.Fingerprint();
+            int before = _nas.Commands.Count;
+
+            // The copies of the configuration are kept in a folder named after the second.
+            await Task.Delay(TimeSpan.FromSeconds(1.1));
+            await session.RollbackAsync();
+            Assert.Equal(allowed ? Resources.LocExtension.Format("RollbackDone", "1.0.0") : Resources.LocExtension.Status(nameof(DeployerErrorCode.RestoreBlocked)),
+                session.RollbackFeedback);
+            Assert.Equal((allowed ? "1.0.0" : "1.1.0", true, "order-1"), (_nas.Container, _nas.Running, _nas.Db.Orders));
+            if (!allowed)
+            {
+                Assert.Equal(left, _nas.Fingerprint());
+                Assert.DoesNotContain(_nas.Commands.Skip(before), c => c.Args.FirstOrDefault() is "stop" or "restart" or "compose");
+            }
+        }
+
+        [Fact]
+        public async Task A_manual_rollback_that_is_not_confirmed_changes_nothing()
+        {
+            _nas.SchemaOf["1.0.0"] = 8;
+            _nas.Db = (StatefulNas.DeploymentId, 8, 0, "order-1");
+            using DeployerSession session = Open();
+            Assert.Null(session.ConfirmRollback);
+            session.ConfirmRollback = () => false;
+            session.OnUiThread = RunHere;
+            await ConnectAsync(session);
+            await DeployAsync(session);
+            Assert.True(session.CanRollback, session.RollbackFeedback);
+            string left = _nas.Fingerprint();
+
+            // Without this wait a rollback would stop by itself: its copies of the configuration need a new second.
+            await Task.Delay(TimeSpan.FromSeconds(1.1));
+            await session.RollbackAsync();
+            Assert.Equal(left, _nas.Fingerprint());
+            Assert.True(session.CanRollback);
         }
 
         [Fact]
