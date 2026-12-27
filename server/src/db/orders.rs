@@ -20,6 +20,10 @@ use crate::error::{AppError, ErrorCode};
 use super::audit::{
     insert_deletion_audit_log, insert_event, insert_event_with_op, load_order_events,
 };
+use super::deliveries::{
+    DeliveryRecord, attach_current_deliveries, mark_session_device_seen_tx, start_delivery_wave_tx,
+    supersede_deliveries_tx,
+};
 use super::reports::{flag_post_finalize_changes, flag_post_finalize_changes_for_order};
 use super::sessions::{require_active_session_tx, touch_session_network_zone_tx};
 use super::{Db, check_revision, clean_opt_text, escape_like};
@@ -142,6 +146,15 @@ pub struct OrderRecord {
     pub file_published_at: Option<i64>,
     pub status: OrderStatus,
     pub seen_at: Option<i64>,
+    #[serde(default)]
+    pub delivery_seq: i64,
+    #[serde(default)]
+    pub last_dispatched_at: Option<i64>,
+    #[serde(skip)]
+    pub last_dispatch_reason: Option<String>,
+    /// Rows of the current delivery wave; filled only by the list and detail reads.
+    #[serde(skip)]
+    pub deliveries: Vec<DeliveryRecord>,
     pub done_at: Option<i64>,
     pub deleted_at: Option<i64>,
     pub notes: Option<String>,
@@ -219,6 +232,8 @@ pub struct SeenResult {
     pub revision: i64,
     pub ignored_stale: bool,
     pub newly_marked: bool,
+    #[serde(skip)]
+    pub device_marked: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -744,7 +759,7 @@ impl Db {
                 o.pending_dropzone_cleanup_path, o.file_rel_path, o.file_version,
                 o.published_at, o.file_published_at, o.status, o.seen_at, o.done_at,
                 o.deleted_at, o.notes, o.revision, o.created_at, o.updated_at, o.last_network_zone,
-                o.expected_delivery_at
+                o.expected_delivery_at, o.delivery_seq, o.last_dispatched_at, o.last_dispatch_reason
              FROM orders o
              LEFT JOIN printers p ON p.id = o.printer_id
              LEFT JOIN materials m ON m.id = o.material_id
@@ -771,6 +786,7 @@ impl Db {
         for item in &mut items {
             item.post_process_ids = pp_map.remove(&item.id).unwrap_or_default();
         }
+        attach_current_deliveries(&conn, &mut items)?;
         Ok(OrderListPage { items, next_cursor })
     }
 
@@ -792,6 +808,7 @@ impl Db {
         }
         let post_process_ids = load_order_post_process_ids(&conn, order_id)?;
         order.post_process_ids = post_process_ids.clone();
+        attach_current_deliveries(&conn, std::slice::from_mut(&mut order))?;
         let file_versions = load_order_file_versions(&conn, order_id)?;
         let events = load_order_events(&conn, order_id)?;
         Ok(OrderDetailRecord {
@@ -1031,6 +1048,14 @@ impl Db {
                 order_id
             ],
         )?;
+        if print_spec_changed {
+            let reason = if next_performer_user != cur.performer_username {
+                "reassigned"
+            } else {
+                "spec_changed"
+            };
+            start_delivery_wave_tx(&tx, order_id, Some(reason), now)?;
+        }
         if patch.post_process_ids.is_some() {
             replace_order_post_processes(&tx, order_id, &next_pp)?;
         }
@@ -1178,6 +1203,7 @@ impl Db {
              WHERE id = ?4",
             params![final_rel_path, now, origin.zone.as_str(), order_id],
         )?;
+        start_delivery_wave_tx(&tx, order_id, None, now)?;
         if let Some(dz_rel) = consumed_dropzone_rel_path {
             tx.execute(
                 "DELETE FROM dropzone_items WHERE rel_path = ?1",
@@ -1361,6 +1387,7 @@ impl Db {
              WHERE id = ?5",
             params![new_rel_path, next_ver, now, origin.zone.as_str(), order_id],
         )?;
+        start_delivery_wave_tx(&tx, order_id, Some("file_replaced"), now)?;
         tx.execute(
             "DELETE FROM dropzone_items WHERE rel_path = ?1",
             params![consumed_dropzone_rel_path],
@@ -1488,6 +1515,7 @@ impl Db {
              WHERE id = ?4",
             params![input.printer_id, origin.zone.as_str(), now, order_id],
         )?;
+        start_delivery_wave_tx(&tx, order_id, Some("printer_changed"), now)?;
         insert_event(
             &tx,
             order_id,
@@ -1550,6 +1578,7 @@ impl Db {
                 revision: cur.revision,
                 ignored_stale: true,
                 newly_marked: false,
+                device_marked: false,
             });
         }
         if cur.file_version < expected_file_version {
@@ -1568,6 +1597,7 @@ impl Db {
             )?;
             touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         }
+        let device_marked = mark_session_device_seen_tx(&tx, &cur, origin, now)?;
         tx.commit()?;
         Ok(SeenResult {
             order_id,
@@ -1576,6 +1606,7 @@ impl Db {
             revision: cur.revision,
             ignored_stale: false,
             newly_marked,
+            device_marked,
         })
     }
 
@@ -2014,6 +2045,7 @@ impl Db {
              WHERE id = ?3",
             params![origin.zone.as_str(), now, order_id],
         )?;
+        start_delivery_wave_tx(&tx, order_id, Some("reopened"), now)?;
         insert_event(
             &tx,
             order_id,
@@ -2080,6 +2112,7 @@ impl Db {
              WHERE id = ?3",
             params![origin.zone.as_str(), now, order_id],
         )?;
+        supersede_deliveries_tx(&tx, order_id, "cancelled", now)?;
         insert_event(
             &tx,
             order_id,
@@ -2167,6 +2200,7 @@ impl Db {
             "UPDATE orders SET deleted_at = ?1, last_network_zone = ?2, revision = revision + 1, updated_at = ?1 WHERE id = ?3",
             params![now, origin.zone.as_str(), order_id],
         )?;
+        supersede_deliveries_tx(&tx, order_id, "soft_deleted", now)?;
         insert_event(
             &tx,
             order_id,
@@ -2794,6 +2828,7 @@ impl Db {
                      WHERE id = ?3",
                     params![origin.zone.as_str(), now, item.id],
                 )?;
+                start_delivery_wave_tx(tx, item.id, Some("reopened"), now)?;
                 insert_event(
                     tx,
                     item.id,
@@ -2902,6 +2937,7 @@ impl Db {
                      WHERE id = ?3",
                     params![origin.zone.as_str(), now, item.id],
                 )?;
+                supersede_deliveries_tx(tx, item.id, "cancelled", now)?;
                 insert_event(
                     tx,
                     item.id,
@@ -3138,6 +3174,7 @@ impl Db {
                     "UPDATE orders SET deleted_at = ?1, last_network_zone = ?2, revision = revision + 1, updated_at = ?1 WHERE id = ?3",
                     params![now, origin.zone.as_str(), item.id],
                 )?;
+                supersede_deliveries_tx(tx, item.id, "soft_deleted", now)?;
                 insert_event(
                     tx,
                     item.id,
@@ -3486,6 +3523,7 @@ impl Db {
                      WHERE id = ?5",
                     params![printer_id, next_seen_at, origin.zone.as_str(), now, item.id],
                 )?;
+                start_delivery_wave_tx(tx, item.id, Some("printer_changed"), now)?;
                 insert_event(
                     tx,
                     item.id,
@@ -3846,6 +3884,14 @@ impl Db {
                         item.id
                     ],
                 )?;
+                if print_spec_changed {
+                    let reason = if next_performer_user != cur.performer_username {
+                        "reassigned"
+                    } else {
+                        "spec_changed"
+                    };
+                    start_delivery_wave_tx(tx, item.id, Some(reason), now)?;
+                }
                 if input.post_process_ids.is_some() {
                     replace_order_post_processes(tx, item.id, &next_pp)?;
                 }
@@ -4557,7 +4603,7 @@ fn load_order_row(conn: &Connection, order_id: i64) -> Result<OrderRecord, AppEr
     load_order_row_internal(conn, order_id, false)
 }
 
-fn load_order_row_including_deleted(
+pub(super) fn load_order_row_including_deleted(
     conn: &Connection,
     order_id: i64,
 ) -> Result<OrderRecord, AppError> {
@@ -4585,7 +4631,7 @@ fn load_order_row_internal(
             o.pending_dropzone_cleanup_path, o.file_rel_path, o.file_version,
             o.published_at, o.file_published_at, o.status, o.seen_at, o.done_at,
             o.deleted_at, o.notes, o.revision, o.created_at, o.updated_at, o.last_network_zone,
-            o.expected_delivery_at
+            o.expected_delivery_at, o.delivery_seq, o.last_dispatched_at, o.last_dispatch_reason
          FROM orders o
          LEFT JOIN printers p ON p.id = o.printer_id
          LEFT JOIN materials m ON m.id = o.material_id
@@ -4707,6 +4753,10 @@ fn map_order_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<OrderRecord> {
         file_published_at: row.get(25)?,
         status: OrderStatus::parse(&status_s).unwrap_or(OrderStatus::Pending),
         seen_at: row.get(27)?,
+        delivery_seq: row.get(36)?,
+        last_dispatched_at: row.get(37)?,
+        last_dispatch_reason: row.get(38)?,
+        deliveries: Vec::new(),
         done_at: row.get(28)?,
         deleted_at: row.get(29)?,
         notes: row.get(30)?,

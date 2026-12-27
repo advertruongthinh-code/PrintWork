@@ -195,6 +195,8 @@ Từ `21` bảng ở bản v0, hệ thống tinh gọn còn **13 thực thể** 
 | 12 | `monthly_reports` | `id` PK, UNIQUE `(year_month, revision_no)` | Lịch sử chốt báo cáo tháng thủ công toàn công ty, người chốt và cờ sai lệch sau chốt |
 | 13 | `monthly_report_items` | `id` PK | Ảnh chụp bất biến toàn bộ lệnh `Hoàn thành` trong tháng trên toàn công ty tại thời điểm chốt |
 
+Từ Migration `0009_order_deliveries.sql` (ADR #211), bảng `order_deliveries` giữ mốc đã gửi, đã nhận, đã xem của từng máy xưởng trong từng đợt giao, và `orders` có thêm `delivery_seq`, `last_dispatched_at`, `last_dispatch_reason`. Chi tiết ở [Giao lệnh ba mốc](printwork-v1x-delivery-milestones.md).
+
 #### Ma trận chuyển trạng thái lệnh (v1.0)
 
 | Trạng thái nguồn | Trạng thái đích / Thao tác | Vai trò được phép | Điều kiện & Lý do |
@@ -471,8 +473,8 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 | Xác thực | `POST /api/auth/login` | Khóa thiết bị + RAM rate-limit | Nhận `{ username, password }`, kiểm định danh cụm nếu có, kiểm đếm sai 5 lần/15p rồi khóa 15p trên RAM, gọi KDC/LDAP và trả `{ token, expires_at, session_id, deployment_id, actor: { username, display_name, role_code } }`. |
 | Xác thực | `POST /api/auth/logout`, `GET /api/auth/me` | Mọi vai trò đã đăng nhập | Đóng phiên hiện tại hoặc lấy thông tin phiên đang dùng |
 | Dropzone | `GET /api/dropzone/files`, `POST /api/dropzone/files`, `POST /api/dropzone/files/remove` | Quản lý, Điều phối viên | Liệt kê khay chờ `dropzone_items` kèm `{ rel_path, size_bytes, modified_at, state: "ready" \| "writing" \| "attached" \| "stale_gt_7d" \| "missing", attached_order_code, added_at, added_by_display_name }`; thêm nhiều tệp hợp lệ từ `XuatFile` (chặn `#recycle`/tệp tạm/ngoài `XuatFile`); gỡ mục khỏi khay (giữ nháp đang gắn, không xóa đĩa) |
-| Lệnh | `GET /api/orders` | Mọi vai trò (lọc theo quyền) | Phân trang `{ items, next_cursor }`; query: `limit` (mặc định `50`, tối đa `200`), `cursor` (Base64 cặp `(created_at, id)`), `scope` (`mine` \| `all`), `month` (`YYYY-MM`), `status`, `printer_id`, `assignee`, `performer`, `q`; mặc định chỉ trả `pending` + 30 ngày gần nhất (bỏ cửa sổ 30 ngày khi có `month`, `q`, hoặc `status=done\|cancelled`); mỗi dòng trả kèm `nas_status: { ds923, ds918, ds918_checked_at }` từ RAM |
-| Lệnh | `GET /api/orders/:id` | Mọi vai trò (lọc theo quyền) | Trả chi tiết lệnh, `file_versions[]` (`version_no`, `path_source_type`, `file_name`, `file_rel_path`, `published_at`, `published_by_display_name`), `events[]` và `nas_status` |
+| Lệnh | `GET /api/orders` | Mọi vai trò (lọc theo quyền) | Phân trang `{ items, next_cursor }`; query: `limit` (mặc định `50`, tối đa `200`), `cursor` (Base64 cặp `(created_at, id)`), `scope` (`mine` \| `all`), `month` (`YYYY-MM`), `status`, `printer_id`, `assignee`, `performer`, `q`; mặc định chỉ trả `pending` + 30 ngày gần nhất (bỏ cửa sổ 30 ngày khi có `month`, `q`, hoặc `status=done\|cancelled`); mỗi dòng trả kèm `nas_status: { ds923, ds918, ds918_checked_at }` từ RAM, `delivery_seq`, `last_dispatched_at`, `delivery_summary` (Văn phòng) và `my_delivery` (máy xưởng đang gọi); `GET /api/order-statistics` trả cùng cấu trúc dòng |
+| Lệnh | `GET /api/orders/:id` | Mọi vai trò (lọc theo quyền) | Trả chi tiết lệnh, `file_versions[]` (`version_no`, `path_source_type`, `file_name`, `file_rel_path`, `published_at`, `published_by_display_name`), `events[]`, `nas_status`, `delivery_summary`, `my_delivery` và `deliveries[]` (trạng thái từng máy của đợt giao hiện hành, chỉ Văn phòng) |
 | Lệnh | `POST /api/orders/batch-draft` | Quản lý, Điều phối viên | Chọn N tệp `Dropzone` (`ready`) + thông số chung tùy chọn -> tạo N lệnh nháp `1-1` (`published_at = NULL`, `file_version = 0`) |
 | Lệnh | `POST /api/orders` | Quản lý, Điều phối viên | Tạo 1 lệnh nháp nhập đường dẫn thủ công 2–6 đoạn trong `SanXuat` |
 | Lệnh | `POST /api/orders/:id/duplicate` | Quản lý, Điều phối viên | Sao chép thông số sang lệnh nháp mới (`201 Created`), để trống `path_source_type` và `file_rel_path` |
@@ -480,7 +482,8 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 | Lệnh | `POST /api/orders/:id/publish` | Quản lý, Điều phối viên | Nhận `{ expected_revision }`; kiểm đủ thông số bắt buộc; chuyển tệp `Dropzone` sang `SanXuat/<YYYY-MM-DD>/` thành `V1` hoặc giữ nguyên đường dẫn `manual`; phát `orders_changed` |
 | Lệnh | `POST /api/orders/:id/replace-file` | Quản lý, Điều phối viên | Nhận `{ expected_revision, dropzone_rel_path, reason_code, reason_text }`; chặn `422` nếu `file_version = 0`, `done`, `cancelled`; `FICLONE` tạo `V(N+1)`, gỡ mục khỏi khay Dropzone (không xóa tệp trong `XuatFile`), reset `seen_at`, phát `order_urgent_alert` |
 | Lệnh | `POST /api/orders/:id/change-printer` | Quản lý, Điều phối viên | Nhận `{ expected_revision, printer_id, reason_code, reason_text }`; chặn `422` nếu `file_version = 0`, `done`, `cancelled` hoặc tệp đã mất trên đĩa; giữ nguyên `file_rel_path`, reset `seen_at`, phát `order_urgent_alert` |
-| Lệnh | `POST /api/orders/:id/seen` | Nhân viên in (của lệnh) | Nhận `{ expected_file_version }`; cập nhật `seen_at`, **không tăng `orders.revision`**; nếu lệnh đã lên `file_version > expected_file_version` thì bỏ qua êm (`200 OK`) |
+| Lệnh | `POST /api/orders/:id/seen` | Nhân viên in (của lệnh) | Nhận `{ expected_file_version }`; cập nhật `seen_at`, **không tăng `orders.revision`**; nếu lệnh đã lên `file_version > expected_file_version` thì bỏ qua êm (`200 OK`); ghi luôn mốc đã xem của máy đang gọi trong `order_deliveries` |
+| Giao lệnh | `POST /api/deliveries/ack` | Nhân viên in (của bản giao), qua `workshop_lan` | Bắt buộc `X-PrintWork-Deployment-Id` và `X-PrintWork-Device-Id` hợp lệ. Nhận `{ items: [1..50] }`, mỗi phần tử `{ delivery_id, order_id, delivery_seq, file_version, milestone: "received" \| "seen", queued_offline? }`; trả `results[]` với `status` là `applied`, `already_applied`, `ignored_stale` hoặc `rejected`; idempotent theo `(delivery_id, milestone)`, không tăng `orders.revision`. Hợp đồng ở [Giao lệnh ba mốc](printwork-v1x-delivery-milestones.md) |
 | Lệnh | `POST /api/orders/:id/complete` | Nhân viên in (của lệnh), Quản lý, Điều phối viên | Nhận `{ expected_revision, reason_code, reason_text }`; Nhân viên in/Quản lý miễn lý do; Điều phối viên bấm hộ bắt buộc lý do; bật `has_post_finalize_changes` nếu tháng của `done_at` đã chốt |
 | Lệnh | `POST /api/orders/:id/reopen` | Quản lý, Điều phối viên | Nhận `{ expected_revision, reason_code, reason_text }`; chuyển `done` -> `pending`, đặt `done_at = NULL`, `seen_at = NULL`, bật `has_post_finalize_changes` nếu tháng đã chốt, phát cảnh báo |
 | Lệnh | `POST /api/orders/:id/cancel` | Quản lý, Điều phối viên | Nhận `{ expected_revision, reason_code, reason_text }`; chuyển sang `cancelled`; nếu sau phát hành thì đưa tệp `dropzone` (không dùng chung) vào `SanXuat/#recycle`, bật cờ sai lệch nếu đã chốt, phát cảnh báo |
@@ -498,11 +501,11 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 * **`NasState`:** `"in_dropzone"`, `"syncing"`, `"ready"`, `"cleaned_or_missing"`, `"probe_unavailable"`.
 * **`ReasonCode`:** `"manager_override"`, `"customer_file_updated"`, `"print_defect_reprint"`, `"printer_maintenance_switch"`, `"printer_load_balance"`, `"customer_cancelled"`, `"duplicate_order"`, `"data_entry_correction"`, `"late_completion_cover"`, `"custom"`.
 * **`event_type`:** `"draft_created"`, `"draft_duplicated"`, `"published"`, `"file_replaced"`, `"printer_changed"`, `"edited"`, `"completed"`, `"reopened"`, `"cancelled"`, `"soft_deleted"`.
-* **`error_code` (ánh xạ HTTP):**
+* **`error_code` (ánh xạ HTTP):** nguồn đầy đủ là `ErrorCode::ALL` trong `server/src/error.rs` (`39` mã từ ADR #211) và `ServerCodes.ErrorCodes` phía máy trạm; danh sách dưới đây ghi các mã của v1.0 và của giao lệnh.
   * `400`: `"validation_failed"`, `"file_too_long_or_invalid"`.
   * `401`: `"device_key_required"`, `"device_key_invalid"`, `"ad_invalid_credentials"`, `"session_expired"`, `"session_revoked"`.
-  * `403`: `"ad_role_unmapped"`, `"ad_role_conflict"`, `"forbidden_role"` (v1.0 dùng `"ad_ou_forbidden"`, đã bỏ từ v1.1).
-  * `404`: `"order_not_found"`, `"catalog_item_not_found"`.
+  * `403`: `"ad_role_unmapped"`, `"ad_role_conflict"`, `"forbidden_role"` (v1.0 dùng `"ad_ou_forbidden"`, đã bỏ từ v1.1), `"delivery_device_mismatch"` (ADR #211).
+  * `404`: `"order_not_found"`, `"catalog_item_not_found"`, `"delivery_not_found"` (ADR #211).
   * `409`: `"revision_conflict"`, `"file_version_conflict"`.
   * `422`: `"roll_width_exceeded"`, `"material_incompatible"`, `"printer_change_forbidden_after_publish"`, `"order_immutable_in_status"`, `"file_writing_in_progress"`, `"file_already_attached"`, `"file_missing_for_operation"`.
   * `423`: `"ad_account_locked"`.
