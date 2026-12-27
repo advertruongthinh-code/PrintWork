@@ -2,6 +2,7 @@
   "endpoint": "PUT /api/admin/settings",
   "response": {
     "file_retention_days": "integer",
+    "monthly_auto_close": "boolean",
     "network_zone?": "string"
   }
 }

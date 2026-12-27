@@ -31,6 +31,17 @@ Chủ dự án duyệt ngày 2026-12-05. Phụ lục này cập nhật phần S7
 - `GET /api/order-statistics?from=YYYY-MM-DD&through=YYYY-MM-DD` chỉ dành cho vai trò Văn phòng, dùng phân trang `limit`/`cursor` cùng cấu trúc trả về của danh sách lệnh, gồm cả `delivery_seq`, `last_dispatched_at` và `delivery_summary` của [giao lệnh ba mốc](printwork-v1x-delivery-milestones.md). Client tải đủ các trang trước khi cho xuất Excel. Các API danh sách lệnh và báo cáo tháng hiện có giữ hợp đồng riêng.
 - Mỗi dòng `live_items` của `GET /api/reports/monthly` có `file_version` và `expected_delivery_at` đọc từ lệnh hiện tại, cùng đơn vị giây Unix và quy ước `null` như danh sách lệnh. `items` của bản chốt không gửi hai trường này vì bản chốt không lưu chúng.
 
+## Loại bản chốt, số lệnh lệch và tự chốt (#210)
+
+- `monthly_reports.kind` là `manual` (người chốt) hoặc `auto` (máy chủ chốt). Các bản có trước Migration `0010` đều là `manual`.
+- Chỗ nào bật `has_post_finalize_changes` thì ghi lệnh vào `monthly_report_changes` trong cùng giao dịch, mỗi lệnh một dòng cho mỗi bản chốt bị ảnh hưởng. Bảng không khóa ngoại tới `orders`, nên không chặn việc xóa lệnh và lệnh bị xóa vẫn tính. Hủy một lệnh đang chờ chỉ ghi vào các bản chốt có lệnh đó, dù lệnh còn giữ `done_at` cũ sau khi mở lại.
+- `GET /api/reports/monthly` và phản hồi chốt tháng trả thêm `kind` và `changed_orders` (số nguyên). `changed_orders` vắng mặt ở bản chốt đã có thay đổi từ trước Migration `0010` (`changes_tracked = 0`); client khi đó chỉ báo có thay đổi. `has_post_finalize_changes` giữ nguyên.
+- Công tắc tự chốt là khóa `monthly_auto_close` trong `app_settings`, thiếu khóa là tắt. Quản lý sản xuất đọc và đổi qua `GET/PUT /api/admin/settings`: `GET` luôn trả `monthly_auto_close` (đúng hoặc sai); `PUT` chỉ đổi trường được gửi, cả hai trường trong một giao dịch, thiếu cả hai thì trả `400 validation_failed`. Client cũ chỉ gửi `file_retention_days` nên công tắc giữ nguyên. Mỗi giá trị thật sự đổi ghi một dòng `admin_audit_log` và một dòng log có tên người đổi. Loại thao tác của công tắc là `enable_setting` khi bật, `disable_setting` khi tắt; thời hạn giữ tệp vẫn ghi `update_setting`.
+- Máy chủ kiểm mỗi 30 giây, đọc công tắc trong cùng giao dịch `IMMEDIATE` với việc chốt. Từ 23:59 ngày 1 giờ Việt Nam, tháng liền trước được chốt khi có lệnh Hoàn thành và chưa có bản chốt nào với `created_at` từ lúc tháng kết thúc trở đi. Bản chốt tạo sớm hơn không tính và giữ nguyên, bản tự động mang `revision_no` kế tiếp. Tên người tạo là `system:auto`, tài khoản AD không thể có dấu hai chấm.
+- Lỗi được thử lại ở lượt sau. Log ghi lỗi kèm tháng khi lỗi xuất hiện hoặc đổi nội dung, và ghi một dòng khi lượt kiểm sau đó không còn lỗi. Khi khởi động, log ghi việc tự chốt đang bật hay tắt.
+- Tháng trước không có lệnh Hoàn thành thì chưa chốt. Nếu sau đó có lệnh được sửa thời điểm hoàn thành vào tháng đó khi nó vẫn là tháng liền trước, lượt kiểm kế tiếp sẽ chốt.
+- Quyền sửa thời điểm hoàn thành không theo quy tắc trên: tháng có bất kỳ bản chốt nào, kể cả bản chốt sớm hay tự động, thì chỉ Quản lý sửa được.
+
 ## Lịch Tuần (#42) và nghiệm thu (#36)
 
 - Lịch Tuần tái sử dụng bố cục cột và nội dung thẻ Kanban. Khung ngoài phẳng, nội dung xếp theo độ rộng thực tế. Nếu hẹp, cuộn ngang riêng vùng lịch, panel chi tiết đứng yên. Từng ngày tự cuộn dọc, dùng ảo hóa độc lập.

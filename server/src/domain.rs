@@ -964,6 +964,13 @@ pub fn vn_month_bounds_ms(year_month: &str) -> Result<(i64, i64), AppError> {
     Ok((start_ms, end_ms))
 }
 
+/// The month the server closes on its own: the previous one, from 23:59 on day 1 of the current month (UTC+7).
+pub fn vn_auto_close_month(epoch_ms: i64) -> Result<Option<String>, AppError> {
+    let (month_start, _) = vn_month_bounds_ms(&vn_year_month_from_ms(epoch_ms))?;
+    let due = month_start + (24 * 60 - 1) * 60_000;
+    Ok((epoch_ms >= due).then(|| vn_year_month_from_ms(month_start - 1)))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemVer {
     pub major: u64,
