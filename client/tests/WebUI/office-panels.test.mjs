@@ -228,6 +228,21 @@ test("A server change while editing is compared and never overwritten", async ()
   assert.equal("customer_name" in w[0].body, false);
 });
 
+test("A change that only the poll brings is compared with unsaved input as well", async () => {
+  await boot();
+  const { id } = await openRow("sync");
+  await setInput("rpNoteInput", "sua cua toi");
+  const poll = { event: "local.refresh", data: { scope: "order-statistics", generation: 987654 } };
+  await control({ order: { id, ds918_status: "syncing" }, ...poll }); // nothing the form shows: no question
+  await sleep(300);
+  assert.equal(await page.eval("Boolean(" + q("#rpConflict") + ")"), false);
+  assert.equal(await page.eval(q("#rpNoteInput") + ".value"), "sua cua toi");
+  await control({ order: { id, customer_name: "Khach tu may khac" }, ...poll });
+  await waitFor("Boolean(" + q("#rpConflict") + ")", "comparison");
+  await clickSelector(page, "#rpKeepMine");
+  assert.deepEqual(await page.eval("[" + q("#rpCustInput") + ".value, " + q("#rpNoteInput") + ".value]"), ["Khach tu may khac", "sua cua toi"]);
+});
+
 test("A 409 on save shows the comparison; taking the server version drops the edit", async () => {
   await boot("mgr-1");
   const { id } = await openRow("ready");
@@ -506,4 +521,102 @@ test("Every control in the panels has a name", async () => {
   await page.eval(q("#calWeekView .week-item") + ".focus()");
   await press(page, "Enter");
   await waitFor("document.activeElement.classList.contains('week-item') && document.activeElement.getAttribute('aria-pressed') === 'true'", "card opened by keyboard");
+});
+
+test("the detail tells how far an order came at the workshop, PC by PC, and nothing with an older server", async () => {
+  await boot("coord-1");
+  const row = await openRow("ready");
+  assert.equal(await page.eval("Boolean(" + q(".rp-delivery") + ")"), false);
+
+  const tr = (key, ...args) => page.eval("import('/js/core/store.js').then((m) => m.t(..." + JSON.stringify([key, ...args]) + "))");
+  const when = (ms) => page.eval("import('/js/core/store.js').then((m) => m.fmtDateTime(" + ms + "))");
+  const T = Date.parse("2026-12-02T08:10:00+07:00");
+  const pc = (device_id, state, more) => Object.assign({ device_id, state, sent_at: T, received_at: state === "sent" ? null : T, seen_at: state === "seen" ? T + 60000 : null, seen_queued_offline: false, performer_username: "an.nv" }, more);
+  const order = { id: row.id, performer_username: "an.nv", performer_display_name: "An" };
+  // Texts of the block, line by line; the badges by class.
+  const block = () => page.eval("(() => { const n = " + q(".rp-delivery") + "; if (!n) return null; const l = Array.from(n.querySelectorAll('.prop-label, .prop-val-static, .dv-note, .dv-pc, .dv-sub, .rp-hist-item:not(:has(.dv-line))')); return { lines: l.map((x) => x.textContent), badges: Array.from(n.querySelectorAll('.badge')).map((x) => x.className.replace('badge badge-', '')), items: n.querySelectorAll('[role=\"list\"] > [role=\"listitem\"]').length }; })()");
+  let was = null;
+  async function show(state, summary, deliveries, more) {
+    await control({ order: Object.assign({}, order, { seen_at: null, delivery_seq: 1 }, more, { deliveries, delivery_summary: summary && Object.assign({ delivery_seq: 1, sent_at: T, target_device_count: deliveries.length, received_device_count: 0, seen_device_count: 0, first_received_at: null, first_seen_at: null, seen_queued_offline: false, aggregate_state: state, wave_reason: null }, summary) }), event: "orders_changed", data: { order_ids: [row.id] } });
+    const before = JSON.stringify(was);
+    for (let i = 0; i < 240; i++) {
+      const now = await block();
+      if (JSON.stringify(now) !== before) return (was = now);
+      await sleep(25);
+    }
+    throw new Error("The block did not change for " + state);
+  }
+  const head = await tr("Col_Delivery");
+  const sent = await tr("Delivery_StateSent");
+  const received = await tr("Delivery_StateReceivedMachine");
+  const seen = await tr("Delivery_StateSeen");
+  const late = await tr("Delivery_SeenQueuedOffline");
+
+  let b = await show("waiting_device", {}, []);
+  assert.deepEqual(b, { lines: [head, await tr("Delivery_StateWaitingDevice"), await tr("Delivery_WaitingNote", "An"), await tr("Delivery_WaitingSinceLabel"), await when(T)], badges: ["sync"], items: 0 });
+
+  b = await show("sent", {}, [pc("PC-1", "sent")]);
+  assert.deepEqual(b.lines, [head, sent, await tr("Delivery_SentAtLabel"), await when(T), "PC-1", await tr("Delivery_DeviceNotReceived")]);
+
+  b = await show("received", { received_device_count: 1, delivery_seq: 2, wave_reason: "file_replaced" }, [pc("PC-1", "received"), pc("PC-2", "sent")], { delivery_seq: 2 });
+  assert.deepEqual(b.lines, [head, await tr("Delivery_StateReceivedMachineCount", 1, 2), await tr("Delivery_ReceivedMachineNote"), await tr("Delivery_SentAtLabel"),
+    await tr("Delivery_SentAtWave", await when(T), 2), await tr("Delivery_WaveReasonFileReplaced"),
+    "PC-1", await tr("Delivery_DeviceReceivedAt", await when(T)), "PC-2", await tr("Delivery_DeviceNotReceived")]);
+  assert.deepEqual([b.badges, b.items], [["ready", "ready", "draft"], 2]);
+
+  b = await show("seen", { seen_device_count: 1, received_device_count: 1, seen_queued_offline: true, delivery_seq: 3, wave_reason: null }, [pc("PC-1", "seen", { seen_queued_offline: true })], { seen_at: T + 60000 });
+  assert.deepEqual(b.lines, [head, seen + late, await tr("Delivery_SeenOfflineNote"), await tr("Delivery_SentAtLabel"), await tr("Delivery_SentAtWave", await when(T), 3), await tr("Delivery_WaveReasonGeneric"),
+    "PC-1", await tr("Delivery_DeviceSeenAt", "An", await when(T + 60000))]);
+  assert.deepEqual(b.badges, ["done", "draft", "done", "draft"]);
+
+  // Seen before the upgrade, or from a PC without a usable name: the PCs keep their own state.
+  const unknown = await tr("Delivery_SeenDeviceUnknown");
+  b = await show("seen", {}, [pc("PC-1", "received")], { seen_at: T });
+  assert.deepEqual(b.lines.slice(-4), ["PC-1", await tr("Delivery_DeviceReceivedAt", await when(T)), (await tr("Delivery_LegacySeenAt", await when(T))) + unknown, unknown]);
+  b = await show("seen", {}, [], { seen_at: T });
+  assert.equal(b.items, 1);
+
+  b = await show("received", { received_device_count: 1 }, [pc("PC-1", "received"), pc("PC-2", "sent")], { status: "done", done_at: T });
+  assert.equal(b.lines[b.lines.length - 1], await tr("Delivery_DeviceDoneNoNeed"));
+
+  assert.equal(await show("", null, [], { status: "pending", done_at: null }), null); // the server has nothing to tell, as for a cancelled order
+});
+
+test("The office panel shows the names of the order while the catalogs are late, without a false error, and keeps the input", async () => {
+  await page.navigate(harness.base + "/office/office2000-coord-1/?theme=light&catalogsDelay=2500");
+  await waitFor("document.querySelectorAll('#ordersTbody tr[data-row-idx]').length > 4", "rows");
+  await openRow("ready");
+  const here = "import('/js/core/store.js').then((m) => Boolean(m.store.catalogs))";
+  const shown = () => page.eval("[" + q("#rpPrinterBtn") + ".textContent, " + q("#rpMaterialBtn") + ".textContent]");
+  const chips = () => page.eval("Array.from(document.querySelectorAll('#rpFinishes .pp-chip.active')).map((n) => n.textContent).sort()");
+  const errors = () => page.eval("Array.from(document.querySelectorAll('#rpContent [id$=Err]')).filter((n) => n.textContent).map((n) => n.id)");
+  await setInput("rpCustInput", "Khach moi");
+  const early = [await shown(), await chips(), await errors()];
+  assert.equal(await page.eval(here), false, "the catalogs came too early for this test");
+  // The printer list waits for the catalogs, which draw the panel again under it.
+  await clickSelector(page, "#rpPrinterBtn");
+  await waitFor(here, "catalogs");
+  await waitFor("Boolean(document.querySelector('#rpFinishes button'))", "drawn with the catalogs");
+  assert.match(early[0].join(), /^(Taimes|Mimaki|Roland|HP)[^\u2014]*,[^\u2014]+$/);
+  assert.deepEqual([await shown(), await chips(), await errors()], early);
+  assert.deepEqual(early[2], []);
+  assert.equal(await page.eval(q("#rpCustInput") + ".value"), "Khach moi");
+  await waitFor("Array.from(document.querySelectorAll('#sharedPopover [role=menuitem], #sharedPopover button')).some((n) => /Mimaki/.test(n.textContent))", "printers");
+  const gap = await page.eval("(() => { const b = " + q("#rpPrinterBtn") + ".getBoundingClientRect(); const p = document.getElementById('sharedPopover').getBoundingClientRect(); return Math.min(Math.abs(p.top - b.bottom), Math.abs(b.top - p.bottom)); })()");
+  assert.ok(gap < 20, "the list is " + gap + " px away from its button");
+  await press(page, "Escape");
+});
+
+test("The comparison after a server change names both printers while this page knows neither", async () => {
+  await boot();
+  const { id } = await openRow("ready");
+  await setInput("rpQtyInput", "7");
+  await page.eval("import('/js/core/store.js').then(({ store }) => { store.catalogs.printers = []; return true; })");
+  const names = await page.eval("import('/js/core/store.js').then(({ store }) => Array.from(new Set(store.rows.map((r) => r.printer).filter(Boolean))))");
+  const mine = await page.eval("import('/js/core/store.js').then(({ store }) => store.rows.find((r) => r.id === " + Number(id) + ").printer)");
+  const theirs = names.find((n) => n !== mine);
+  await control({ order: { id: Number(id), printer_name: theirs }, event: "orders_changed", data: { order_ids: [Number(id)] } });
+  await waitFor("Boolean(" + q("#rpConflict") + ")", "comparison");
+  const cells = await page.eval("Array.from(document.querySelectorAll('#rpConflict tbody tr')).map((r) => Array.from(r.querySelectorAll('td')).map((c) => c.textContent))");
+  assert.ok(cells.some((c) => c[0] === mine && c[1] === theirs), JSON.stringify(cells));
 });

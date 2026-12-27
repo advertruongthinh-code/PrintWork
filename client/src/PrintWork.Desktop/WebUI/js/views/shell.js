@@ -631,7 +631,7 @@ async function boot() {
     // The shell first, then every view that listens.
     events: Object.fromEntries(Object.keys(events).map((name) => [name, (d) => { events[name](d); store.emit(name, d); }])),
     link: status.link,
-    reconnected: () => { reloadRows(); views.calendar.refresh(); reloadTray(); views.inspector.touched(null); store.emit("reconnected"); }
+    reconnected: () => { loadCatalogs(); reloadRows(); views.calendar.refresh(); reloadTray(); views.inspector.touched(null); store.emit("reconnected"); }
   });
   watchDay();
   document.documentElement.dataset.pwBooted = "1";

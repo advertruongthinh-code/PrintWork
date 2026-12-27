@@ -255,6 +255,9 @@ namespace PrintWork.Desktop.Services
                 switch (ev.Type)
                 {
                     case "stream_ready":
+                        // A catalog.updated may have been missed before this connection.
+                        Interlocked.Increment(ref _catalogEpoch);
+                        PushEvent(new ServerEventMessage { Type = "catalog.updated" });
                         await (office ? OnStreamReadyAsync(actor, ev, ct) : OnWorkshopStreamReadyAsync(actor, ev, ct)).ConfigureAwait(false);
                         break;
                     case "orders_changed" when ids.Count == 0 && !office:
@@ -793,52 +796,77 @@ namespace PrintWork.Desktop.Services
 
         private async Task<LocalResponse> SeenAsync(Call c)
         {
-            int version = Read<SeenRequest>(c.Request, "expected_file_version").ExpectedFileVersion;
-            if (!IsOffice(c.Actor.RoleCode) && _boardRows.FirstOrDefault(o => o.Id == c.Id) is { Status: not "pending" } over)
-            {
-                return AlertOpened(c, over);
-            }
-            OrderRecord order;
+            OpenedRequest opened = Read<OpenedRequest>(c.Request, "expected_file_version");
+            int version = opened.ExpectedFileVersion;
+            OrderDetailResponse detail;
+            bool offline = false;
             try
             {
-                order = (await _api.GetOrderDetailAsync(c.Id, c.Ct).ConfigureAwait(false)).Order;
+                if (IsOffice(c.Actor.RoleCode))
+                {
+                    detail = await _api.GetOrderDetailAsync(c.Id, c.Ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    (detail, offline) = await ReadWorkshopDetailAsync(c.Id, c.Ct).ConfigureAwait(false);
+                }
             }
-            catch (ApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden)
+            catch (ApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden && !ApiClient.IsNetworkZoneForbidden(ex))
             {
                 // No longer this operator's order: the alert has nothing left to point at.
                 _workshop?.ClearUrgentAlert(c.Id);
                 throw;
             }
+            if (offline && (detail.MyDelivery is null || detail.Order.Status != "pending"))
+            {
+                throw new BridgeException(502, "server_unreachable"); // only a delivery ack can wait for the connection
+            }
+            OrderRecord order = detail.Order;
+            long? seenAt = detail.MyDelivery is null ? order.SeenAt : detail.MyDelivery.SeenAt; // another PC's mark does not count for this one
             if (!string.Equals(order.PerformerUsername, c.Actor.Username, StringComparison.OrdinalIgnoreCase))
             {
                 throw new BridgeException(403, "forbidden_role");
             }
-            if (order.Status != "pending" && !IsOffice(c.Actor.RoleCode))
+            // A change of printer or spec is a new delivery of the same file version. What was not on screen is neither marked nor is its alert over.
+            bool onScreen = order.FileVersion == version && detail.MyDelivery?.DeliveryId == opened.DeliveryId;
+            if (onScreen && order.Status != "pending" && !IsOffice(c.Actor.RoleCode))
             {
                 return AlertOpened(c, order);
             }
-            if (order.Status != "pending" || order.PublishedAt is null)
+            if (onScreen && order.Status != "pending" || order.PublishedAt is null)
             {
                 throw new BridgeException(409, "order_immutable_in_status");
             }
-            if (order.FileVersion == version)
+            if (seenAt is not null || !onScreen)
             {
-                _workshop?.ClearUrgentAlert(order.Id);
-            }
-            if (order.SeenAt is not null || order.FileVersion != version)
-            {
+                if (onScreen && !offline)
+                {
+                    _workshop?.ClearUrgentAlert(order.Id);
+                }
                 return LocalResponse.Json(200, new SeenResult
                 {
                     OrderId = order.Id,
                     FileVersion = order.FileVersion,
-                    SeenAt = order.SeenAt,
+                    SeenAt = seenAt,
                     Revision = order.Revision,
-                    IgnoredStale = order.FileVersion != version,
+                    IgnoredStale = !onScreen,
                 });
             }
             RequireCurrent(c);
-            SeenResult seen = await _api.MarkSeenAsync(c.Id, version, c.Ct).ConfigureAwait(false);
-            AfterWrite(new[] { c.Id }, dropzone: false);
+            SeenResult seen = detail.MyDelivery is null
+                ? await _api.MarkSeenAsync(c.Id, version, c.Ct).ConfigureAwait(false)
+                : await _workshop!.MarkSeenAsync(detail, c.Actor.Username, version, offline, c.Ct).ConfigureAwait(false) ??
+                    throw new BridgeException(409, "order_immutable_in_status");
+            if (detail.MyDelivery is null && !seen.IgnoredStale)
+            {
+                RequireCurrent(c);
+                _workshop?.ClearUrgentAlert(order.Id);
+            }
+            RetryAcksLater();
+            if (!offline)
+            {
+                AfterWrite(new[] { c.Id }, dropzone: false);
+            }
             return LocalResponse.Json(200, seen);
         }
 
@@ -1749,6 +1777,16 @@ namespace PrintWork.Desktop.Services
 
             [JsonPropertyName("reason_text")]
             public string? ReasonText { get; set; }
+        }
+
+        private sealed class OpenedRequest
+        {
+            [JsonPropertyName("expected_file_version")]
+            public int ExpectedFileVersion { get; set; }
+
+            /// <summary>The delivery on screen; absent when the detail named none (older server).</summary>
+            [JsonPropertyName("delivery_id")]
+            public string? DeliveryId { get; set; }
         }
 
         private sealed class CompleteRequest

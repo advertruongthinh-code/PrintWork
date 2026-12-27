@@ -613,10 +613,12 @@ test("a refused save puts the stored value back, unless the user types on", asyn
   await app.key("Enter");
   await app.until(async () => (await sent("PATCH", "/printers/1")).length === 2, "sent again");
   await app.until(async () => (await typed(NAME1)) === was, "stored value back again");
+  await app.control({ faults: { catalogRefuse: true, catalogHold: true } }); // no answer before the typing is done
   await into(NAME1);
   await app.type("Refused");
   await app.key("Enter");
   await app.type(" but typing on");
+  await app.control({ faults: { catalogRefuse: true } });
   await app.until(async () => (await sent("PATCH", "/printers/1")).length === 3, "sent a third time");
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(await typed(NAME1), "Refused but typing on");

@@ -416,6 +416,7 @@ export function createAdminMock(fixture, office, url) {
     const catItem = /^\/local\/api\/catalogs\/(printers|materials|post-processes)\/(\d+)$/.exec(path);
     if (catItem && (req.method === "PATCH" || req.method === "DELETE")) {
       if (office.faults.catalogDelay) await new Promise((r) => setTimeout(r, office.faults.catalogDelay));
+      while (office.faults.catalogHold) await new Promise((r) => setTimeout(r, 20)); // until the test sets other faults
       if (!isOff || office.faults.catalogPerm === 403) return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
       const kind = catItem[1];
       const id = Number(catItem[2]);

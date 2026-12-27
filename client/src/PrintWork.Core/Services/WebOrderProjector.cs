@@ -13,8 +13,8 @@ namespace PrintWork.Core.Services
     {
         public static readonly IReadOnlyList<string> ColumnKeys = Array.AsReadOnly(new[]
         {
-            "code", "version", "customer", "status", "printer", "material", "performer", "area", "due", "seenAt",
-            "zone", "received", "doneAt", "dims", "qty", "finishes", "assignee", "ds923", "ds918", "note",
+            "code", "version", "customer", "status", "delivery", "printer", "material", "performer", "area", "due",
+            "seenAt", "zone", "received", "doneAt", "dims", "qty", "finishes", "assignee", "ds923", "ds918", "note",
         });
 
         private readonly IReadOnlyDictionary<long, string> _postProcessNames;
@@ -78,6 +78,9 @@ namespace PrintWork.Core.Services
                 DueSort = src.ExpectedDeliveryAt,
                 SeenAt = src.SeenAt.HasValue ? LocalizationKeys.FormatVietnamTime(src.SeenAt) : null,
                 SeenAtSort = src.SeenAt,
+                Delivery = src.DeliverySummary?.AggregateState,
+                DeliverySummary = src.DeliverySummary,
+                DeliverySeq = src.DeliverySeq,
                 Zone = IncludeZone ? src.LastNetworkZone : null,
                 Received = receivedText,
                 ReceivedSort = receivedIso,

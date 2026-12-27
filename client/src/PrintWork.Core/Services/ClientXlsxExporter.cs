@@ -156,6 +156,7 @@ namespace PrintWork.Core.Services
             "version" => FilteredExportCell.Text(row.VersionSort > 0 ? FormattableString.Invariant($"v{row.VersionSort}") : "\u2014"),
             "customer" => FilteredExportCell.Text(row.Customer),
             "status" => FilteredExportCell.Text(loc.Get(StatusGroupKey(row.Status))),
+            "delivery" => FilteredExportCell.Text(DeliveryText(row.DeliverySummary, loc)),
             "printer" => FilteredExportCell.Text(row.Printer),
             "material" => FilteredExportCell.Text(row.Material),
             "performer" => FilteredExportCell.Text(row.Performer),
@@ -175,6 +176,16 @@ namespace PrintWork.Core.Services
             _ => FilteredExportCell.Text(row.Note),
         };
 
+        internal static string? DeliveryText(DeliverySummary? summary, ILocalizationProvider loc) => summary?.AggregateState switch
+        {
+            null => null,
+            "waiting_device" => loc.Get(LocalizationKeys.DeliveryStateWaitingDevice),
+            "received" => loc.Format(LocalizationKeys.DeliveryStateReceivedMachineCount, summary.ReceivedDeviceCount, summary.TargetDeviceCount),
+            "seen" => loc.Get(LocalizationKeys.DeliveryStateSeen) +
+                (summary.SeenQueuedOffline ? ", " + loc.Get(LocalizationKeys.DeliverySeenQueuedOffline) : string.Empty),
+            _ => loc.Get(LocalizationKeys.DeliveryStateSent),
+        };
+
         private static string StatusGroupKey(string group) => group switch
         {
             "draft" => LocalizationKeys.StatusDraft,
@@ -190,6 +201,7 @@ namespace PrintWork.Core.Services
             "version" => LocalizationKeys.ColFileVersion,
             "customer" => LocalizationKeys.ColCustomer,
             "status" => LocalizationKeys.ColStatus,
+            "delivery" => LocalizationKeys.ColDelivery,
             "printer" => LocalizationKeys.ColPrinter,
             "material" => LocalizationKeys.ColMaterial,
             "performer" => LocalizationKeys.ColPerformer,

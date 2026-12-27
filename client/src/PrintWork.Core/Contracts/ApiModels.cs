@@ -626,6 +626,13 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("last_network_zone")]
         public string? LastNetworkZone { get; set; }
+
+        /// <summary>Delivery wave, 0 for a draft; null from a server without delivery milestones (ADR #211).</summary>
+        [JsonPropertyName("delivery_seq")]
+        public int? DeliverySeq { get; set; }
+
+        [JsonPropertyName("last_dispatched_at")]
+        public long? LastDispatchedAt { get; set; }
     }
 
     public sealed class OrderListItemResponse : OrderRecord
@@ -635,6 +642,171 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("nas_status")]
         public DualNasStatus NasStatus { get; set; } = new();
+
+        [JsonPropertyName("delivery_summary")]
+        public DeliverySummary? DeliverySummary { get; set; }
+
+        [JsonPropertyName("my_delivery")]
+        public MyDelivery? MyDelivery { get; set; }
+    }
+
+    /// <summary>Office view of the current delivery wave over all workshop PCs.</summary>
+    public sealed class DeliverySummary
+    {
+        [JsonPropertyName("delivery_seq")]
+        public int DeliverySeq { get; set; }
+
+        [JsonPropertyName("sent_at")]
+        public long? SentAt { get; set; }
+
+        [JsonPropertyName("target_device_count")]
+        public int TargetDeviceCount { get; set; }
+
+        [JsonPropertyName("received_device_count")]
+        public int ReceivedDeviceCount { get; set; }
+
+        [JsonPropertyName("seen_device_count")]
+        public int SeenDeviceCount { get; set; }
+
+        [JsonPropertyName("first_received_at")]
+        public long? FirstReceivedAt { get; set; }
+
+        [JsonPropertyName("first_seen_at")]
+        public long? FirstSeenAt { get; set; }
+
+        [JsonPropertyName("seen_queued_offline")]
+        public bool SeenQueuedOffline { get; set; }
+
+        /// <summary>One of waiting_device, sent, received, seen.</summary>
+        [JsonPropertyName("aggregate_state")]
+        public string AggregateState { get; set; } = string.Empty;
+
+        [JsonPropertyName("wave_reason")]
+        public string? WaveReason { get; set; }
+    }
+
+    /// <summary>Workshop view: the delivery to the PC that asks.</summary>
+    public sealed class MyDelivery
+    {
+        [JsonPropertyName("delivery_id")]
+        public string DeliveryId { get; set; } = string.Empty;
+
+        [JsonPropertyName("delivery_seq")]
+        public int DeliverySeq { get; set; }
+
+        [JsonPropertyName("file_version")]
+        public int FileVersion { get; set; }
+
+        /// <summary>One of sent, received, seen, superseded.</summary>
+        [JsonPropertyName("state")]
+        public string State { get; set; } = string.Empty;
+
+        [JsonPropertyName("sent_at")]
+        public long SentAt { get; set; }
+
+        [JsonPropertyName("received_at")]
+        public long? ReceivedAt { get; set; }
+
+        [JsonPropertyName("seen_at")]
+        public long? SeenAt { get; set; }
+
+        [JsonPropertyName("seen_queued_offline")]
+        public bool SeenQueuedOffline { get; set; }
+    }
+
+    /// <summary>Office view of one PC in the current wave.</summary>
+    public sealed class DeviceDelivery
+    {
+        [JsonPropertyName("device_id")]
+        public string DeviceId { get; set; } = string.Empty;
+
+        [JsonPropertyName("state")]
+        public string State { get; set; } = string.Empty;
+
+        [JsonPropertyName("sent_at")]
+        public long SentAt { get; set; }
+
+        [JsonPropertyName("received_at")]
+        public long? ReceivedAt { get; set; }
+
+        [JsonPropertyName("seen_at")]
+        public long? SeenAt { get; set; }
+
+        [JsonPropertyName("seen_queued_offline")]
+        public bool SeenQueuedOffline { get; set; }
+
+        [JsonPropertyName("performer_username")]
+        public string PerformerUsername { get; set; } = string.Empty;
+    }
+
+    public sealed class DeliveryAckItem
+    {
+        public const string Received = "received";
+        public const string Seen = "seen";
+
+        [JsonPropertyName("delivery_id")]
+        public string DeliveryId { get; set; } = string.Empty;
+
+        [JsonPropertyName("order_id")]
+        public long OrderId { get; set; }
+
+        [JsonPropertyName("delivery_seq")]
+        public int DeliverySeq { get; set; }
+
+        [JsonPropertyName("file_version")]
+        public int FileVersion { get; set; }
+
+        [JsonPropertyName("milestone")]
+        public string Milestone { get; set; } = string.Empty;
+
+        [JsonPropertyName("queued_offline")]
+        public bool QueuedOffline { get; set; }
+    }
+
+    public sealed class DeliveryAckRequest
+    {
+        [JsonPropertyName("items")]
+        public IReadOnlyList<DeliveryAckItem> Items { get; set; } = new List<DeliveryAckItem>();
+    }
+
+    public sealed class DeliveryAckResponse
+    {
+        [JsonPropertyName("results")]
+        public List<DeliveryAckResult> Results { get; set; } = new();
+    }
+
+    public sealed class DeliveryAckResult
+    {
+        [JsonPropertyName("delivery_id")]
+        public string DeliveryId { get; set; } = string.Empty;
+
+        [JsonPropertyName("milestone")]
+        public string Milestone { get; set; } = string.Empty;
+
+        /// <summary>One of applied, already_applied, ignored_stale, rejected.</summary>
+        [JsonPropertyName("status")]
+        public string Status { get; set; } = string.Empty;
+
+        [JsonPropertyName("ignored_stale")]
+        public bool IgnoredStale { get; set; }
+
+        [JsonPropertyName("revision")]
+        public long? Revision { get; set; }
+
+        [JsonPropertyName("current_file_version")]
+        public int? CurrentFileVersion { get; set; }
+
+        [JsonPropertyName("current_delivery_seq")]
+        public int? CurrentDeliverySeq { get; set; }
+
+        [JsonPropertyName("status_code")]
+        public int? StatusCode { get; set; }
+
+        [JsonPropertyName("error_code")]
+        public string? ErrorCode { get; set; }
+
+        [JsonPropertyName("message")]
+        public string? Message { get; set; }
     }
 
     public sealed class OrderListResponse
@@ -761,6 +933,15 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("nas_status")]
         public DualNasStatus NasStatus { get; set; } = new();
+
+        [JsonPropertyName("delivery_summary")]
+        public DeliverySummary? DeliverySummary { get; set; }
+
+        [JsonPropertyName("my_delivery")]
+        public MyDelivery? MyDelivery { get; set; }
+
+        [JsonPropertyName("deliveries")]
+        public List<DeviceDelivery> Deliveries { get; set; } = new();
     }
 
     public class DraftInput

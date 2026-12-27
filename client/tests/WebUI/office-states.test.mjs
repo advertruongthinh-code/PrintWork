@@ -144,15 +144,17 @@ test("urgent alerts wait in one line until opened or closed; the change of this 
   assert.ok((await notice("alerts")).includes(ready[0].code));
   await click("alerts", 2);
   await gone("alerts");
-  // Cancel the open order here, then the server tells every office about it.
+  // Cancel the open order here. The server tells every office about it, once per change; here only after the answer.
+  await app.control({ faults: { silent: true } });
   await app.click("#rpFooter .btn-danger-ghost");
   await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "confirm");
   await app.click("#pwConfirmCard .btn-danger");
-  await app.until(async () => (await app.control({})).writes.some((w) => w.path.endsWith("/cancel")), "cancelled");
+  await app.until(() => app.eval("import('/js/core/store.js').then((m) => m.store.rows.find((r) => r.id === " + ready[1].id + ").status === 'cancelled')"), "cancel answered");
   await push("order_urgent_alert", { order_id: ready[1].id, alert_kind: "order_cancelled", event_id: 7 });
   await push("order_urgent_alert", { order_id: ready[2].id, alert_kind: "printer_changed", event_id: 8 });
-  await shows("alerts");
-  assert.ok(!(await notice("alerts")).includes(ready[1].code));
+  assert.ok((await shows("alerts")).includes(ready[2].code));
+  await click("alerts", 2);
+  assert.equal(await notice("alerts"), null); // none waited behind it
 });
 
 test("a lost NAS shows until it is back; an optional update can be put off", async () => {

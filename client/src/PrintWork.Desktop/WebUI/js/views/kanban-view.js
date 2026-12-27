@@ -1,6 +1,6 @@
 // "Xuong in": the board of the signed-in operator. Four columns, grouping, sorting, pins, completing by drag, button or keyboard, the offline
 // queue and its conflicts, and alerts the filter would hide (spec item 15). A card is done only once the server said so.
-import { API, $, t, el, ico, clear, call, errorText, store, loadBoard, lookUp, badge, isOverdue, dueIso, fmtShort, fmtDateTime, time12, fmtAreaUnit, fmtDim, dimsMm, units, orderName, normalizeSearch } from "../core/store.js";
+import { API, $, t, el, ico, clear, call, errorText, store, loadBoard, lookUp, badge, isOverdue, dueIso, fmtShort, fmtDateTime, time12, fmtAreaUnit, fmtDim, dimsMm, units, orderName, finishText, normalizeSearch } from "../core/store.js";
 import { requestConfirm, showToast, closePopover, popItem, popTitle, popSep } from "../core/confirm-modal.js";
 import { openMenu, announce } from "../core/popover-menu.js";
 import { setNotice, partialNotice } from "../core/notice-bar.js";
@@ -252,7 +252,7 @@ export function initKanban(app) {
     prod.appendChild(line);
     if (r.finishes && r.finishes.length) {
       const fin = el("div", "k-card-finishes");
-      r.finishes.forEach((f) => fin.appendChild(el("span", "k-finish-badge", f)));
+      r.finishes.forEach((f) => fin.appendChild(el("span", "k-finish-badge", finishText(f))));
       prod.appendChild(fin);
     }
     body.appendChild(prod);

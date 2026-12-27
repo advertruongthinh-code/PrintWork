@@ -100,8 +100,18 @@
           "body": "Sửa ngay trong ô của bảng hoặc trong ngăn chi tiết. Lệnh đã phát hành vẫn sửa được; Điều phối viên phải chọn lý do.",
           "bullets": [
             "Lệnh đã hoàn thành: bấm 'Mở lại' trước rồi mới sửa, đổi máy in hoặc giao thợ khác. Khi chưa mở lại chỉ sửa được 'Thời điểm hoàn thành'.",
+            "Đổi sang máy in không in được vật liệu đang chọn thì vật liệu thành trống để chọn lại; chọn lại máy in đã lưu thì vật liệu đã lưu trở về. Lệnh nháp vẫn lưu được khi trống vật liệu, lệnh đã phát hành thì phải chọn vật liệu mới lưu được.",
             "Xóa lệnh đã phát hành: bấm 'Xóa mềm'. Lệnh chưa hủy được hủy trước rồi xóa trong cùng một bước, và thẻ biến khỏi màn hình xưởng. Điều phối viên phải chọn lý do. Lệnh đã xóa không khôi phục được.",
             "Lệnh nháp: bấm 'Xóa lệnh nháp', không cần lý do. Lệnh đã hủy không sửa và không mở lại được, chỉ nhân bản hoặc xóa."
+          ]
+        },
+        {
+          "heading": "Lệnh tới xưởng",
+          "body": "Ngăn chi tiết của lệnh đã phát hành cho biết lệnh đang ở bước nào: 'Chờ máy xưởng', 'Đã gửi', 'Đã nhận (máy)' hoặc 'Đã xem', kèm trạng thái từng máy xưởng.",
+          "bullets": [
+            "'Đã nhận (máy)' là máy xưởng tự báo đã có lệnh, chưa chắc thợ đã đọc. 'Đã xem' là thợ đã mở lệnh trên máy đó.",
+            "Thay tệp, đổi máy in, đổi thợ in, sửa thông số in hoặc mở lại lệnh thì lệnh được gửi lại, dấu của lần trước không còn tính.",
+            "Muốn xem ngay trên bảng: bấm 'Cột hiển thị' rồi bật cột 'Lệnh tới xưởng'."
           ]
         },
         {
@@ -153,7 +163,8 @@
           "body": "Chọn lệnh cần in trên màn hình xưởng để xem ảnh xem trước và kiểm tra tệp đã đồng bộ về DS918+ chưa.",
           "bullets": [
             "Bấm 'Mở tệp' để mở trực tiếp tệp in từ thư mục chia sẻ tại xưởng (192.168.1.10).",
-            "Các lệnh mới phát hành hoặc vừa cập nhật phiên bản sẽ hiển thị thẻ cảnh báo để tránh in nhầm bản cũ."
+            "Lệnh mới tới khi PrintWork đang mở được báo bằng một dòng phía trên bảng, có nút 'Xem ngay'.",
+            "Lệnh vừa thay tệp được báo bằng dòng màu đỏ phía trên bảng, thẻ lệnh có viền đỏ. Mở chi tiết lệnh để xem bản mới trước khi in, tránh in nhầm bản cũ."
           ]
         },
         {
@@ -170,6 +181,7 @@
           "heading": "Xác nhận Hoàn thành & Chế độ ngoại tuyến",
           "body": "Sau khi in xong, bấm 'Hoàn thành' (hoặc chọn nhiều lệnh để Hoàn thành hàng loạt). Nếu mạng Internet tới văn phòng tạm gián đoạn, thao tác sẽ được xếp hàng đồng bộ tự động ngay khi có kết nối lại.",
           "bullets": [
+            "Tích 'Không hỏi lại trong phiên này' trong câu hỏi Hoàn thành rồi xác nhận thì các lần sau hoàn thành ngay, không hỏi. Muốn hỏi lại, bấm 'Bật lại nhắc' ở thông báo vừa hoàn thành; đăng xuất hoặc thoát PrintWork thì lần sau cũng hỏi lại.",
             "Lệnh báo 'Chờ gửi Hoàn thành' đã được lưu trên máy này và chưa tới máy chủ. Giữ PrintWork mở để gửi khi có mạng.",
             "Kiểm tra kỹ ghi chú gia công sau in (cán màng, đóng khoen...) trước khi bấm Hoàn thành."
           ]

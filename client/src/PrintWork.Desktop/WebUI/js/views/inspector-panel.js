@@ -6,6 +6,7 @@ import { requestConfirm, askText, showToast, openPopover, closePopover, popItem,
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import * as fields from "../core/order-fields.js";
 import { printerLabel } from "./orders-menus.js";
+import { deliveryBlock } from "./delivery.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 function svgEl(tag, attrs) {
@@ -185,7 +186,7 @@ export function initInspector(app) {
     const gen = ++reqGen;
     const res = await (source.load ? source.load(id) : call("GET", API.order(id)));
     if (gen !== reqGen || ids.length !== 1 || ids[0] !== id) return null;
-    if (res.ok && res.data.order) return res.data;
+    if (res.ok && res.data.order) { left = null; return res.data; }
     if (res.status === 403 || res.status === 404) gone(errorText(res));
     else if (detail) showToast(errorText(res));
     else { failure = errorText(res); render(); }
@@ -206,6 +207,7 @@ export function initInspector(app) {
     if (!detail) { if (ids.length === 1) load(ids[0]); return; }
     const d = await fetchDetail(ids[0]);
     if (!d || d.order.revision < (conflict || detail).order.revision) return;
+    if (d.order.revision !== detail.order.revision) passive = true; // it came by itself: seen only once the user opens the order again
     const theirs = toDraft(d);
     const changedThere = KEYS.some((k) => differs(k, theirs, base));
     const mineLeft = dirtyKeys().filter((k) => !same(draft[k], theirs[k]));
@@ -218,6 +220,19 @@ export function initInspector(app) {
     }
     adopt(d);
     render();
+  }
+  // Without the event stream only the rows tell that the open order changed. Every write raises its revision, a new delivery too.
+  // An order that left the rows (from: which set) may be somebody else's now: asked until the server has answered.
+  const lastRows = {};
+  let left = null;
+  function rowsRead(rows, from) {
+    const before = lastRows[from] || [];
+    lastRows[from] = rows;
+    if (ids.length !== 1 || !detail || source.load) return;
+    const open = (x) => x.id === ids[0];
+    const r = rows.find(open);
+    if (!r && before.some(open)) left = ids[0];
+    if (r ? r.revision > (conflict || detail).order.revision : left === ids[0]) refresh();
   }
   function gone(message) {
     discard();
@@ -233,12 +248,14 @@ export function initInspector(app) {
     if (!store.user || !onScreen() || passive || source.load) return;
     store.emit("opened", ord); // whatever waited for the user to open this order is dealt with
     if (marking === ord || !ord.published_at) return;
-    if ((ord.status !== "pending" || ord.seen_at) && !(boardRow(ord.id) || {}).urgent) return; // over or seen before; with an alert Core still wants to know that it was opened
+    const seen = detail.my_delivery ? detail.my_delivery.seen_at : ord.seen_at; // each workshop PC has its own mark
+    if ((ord.status !== "pending" || seen) && !(boardRow(ord.id) || {}).urgent) return; // over or seen before; with an alert Core still wants to know that it was opened
     if (role() !== "operator" || ord.performer_username !== store.user.username) return;
     marking = ord;
-    const res = await call("POST", API.orderAction(ord.id, "seen"), { expected_file_version: ord.file_version });
-    if (!res.ok) marking = null; // no confirmation, so the next time it is opened tries again
-    else if (detail && detail.order === ord) refresh();
+    const res = await call("POST", API.orderAction(ord.id, "seen"),
+      Object.assign({ expected_file_version: ord.file_version }, detail.my_delivery && { delivery_id: detail.my_delivery.delivery_id }));
+    if (!res.ok || res.data.ignored_stale) marking = null; // no confirmation, so the next time it is opened tries again
+    if (res.ok && detail && detail.order === ord) refresh();
   }
 
   function renderEmpty() {
@@ -429,16 +446,25 @@ export function initInspector(app) {
   }
   const scroller = (items) => { const s = el("div", "pw-pop-scroll"); items.forEach((n) => s.appendChild(n)); return s; };
 
-  async function openPrinters(btn) {
-    if (!store.catalogs) await loadCatalogs();
+  // Reading the catalogs draws the panel again: the list then opens at the new button, if there still is one.
+  async function withCatalogs(btn) {
+    if (store.catalogs) return btn;
+    const id = ids[0];
+    await loadCatalogs();
+    return ids[0] === id ? $(btn.id) : null;
+  }
+  async function openPrinters(from) {
+    const btn = await withCatalogs(from);
+    if (!btn) return;
     const items = catalog("printers").filter((p) => p.active !== false || p.id === draft.printer).map((p) => popItem(printerLabel(p), {
       active: p.id === draft.printer,
       onClick: () => choose("rpPrinterBtn", fields.withPrinter(p.id, draft, base))
     }));
     openPopover(btn, scroller(items.length ? items : [popTitle(t("Office_None"))]), { focus: true, minWidth: btn.offsetWidth });
   }
-  async function openMaterials(btn) {
-    if (!store.catalogs) await loadCatalogs();
+  async function openMaterials(from) {
+    const btn = await withCatalogs(from);
+    if (!btn) return;
     const items = fields.materialsFor(draft.printer).map((m) => popItem(m.name, { active: m.id === draft.material, onClick: () => choose("rpMaterialBtn", { material: m.id }) }));
     openPopover(btn, scroller(items.length ? items : [popTitle(t("Office_None"))]), { focus: true, minWidth: btn.offsetWidth });
   }
@@ -511,6 +537,22 @@ export function initInspector(app) {
     openPopover(btn, nodes, { focus: true, alignRight: true });
   }
 
+  // The order carries the names of its own printer and material; the catalogs of this page can be late or old. What cannot be edited
+  // is told as the order has it (a package: as it was then), an editable field as the catalogs do.
+  const OWN_NAME = { printers: ["printer_id", "printer_name", "printer_code"], materials: ["material_id", "material_name"] };
+  function nameFor(kind, id, ownFirst) {
+    const [idKey, ...keys] = OWN_NAME[kind];
+    const d = [detail, conflict].find((x) => x && (x.order[idKey] || null) === id);
+    const own = d ? keys.map((k) => d.order[k]).find(Boolean) || "" : "";
+    return ownFirst ? own || nameOf(kind, id) : nameOf(kind, id) || own;
+  }
+  // Core names the finishes in its row, in the order of the ids, and writes "#id" for one it does not know.
+  function finishName(id) {
+    const at = (detail.post_process_ids || []).indexOf(id);
+    const own = (at >= 0 && detail.row && detail.row.finishes[at]) || "";
+    return (own !== "#" + id && own) || nameOf("post_processes", id) || t("Office_FinishUnnamed");
+  }
+
   function infoBody(ro) {
     const ord = detail.order;
     const b = el("div", "rp-body");
@@ -526,6 +568,11 @@ export function initInspector(app) {
     hero.appendChild(area);
     b.appendChild(hero);
     b.appendChild(errorRow("rpCustErr", "pw-err-flush"));
+    const delivery = isOffice() && !source.load ? deliveryBlock(detail) : null;
+    if (delivery) {
+      b.appendChild(delivery);
+      b.appendChild(el("div", "rp-section-sep"));
+    }
 
     const late = isOverdue({ status: draft.status, due_sort: draft.due }, store.todayIso) ? " pw-danger" : "";
     const dueText = draft.due === null ? t("DeliveryPicker_Unscheduled") : fmtDateTime(draft.due * 1000);
@@ -543,9 +590,8 @@ export function initInspector(app) {
       b.appendChild(errorRow("rpDoneErr"));
     }
     b.appendChild(el("div", "rp-section-sep"));
-    // A package keeps the names of its time; the catalogs may have changed since.
-    const printer = source.load ? ord.printer_name || ord.printer_code : draft.printer ? nameOf("printers", draft.printer) : "";
-    const material = source.load ? ord.material_name : draft.material ? nameOf("materials", draft.material) : "";
+    const printer = nameFor("printers", draft.printer, ro);
+    const material = nameFor("materials", draft.material, ro);
     b.appendChild(row(t("Col_Printer"), ro ? fixed(printer) : pick("rpPrinterBtn", printer, openPrinters)));
     b.appendChild(errorRow("rpPrinterErr"));
     b.appendChild(row(t("Office_Material"), ro ? fixed(material) : pick("rpMaterialBtn", material, openMaterials)));
@@ -571,10 +617,11 @@ export function initInspector(app) {
     chips.setAttribute("role", "group");
     chips.setAttribute("aria-label", t("Col_PostProcesses"));
     if (source.load) ((rowById(ord.id) || {}).finishes || []).forEach((name) => chips.appendChild(el("span", "pp-chip active ro", name)));
-    const known = source.load ? [] : catalog("post_processes").filter((p) => draft.finishes.indexOf(p.id) >= 0 || (!ro && p.active !== false)).map((p) => p.id);
-    known.forEach((id) => { // an id without a name cannot be shown; it stays in the draft
+    const listed = source.load ? [] : catalog("post_processes").filter((p) => draft.finishes.indexOf(p.id) >= 0 || (!ro && p.active !== false)).map((p) => p.id);
+    const unlisted = source.load ? [] : draft.finishes.filter((id) => listed.indexOf(id) < 0); // of the order, but not in the catalogs of this page
+    listed.concat(unlisted).forEach((id) => {
       const on = draft.finishes.indexOf(id) >= 0;
-      if (ro) { chips.appendChild(el("span", "pp-chip active ro", nameOf("post_processes", id))); return; }
+      if (ro || unlisted.indexOf(id) >= 0) { chips.appendChild(el("span", "pp-chip active ro", finishName(id))); return; }
       const c = el("button", "pp-chip" + (on ? " active" : ""), nameOf("post_processes", id));
       c.type = "button";
       c.id = "rpPp" + id;
@@ -638,7 +685,9 @@ export function initInspector(app) {
     table.appendChild(thead);
     const tb = el("tbody");
     KEYS.filter((k) => differs(k, draft, theirs)).forEach((k) => {
-      const [labelKey, show] = FIELDS[k];
+      const [labelKey, plain] = FIELDS[k];
+      const kind = { printer: "printers", material: "materials" }[k];
+      const show = kind ? (v) => nameFor(kind, v[k], true) : plain;
       const tr = el("tr");
       const th = el("th", null, t(labelKey));
       th.scope = "row";
@@ -855,7 +904,7 @@ export function initInspector(app) {
       s.disabled = !on || saving;
     }
     if ($("rpAreaReadout")) $("rpAreaReadout").textContent = areaText();
-    const p = problems(toPublish && draft.status === "draft");
+    const p = isOffice() ? problems(toPublish && draft.status === "draft") : {}; // an operator cannot do anything about them
     if (!toPublish) { // told by the toast of Save, except a material the new printer has emptied
       p.customer = "";
       if (draft.material) p.material = "";
@@ -948,8 +997,14 @@ export function initInspector(app) {
 
   // Double-click pins the inspector (spec item 13).
   $("rightPanel").addEventListener("dblclick", (e) => { if (!e.target.closest("button, input, textarea")) app.pinInspector(); });
-  store.on("rows", () => { if (ids.length > 1) render(); });
+  store.on("rows", () => { if (ids.length > 1) render(); rowsRead(store.rows, "board"); });
   ["units", "today"].forEach((evt) => store.on(evt, () => { if (ids.length) render(); }));
+  let drawnFrom = store.catalogs;
+  store.on("catalogs", () => { // also told with every load of the rows
+    if (store.catalogs === drawnFrom) return;
+    drawnFrom = store.catalogs;
+    if (ids.length) render();
+  });
   render();
 
   return {
@@ -962,6 +1017,7 @@ export function initInspector(app) {
       render(); // what can be done with the order depends on the view
       markSeen();
     },
+    rowsRead, // the calendar loads rows of its own
     dirty: () => dirtyKeys().length > 0,
     currentIds: () => ids.slice(),
     // Event touched these IDs (null = reconnect); refresh or drop the open detail.

@@ -35,6 +35,8 @@ namespace PrintWork.Desktop.Services
         private Guid _workshopDeployment;
         private string _workshopUser = string.Empty;
         private bool _legacyOutbox;
+        private Task _boardAck = Task.CompletedTask;
+        private CancellationTokenSource? _ackRetry;
         private volatile bool _offline;
         private volatile bool _waitingRoute;
         private volatile WorkshopWatcherState _watcher;
@@ -134,6 +136,7 @@ namespace PrintWork.Desktop.Services
                     _board.Store.Reset();
                     _watcher = WorkshopWatcherState.Idle;
                 }
+                StopAckRetry();
                 _workshop?.DetachScope();
             }
         }
@@ -292,6 +295,7 @@ namespace PrintWork.Desktop.Services
             _workshop!.UpdateObservedOrders(snap.Items
                 .Where(o => o.Status == "pending" && o.PublishedAt is not null && !string.IsNullOrWhiteSpace(o.FileRelPath))
                 .Select(o => new ObservedWorkshopOrder(o.Id, o.FileRelPath!, o.FileVersion, o.FileGeneration, o.PrinterId)).ToList());
+            _boardAck = AckRowsAsync(snap.Items);
             if (arrived.Count != 0)
             {
                 NewOrders?.Invoke(arrived);
@@ -443,6 +447,7 @@ namespace PrintWork.Desktop.Services
             FileGeneration = row.FileGeneration,
             PostProcessIds = row.PostProcessIds,
             NasStatus = row.NasStatus,
+            MyDelivery = row.MyDelivery,
         };
 
         // ---- completion queue ----------------------------------------------------------------------------------------
@@ -625,7 +630,7 @@ namespace PrintWork.Desktop.Services
             string session = _session;
             try
             {
-                WorkshopStreamReadyResult ready = await _workshop!.OnStreamReadyAsync(actor.Username, ev.AlertThroughEventId, ct).ConfigureAwait(false);
+                WorkshopStreamReadyResult ready = await _workshop!.OnStreamReadyAsync(actor.Username, ev.AlertThroughEventId, LoadBoardAsync, ct).ConfigureAwait(false);
                 if (_session != session)
                 {
                     return;
@@ -650,17 +655,80 @@ namespace PrintWork.Desktop.Services
                 {
                     PushOutbox();
                     await ReloadBoardAsync().ConfigureAwait(false);
+                    RetryAcksLater();
                 }
             }
         }
 
         private async Task PollWorkshopAsync()
         {
+            await SyncQueuesAsync().ConfigureAwait(false);
+            await ReloadBoardAsync().ConfigureAwait(false);
+        }
+
+        private async Task AckRowsAsync(IReadOnlyList<OrderListItemResponse> rows)
+        {
+            await _workshop!.AckReceivedAsync(rows).ConfigureAwait(false);
+            RetryAcksLater();
+        }
+
+        /// <summary>Acks that failed go out again after 15 s, the pace of the fallback poll, also while the stream is up. One try waits at most.</summary>
+        private void RetryAcksLater()
+        {
+            if (_workshop?.HasWaitingAcks != true)
+            {
+                return;
+            }
+            CancellationTokenSource turn;
+            lock (_lock)
+            {
+                if (_workshopSession is null || _ackRetry is not null)
+                {
+                    return;
+                }
+                turn = _ackRetry = new CancellationTokenSource();
+            }
+            _ = RetryAsync(turn);
+        }
+
+        private async Task RetryAsync(CancellationTokenSource turn)
+        {
             try
             {
-                if (_workshop!.Outbox?.PendingInOrder().Count > 0)
+                await _delay(TimeSpan.FromSeconds(15), turn.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            if (!turn.IsCancellationRequested)
+            {
+                await SyncQueuesAsync().ConfigureAwait(false);
+            }
+        }
+
+        private void StopAckRetry()
+        {
+            CancellationTokenSource? turn;
+            lock (_lock)
+            {
+                (turn, _ackRetry) = (_ackRetry, null);
+            }
+            turn?.Cancel();
+        }
+
+        /// <summary>What waits on this PC goes out: marks, then completions.</summary>
+        private async Task SyncQueuesAsync()
+        {
+            StopAckRetry();
+            try
+            {
+                if (_workshop!.Outbox?.PendingInOrder().Count > 0 || _workshop.HasWaitingAcks)
                 {
                     await _api.GetMeAsync().ConfigureAwait(false);
+                    _workshop.ResumeAcks();
+                    await _workshop.FlushSeenAcksAsync().ConfigureAwait(false);
+                    await _workshop.AckReceivedAsync(_boardRows).ConfigureAwait(false);
                     await _workshop.FlushOutboxAsync().ConfigureAwait(false);
                     PushOutbox();
                 }
@@ -669,7 +737,19 @@ namespace PrintWork.Desktop.Services
             {
                 _store.LogWarning($"Workshop queue sync failed: {ex.GetType().Name}");
             }
-            await ReloadBoardAsync().ConfigureAwait(false);
+            RetryAcksLater();
+        }
+
+        /// <summary>Done when the rows are kept on this PC and their ack was tried.</summary>
+        private async Task LoadBoardAsync()
+        {
+            await EnsureCatalogsAsync(CancellationToken.None).ConfigureAwait(false);
+            if (await SharedLoadAsync(_board, OrderSnapshotScope.Workshop, CancellationToken.None).ConfigureAwait(false) is OrderSnapshot snap)
+            {
+                Announce(_board, snap);
+                MarkLoaded(_board, snap);
+            }
+            await _boardAck.ConfigureAwait(false);
         }
 
         /// <summary>Also loads the first working set while no page asked for it: the folder watcher needs the orders of a minimized start.</summary>
@@ -686,12 +766,7 @@ namespace PrintWork.Desktop.Services
                     ReloadTables();
                     return;
                 }
-                await EnsureCatalogsAsync(CancellationToken.None).ConfigureAwait(false);
-                if (await SharedLoadAsync(_board, OrderSnapshotScope.Workshop, CancellationToken.None).ConfigureAwait(false) is OrderSnapshot snap)
-                {
-                    Announce(_board, snap);
-                    MarkLoaded(_board, snap);
-                }
+                await LoadBoardAsync().ConfigureAwait(false);
             }
             catch (Exception ex)
             {
