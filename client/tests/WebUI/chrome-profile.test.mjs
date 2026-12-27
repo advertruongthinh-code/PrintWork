@@ -21,12 +21,12 @@ after(() => {
 const profiles = () => readdirSync(temp).filter((name) => name.startsWith("pw-"));
 
 test("closing either browser helper removes its profile", async () => {
-  const chrome = await launchChrome(800, 600);
-  const browser = await launch();
-  assert.equal(profiles().length, 2);
-  await chrome.close();
-  await browser.close();
-  assert.deepEqual(profiles(), []);
+  for (const start of [() => launchChrome(800, 600), () => launch()]) {
+    const chrome = await start();
+    assert.equal(profiles().length, 1);
+    await chrome.close();
+    assert.deepEqual(profiles(), []);
+  }
 });
 
 test("a profile still held by a process is removed once it is let go", async () => {

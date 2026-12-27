@@ -49,8 +49,9 @@ export async function removeProfile(dir) {
 }
 
 export async function launchChrome(width, height) {
+  const exe = resolveChrome();
   const dir = createProfile();
-  const proc = spawn(resolveChrome(), [
+  const proc = spawn(exe, [
     "--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + dir, "--no-first-run", "--no-default-browser-check",
     "--disable-gpu", "--hide-scrollbars",
     // Each fresh profile calls Google (updates, translate): some 90 sockets a run, and Windows then has none left for a page (error 10055).
