@@ -173,6 +173,25 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task UnreadableOutboxLocksTheWorkshopQueueAndSendsNothing()
+        {
+            using var temp = new TempDirScope();
+            var store = new LocalConfigStore(temp.Path);
+            File.WriteAllText(store.GetOfflineOutboxPath(DeploymentId, "in01"), "[{\"client_op_id\":\"op-");
+            using var handler = new StubHttpHandler((_, _) => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}"));
+            using var api = new ApiClient(store, "1.0.0", handler);
+            var vm = new WorkshopShellViewModel(api, store, new StubSmbProbe(), new TestLocalizationProvider(), deploymentId: DeploymentId);
+
+            await vm.InitializeAsync(new ActorInfo { Username = "in01", RoleCode = "operator" });
+            await vm.FlushOutboxAsync();
+
+            Assert.True(vm.IsOutboxLocked);
+            Assert.Equal(0, vm.PendingOutboxCount);
+            Assert.DoesNotContain(handler.Requests, request => request.PathAndQuery.EndsWith("/complete", StringComparison.Ordinal));
+            Assert.Single(Directory.GetFiles(temp.Path, "offline_outbox_*.corrupt-*"));
+        }
+
+        [Fact]
         public async Task DeploymentMismatchStopsAfterFirstOutboxRequestAndPreservesUnscopedAndOtherDeploymentFiles()
         {
             using var temp = new TempDirScope();

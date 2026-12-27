@@ -1,4 +1,5 @@
 using System;
+using System.CodeDom.Compiler;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -31,6 +32,9 @@ namespace PrintWork.Core.Tests
 
         public List<RecordedRequest> Requests { get; } = new();
 
+        /// <summary>Holds every response back without blocking the caller's thread, like a real network.</summary>
+        public Task Gate { get; set; } = Task.CompletedTask;
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             string body = request.Content is null
@@ -52,6 +56,7 @@ namespace PrintWork.Core.Tests
                 });
             }
 
+            await Gate;
             return _responder(request, body);
         }
 
@@ -68,6 +73,46 @@ namespace PrintWork.Core.Tests
     {
         public string Get(string key) => $"loc:{key}";
         public string Format(string key, params object[] args) => $"loc:{key}:" + string.Join("|", args);
+    }
+
+    /// <summary>Builds small window-less executables, so version checks and process starts need no real Desktop.
+    /// They swallow every error: a crash dialog must never open on the test machine.</summary>
+    internal static class TestExe
+    {
+        /// <summary>Replacer stand-in: notes that it started, sends a valid ready and stores the commit line it receives.</summary>
+        public const string ReadyThenCommit = @"
+            string run = System.IO.Path.GetDirectoryName(System.AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\'));
+            System.IO.File.WriteAllText(System.IO.Path.Combine(run, ""started.txt""), ""1"");
+            string nonce = System.Text.RegularExpressions.Regex.Match(System.IO.File.ReadAllText(System.IO.Path.Combine(run, ""journal.json"")),
+                ""\""nonce\"":\\s*\""([0-9a-f]+)\"""").Groups[1].Value;
+            var self = System.Diagnostics.Process.GetCurrentProcess();
+            using (var input = new System.IO.StreamReader(new System.IO.Pipes.AnonymousPipeClientStream(System.IO.Pipes.PipeDirection.In, args[4])))
+            using (var output = new System.IO.StreamWriter(new System.IO.Pipes.AnonymousPipeClientStream(System.IO.Pipes.PipeDirection.Out, args[6])))
+            {
+                output.Write(""{\""type\"":\""ready\"",\""run_id\"":\"""" + args[2] + ""\"",\""nonce\"":\"""" + nonce + ""\"",\""child_pid\"":"" + self.Id +
+                    "",\""child_start_utc\"":\"""" + self.StartTime.ToUniversalTime().ToString(""o"") + ""\""}\n"");
+                output.Flush();
+                string line = input.ReadLine();
+                System.IO.File.WriteAllText(System.IO.Path.Combine(run, ""commit.txt""), line ?? string.Empty);
+            }";
+
+        public static void Build(string path, string version, string body = "")
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            using var compiler = CodeDomProvider.CreateProvider("CSharp");
+            var options = new CompilerParameters(new[] { "System.dll", "System.Core.dll" }, path)
+            {
+                GenerateExecutable = true,
+                CompilerOptions = "/target:winexe",
+            };
+            CompilerResults result = compiler.CompileAssemblyFromSource(options,
+                "[assembly: System.Reflection.AssemblyInformationalVersion(\"" + version + "\")]\n" +
+                "static class Program { static void Main(string[] args) { try {" + body + "} catch (System.Exception) { } } }");
+            if (result.Errors.HasErrors)
+            {
+                throw new InvalidOperationException(result.Errors[0].ToString());
+            }
+        }
     }
 
     internal sealed class TempDirScope : IDisposable
