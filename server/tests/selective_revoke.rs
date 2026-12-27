@@ -42,11 +42,12 @@ struct Session {
 }
 
 struct Rig {
-    h: TestHarness,
     hooks: Arc<TestHooks>,
     office: Router,
     workshop: Router,
     boss: String,
+    // Last: the routers above keep the database in its temp folder open.
+    h: TestHarness,
 }
 
 async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
@@ -912,6 +913,7 @@ async fn web_sockets_end_only_for_revoked_sessions() {
     let told = next_event(&mut kept_socket).await;
     assert_eq!(told.as_deref(), Some("catalog.updated"));
     server.abort();
+    let _ = server.await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
