@@ -160,7 +160,7 @@ namespace PrintWork.Core.Tests
                 Assert.Equal(new[] { "labels" }, ClosedBody(f).EnumerateObject().Select(p => p.Name));
             }
 
-            string[] columns = ReportColumns.Reverse().Append("note").ToArray();
+            string[] columns = Enumerable.Reverse(ReportColumns).Append("note").ToArray();
             await f.SendAsync("POST", "reports/monthly/2/xlsx", new
             {
                 columns,
