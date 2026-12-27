@@ -681,7 +681,7 @@ test("the manager switches automatic closing on after one question and off witho
   assert.deepEqual(await settingsWrites(), []);
   assert.equal(await app.eval("document.activeElement.id"), "repAutoClose");
 
-  await app.control({ faults: { autoClose: { delay_ms: 400 } } });
+  await app.control({ faults: { autoClose: { delay_ms: 2000 } } }); // the second click must land while it saves, also on a busy PC
   await switchOn();
   await app.until(() => app.eval("document.getElementById('repAutoClose').getAttribute('aria-disabled') === 'true'"), "saving");
   await app.click("#repAutoClose");
