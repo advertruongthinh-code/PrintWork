@@ -107,10 +107,10 @@ namespace PrintWork.Core.Tests
             using var handler = new StubHttpHandler((_, _) =>
             {
                 Interlocked.Increment(ref requests);
-                release.Task.Wait(TimeSpan.FromSeconds(5));
                 return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
                     "{\"latest_version\":\"1.2.0\",\"min_supported_version\":\"1.0.0\"}");
-            });
+            })
+            { Gate = release.Task };
             using var api = new ApiClient(store, "1.1.0", handler);
             var updates = new UpdateService(api, store);
 
