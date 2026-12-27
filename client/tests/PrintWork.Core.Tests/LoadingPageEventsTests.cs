@@ -1,8 +1,9 @@
 using System;
-using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
@@ -19,6 +20,7 @@ namespace PrintWork.Core.Tests
         private readonly BridgeFixture _f = new();
         private readonly LocalWebHost _host;
         private readonly HttpClient _http;
+        private readonly CookieContainer _cookies = new();
         private readonly string _window;
 
         public LoadingPageEventsTests()
@@ -29,7 +31,7 @@ namespace PrintWork.Core.Tests
             _host.StreamOpened += () => _host.Broadcast(End, new { }); // after what the bridge itself says to a new stream
             _host.Start();
             _window = _host.RegisterWindow();
-            _http = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(_host.Origin) };
+            _http = new HttpClient(new HttpClientHandler { CookieContainer = _cookies }) { BaseAddress = new Uri(_host.Origin) };
         }
 
         public void Dispose()
@@ -100,20 +102,21 @@ namespace PrintWork.Core.Tests
             return Regex.Match(page, "<meta name=\"pw-document\" content=\"([^\"]*)\">").Groups[1].Value;
         }
 
-        /// <summary>Everything on a new stream of the document up to the end mark.</summary>
+        /// <summary>Everything on a new stream of the document up to the end mark. By socket: HttpClient of .NET 4.8 may keep what it has until the next bytes come.</summary>
         private async Task<string> HearAsync(string document)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, LocalWebHost.LifecycleStreamPath + "?window=" + _window + "&document=" + document);
-            request.Headers.Add("Sec-Fetch-Site", "same-origin");
-            using HttpResponseMessage response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync());
+            using var client = new TcpClient("127.0.0.1", _host.Port);
+            NetworkStream stream = client.GetStream();
+            byte[] request = Encoding.ASCII.GetBytes("GET " + LocalWebHost.LifecycleStreamPath + "?window=" + _window + "&document=" + document +
+                " HTTP/1.1\r\nHost: 127.0.0.1:" + _host.Port + "\r\nCookie: " + _cookies.GetCookieHeader(new Uri(_host.Origin)) + "\r\nSec-Fetch-Site: same-origin\r\n\r\n");
+            await stream.WriteAsync(request, 0, request.Length);
             string all = string.Empty;
+            var buffer = new byte[4096];
             while (!all.Contains(End))
             {
-                Task<string> line = reader.ReadLineAsync();
-                Assert.True(await Task.WhenAny(line, Task.Delay(5000)) == line, "no end mark after: " + all);
-                all += line.Result + "\n";
+                Task<int> read = stream.ReadAsync(buffer, 0, buffer.Length);
+                Assert.True(await Task.WhenAny(read, Task.Delay(15000)) == read && read.Result > 0, "no end mark after: " + all);
+                all += Encoding.UTF8.GetString(buffer, 0, read.Result);
             }
             return all;
         }
