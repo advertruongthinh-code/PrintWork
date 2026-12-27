@@ -27,7 +27,7 @@ export async function openOffice() {
     page,
     eval: (js) => page.eval(js),
     async until(fn, label) {
-      for (const end = Date.now() + 8000; ;) {
+      for (const end = Date.now() + 20000; ;) { // long: at low priority on a busy PC one step can stand still for seconds
         const v = await fn();
         if (v) return v;
         if (Date.now() > end) throw new Error("Timed out: " + label + (errors.length ? "\n" + errors.join("\n") : ""));

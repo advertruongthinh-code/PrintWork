@@ -30,9 +30,10 @@ const filter = async (query, n) => {
 };
 const exportOff = () => app.eval("document.getElementById('exportOrdersBtn').disabled");
 
+// The button reloads the page: for a moment there is no documentElement.
 for (const [name, path, lost, ready] of [
-  ["office", "/office/office2000-coord-1/?rows=20", "*/js/views/shell.js", "document.documentElement.dataset.pwBooted === '1'"],
-  ["office", "/office/office2000-coord-1/?rows=20", "*/js/core/store.js", "document.documentElement.dataset.pwBooted === '1'"],
+  ["office", "/office/office2000-coord-1/?rows=20", "*/js/views/shell.js", "document.documentElement && document.documentElement.dataset.pwBooted === '1'"],
+  ["office", "/office/office2000-coord-1/?rows=20", "*/js/core/store.js", "document.documentElement && document.documentElement.dataset.pwBooted === '1'"],
   ["sign-in", "/ui/lan-ok/", "*/js/login.js", "document.getElementById('loginForm') && document.documentElement.classList.contains('pw-ready')"]
 ]) {
   test("the " + name + " page says so when " + lost + " is lost on the way, and its button loads it again", async () => {
@@ -49,7 +50,7 @@ for (const [name, path, lost, ready] of [
 }
 
 for (const [name, path, ready] of [
-  ["office", "/office/office2000-coord-1/?rows=20", "document.documentElement.dataset.pwBooted === '1'"],
+  ["office", "/office/office2000-coord-1/?rows=20", "document.documentElement && document.documentElement.dataset.pwBooted === '1'"],
   ["sign-in", "/ui/lan-ok/", "document.getElementById('loginForm') && document.documentElement.classList.contains('pw-ready')"]
 ]) {
   test("the " + name + " page still says so when its texts are lost every time", async () => {

@@ -271,6 +271,7 @@ test("pressing the order a day shows by itself counts as opening it", async () =
   assert.ok(at, "a day of this month starts with an unseen order");
   const seen = async () => (await app.control({})).writes.filter((w) => w.path.endsWith("/seen")).map((w) => w.path.split("/")[4]);
   await app.click('[data-tab="calendar"]');
+  await app.until(async () => (await oids()).length, "orders of today"); // the arriving orders draw the days again: a press under way is lost
   await app.click(day(at.iso));
   await app.until(async () => (await oids(".selected")).join() === String(at.id), "first order shown");
   assert.deepEqual(await seen(), []);

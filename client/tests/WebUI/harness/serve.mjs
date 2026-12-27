@@ -49,6 +49,7 @@ let settings = null;
 // Office state: source orders (OrderRecord shape), signed-in actor, tray files.
 let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-16", dropzone: [], generation: 1, faults: {}, writes: [], loads: [], urgent: new Set(), saved: null };
 const streams = new Set();
+let early = null; // events for an Office page that is still connecting its stream: tests mean a page that hears them (the real host does not keep them)
 const layouts = new Map();
 let documentNo = 0; // one id per served page, so a late save of the page before is refused as the host does
 let held = null; // while set, GET routes, update/check and the end of update/start wait for it
@@ -65,6 +66,7 @@ let updating = {}; // where update/start got to, over the other status fields
 function resetScenario(name, theme) {
   scenario = name;
   updating = {};
+  early = null;
   release();
   if (name === "slow-routes") hold();
   routes = baseRoutes.map((r) => Object.assign({}, r));
@@ -152,7 +154,10 @@ function listResponse(orders, all) {
   if (office.faults.catalogs) rows.forEach((r) => Object.assign(r, { printer: null, material: null, finishes: [] }));
   return { ...names, load_id: complete ? (all ? "orders-" : "order-statistics-") + office.generation : null, generation: office.generation, complete, truncated, unsynced, rows };
 }
-const push = (event, data) => streams.forEach((s) => s.write("event: " + event + "\ndata: " + JSON.stringify(data || {}) + "\n\n"));
+const push = (event, data) => {
+  const text = "event: " + event + "\ndata: " + JSON.stringify(data || {}) + "\n\n";
+  if (early) early.push(text); else streams.forEach((s) => s.write(text));
+};
 const ALERT_KIND = { reopen: "order_reopened", cancel: "order_cancelled", "change-printer": "printer_changed", "replace-file": "file_replaced", "soft-delete": "order_cancelled" };
 // Same order as OfficeBridge: new rows first (local.refresh per scope), then the server events in the shapes of
 // server/src/routes/orders.rs: a batch names its orders in order_ids with a null order_id, a published order that is reopened,
@@ -511,6 +516,10 @@ const server = http.createServer(async (req, res) => {
     if (softUpdate()) res.write("event: server.hello\ndata: " + JSON.stringify({ latest_version: "0.9.2", min_supported_version: "0.7.0" }) + "\n\n");
     const hb = setInterval(() => res.write(": hb\n\n"), 15000);
     streams.add(res);
+    if (early && url.searchParams.get("document") === documentId()) {
+      early.forEach((text) => res.write(text));
+      early = null;
+    }
     req.on("close", () => { clearInterval(hb); streams.delete(res); });
     return;
   }
@@ -571,6 +580,7 @@ const server = http.createServer(async (req, res) => {
   if (off) {
     resetOffice(off[1], off[2], url.searchParams.get("theme"), url);
     documentNo++;
+    early = [];
     if (!url.searchParams.has("keepLayout")) { layouts.clear(); workshop.clearQueues(); }
     if (url.searchParams.has("rows")) office.orders = generateOffice2000(undefined, undefined, Number(url.searchParams.get("rows")));
     if (office.actor.role === "operator") workshop.giveWork(office, Number(url.searchParams.get("cards")));

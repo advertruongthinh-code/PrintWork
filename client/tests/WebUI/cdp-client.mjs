@@ -118,7 +118,9 @@ export function connect(port, path) {
     sock.on("connect", () => {
       sock.write("GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n");
     });
-    sock.on("error", (e) => { if (!open) reject(e); pending.forEach((p) => p.rej(e)); });
+    const lost = (e) => { if (!open) reject(e); pending.forEach((p) => p.rej(e)); pending.clear(); };
+    sock.on("error", lost);
+    sock.on("close", () => lost(new Error("DevTools connection closed" + (open ? "" : " before it was up")))); // without it a test would wait for ever
     sock.on("data", (chunk) => {
       buf = Buffer.concat([buf, chunk]);
       if (!open) {
