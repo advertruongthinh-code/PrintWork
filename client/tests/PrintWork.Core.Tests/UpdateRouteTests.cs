@@ -169,6 +169,34 @@ namespace PrintWork.Core.Tests
             Assert.Equal("stale", (await api.GetVersionAsync()).Endpoint?.Id);
         }
 
+        [Fact]
+        public async Task A_chosen_built_in_route_brings_the_update_after_its_server_was_installed_again()
+        {
+            using ApiClient api = Api(path => null);
+            CoreBridgeBackend backend = Backend(api);
+
+            await backend.CheckForUpdateAsync(CancellationToken.None, "stale"); // the page always names the chosen route
+
+            Assert.Equal("required 9.0.0 ", backend.GetUpdateStatus().State + " " + backend.GetUpdateStatus().LatestVersion + " " + backend.GetUpdateStatus().ErrorKey);
+        }
+
+        [Fact]
+        public async Task A_chosen_route_added_by_hand_brings_no_update_once_its_server_changed_its_id()
+        {
+            _store.SaveUserEndpoints(new[] { new UserEndpointEntry { Id = "new", Label = "new", BaseUrl = "https://new.example.test" } });
+            string id = Deployment;
+            using var api = new ApiClient(_store, "1.0.0", new StubHttpHandler((r, _) => StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                r.RequestUri!.AbsolutePath == "/api/health" ? "{\"deployment_id\":\"" + id + "\"}" : Manifest("good"))),
+                new ConfiguredEndpointCatalog(TrustedRouteTests.ShippedCatalog(), _store));
+            await Assert.ThrowsAsync<HttpRequestException>(() => api.GetVersionAsync(default, Route(api, "new"))); // not confirmed yet
+            Assert.NotNull(api.ConfirmDeployment((await api.RefreshRoutesAsync()).Probes.Single()));
+            Assert.Equal("1.1.0", (await api.GetVersionAsync(default, Route(api, "new"))).LatestVersion);
+
+            id = Other;
+
+            await Assert.ThrowsAsync<HttpRequestException>(() => api.GetVersionAsync(default, Route(api, "new")));
+        }
+
         [Theory]
         [InlineData(true, "failed", "fast /api/version, good /api/version, good /api/updates/PrintWork.zip")]
         [InlineData(false, "optional_available", "fast /api/version, good /api/version")]

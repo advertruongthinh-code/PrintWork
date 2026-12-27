@@ -93,8 +93,9 @@ namespace PrintWork.Core.Services
         internal delegate bool PublicChainCheck(X509Certificate2 leaf, X509Chain? offeredChain, bool checkRevocation, out bool untrustedRoot);
 
         /// <summary>
-        /// <paramref name="builtIn"/>: the address comes from the trusted catalog, so its name and a public chain decide and nobody is asked.
-        /// Only tests pass <paramref name="publicChain"/>: an invented certificate has no public chain.
+        /// <paramref name="builtIn"/>: the address comes from the trusted catalog, so its name and its chain decide and nobody is asked. The chain
+        /// has to end at a root that Windows trusts for the whole machine: a public one, or one that an administrator installed.
+        /// Only tests pass <paramref name="publicChain"/>: an invented certificate has no such chain.
         /// </summary>
         internal static bool ValidateCertificate(TrustedEndpoint endpoint, X509Certificate? cert, X509Chain? offeredChain,
             LocalConfigStore? pinStore = null, Action<TrustedEndpoint, ObservedLanCertificate>? observeLanCertificate = null,
@@ -140,27 +141,29 @@ namespace PrintWork.Core.Services
                 string digest = ComputeCertificateSha256Hex(leaf);
                 TofuPinEntry? pin = null;
                 bool pinned = pinStore?.TryGetTofuPin(GetPinKey(endpoint.Origin), out pin) == true && pin is not null;
-                if (pinned && FixedTimeAsciiEquals(pin!.CertSha256, digest))
+                bool samePin = pinned && FixedTimeAsciiEquals(pin!.CertSha256, digest);
+                // The user can write the pin file, so for a built-in address a pin neither lets a certificate in nor keeps a valid renewal out.
+                if (samePin && !builtIn)
                 {
                     return true;
                 }
-                // The name of a built-in address is known, so a valid renewal may follow the certificate somebody trusted earlier.
                 bool missingRoot = false;
                 if ((builtIn || !pinned) && publicChain(leaf, offeredChain, false, out missingRoot))
                 {
                     return true;
                 }
-                if (pinned)
+                if (builtIn && missingRoot)
+                {
+                    observeUntrustedRoot?.Invoke(endpoint);
+                    return false;
+                }
+                if (pinned && !samePin)
                 {
                     observeLanCertificate?.Invoke(endpoint, new ObservedLanCertificate(leaf, digest, pin!.CertSha256));
                     return false;
                 }
                 if (builtIn)
                 {
-                    if (missingRoot)
-                    {
-                        observeUntrustedRoot?.Invoke(endpoint);
-                    }
                     return false;
                 }
                 if (pinStore?.AllowsFirstUseTrust(endpoint.Origin.DnsSafeHost) != true)

@@ -181,6 +181,18 @@ namespace PrintWork.Core.Tests
             });
 
         [Fact]
+        public Task A_workshop_pc_whose_own_server_is_off_signs_in_through_the_remote_one() =>
+            WithShippedCatalogAsync(host => host == "pw.truongthinhads.vn" ? ShippedDeployment : null, async (_, bridge) =>
+            {
+                // The route of the last sign-in, now off: it is the one Core keeps.
+                Assert.Equal("offline", (await SendAsync(bridge, "POST", "/local/api/auth/login", new { step = "probe", endpoint_id = "lan-workshop" })).GetProperty("status").GetString());
+
+                Assert.True((await RouteAsync(bridge, "lan-workshop")).GetProperty("hidden").GetBoolean());
+                Assert.Equal("online", (await RouteAsync(bridge, "public-tunnel")).GetProperty("status").GetString());
+                Assert.Equal("ready", (await SendAsync(bridge, "POST", "/local/api/auth/login", new { step = "probe", endpoint_id = "public-tunnel" })).GetProperty("status").GetString());
+            });
+
+        [Fact]
         public Task A_server_added_by_hand_still_asks_while_the_built_in_ones_answer() =>
             WithShippedCatalogAsync(_ => ShippedDeployment, async (_, bridge) =>
             {
@@ -277,12 +289,12 @@ namespace PrintWork.Core.Tests
 
         [Theory]
         [InlineData("{\"endpoint_id\":\"slow\"}", 200, "optional_available", "slow.example.test")]
-        [InlineData("{\"endpoint_id\":\"other\"}", 200, "manifest_error", "")] // confirmed once, answers as another deployment now
+        [InlineData("{\"endpoint_id\":\"other\"}", 200, "optional_available", "other.example.test")] // its server was installed again: the update brings the new id
         [InlineData("{\"endpoint_id\":\"lan-workshop\"}", 200, "manifest_error", "")] // reachable, never confirmed
         [InlineData("{\"endpoint_id\":\"unknown\"}", 200, "manifest_error", "")]
         [InlineData("", 200, "optional_available", "fast.example.test")]
         [InlineData("{\"origin\":\"https://evil.example.test\"}", 400, "idle", "")]
-        public async Task A_version_check_asks_the_chosen_server_only_when_it_is_confirmed(string body, int status, string state, string asked)
+        public async Task A_version_check_asks_the_chosen_server_only_when_it_is_built_in_or_confirmed(string body, int status, string state, string asked)
         {
             const string deployment = "77dd6a1d-342f-4ae7-a534-b27334063f13";
             using var tmp = new TempDirScope();

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -562,10 +563,11 @@ namespace PrintWork.Core.Tests
             // A new PC lists the same servers, under the same names, as before the catalog had entries.
             using var tmp = new TempDirScope();
             var store = new LocalConfigStore(tmp.Path);
-            string[] Rows() => store.GetDefaultUserEndpoints().Select(e => e.Id + " " + e.Label + " " + e.BaseUrl).OrderBy(row => row).ToArray();
+            string[] Rows() => store.GetDefaultUserEndpoints().Select(e => e.Id + " " + e.Label + " " + e.BaseUrl).ToArray();
             string[] before = Rows();
             var catalog = new ConfiguredEndpointCatalog(shipped, store);
             Assert.Equal(before, Rows());
+            Assert.Equal(new[] { "lan-office", "lan-workshop", "public-tunnel" }, catalog.Endpoints.Select(e => e.Id));
             Assert.Equal(Guid.Empty, Assert.Single(catalog.Endpoints, e => e.Id == "lan-workshop").ExpectedDeploymentId);
 
             // A list the user reordered and renamed keeps its trust by address; another address has none.
@@ -578,6 +580,182 @@ namespace PrintWork.Core.Tests
             Assert.True(catalog.Reload());
             Assert.Equal(new[] { "pw.truongthinhads.vn True", "nas-adver-tt-hq.synology.me True", "10.0.0.11 False" },
                 catalog.Endpoints.Select(e => e.ExpectedDnsName + " " + (e.ExpectedDeploymentId != Guid.Empty)));
+        }
+
+        [Fact]
+        public void A_catalog_with_the_workshop_server_under_its_own_id_and_name_is_listed_as_written()
+        {
+            using var tmp = new TempDirScope();
+            string Entry(string id, string host) => "{\"id\":\"" + id + "\",\"label\":\"" + id + " by the administrator\",\"origin\":\"https://" + host +
+                ":8443\",\"expected_dns_name\":\"nas.example.test\",\"expected_deployment_id\":\"" + Deployment + "\",\"pins\":[]}";
+            var catalog = new ConfiguredEndpointCatalog(TrustedEndpointCatalog.Parse("{\"catalog_version\":1,\"endpoints\":[" +
+                Entry("office-lan", "10.0.0.10") + "," + Entry("workshop-lan", "192.168.1.10") + "]}"), new LocalConfigStore(tmp.Path));
+
+            Assert.Equal(new[] { "office-lan by the administrator", "workshop-lan by the administrator" }, catalog.Endpoints.Select(e => e.Label));
+        }
+
+        /// <summary>The old sign-in on the shipped catalog plus hand-added rows; <paramref name="answer"/> gets the host and how often it was asked.</summary>
+        private static async Task WithOldSignInAsync(string selected, string[] byHand, Func<string, int, Task<string?>> answer, Func<LoginViewModel, ApiClient, LocalConfigStore, Task> act)
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var catalog = new ConfiguredEndpointCatalog(ShippedCatalog(), store);
+            store.SaveUserEndpoints(store.LoadUserEndpoints().Concat(byHand.Select(host =>
+                new UserEndpointEntry { Id = host.Split('.')[0], Label = host, BaseUrl = "https://" + host })));
+            catalog.Reload();
+            store.SaveConfig(new ClientConfig { SelectedEndpointId = selected });
+            var asked = new Dictionary<string, int>();
+            using var api = new ApiClient(store, "1.0.0", new UpdateRouteTests.RouteHandler(async r =>
+            {
+                string host = r.RequestUri!.Host;
+                int count;
+                lock (asked)
+                {
+                    asked.TryGetValue(host, out count);
+                    asked[host] = ++count;
+                }
+                return await answer(host, count) is string id ? Health(id) : new HttpResponseMessage(HttpStatusCode.NotFound);
+            }), catalog);
+            api.Routes.ProbeTimeLimit = TimeSpan.FromSeconds(30);
+            await act(new LoginViewModel(api, store, new UpdateService(api, store), new TestLocalizationProvider(), requireTrustedRoutes: true) { Username = "in01" }, api, store);
+        }
+
+        private const string ShippedDeployment = "0ce294a0-70ba-401f-848d-87b55d711189";
+
+        [Theory]
+        [InlineData("lan-workshop", false)]
+        [InlineData("lan-workshop", true)]
+        [InlineData("silent", false)]
+        [InlineData("silent", true)]
+        public Task The_old_sign_in_leaves_a_server_that_is_off_for_the_built_in_one_that_answers(string selected, bool echo) =>
+            WithOldSignInAsync(selected, new[] { "silent.example.test", "echo.example.test" },
+                (host, _) => Task.FromResult(host == "pw.truongthinhads.vn" || echo && host == "echo.example.test" ? ShippedDeployment : null), async (vm, _, store) =>
+                {
+                    Assert.Equal(selected, vm.SelectedEndpointId);
+
+                    await vm.DiscoverRoutesAsync();
+
+                    Assert.Equal("public-tunnel", vm.SelectedEndpointId); // never "echo", which only repeats the id
+                    Assert.Equal("public-tunnel", store.LoadConfig().SelectedEndpointId);
+                    Assert.True(vm.CanSubmit);
+                    Assert.Equal(string.Empty, vm.ConnectionStatus);
+                });
+
+        [Fact]
+        public Task Picking_a_server_nothing_is_known_about_asks_it_and_offers_the_confirmation() =>
+            // The others are still on their way when the office server has answered.
+            WithOldSignInAsync("lan-office", new[] { "custom.example.test" }, (host, count) =>
+                count == 1 && host != "10.0.0.10" ? new TaskCompletionSource<string?>().Task : Task.FromResult<string?>(ShippedDeployment), async (vm, _, _) =>
+                {
+                    await vm.DiscoverRoutesAsync();
+                    Assert.Equal("lan-office", vm.SelectedEndpointId);
+
+                    vm.SelectedEndpointId = "custom";
+                    await vm.PickedRouteCheck;
+
+                    Assert.Equal("custom", vm.SelectedEndpointId);
+                    Assert.Equal("loc:Login_ServerFoundPendingPrompt", vm.ConnectionStatus);
+                    Assert.True(vm.CanSubmit);
+                    int questions = 0;
+                    Assert.Null(await vm.LoginAsync("fixture", confirm: _ => questions++ > 0));
+                    Assert.Equal(1, questions);
+
+                    // Back again: the office server answers first here, yet the picked one stays.
+                    vm.SelectedEndpointId = "public-tunnel";
+                    await vm.PickedRouteCheck;
+                    Assert.Equal("public-tunnel True ", vm.SelectedEndpointId + " " + vm.CanSubmit + " " + vm.ConnectionStatus);
+                });
+
+        [Fact]
+        public async Task The_answer_about_an_earlier_pick_is_dropped()
+        {
+            var first = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var second = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await WithOldSignInAsync("lan-office", new[] { "off.example.test", "custom.example.test" }, async (host, count) =>
+                host == "10.0.0.10" ? ShippedDeployment : count == 1 ? await new TaskCompletionSource<string?>().Task
+                    : await (count == 2 ? first : second).Task is { } id && host != "off.example.test" ? id : null, async (vm, _, _) =>
+                {
+                    await vm.DiscoverRoutesAsync();
+                    vm.SelectedEndpointId = "off";
+                    Task early = vm.PickedRouteCheck;
+                    vm.SelectedEndpointId = "custom";
+                    Task late = vm.PickedRouteCheck;
+
+                    first.SetResult(ShippedDeployment);
+                    await early;
+                    Assert.True(vm.IsDiscoveringRoutes);
+                    Assert.Equal("custom loc:Login_CheckingRoutes", vm.SelectedEndpointId + " " + vm.ConnectionStatus);
+
+                    second.SetResult(ShippedDeployment);
+                    await late;
+                    Assert.False(vm.IsDiscoveringRoutes);
+                    Assert.Equal("custom loc:Login_ServerFoundPendingPrompt True", vm.SelectedEndpointId + " " + vm.ConnectionStatus + " " + vm.CanSubmit);
+                });
+        }
+
+        [Fact]
+        public void A_refused_certificate_of_a_built_in_server_is_logged_once_without_its_names()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            store.SaveUserEndpoints(new[]
+            {
+                new UserEndpointEntry { Id = "lan-office", BaseUrl = "https://10.0.0.10:8443" },
+                new UserEndpointEntry { Id = "custom", BaseUrl = "https://10.1.2.3:8443" },
+            });
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((_, _) => Health(Deployment)), new ConfiguredEndpointCatalog(ShippedCatalog(), store));
+            using RSA caKey = RSA.Create(2048);
+            using X509Certificate2 ca = CreateInternalCa(caKey);
+            using X509Certificate2 first = CreateLanLeaf("other.example.test", ca, caKey);
+            using X509Certificate2 second = CreateLanLeaf("nas-adver-tt-hq.synology.me", ca, caKey);
+
+            foreach (X509Certificate2 seen in new[] { first, first, second, second })
+            {
+                Assert.All(api.Routes.Endpoints, endpoint => Assert.False(api.ValidateRouteCertificate(endpoint, seen, null)));
+            }
+
+            string[] lines = File.ReadAllLines(Assert.Single(Directory.GetFiles(store.LogsDirectory)));
+            Assert.Equal(new[] { first, second }.Select(CertificatePinValidator.ComputeCertificateSha256Hex), lines.Select(line => line.Split(' ').Last()));
+            Assert.All(lines, line => Assert.Contains("https://10.0.0.10:8443", line));
+            Assert.DoesNotContain("fixture", string.Concat(lines));
+        }
+
+        [Fact]
+        public async Task A_session_keeps_to_the_servers_it_was_made_for()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            store.SaveUserEndpoints(new[]
+            {
+                new UserEndpointEntry { Id = "public-tunnel", BaseUrl = "https://pw.truongthinhads.vn" },
+                new UserEndpointEntry { Id = "custom", BaseUrl = "https://10.1.2.3:8443" },
+            });
+            var carried = new List<string>();
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((request, _) =>
+            {
+                if (request.Headers.Authorization is not null)
+                {
+                    carried.Add(request.RequestUri!.Host);
+                }
+                return request.RequestUri!.AbsolutePath == "/api/auth/login" || request.RequestUri.AbsolutePath == "/api/auth/me"
+                    ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"token\":\"fixture-token\",\"session_id\":42,\"username\":\"in01\",\"deployment_id\":\"" + ShippedDeployment + "\"}")
+                    : Health(ShippedDeployment);
+            }), new ConfiguredEndpointCatalog(ShippedCatalog(), store));
+            store.SaveConfig(new ClientConfig { SelectedEndpointId = "custom" });
+            Assert.NotNull(api.ConfirmDeployment((await api.RefreshRoutesAsync()).Probes.Single(p => p.Endpoint.Id == "custom")));
+            await api.LoginAsync("in01", "fixture", default, api.Routes.Endpoints.Single(e => e.Id == "public-tunnel"));
+
+            foreach (string label in new[] { "Renamed", "Renamed again" }) // a changed list drops the route of the session
+            {
+                store.SaveUserEndpoints(store.LoadUserEndpoints().Select(e => new UserEndpointEntry { Id = e.Id, Label = e.Id == "custom" ? label : e.Label, BaseUrl = e.BaseUrl }));
+                Assert.True(api.ReloadConfiguredEndpoints());
+                await api.GetMeAsync();
+                await api.GetMeAsync();
+                (await api.CreateEventRequestAsync()).Dispose();
+            }
+
+            Assert.Equal(new[] { "pw.truongthinhads.vn" }, carried.Distinct());
+            Assert.Equal("public-tunnel", api.Routes.State.ActiveDataEndpoint?.Id);
         }
 
         [Fact]
@@ -601,9 +779,10 @@ namespace PrintWork.Core.Tests
         }
 
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task The_old_sign_in_says_the_server_is_wrong_and_logs_the_details(bool certificate)
+        [InlineData(true, false, "Login_WrongServer")]
+        [InlineData(true, true, "Login_PublicRootRequired")] // the name is right, only the root is missing: the old pin does not matter
+        [InlineData(false, true, "Login_WrongServer")]
+        public async Task The_old_sign_in_says_what_is_wrong_with_the_server_and_logs_the_details(bool builtIn, bool certificate, string says)
         {
             using var tmp = new TempDirScope();
             var store = new LocalConfigStore(tmp.Path);
@@ -611,13 +790,18 @@ namespace PrintWork.Core.Tests
             using var handler = new StubHttpHandler((_, _) => !replaced ? Health(Deployment)
                 : certificate ? new HttpResponseMessage(HttpStatusCode.NotFound) : Health(OtherDeployment));
             TrustedEndpointCatalog office = TrustedEndpointCatalog.Parse(
-                "{\"catalog_version\":1,\"endpoints\":[{\"id\":\"lan\",\"label\":\"LAN\",\"origin\":\"https://10.0.0.10:8443\"," +
-                "\"expected_dns_name\":\"nas.example.test\",\"expected_deployment_id\":\"" + Deployment + "\",\"pins\":[]}]}");
+                "{\"catalog_version\":1,\"endpoints\":[" + (!builtIn ? "" : "{\"id\":\"lan\",\"label\":\"LAN\",\"origin\":\"https://10.0.0.10:8443\"," +
+                "\"expected_dns_name\":\"nas.example.test\",\"expected_deployment_id\":\"" + Deployment + "\",\"pins\":[]}") + "]}");
             store.SaveUserEndpoints(new[] { new UserEndpointEntry { Id = "lan", Label = "LAN", BaseUrl = "https://10.0.0.10:8443" } });
             using var api = new ApiClient(store, "1.0.0", handler, new ConfiguredEndpointCatalog(office, store));
             var vm = new LoginViewModel(api, store, new UpdateService(api, store), new TestLocalizationProvider(),
                 requireTrustedRoutes: true) { Username = "in01" };
             await vm.DiscoverRoutesAsync();
+            if (!builtIn)
+            {
+                Assert.NotNull(api.ConfirmDeployment(api.Routes.State.Probes.Single()));
+                await vm.DiscoverRoutesAsync();
+            }
             Assert.True(vm.CanSubmit);
             Assert.Equal(string.Empty, vm.ConnectionStatus);
 
@@ -627,30 +811,37 @@ namespace PrintWork.Core.Tests
             {
                 using RSA caKey = RSA.Create(2048);
                 using X509Certificate2 ca = CreateInternalCa(caKey);
-                using X509Certificate2 leaf = CreateLanLeaf("nas.example.test", ca, caKey);
-                details = new[] { new string('A', 64), CertificatePinValidator.ComputeCertificateSha256Hex(leaf) };
-                store.SaveTofuPin("10.0.0.10:8443", details[0]);
+                using X509Certificate2 leaf = CreateLanLeaf(api.Routes.Endpoints[0].ExpectedDnsName, ca, caKey);
+                string oldPin = new string('A', 64), seen = CertificatePinValidator.ComputeCertificateSha256Hex(leaf);
+                details = builtIn ? new[] { seen } : new[] { oldPin, seen };
+                store.SaveTofuPin("10.0.0.10:8443", oldPin);
                 Assert.False(api.ValidateRouteCertificate(api.Routes.Endpoints[0], leaf, null));
             }
             Assert.Null(await vm.LoginAsync("fixture", confirm: _ => throw new InvalidOperationException("asked")));
-            Assert.Equal("loc:Login_WrongServer", vm.ErrorMessage);
+            Assert.Equal("loc:" + says, vm.ErrorMessage);
 
             await vm.DiscoverRoutesAsync();
-            Assert.Equal("loc:Login_WrongServer", vm.ConnectionStatus);
+            Assert.Equal("loc:" + says, vm.ConnectionStatus);
             Assert.False(vm.CanSubmit);
             string log = File.ReadAllText(Assert.Single(Directory.GetFiles(store.LogsDirectory)));
             Assert.All(details, value => Assert.Contains(value, log));
         }
 
         [Theory]
-        [InlineData(true, true, true, "trusted")] // renewed: name and public chain are valid, the old pin must not lock people out
-        [InlineData(true, true, false, "mismatch")]
-        [InlineData(true, false, true, "trusted")]
-        [InlineData(true, false, false, "missing_root")] // Windows 7 without the root: named, never asked
-        [InlineData(false, true, true, "mismatch")] // added by hand: as strict as before
-        [InlineData(false, false, true, "trusted")]
-        [InlineData(false, false, false, "offer")]
-        public void A_built_in_lan_address_follows_its_name_and_public_chain_and_asks_nobody(bool builtIn, bool oldPin, bool publicChain, string expected)
+        [InlineData(true, "old", "valid", "trusted")] // renewed: name and chain are valid, the old pin must not lock people out
+        [InlineData(true, "old", "no_root", "missing_root")] // Windows 7 without the root: named, never asked
+        [InlineData(true, "old", "revoked", "mismatch")]
+        [InlineData(true, "same", "valid", "trusted")]
+        [InlineData(true, "same", "no_root", "missing_root")] // the user can write the pin file: a pin is not enough here
+        [InlineData(true, "same", "revoked", "refused")]
+        [InlineData(true, "none", "valid", "trusted")]
+        [InlineData(true, "none", "no_root", "missing_root")]
+        [InlineData(false, "old", "valid", "mismatch")] // added by hand: as before
+        [InlineData(false, "old", "no_root", "mismatch")]
+        [InlineData(false, "same", "no_root", "trusted")]
+        [InlineData(false, "none", "valid", "trusted")]
+        [InlineData(false, "none", "no_root", "offer")]
+        public void A_built_in_lan_address_follows_its_name_and_chain_and_asks_nobody(bool builtIn, string pin, string chain, string expected)
         {
             using var tmp = new TempDirScope();
             var store = new LocalConfigStore(tmp.Path);
@@ -661,15 +852,16 @@ namespace PrintWork.Core.Tests
             TrustedEndpoint endpoint = Assert.Single(TrustedEndpointCatalog.Parse(
                 "{\"catalog_version\":1,\"endpoints\":[{\"id\":\"lan\",\"label\":\"LAN\",\"origin\":\"https://10.0.0.10:8443\"," +
                 "\"expected_dns_name\":\"nas.example.test\",\"expected_deployment_id\":\"" + Deployment + "\",\"pins\":[]}]}").Endpoints);
-            if (oldPin)
+            if (pin != "none")
             {
-                store.SaveTofuPin(CertificatePinValidator.GetPinKey(endpoint.Origin), new string('A', 64));
+                store.SaveTofuPin(CertificatePinValidator.GetPinKey(endpoint.Origin),
+                    pin == "same" ? CertificatePinValidator.ComputeCertificateSha256Hex(leaf) : new string('A', 64));
             }
             string outcome = "refused";
             bool Chain(X509Certificate2 _, X509Chain? offered, bool revocation, out bool untrustedRoot)
             {
-                untrustedRoot = !publicChain;
-                return publicChain;
+                untrustedRoot = chain == "no_root";
+                return chain == "valid";
             }
             bool Validate(X509Certificate2 cert) => CertificatePinValidator.ValidateCertificate(endpoint, cert, null, store,
                 (_, seen) => outcome = seen.IsMismatch ? "mismatch" : "offer", _ => outcome = "missing_root", builtIn, Chain);
