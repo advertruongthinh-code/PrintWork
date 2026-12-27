@@ -51,6 +51,8 @@ let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-1
 const streams = new Set();
 let early = null; // events that wait, as in LocalWebHost, while the Office page has no stream; null on the other pages
 const layouts = new Map();
+const loadedRows = new Map(); // load id -> the revision of each order it brought: an export names only those, as in Core
+let loadNo = 0;
 const templates = new Map(); // export templates per account, kept across page loads as the server does
 let documentNo = 0; // one id per served page, so a late save of the page before is refused as the host does
 let held = null; // while set, GET routes, update/check and the end of update/start wait for it
@@ -152,9 +154,11 @@ function listResponse(orders, all) {
   });
   const unsynced = Boolean(office.faults.unsynced);
   const complete = !truncated && !unsynced;
+  const loadId = complete ? (all ? "orders-" : "order-statistics-") + ++loadNo + "-" + office.generation : null;
+  if (complete) loadedRows.set(loadId, new Map(rows.map((r) => [r.id, r.revision])));
   const names = office.faults.catalogs ? { catalogs_unavailable: true } : {};
   if (office.faults.catalogs) rows.forEach((r) => Object.assign(r, { printer: null, material: null, finishes: [] }));
-  return { ...names, load_id: complete ? (all ? "orders-" : "order-statistics-") + office.generation : null, generation: office.generation, complete, truncated, unsynced, rows };
+  return { ...names, load_id: loadId, generation: office.generation, complete, truncated, unsynced, rows };
 }
 const push = (event, data) => {
   const text = "event: " + event + "\ndata: " + JSON.stringify(data || {}) + "\n\n";
@@ -318,9 +322,13 @@ async function officeApi(req, res, path, url) {
     if (fault && fault.status && fault.times-- > 0) return send(res, fault.status, { error_code: fault.error_code, message: "Err_" + fault.error_code });
     if (!String(body.load_id).endsWith("-" + office.generation)) return send(res, 409, { error_code: "stale_view", message: "Err_stale_view" });
     if (!goodColumns("orders", body.columns, role) || !Array.isArray(body.rows) || !body.rows.length) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
+    const held = loadedRows.get(body.load_id);
+    if (!held || body.rows.some((r) => !held.has(r.id))) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
+    if (body.rows.some((r) => held.get(r.id) !== r.revision)) return send(res, 409, { error_code: "stale_view", message: "Err_stale_view" });
     return send(res, 200, { saved: !(fault && fault.cancelled) });
   }
-  // faults.templates and faults.template_save: {status, error_code, delay_ms}; faults.old_templates: a server without them.
+  // faults.templates and faults.template_save: {status, error_code, delay_ms}, stored: the save is written and only its answer is lost.
+  // faults.old_templates: a server without them.
   const template = /^\/local\/api\/export-templates(?:\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))?$/i.exec(path);
   if (template) {
     if (role === "operator") return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
@@ -328,7 +336,9 @@ async function officeApi(req, res, path, url) {
     if (req.method !== "GET") office.writes.push({ method: req.method, path, body });
     const fault = office.faults[req.method === "GET" ? "templates" : "template_save"];
     if (fault && fault.delay_ms) await new Promise((r) => setTimeout(r, fault.delay_ms));
-    if (fault && fault.status) return send(res, fault.status, { error_code: fault.error_code, message: "Err_" + fault.error_code });
+    const refuse = () => send(res, fault.status, { error_code: fault.error_code, message: "Err_" + fault.error_code });
+    if (fault && fault.status && !fault.stored) return refuse();
+    if (office.faults.old_templates) return send(res, 200, { supported: false, templates: [] });
     const account = office.actor.username;
     const list = templates.get(account) || [];
     if (req.method !== "GET") {
@@ -340,7 +350,8 @@ async function officeApi(req, res, path, url) {
         templates.set(account, at < 0 ? list.concat([kept]) : list.map((x, i) => (i === at ? kept : x)));
       }
     }
-    return send(res, 200, office.faults.old_templates ? { supported: false, templates: [] } : { supported: true, templates: templates.get(account) || [] });
+    if (fault && fault.stored) return refuse();
+    return send(res, 200, { supported: true, templates: templates.get(account) || [] });
   }
   if (path === "/local/api/orders" && req.method === "POST") {
     const body = await readBody(req);
