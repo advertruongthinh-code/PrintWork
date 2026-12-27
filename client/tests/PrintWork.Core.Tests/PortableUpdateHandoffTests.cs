@@ -25,14 +25,15 @@ namespace PrintWork.Core.Tests
         private const string RunId = "0123456789abcdef0123456789abcdef";
         private const string Nonce = "aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55";
         private static readonly DateTime ChildStart = new(2026, 12, 25, 1, 2, 3, DateTimeKind.Utc);
-        private static readonly TimeSpan Short = TimeSpan.FromSeconds(2); // loaded CI hosts missed a 500 ms read window
+        private static readonly TimeSpan Short = TimeSpan.FromSeconds(2); // only where running out of time is the expected answer
+        private static readonly TimeSpan Guard = TimeSpan.FromSeconds(30); // loaded CI hosts can take over 2 s to answer
 
         [Fact]
         public async Task Matching_ready_gets_commit()
         {
             using var channel = new Channel();
-            Task<bool> child = PortableUpdateHandoff.ChildExchangeAsync(channel.ChildReader, channel.ChildWriter, RunId, Nonce, 4242, ChildStart, Short);
-            HandoffOutcome parent = await PortableUpdateHandoff.ParentExchangeAsync(channel.ParentReader, channel.ParentWriter, RunId, Nonce, 4242, ChildStart, Short);
+            Task<bool> child = PortableUpdateHandoff.ChildExchangeAsync(channel.ChildReader, channel.ChildWriter, RunId, Nonce, 4242, ChildStart, Guard);
+            HandoffOutcome parent = await PortableUpdateHandoff.ParentExchangeAsync(channel.ParentReader, channel.ParentWriter, RunId, Nonce, 4242, ChildStart, Guard);
             Assert.Equal(HandoffOutcome.Committed, parent);
             Assert.True(await child);
         }
@@ -44,9 +45,10 @@ namespace PrintWork.Core.Tests
         public async Task Mismatched_ready_is_rejected_and_the_child_never_gets_commit(string childRunId, string childNonce, int childPid)
         {
             using var channel = new Channel();
-            Task<bool> child = PortableUpdateHandoff.ChildExchangeAsync(channel.ChildReader, channel.ChildWriter, childRunId, childNonce, childPid, ChildStart, Short);
-            HandoffOutcome parent = await PortableUpdateHandoff.ParentExchangeAsync(channel.ParentReader, channel.ParentWriter, RunId, Nonce, 4242, ChildStart, Short);
+            Task<bool> child = PortableUpdateHandoff.ChildExchangeAsync(channel.ChildReader, channel.ChildWriter, childRunId, childNonce, childPid, ChildStart, Guard);
+            HandoffOutcome parent = await PortableUpdateHandoff.ParentExchangeAsync(channel.ParentReader, channel.ParentWriter, RunId, Nonce, 4242, ChildStart, Guard);
             Assert.Equal(HandoffOutcome.Rejected, parent);
+            channel.ParentWriter.Dispose(); // the child reads all that was sent, then the end of the pipe
             Assert.False(await child);
         }
 
@@ -54,9 +56,10 @@ namespace PrintWork.Core.Tests
         public async Task Child_started_at_another_time_is_rejected()
         {
             using var channel = new Channel();
-            Task<bool> child = PortableUpdateHandoff.ChildExchangeAsync(channel.ChildReader, channel.ChildWriter, RunId, Nonce, 4242, ChildStart.AddMinutes(1), Short);
+            Task<bool> child = PortableUpdateHandoff.ChildExchangeAsync(channel.ChildReader, channel.ChildWriter, RunId, Nonce, 4242, ChildStart.AddMinutes(1), Guard);
             Assert.Equal(HandoffOutcome.Rejected,
-                await PortableUpdateHandoff.ParentExchangeAsync(channel.ParentReader, channel.ParentWriter, RunId, Nonce, 4242, ChildStart, Short));
+                await PortableUpdateHandoff.ParentExchangeAsync(channel.ParentReader, channel.ParentWriter, RunId, Nonce, 4242, ChildStart, Guard));
+            channel.ParentWriter.Dispose();
             Assert.False(await child);
         }
 
@@ -74,7 +77,7 @@ namespace PrintWork.Core.Tests
             using var channel = new Channel();
             channel.CloseChild();
             Assert.Equal(HandoffOutcome.ChannelLost,
-                await PortableUpdateHandoff.ParentExchangeAsync(channel.ParentReader, channel.ParentWriter, RunId, Nonce, 4242, ChildStart, Short));
+                await PortableUpdateHandoff.ParentExchangeAsync(channel.ParentReader, channel.ParentWriter, RunId, Nonce, 4242, ChildStart, Guard));
         }
 
         [Fact]
@@ -157,7 +160,7 @@ namespace PrintWork.Core.Tests
             using (var writer = new StreamWriter(toChild, new UTF8Encoding(false), 1024, leaveOpen: true) { AutoFlush = true, NewLine = "\n" })
             {
                 Assert.Equal(HandoffOutcome.Committed,
-                    await PortableUpdateHandoff.ParentExchangeAsync(reader, writer, journal.RunId, journal.Nonce, 4242, ChildStart, Short));
+                    await PortableUpdateHandoff.ParentExchangeAsync(reader, writer, journal.RunId, journal.Nonce, 4242, ChildStart, Guard));
                 child.Join();
             }
             // The child closed its handles; the server copies are the same OS handles and must not be closed twice.

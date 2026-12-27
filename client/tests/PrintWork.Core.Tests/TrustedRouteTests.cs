@@ -340,7 +340,7 @@ namespace PrintWork.Core.Tests
             using var api = new ApiClient(new LocalConfigStore(tmp.Path), "1.0.0", handler, CreateParallelCatalog());
 
             Task<ActiveEndpointState> refresh = api.RefreshRoutesAsync();
-            Assert.Same(refresh, await Task.WhenAny(refresh, Task.Delay(2000)));
+            Assert.Same(refresh, await Task.WhenAny(refresh, Task.Delay(TimeSpan.FromSeconds(30))));
             Assert.Null((await refresh).ActiveDataEndpoint);
         }
 
