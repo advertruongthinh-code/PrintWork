@@ -27,6 +27,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PrintWork.Deployer", "src\P
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PrintWork.Deployer.InteractiveAudit", "tests\PrintWork.Deployer.InteractiveAudit\PrintWork.Deployer.InteractiveAudit.csproj", "{48F2D042-825A-41AD-8CE4-7126B90C4DB6}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PrintWork.Launcher", "src\PrintWork.Launcher\PrintWork.Launcher.csproj", "{1BF3BA5F-3C9B-4458-B6D3-472946DA583A}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -115,6 +117,14 @@ Global
 		{48F2D042-825A-41AD-8CE4-7126B90C4DB6}.Release|Any CPU.Build.0 = Release|Any CPU
 		{48F2D042-825A-41AD-8CE4-7126B90C4DB6}.Release|x64.ActiveCfg = Release|x64
 		{48F2D042-825A-41AD-8CE4-7126B90C4DB6}.Release|x64.Build.0 = Release|x64
+		{1BF3BA5F-3C9B-4458-B6D3-472946DA583A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1BF3BA5F-3C9B-4458-B6D3-472946DA583A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1BF3BA5F-3C9B-4458-B6D3-472946DA583A}.Debug|x64.ActiveCfg = Debug|x64
+		{1BF3BA5F-3C9B-4458-B6D3-472946DA583A}.Debug|x64.Build.0 = Debug|x64
+		{1BF3BA5F-3C9B-4458-B6D3-472946DA583A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1BF3BA5F-3C9B-4458-B6D3-472946DA583A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{1BF3BA5F-3C9B-4458-B6D3-472946DA583A}.Release|x64.ActiveCfg = Release|x64
+		{1BF3BA5F-3C9B-4458-B6D3-472946DA583A}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -128,5 +138,6 @@ Global
 		{B633942C-EC01-46D9-8764-2DC3B0578C5D} = {B71B6E01-42B4-4F00-8D2B-9D8E00000002}
 		{F0ED952A-2ADA-48DE-A0A2-0EABDF62888B} = {B71B6E01-42B4-4F00-8D2B-9D8E00000001}
 		{42009354-A39D-4121-A98F-4DBE420D7F74} = {B71B6E01-42B4-4F00-8D2B-9D8E00000002}
+		{1BF3BA5F-3C9B-4458-B6D3-472946DA583A} = {B71B6E01-42B4-4F00-8D2B-9D8E00000001}
 	EndGlobalSection
 EndGlobal

@@ -452,9 +452,14 @@ namespace PrintWork.Core.ViewModels
                     if (digest is not null)
                     {
                         if (confirm?.Invoke(_loc.Format(LocalizationKeys.LoginLanCertificateConfirmFormat,
-                            selected.Origin.GetLeftPart(UriPartial.Authority), digest)) != true ||
-                            !_apiClient.ConfirmLanCertificate(selected, digest))
+                            selected.Origin.GetLeftPart(UriPartial.Authority), digest)) != true)
                         {
+                            return null;
+                        }
+                        if (!_apiClient.ConfirmLanCertificate(selected, digest))
+                        {
+                            // The server offered another certificate while the dialog was open.
+                            ErrorMessage = _loc.Get(LocalizationKeys.LoginStaleOffer);
                             return null;
                         }
                         await _apiClient.Routes.RefreshAsync(selected.Id, null, ct, requireSelected: true);

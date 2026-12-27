@@ -155,6 +155,16 @@ pub fn serialize_for_scope(
     serde_json::to_string(event)
 }
 
+/// Per-connection first frame (like `stream_ready`), never broadcast, so it is not a `ServerEventType`.
+pub fn server_hello_json(latest_version: &str, min_supported_version: &str) -> String {
+    serde_json::json!({
+        "type": "server.hello",
+        "latest_version": latest_version,
+        "min_supported_version": min_supported_version
+    })
+    .to_string()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn events_response(
     hub: &EventHub,
@@ -165,6 +175,7 @@ pub fn events_response(
     deployment_id: Uuid,
     alert_through_event_id: i64,
     rx: broadcast::Receiver<ServerEvent>,
+    hello: Option<String>,
 ) -> Response {
     let ready = serde_json::json!({
         "type": "stream_ready",
@@ -172,6 +183,7 @@ pub fn events_response(
         "alert_through_event_id": alert_through_event_id
     })
     .to_string();
+    let opening: Vec<String> = hello.into_iter().chain([ready]).collect();
     if let Some(upgrade) = ws {
         let ws_connections = Arc::clone(&hub.ws_connections);
         return upgrade.on_upgrade(move |socket| {
@@ -182,7 +194,7 @@ pub fn events_response(
                 session_id,
                 scope,
                 expires_at,
-                ready,
+                opening,
             )
         });
     }
@@ -222,7 +234,9 @@ pub fn events_response(
             }
         },
     );
-    let event_stream = stream::once(async { Ok(Event::default().data(ready)) }).chain(event_stream);
+    let event_stream = stream::iter(opening)
+        .map(|data| Ok::<Event, Infallible>(Event::default().data(data)))
+        .chain(event_stream);
 
     let sse = Sse::new(event_stream).keep_alive(
         KeepAlive::new()
@@ -243,11 +257,13 @@ async fn run_ws_loop(
     session_id: i64,
     scope: ActorScope,
     expires_at: i64,
-    ready: String,
+    opening: Vec<String>,
 ) {
     let _connection = ConnectionGuard::track(&ws_connections);
-    if socket.send(Message::Text(ready.into())).await.is_err() {
-        return;
+    for frame in opening {
+        if socket.send(Message::Text(frame.into())).await.is_err() {
+            return;
+        }
     }
     let mut ping_tick = tokio::time::interval(Duration::from_secs(25));
     ping_tick.tick().await;
@@ -315,9 +331,25 @@ mod tests {
             deployment_id,
             0,
             hub.subscribe(),
+            Some(server_hello_json("1.2.0", "1.1.0")),
         );
         assert_eq!(hub.active_connections(), (1, 0));
         let mut body = response.into_body().into_data_stream();
+        let Some(Ok(hello)) = body.next().await else {
+            panic!("missing server hello frame");
+        };
+        let hello_json = std::str::from_utf8(&hello)
+            .ok()
+            .and_then(|text| text.strip_prefix("data: "))
+            .and_then(|data| serde_json::from_str::<serde_json::Value>(data.trim()).ok());
+        assert_eq!(
+            hello_json,
+            Some(serde_json::json!({
+                "type": "server.hello",
+                "latest_version": "1.2.0",
+                "min_supported_version": "1.1.0"
+            }))
+        );
         let Some(Ok(first)) = body.next().await else {
             panic!("missing stream ready frame");
         };
