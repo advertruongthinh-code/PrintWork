@@ -601,6 +601,48 @@ namespace PrintWork.Core.Tests
         }
 
         [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task The_old_sign_in_says_the_server_is_wrong_and_logs_the_details(bool certificate)
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            bool replaced = false;
+            using var handler = new StubHttpHandler((_, _) => !replaced ? Health(Deployment)
+                : certificate ? new HttpResponseMessage(HttpStatusCode.NotFound) : Health(OtherDeployment));
+            TrustedEndpointCatalog office = TrustedEndpointCatalog.Parse(
+                "{\"catalog_version\":1,\"endpoints\":[{\"id\":\"lan\",\"label\":\"LAN\",\"origin\":\"https://10.0.0.10:8443\"," +
+                "\"expected_dns_name\":\"nas.example.test\",\"expected_deployment_id\":\"" + Deployment + "\",\"pins\":[]}]}");
+            store.SaveUserEndpoints(new[] { new UserEndpointEntry { Id = "lan", Label = "LAN", BaseUrl = "https://10.0.0.10:8443" } });
+            using var api = new ApiClient(store, "1.0.0", handler, new ConfiguredEndpointCatalog(office, store));
+            var vm = new LoginViewModel(api, store, new UpdateService(api, store), new TestLocalizationProvider(),
+                requireTrustedRoutes: true) { Username = "in01" };
+            await vm.DiscoverRoutesAsync();
+            Assert.True(vm.CanSubmit);
+            Assert.Equal(string.Empty, vm.ConnectionStatus);
+
+            replaced = true;
+            string[] details = { Deployment, OtherDeployment };
+            if (certificate)
+            {
+                using RSA caKey = RSA.Create(2048);
+                using X509Certificate2 ca = CreateInternalCa(caKey);
+                using X509Certificate2 leaf = CreateLanLeaf("nas.example.test", ca, caKey);
+                details = new[] { new string('A', 64), CertificatePinValidator.ComputeCertificateSha256Hex(leaf) };
+                store.SaveTofuPin("10.0.0.10:8443", details[0]);
+                Assert.False(api.ValidateRouteCertificate(api.Routes.Endpoints[0], leaf, null));
+            }
+            Assert.Null(await vm.LoginAsync("fixture", confirm: _ => throw new InvalidOperationException("asked")));
+            Assert.Equal("loc:Login_WrongServer", vm.ErrorMessage);
+
+            await vm.DiscoverRoutesAsync();
+            Assert.Equal("loc:Login_WrongServer", vm.ConnectionStatus);
+            Assert.False(vm.CanSubmit);
+            string log = File.ReadAllText(Assert.Single(Directory.GetFiles(store.LogsDirectory)));
+            Assert.All(details, value => Assert.Contains(value, log));
+        }
+
+        [Theory]
         [InlineData(true, true, true, "trusted")] // renewed: name and public chain are valid, the old pin must not lock people out
         [InlineData(true, true, false, "mismatch")]
         [InlineData(true, false, true, "trusted")]

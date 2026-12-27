@@ -171,6 +171,27 @@ namespace PrintWork.Core.ViewModels
             probe => probe.Endpoint.Id == endpointId && probe.Endpoint.ExpectedDeploymentId == Guid.Empty &&
             probe.ObservedDeploymentId is Guid deployment && TrustedEndpointCatalog.IsVersion4(deployment));
 
+        /// <summary>The window says one plain sentence; what an administrator has to compare goes to the log.</summary>
+        private bool IsWrongServer(ActiveEndpointState state)
+        {
+            if (SelectedRoute is not { } route)
+            {
+                return false;
+            }
+            if (_apiClient.GetLanCertificateMismatch(route) is { } certificate)
+            {
+                _configStore.LogWarning($"Wrong server at {route.Origin}: certificate {certificate.CertSha256}, trusted {certificate.PinnedSha256}");
+                return true;
+            }
+            if (route.ExpectedDeploymentId != Guid.Empty && state.Probes.FirstOrDefault(probe => probe.Endpoint.Id == route.Id) is
+                { ObservedDeploymentId: Guid observed, DeploymentMatches: false })
+            {
+                _configStore.LogWarning($"Wrong server at {route.Origin}: deployment {observed:D}, expected {route.ExpectedDeploymentId:D}");
+                return true;
+            }
+            return false;
+        }
+
         private bool NeedsRouteConfirmation(string endpointId) =>
             !string.IsNullOrEmpty(endpointId) && (
                 FindDeploymentOffer(endpointId) is not null ||
@@ -355,12 +376,10 @@ namespace PrintWork.Core.ViewModels
                         }
                     }
                     bool needsApproval = NeedsRouteConfirmation(SelectedEndpointId);
-                    bool mismatch = result.Probes.Any(probe => probe.Endpoint.Id == SelectedEndpointId &&
-                        probe.Endpoint.ExpectedDeploymentId != Guid.Empty && probe.ObservedDeploymentId.HasValue &&
-                        !probe.DeploymentMatches);
+                    bool wrongServer = IsWrongServer(result);
                     bool missingRoot = SelectedRoute is { } target && _apiClient.HasUntrustedPublicRoot(target);
                     ConnectionStatus = _loc.Get(needsApproval ? LocalizationKeys.LoginServerFoundPendingPrompt :
-                        mismatch ? LocalizationKeys.ErrorDeploymentMismatch :
+                        wrongServer ? LocalizationKeys.LoginWrongServer :
                         missingRoot ? LocalizationKeys.LoginPublicRootRequired : LocalizationKeys.LoginNoVerifiedRoute);
                 }
                 _serverInput = null;
@@ -507,7 +526,9 @@ namespace PrintWork.Core.ViewModels
             catch (Exception ex)
             {
                 _configStore.LogError($"Login failed for server: {ex.GetType().Name}");
-                ErrorMessage = ViewModelHelpers.TranslateException(ex, _loc, ServerBaseUrl);
+                ErrorMessage = IsWrongServer(_apiClient.Routes.State) || ex is ApiException { ErrorCode: "deployment_mismatch" }
+                    ? _loc.Get(LocalizationKeys.LoginWrongServer)
+                    : ViewModelHelpers.TranslateException(ex, _loc, ServerBaseUrl);
                 return null;
             }
             finally

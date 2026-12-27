@@ -1,6 +1,6 @@
 // Test-only mock of the Desktop loopback host for Web UI QA screenshots. Not shipped.
 // Usage: node client/tests/WebUI/harness/serve.mjs [port, 0 = any]  then open http://127.0.0.1:<port>/ui/<scenario>/
-// Scenarios: slow-routes (GET routes waits for /qa/release; /qa/hold starts holding in any scenario), mockup, lan-ok, lan-confirm, cert-mismatch, bad-folder (a stored SMB root is broken), soft-update, soft-update-down (the manifest cannot be read), soft-update-lost (not any more when the update starts), soft-update-long, late-required (only a check says so), update-required, required-down (the lock without a manifest), update-progress.
+// Scenarios: slow-routes (GET routes waits for /qa/release; /qa/hold starts holding in any scenario), mockup, lan-ok, lan-confirm, cert-mismatch, deployment-mismatch, server-replaced (only signing in shows the mismatch), public-root (Windows cannot verify the certificate), bad-folder (a stored SMB root is broken), soft-update, soft-update-down (the manifest cannot be read), soft-update-lost (not any more when the update starts), soft-update-long, late-required (only a check says so), update-required, required-down (the lock without a manifest), update-progress.
 // Office (Lat 2): /office/<dataset>-<actor>/?theme=light|dark with dataset office2000 (OfficeQaDataset seed 20261225)
 // or fixture (client/tests/fixtures/gh-filter-orders-fixture.json) and actor mgr-1 | coord-1 | op-1. Port 0 picks a free port.
 // Same wire shapes as NativeBridgeController; the dictionary is read from the real Strings.resx.
@@ -59,6 +59,7 @@ let held = null; // while set, GET routes, update/check and the end of update/st
 let release = () => {};
 function hold() { held = new Promise((resolve) => { release = () => { held = null; resolve(); }; }); }
 const CERT = { subject: "CN=ds923.adver-tt.local", issuer: "CN=ADVER-TT-CA, DC=adver-tt, DC=local", not_before: "2026-01-05T00:00:00Z", not_after: "2027-01-05T00:00:00Z", fingerprint: "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07", previous_fingerprint: null };
+const WRONG_ID = { status: "deployment_mismatch", latency_ms: null, expected_deployment_id: "77dd6a1d-342f-4ae7-a534-b27334063f13", observed_deployment_id: "fb96629e-184d-49ab-ac56-52d26d921e54" };
 const PINNED = "9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6";
 
 // The host resolves "auto" from Windows; here the page is left to do it.
@@ -76,7 +77,9 @@ function resetScenario(name, theme) {
   // "mockup" reproduces the mockup's four sample rows exactly, for pixel comparison only.
   if (name === "mockup") routes = routes.slice(0, 4).map((r) => Object.assign(r, { locked: false }));
   if (name === "lan-confirm") Object.assign(routes[0], { status: "pending_lan_cert", latency_ms: null });
-  if (name === "cert-mismatch") Object.assign(routes[0], { status: "lan_cert_mismatch", latency_ms: null });
+  if (name === "cert-mismatch") Object.assign(routes[0], { status: "lan_cert_mismatch", latency_ms: null, certificate: Object.assign({}, CERT, { previous_fingerprint: PINNED }) });
+  if (name === "deployment-mismatch") Object.assign(routes[0], WRONG_ID);
+  if (name === "public-root") Object.assign(routes[0], { status: "offline", latency_ms: null, reason: "public_root" });
   revision = 1;
   settings = { workshop_unc_root: "\\\\192.168.1.10\\SanXuat", office_dropzone_unc_root: "\\\\10.0.0.10\\XuatFile", office_sanxuat_unc_root: "\\\\10.0.0.10\\SanXuat", theme_mode: theme };
   if (name === "bad-folder") settings.office_sanxuat_unc_root = "\\\\10.0.0.10";
@@ -543,7 +546,10 @@ async function api(req, res, path, url) {
     if (!route) return send(res, 404, { error_code: "not_found", message: "" });
     if (body.step === "probe") {
       if (route.status === "pending_lan_cert") return send(res, 200, { status: "pending_lan_cert", origin: route.origin, certificate: CERT, offer_id: "offer-cert", expires_in_ms: 30000 });
-      if (route.status === "lan_cert_mismatch") return send(res, 200, { status: "lan_cert_mismatch", origin: route.origin, certificate: Object.assign({}, CERT, { previous_fingerprint: PINNED }) });
+      if (scenario === "server-replaced") {
+        Object.assign(route, WRONG_ID);
+        return send(res, 200, { status: "deployment_mismatch", origin: route.origin });
+      }
       return send(res, 200, { status: "ready", origin: route.origin, offer_id: "offer-ready", expires_in_ms: 30000 });
     }
     if (body.step === "confirm_lan_cert") {

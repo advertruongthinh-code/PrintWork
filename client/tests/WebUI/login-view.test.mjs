@@ -316,6 +316,62 @@ test("a long version number leaves Save settings whole, also at 200 % zoom", asy
   }
 });
 
+// What the sign-in page says and allows about the selected server.
+const verdict = (page) => page.run(async () => {
+  const { I18N } = await import("/local/i18n.js");
+  const [msg, view, toggle, details] = ["formMsg", "loginView", "adminToggle", "adminDetails"].map((id) => document.getElementById(id));
+  return {
+    says: Object.keys(I18N).find((k) => k.startsWith("Login_") && I18N[k] === msg.textContent) || msg.textContent,
+    cut: msg.scrollWidth > msg.clientWidth, blocked: document.getElementById("submitBtn").disabled, scrolls: view.scrollHeight > view.clientHeight,
+    offered: !!toggle.getClientRects().length, open: toggle.getAttribute("aria-expanded") === "true", details: details.getClientRects().length ? details.textContent : ""
+  };
+});
+const WRONG = { says: "Login_WrongServer", cut: false, blocked: true, scrolls: false, offered: true, open: false, details: "" };
+
+test("a wrong server blocks signing in with one sentence and folds the details for the administrator", async () => {
+  const hex = (s) => s.replace(/[^0-9a-f]/gi, "").toLowerCase();
+  for (const [scenario, details] of [
+    ["deployment-mismatch", ["https://10.0.0.10:8443", "77dd6a1d-342f-4ae7-a534-b27334063f13", "fb96629e-184d-49ab-ac56-52d26d921e54"]],
+    ["cert-mismatch", ["https://10.0.0.10:8443", "CN=ds923.adver-tt.local", "CN=ADVER-TT-CA", "9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6", "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07"]]
+  ]) {
+    const page = await browser.open(scenario);
+    await page.until("document.getElementById('formMsg').textContent");
+    assert.deepEqual(await verdict(page), WRONG, scenario);
+    await page.run(() => document.getElementById("usernameInput").focus());
+    await page.type("qa");
+    assert.deepEqual(await verdict(page), WRONG, scenario + ": typing leaves the sentence");
+
+    await page.run(() => document.getElementById("adminToggle").focus());
+    await page.key("Enter");
+    const open = await verdict(page);
+    assert.equal(open.open, true, scenario);
+    for (const value of details) assert.ok(open.details.includes(value) || hex(open.details).includes(value), scenario + ": " + value);
+
+    await click(page, ".route-row:nth-child(3)");
+    assert.deepEqual(await verdict(page), { says: "", cut: false, blocked: false, scrolls: false, offered: false, open: false, details: "" }, scenario + ": another server");
+    await click(page, ".route-row:nth-child(1)");
+    assert.deepEqual(await verdict(page), WRONG, scenario + ": folded again");
+    await page.close();
+  }
+});
+
+test("a server replaced after the list was read is blocked the same way, without a dialog", async () => {
+  const page = await browser.open("server-replaced");
+  await page.run(() => { document.getElementById("usernameInput").value = "qa"; document.getElementById("passwordInput").value = "qa"; });
+  await click(page, "#submitBtn");
+  await page.until("document.getElementById('formMsg').textContent");
+  assert.deepEqual(await verdict(page), WRONG);
+  assert.equal(await shown(page, "pwModal"), false);
+  await page.close();
+});
+
+test("a certificate Windows cannot verify is named instead of a server that does not answer", async () => {
+  const page = await browser.open("public-root");
+  await page.until("document.getElementById('formMsg').textContent");
+  assert.deepEqual(await verdict(page), Object.assign({}, WRONG, { says: "Login_PublicRootRequired", offered: false }));
+  await page.close();
+});
+
 test("at 200 % zoom the login view scrolls to a full-height server list and the submit button", async () => {
   const page = await browser.open("lan-ok", { width: 220, height: 227 });
   const measure = (selector) => page.run((s) => {
@@ -527,6 +583,13 @@ test("at 200 % zoom dialogs, messages and the top bar are not cut", async () => 
   assert.deepEqual(await cut(login, "#pwModalCard", ".confirm-foot", ".confirm-btns", ".confirm-btns .btn-primary"), []);
   await login.close();
 
+  for (const scenario of ["cert-mismatch", "deployment-mismatch"]) {
+    const wrong = await browser.open(scenario, small);
+    await click(wrong, "#adminToggle");
+    assert.deepEqual(await cut(wrong, "#formMsg", "#adminToggle", "#adminDetails"), [], scenario);
+    await wrong.close();
+  }
+
   const settings = await openSettings(small);
   await click(settings, "#addEpBtn");
   await settings.run(() => document.getElementById("epUrlInput").focus());
@@ -611,7 +674,13 @@ for (const theme of ["light", "dark"]) {
     assert.deepEqual(await lowContrast(login, "body"), []);
     await login.close();
 
-    for (const scenario of ["lan-confirm", "cert-mismatch", "soft-update"]) {
+    for (const scenario of ["cert-mismatch", "deployment-mismatch"]) {
+      const page = await browser.open(scenario, { theme });
+      await click(page, "#adminToggle");
+      assert.deepEqual(await lowContrast(page, "body"), [], scenario);
+      await page.close();
+    }
+    for (const scenario of ["lan-confirm", "soft-update"]) {
       const page = await browser.open(scenario, { theme });
       if (scenario === "soft-update") {
         await page.until("!document.getElementById('updatePill').classList.contains('hidden')");
