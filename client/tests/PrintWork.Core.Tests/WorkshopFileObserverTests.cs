@@ -597,6 +597,39 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task Configure_FileArrivesBeforeWatcherStarts_IsStillFound()
+        {
+            using var probed = new ManualResetEventSlim(false);
+            bool arrived = false;
+            var found = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var observer = new WorkshopFileObserver(
+                (_, _, _) =>
+                {
+                    LocalSmbCheckResult result = Volatile.Read(ref arrived) ? LocalSmbCheckResult.Exists : LocalSmbCheckResult.Missing;
+                    probed.Set();
+                    return Task.FromResult(result);
+                },
+                watcherFactory: _ =>
+                {
+                    probed.Wait(TimeSpan.FromMilliseconds(500)); // a check that runs beside the start looks before the file is there
+                    Volatile.Write(ref arrived, true);
+                    return new FakeWorkshopWatcher();
+                });
+            observer.FileReadinessChanged += (_, e) =>
+            {
+                if (e.IsReady)
+                {
+                    found.TrySetResult(true);
+                }
+            };
+            observer.Configure(DeploymentA, 34, "in01", null);
+            observer.SetTrackedOrders(new[] { new ObservedWorkshopOrder(703, "Taimes/x.tif", 1, "g1") });
+
+            observer.Configure(DeploymentA, 34, "in01", @"\\nas\SanXuat");
+            await WaitForAsync(found.Task);
+        }
+
+        [Fact]
         public async Task ResetAndDispose_Stop30sFallbackLoopAndDisposeWatcher()
         {
             var watcher1 = new FakeWorkshopWatcher();
