@@ -497,6 +497,36 @@ test("a new draft outside the period opens in the panel and stays out of the tab
   assert.deepEqual([await codesShown(), await pickedCodes()], [[], []]);
 });
 
+test("a new draft that this page deletes stays away, though no event says so and no load ever had it", async () => {
+  await emptyDraft("mgr-1");
+  await app.control({ faults: { silent: true } });
+  const period = (args) => app.eval("import('/js/core/store.js').then((m) => m.loadOrders(" + args + ")).then(() => true)");
+  await period("'custom', { from: '2026-01-01', through: '2026-01-02' }");
+  await app.click("#newOrderBtn");
+  await app.until(() => app.eval("document.getElementById('rpHeaderTitle').textContent.includes('PW-2026-000061') && Boolean(document.querySelector('#rpFooter [data-act=\"delete\"]'))"), "its details");
+  await app.click('#rpFooter [data-act="delete"]');
+  await app.until(asked, "question");
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => (await app.orders()).rows.length === 60, "deleted");
+  await app.until(async () => !(await title()).includes("PW-2026-000061"), "the panel lets go");
+  await period("'all_server'");
+  assert.equal((await codesShown()).includes("PW-2026-000061"), false);
+
+  // The same from the batch bar.
+  await app.click("#newOrderBtn");
+  await app.until(async () => (await pickedCodes()).length === 1 && (await codesShown()).length === 61, "another draft");
+  const [made] = await pickedCodes();
+  const other = (await app.orders()).rows.find((r) => r.status === "draft" && r.code !== made);
+  await app.eval("import('/js/core/store.js').then((m) => { window.seenLoad = m.store.lastLoad; return true; })");
+  await app.click('#ordersTbody tr[data-id="' + other.id + '"] td:nth-child(2)', { ctrl: true });
+  await app.click("#ordBatchStateBtn");
+  await app.click('#sharedPopover [data-batch="delete-drafts"]');
+  await app.until(asked, "question");
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(() => app.eval("import('/js/core/store.js').then((m) => m.store.lastLoad !== window.seenLoad)"), "loaded");
+  assert.equal((await codesShown()).length, 59);
+});
+
 test("an empty draft has empty fields and no area yet", async () => {
   await emptyDraft();
   await app.click("#newOrderBtn");
