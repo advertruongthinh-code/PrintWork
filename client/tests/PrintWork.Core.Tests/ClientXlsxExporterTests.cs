@@ -195,6 +195,28 @@ namespace PrintWork.Core.Tests
             Assert.Equal(expected, ClientXlsxExporter.SanitizeExcelText(input));
         }
 
+        [Fact]
+        public void Export_WhenDestinationIsLocked_PreservesExistingFileAndCleansUpTempFile()
+        {
+            using var tmp = new TempDirScope();
+            string outputPath = Path.Combine(tmp.Path, "locked.xlsx");
+            File.WriteAllText(outputPath, "keep-existing");
+
+            var doc = new FilteredExportDocument
+            {
+                Columns = new[] { new FilteredExportColumn("Col1") },
+                Rows = new IReadOnlyList<FilteredExportCell>[] { new[] { FilteredExportCell.Text("v1") } },
+            };
+
+            using (new FileStream(outputPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Assert.Throws<IOException>(() => ClientXlsxExporter.Export(doc, outputPath));
+            }
+
+            Assert.Equal("keep-existing", File.ReadAllText(outputPath));
+            Assert.Empty(Directory.GetFiles(tmp.Path, "*.tmp.*"));
+        }
+
         private static XDocument LoadXml(ZipArchive zip, string entryName)
         {
             ZipArchiveEntry? entry = zip.GetEntry(entryName);

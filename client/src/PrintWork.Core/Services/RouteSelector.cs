@@ -417,6 +417,9 @@ namespace PrintWork.Core.Services
             _http = http;
         }
 
+        /// <summary>Test hook: how long one server may take to answer.</summary>
+        internal TimeSpan ProbeTimeLimit { get; set; } = TimeSpan.FromMilliseconds(1200);
+
         public IReadOnlyList<TrustedEndpoint> Endpoints => _catalog.Endpoints;
         public bool IsConfigured => Endpoints.Count != 0;
         public string? CatalogDiagnostic => _catalog.Diagnostic;
@@ -504,10 +507,11 @@ namespace PrintWork.Core.Services
 
                 EndpointProbeResult[] probes = endpoints.Select((endpoint, i) =>
                     observed[i] ?? new EndpointProbeResult(endpoint, null, null)).ToArray();
-                var reachable = probes.Where(probe => probe.RoundtripMs.HasValue &&
-                    probe.Endpoint.ExpectedDeploymentId != Guid.Empty).OrderBy(probe => probe.RoundtripMs);
-                TrustedEndpoint? update = reachable.FirstOrDefault(probe => probe.Endpoint == requested)?.Endpoint ??
-                    reachable.FirstOrDefault()?.Endpoint;
+                // A route confirmed for this deployment may still bring an update when its server answers with another id, but only when no
+                // matching one answers. A route confirmed for another deployment never does: its minimum version would lock this client.
+                TrustedEndpoint? update = data ?? probes.Where(probe => probe.RoundtripMs.HasValue && CanUse(probe.Endpoint))
+                    .OrderByDescending(probe => probe.DeploymentMatches).ThenByDescending(probe => probe.Endpoint == requested)
+                    .ThenBy(probe => probe.RoundtripMs).FirstOrDefault()?.Endpoint;
                 ct.ThrowIfCancellationRequested();
                 var result = new ActiveEndpointState(data, update, Array.AsReadOnly(probes));
                 bool changed;
@@ -586,7 +590,7 @@ namespace PrintWork.Core.Services
         {
             Task<EndpointProbeResult> request = ReadHealthAsync(endpoint, ct);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            Task deadline = Task.Delay(TimeSpan.FromMilliseconds(1200), timeout.Token);
+            Task deadline = Task.Delay(ProbeTimeLimit, timeout.Token);
             if (await Task.WhenAny(request, deadline).ConfigureAwait(false) == request)
             {
                 timeout.Cancel();
@@ -602,7 +606,7 @@ namespace PrintWork.Core.Services
         private async Task<EndpointProbeResult> ReadHealthAsync(TrustedEndpoint endpoint, CancellationToken ct)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromMilliseconds(1200));
+            timeout.CancelAfter(ProbeTimeLimit);
             var stopwatch = Stopwatch.StartNew();
             try
             {

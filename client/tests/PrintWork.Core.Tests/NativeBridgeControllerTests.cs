@@ -77,8 +77,9 @@ namespace PrintWork.Core.Tests
             string[] stored = store.LoadUserEndpoints().Select(e => e.Label).ToArray();
 
             RoutesView shown = await backend.GetRoutesAsync(CancellationToken.None);
-            string office = PrintWork.Desktop.Resources.DesktopLocalizationProvider.Instance.Get(LocalizationKeys.SettingsEndpointOffice) + " (10.0.0.10)";
+            string office = PrintWork.Desktop.Resources.DesktopLocalizationProvider.Instance.Get(LocalizationKeys.SettingsEndpointOffice);
             Assert.Equal(office, shown.Routes.Single(r => r.EndpointId == "lan-office").Label);
+            Assert.DoesNotContain(shown.Routes, r => r.Label.Contains(new Uri(r.Origin).Host)); // the page shows the address next to it
             Assert.DoesNotContain(shown.Routes, r => stored.Contains(r.Label));
 
             List<RouteEdit> edits = shown.Routes.Select(r => new RouteEdit { EndpointId = r.EndpointId, Label = r.Label, Origin = r.Origin }).ToList();
@@ -89,6 +90,111 @@ namespace PrintWork.Core.Tests
             shown = await backend.PutRoutesAsync(shown.Revision, edits, CancellationToken.None);
             Assert.Equal("NAS moi", store.LoadUserEndpoints()[0].Label);
             Assert.Equal("NAS moi", shown.Routes[0].Label);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task The_workshop_route_is_hidden_only_while_nothing_answers_there(bool answers)
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var catalog = new ConfiguredEndpointCatalog(TrustedEndpointCatalog.Parse("{\"catalog_version\":1,\"endpoints\":[]}"), store);
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((r, _) => answers && r.RequestUri.Host == "192.168.1.10"
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"77dd6a1d-342f-4ae7-a534-b27334063f13\"}")
+                : new HttpResponseMessage(HttpStatusCode.NotFound)), catalog);
+            var backend = new CoreBridgeBackend(api, store, new UpdateService(api, store), () => null, () => { }, () => new string[0]);
+
+            RouteView workshop = (await backend.GetRoutesAsync(CancellationToken.None)).Routes.Single(r => r.EndpointId == "lan-workshop");
+
+            // A first-time PC still has to confirm the server, so the user must see the route.
+            Assert.Equal(answers ? RouteStatus.PendingDeploymentConfirm : RouteStatus.Offline, workshop.Status);
+            Assert.Equal(!answers, workshop.Hidden);
+        }
+
+        [Theory]
+        [InlineData("1.1.0", "0.9.0", "checking preparing", "failed")]
+        [InlineData("1.0.0", "0.9.0", "checking", "up_to_date")]
+        [InlineData("1.1.0", "1.1.0", "checking required", "required")] // the gate of the 426 lock takes over, nothing starts by itself
+        [InlineData(null, null, "checking", "manifest_error")]
+        public async Task Update_now_after_a_reminder_of_the_server_reads_the_manifest_first(string? latest, string? min, string steps, string end)
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((r, _) => latest is not null && r.RequestUri.AbsolutePath == "/api/version"
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"latest_version\":\"" + latest + "\",\"min_supported_version\":\"" + min +
+                    "\",\"filename\":\"PrintWork.zip\",\"download_url\":\"/downloads/PrintWork.zip\",\"sha256\":\"00\",\"signature\":\"AA==\"}")
+                : new HttpResponseMessage(HttpStatusCode.NotFound)));
+            var updates = new UpdateService(api, store);
+            var backend = new CoreBridgeBackend(api, store, updates, () => null, () => { }, () => new string[0]);
+            updates.ObserveServerHello(new ServerHello("1.1.0", "0.9.0"));
+            Assert.Equal("optional_available", backend.GetUpdateStatus().State);
+            var seen = new List<string>();
+            backend.UpdateStatusChanged += s =>
+            {
+                lock (seen)
+                {
+                    seen.Add(s.State);
+                }
+            };
+
+            backend.StartUpdate();
+
+            for (int i = 0; i < 200 && backend.GetUpdateStatus().State != end; i++)
+            {
+                await Task.Delay(25);
+            }
+            Assert.Equal(end, backend.GetUpdateStatus().State);
+            lock (seen)
+            {
+                Assert.Equal((steps + " " + end).Split(' ').Distinct(), seen.Distinct());
+            }
+        }
+
+        [Theory]
+        [InlineData("{\"endpoint_id\":\"slow\"}", 200, "optional_available", "slow.example.test")]
+        [InlineData("{\"endpoint_id\":\"other\"}", 200, "manifest_error", "")] // confirmed once, answers as another deployment now
+        [InlineData("{\"endpoint_id\":\"lan-workshop\"}", 200, "manifest_error", "")] // reachable, never confirmed
+        [InlineData("{\"endpoint_id\":\"unknown\"}", 200, "manifest_error", "")]
+        [InlineData("", 200, "optional_available", "fast.example.test")]
+        [InlineData("{\"origin\":\"https://evil.example.test\"}", 400, "idle", "")]
+        public async Task A_version_check_asks_the_chosen_server_only_when_it_is_confirmed(string body, int status, string state, string asked)
+        {
+            const string deployment = "77dd6a1d-342f-4ae7-a534-b27334063f13";
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            string Entry(string id) => "{\"id\":\"" + id + "\",\"label\":\"" + id + "\",\"origin\":\"https://" + id + ".example.test\",\"expected_dns_name\":\"" +
+                id + ".example.test\",\"expected_deployment_id\":\"" + deployment + "\",\"pins\":[]}";
+            var catalog = new ConfiguredEndpointCatalog(TrustedEndpointCatalog.Parse(
+                "{\"catalog_version\":1,\"endpoints\":[" + Entry("fast") + "," + Entry("slow") + "," + Entry("other") + "]}"), store);
+            var hosts = new List<string>();
+            using var api = new ApiClient(store, "1.0.0", new UpdateRouteTests.RouteHandler(r =>
+            {
+                string host = r.RequestUri!.Host;
+                if (r.RequestUri.AbsolutePath == "/api/version")
+                {
+                    hosts.Add(host);
+                    return Task.FromResult(StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"latest_version\":\"1.1.0\",\"min_supported_version\":\"0.9.0\"}"));
+                }
+                if (body.Length == 0 && host is ("slow.example.test" or "other.example.test"))
+                {
+                    return new TaskCompletionSource<HttpResponseMessage>().Task; // no answer before the choice is made
+                }
+                return Task.FromResult(host is "fast.example.test" or "slow.example.test" ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + deployment + "\"}")
+                    : host is "other.example.test" or "192.168.1.10" ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"fb96629e-184d-49ab-ac56-52d26d921e54\"}")
+                    : new HttpResponseMessage(HttpStatusCode.NotFound));
+            }), catalog);
+            var backend = new CoreBridgeBackend(api, store, new UpdateService(api, store), () => null, () => { }, () => new string[0]);
+            var bridge = new NativeBridgeController(backend, (_, _) => true, () => _now);
+
+            LocalRequest request = Request("POST", "/local/api/update/check", null, Document);
+            request.Body = Encoding.UTF8.GetBytes(body);
+
+            LocalResponse response = await bridge.HandleAsync(request, CancellationToken.None);
+
+            Assert.Equal(status, response.Status);
+            Assert.Equal(state, backend.GetUpdateStatus().State);
+            Assert.Equal(asked, string.Join(" ", hosts));
         }
 
         [Fact]
@@ -285,6 +391,8 @@ namespace PrintWork.Core.Tests
         [InlineData(new[] { "--headless" }, false)]
         [InlineData(new[] { "--qa-actor=coordinator" }, false)]
         [InlineData(new[] { "--qa", "--qa-scenario=office-2000" }, false)]
+        [InlineData(new[] { "--qa", "--qa-actor=coord-1" }, false)]
+        [InlineData(new[] { "--qa", "--mock", "--headless", "--qa-actor=coord-1" }, true)]
         [InlineData(new[] { "--ui-smoke", "out", "--qa" }, false)]
         [InlineData(new[] { "--qa", "--mock", "--minimized", "--headless" }, false)]
         [InlineData(new[] { "--apply-portable-update", "--run-id", "0123456789abcdef0123456789abcdef", "--pipe-in", "1", "--pipe-out", "2", "--webui" }, false)]
@@ -340,6 +448,231 @@ namespace PrintWork.Core.Tests
             late.SetException(new System.Runtime.InteropServices.COMException("closed"));
             await run;
             Assert.Single(failures);
+        }
+
+        [Fact]
+        public async Task The_open_window_grows_for_the_main_page_and_shrinks_back_for_the_login_page()
+        {
+            using var tmp = new TempDirScope();
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            using var windows = new HostWindowManager(host, new LocalConfigStore(tmp.Path), devTools: false);
+            using var form = new System.Windows.Forms.Form(); // never shown
+            var browser = new TaskCompletionSource<bool>();
+            Task run = windows.RunWindow(form, host.RegisterWindow(), () => browser.Task);
+
+            windows.SwitchPage(main: false);
+            System.Drawing.Size login = form.Size;
+            Assert.False(form.MaximizeBox);
+            windows.SwitchPage(main: true);
+            Assert.True(form.MaximizeBox);
+            Assert.True(form.Width > login.Width && form.Height > login.Height);
+            windows.SwitchPage(main: false);
+            Assert.Equal(login, form.Size);
+            browser.SetResult(true);
+            await run;
+        }
+
+        [Fact]
+        public async Task Closing_the_window_hides_it_while_signed_in_and_only_the_program_destroys_it()
+        {
+            using var tmp = new TempDirScope();
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            bool signedIn = true;
+            using var windows = new HostWindowManager(host, new LocalConfigStore(tmp.Path), devTools: false) { HideOnClose = () => signedIn };
+            using var form = new QuietForm();
+            var browser = new TaskCompletionSource<bool>();
+            Task run = windows.RunWindow(form, host.RegisterWindow(), () => browser.Task);
+            windows.Activate();
+            Assert.True(form.Asked);
+
+            form.Close(); // what the X button does
+            Assert.False(form.IsDisposed);
+            Assert.False(form.Asked);
+            windows.Activate();
+            Assert.True(form.Asked);
+
+            windows.Close();
+            Assert.True(form.IsDisposed);
+
+            // Without a session the X button closes the login window for real.
+            signedIn = false;
+            using var login = new QuietForm();
+            Task second = windows.RunWindow(login, host.RegisterWindow(), () => browser.Task);
+            login.Close();
+            Assert.True(login.IsDisposed);
+            browser.SetResult(true);
+            await Task.WhenAll(run, second);
+        }
+
+        [Fact]
+        public async Task A_slow_failed_logout_touches_neither_the_next_session_nor_its_page()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var asked = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((r, _) =>
+            {
+                Assert.Equal("/api/auth/logout", r.RequestUri.AbsolutePath);
+                Assert.Equal("tokA", r.Headers.Authorization.Parameter);
+                asked.Set();
+                release.Wait(TimeSpan.FromSeconds(30));
+                throw new HttpRequestException("connection lost");
+            }));
+            Guid deployment = Guid.NewGuid();
+            api.SetBearerToken("tokA", deployment, 1);
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            var steps = new List<string>();
+
+            Task leaving = PrintWork.Desktop.App.LeaveSessionAsync(() => steps.Add("clear"), () => steps.Add("login"), () => Task.Run(() => api.LogoutAsync()));
+            Assert.True(asked.Wait(TimeSpan.FromSeconds(30)));
+            // The login window is there while the server still thinks about it.
+            Assert.Equal(new[] { "clear", "login" }, steps);
+            Assert.False(leaving.IsCompleted);
+
+            api.SetBearerToken("tokB", deployment, 2);
+            release.Set();
+            await leaving;
+            Assert.Equal("tokB", api.BearerToken);
+            Assert.Equal(2, steps.Count);
+        }
+
+        /// <summary>Has a window handle but never appears on screen; Asked is the last requested visibility.</summary>
+        internal sealed class QuietForm : System.Windows.Forms.Form
+        {
+            public QuietForm() => CreateHandle();
+
+            public bool Asked { get; private set; }
+
+            protected override void SetVisibleCore(bool value)
+            {
+                Asked = value;
+                base.SetVisibleCore(false);
+            }
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Files_dropped_on_the_main_window_reach_the_host_with_full_paths(bool main)
+        {
+            using var tmp = new TempDirScope();
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            using var windows = new HostWindowManager(host, new LocalConfigStore(tmp.Path), devTools: false);
+            using var form = new DropForm(); // never shown
+            var dropped = new List<string>();
+            windows.FilesDropped += dropped.AddRange;
+            windows.SwitchPage(main);
+            windows.AcceptDrops(form);
+            string[] files = { @"\\nas\XuatFile\a.tif", @"Z:\b.pdf" };
+
+            Assert.Equal(main ? System.Windows.Forms.DragDropEffects.Copy : System.Windows.Forms.DragDropEffects.None, form.Drop(files));
+            Assert.Equal(main ? files : new string[0], dropped);
+        }
+
+        internal sealed class DropForm : System.Windows.Forms.Form
+        {
+            public System.Windows.Forms.DragDropEffects Drop(string[] files)
+            {
+                System.Windows.Forms.DragEventArgs e = Hold(files);
+                OnDragDrop(e);
+                return e.Effect;
+            }
+
+            public void EndHold() => OnDragLeave(EventArgs.Empty);
+
+            public System.Windows.Forms.DragEventArgs Hold(string[] files)
+            {
+                var e = new System.Windows.Forms.DragEventArgs(new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, files),
+                    0, 0, 0, System.Windows.Forms.DragDropEffects.Copy, System.Windows.Forms.DragDropEffects.None);
+                OnDragEnter(e);
+                return e;
+            }
+        }
+
+        [Theory]
+        [InlineData("coordinator", true)]
+        [InlineData("manager", true)]
+        [InlineData("operator", true)]
+        [InlineData("operator", false)]
+        public async Task After_a_real_login_the_window_serves_the_app_page_unless_a_wpf_shell_is_open(string role, bool web)
+        {
+            const string deployment = "77dd6a1d-342f-4ae7-a534-b27334063f13";
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            TrustedEndpointCatalog catalog = TrustedEndpointCatalog.Parse(
+                "{\"catalog_version\":1,\"endpoints\":[{\"id\":\"trusted\",\"label\":\"Test\",\"origin\":\"https://trusted.example.test\"," +
+                "\"expected_dns_name\":\"trusted.example.test\",\"expected_deployment_id\":\"" + deployment + "\",\"pins\":[]}]}");
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((r, _) => r.RequestUri.AbsolutePath switch
+            {
+                "/api/health" => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + deployment + "\"}"),
+                "/api/auth/login" => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"token\":\"t\",\"session_id\":7,\"deployment_id\":\"" + deployment +
+                    "\",\"expires_at\":1,\"actor\":{\"username\":\"ha.lt\",\"display_name\":\"QA\",\"role_code\":\"" + role + "\"}}"),
+                "/api/version" => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"latest_version\":\"1.1.0\",\"min_supported_version\":\"0.9.0\"}"),
+                _ => StubHttpHandler.JsonResponse(HttpStatusCode.NotFound, "{\"error_code\":\"not_found\",\"message\":\"x\"}"),
+            }), catalog);
+            RememberedSession? session = null;
+            bool wpfShell = false;
+            using var thumbs = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(api), new ThumbnailByteCacheService(store));
+            using var delivery = new WorkshopDeliveryService(api, store, new StubSmbProbe());
+            var office = new OfficeBridge(api, store, () => session?.Session.Actor, new AlertCatchUpService(api),
+                new OfficeDuplicateBatchService(api, store), thumbs, PrintWork.Desktop.Resources.DesktopLocalizationProvider.Instance,
+                new OfficeNative { WatchedRoot = _ => tmp.Path }, workshop: delivery);
+            var backend = new CoreBridgeBackend(api, store, new UpdateService(api, store), () => session, () => { }, () => new string[0], office);
+            backend.Authenticated += (s, _) =>
+            {
+                session = s;
+                wpfShell = !PrintWork.Desktop.App.UsesWebShell(s.Session.Actor, webWindow: web);
+                if (!wpfShell)
+                {
+                    office.OpenWorkshop();
+                }
+            };
+            using LocalWebHost host = PrintWork.Desktop.App.CreateWebHost(backend, () => wpfShell, new StartupOptions());
+            host.Start();
+            string window = host.RegisterWindow();
+            using var http = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(host.Origin) };
+
+            // The boot URL redirects to /ui/{window_id}/ with the local session cookie.
+            string page = await http.GetStringAsync(host.CreateBootUrl(window));
+            Assert.Contains("js/login.js", page);
+            string Meta(string name) => System.Text.RegularExpressions.Regex.Match(page, "<meta name=\"" + name + "\" content=\"([^\"]*)\">").Groups[1].Value;
+            async Task<JsonElement> LoginAsync(object body)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, "/local/api/auth/login")
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json"),
+                };
+                request.Headers.Add("Origin", host.Origin);
+                request.Headers.ExpectContinue = false;
+                request.Headers.Add(LocalWebHost.TokenHeader, Meta("pw-csrf"));
+                request.Headers.Add(LocalWebHost.WindowHeader, window);
+                request.Headers.Add(LocalWebHost.DocumentHeader, Meta("pw-document"));
+                using HttpResponseMessage response = await http.SendAsync(request);
+                string text = await response.Content.ReadAsStringAsync();
+                Assert.True(response.IsSuccessStatusCode, text);
+                return JsonDocument.Parse(text).RootElement.Clone();
+            }
+            JsonElement probe = await LoginAsync(new { step = "probe", endpoint_id = "trusted" });
+            await LoginAsync(new
+            {
+                step = "credentials", endpoint_id = "trusted", offer_id = probe.GetProperty("offer_id").GetString(), username = "ha.lt", password = "fixture", remember = false,
+            });
+
+            // Signing in checks for a new version, in the background.
+            for (int i = 0; i < 100 && backend.GetUpdateStatus().State != "optional_available"; i++)
+            {
+                await Task.Delay(20);
+            }
+            Assert.Equal("optional_available", backend.GetUpdateStatus().State);
+
+            page = await http.GetStringAsync("/ui/" + window + "/");
+            Assert.Equal(web, page.Contains("id=\"ordersTableWrap\""));
+            Assert.Equal(!web, wpfShell);
+            // Logout: the same address shows the login page again.
+            session = null;
+            wpfShell = false;
+            Assert.Contains("js/login.js", await http.GetStringAsync("/ui/" + window + "/"));
         }
 
         [Theory]
@@ -436,6 +769,7 @@ namespace PrintWork.Core.Tests
 
             public string RoutesRevision => _inner.RoutesRevision;
             public bool IsUpdateRequired => true;
+            public OfficeBridge? Office => _inner.Office;
             public Task<RoutesView> GetRoutesAsync(CancellationToken ct) => _inner.GetRoutesAsync(ct);
             public Task<RoutesView> PutRoutesAsync(string expectedRevision, IReadOnlyList<RouteEdit> routes, CancellationToken ct) => _inner.PutRoutesAsync(expectedRevision, routes, ct);
             public Task<ProbeOutcome> ProbeAsync(string endpointId, CancellationToken ct) => _inner.ProbeAsync(endpointId, ct);
@@ -448,8 +782,8 @@ namespace PrintWork.Core.Tests
             public SettingsView GetSettings() => _inner.GetSettings();
             public SettingsView PutSettings(SettingsView settings) => _inner.PutSettings(settings);
             public UpdateStatusView GetUpdateStatus() => _inner.GetUpdateStatus();
-            public Task<UpdateStatusView> CheckForUpdateAsync(CancellationToken ct) => _inner.CheckForUpdateAsync(ct);
-            public UpdateStatusView StartUpdate() => _inner.StartUpdate();
+            public Task<UpdateStatusView> CheckForUpdateAsync(CancellationToken ct, string? endpointId = null) => _inner.CheckForUpdateAsync(ct, endpointId);
+            public UpdateStatusView StartUpdate(string? endpointId = null) => _inner.StartUpdate(endpointId);
             public void RequestExit() => _inner.RequestExit();
         }
     }

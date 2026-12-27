@@ -385,22 +385,52 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public void Gate_opened_after_a_failed_optional_update_shows_the_reason()
+        public void Gate_shows_the_reason_of_a_failed_update_and_tries_an_unreadable_manifest_again()
         {
             using var tmp = new TempDirScope();
             var store = new LocalConfigStore(tmp.Path);
-            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((_, _) => new HttpResponseMessage(HttpStatusCode.NotFound)));
+            string? latest = null;
+            Action? during = null;
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((r, _) =>
+            {
+                during!();
+                return latest is null || r.RequestUri!.AbsolutePath != "/api/version" ? new HttpResponseMessage(HttpStatusCode.BadGateway)
+                    : StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"latest_version\":\"" + latest + "\",\"min_supported_version\":\"" + latest + "\",\"filename\":\"PrintWork.zip\"}");
+            }));
             string? shown = null;
+            var steps = new List<string>();
             Exception? error = null;
             var ui = new Thread(() =>
             {
                 try
                 {
-                    // Built but never shown: no window opens and Loaded never runs.
+                    // Built but never shown: no window opens, so the test raises Loaded itself. One test, because a process has one Application.
                     PrintWork.Desktop.App.CreateForInteractiveAudit();
                     var gate = new PrintWork.Desktop.Views.UpdateGateWindow(api, new UpdateService(api, store), store, null, () => { },
                         failureKey: LocalizationKeys.UpdateHandoffFailed);
-                    shown = ((System.Windows.Controls.TextBlock)gate.FindName("StatusText")).Text;
+                    var status = (System.Windows.Controls.TextBlock)gate.FindName("StatusText");
+                    var button = (System.Windows.Controls.Button)gate.FindName("UpdateBtn");
+                    shown = status.Text;
+                    during = () => gate.Dispatcher.Invoke(() => steps.Add(button.IsEnabled + " " + status.Text));
+
+                    SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+                    void Step(System.Windows.RoutedEvent raised)
+                    {
+                        (raised == System.Windows.FrameworkElement.LoadedEvent ? gate : (System.Windows.UIElement)button).RaiseEvent(new System.Windows.RoutedEventArgs(raised));
+                        for (int i = 0; i < 100 && !button.IsEnabled; i++)
+                        {
+                            Thread.Sleep(20);
+                            gate.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                        }
+                        string label = ((System.Windows.Controls.StackPanel)button.Content).Children.OfType<System.Windows.Controls.TextBlock>().Single().Text;
+                        steps.Add(button.IsEnabled + " " + label + ": " + status.Text);
+                    }
+                    Step(System.Windows.FrameworkElement.LoadedEvent);
+                    Step(System.Windows.Controls.Primitives.ButtonBase.ClickEvent);
+                    latest = "1.1.0";
+                    Step(System.Windows.Controls.Primitives.ButtonBase.ClickEvent);
+                    latest = "1.0.0"; // another server answers now: the button must not go on with the manifest it has
+                    Step(System.Windows.Controls.Primitives.ButtonBase.ClickEvent);
                 }
                 catch (Exception ex)
                 {
@@ -411,7 +441,15 @@ namespace PrintWork.Core.Tests
             ui.Start();
             ui.Join();
             Assert.Null(error);
-            Assert.Equal(DesktopLocalizationProvider.Instance.Get(LocalizationKeys.UpdateHandoffFailed), shown);
+            string T(string key) => DesktopLocalizationProvider.Instance.Get(key);
+            Assert.Equal(T(LocalizationKeys.UpdateHandoffFailed), shown);
+            string unreadable = "True " + T(LocalizationKeys.UpdateRetry) + ": " + T("Err_manifest_unavailable");
+            string ready = "True " + T(LocalizationKeys.BtnDownloadAndUpdate) + ": ";
+            string checking = "False " + T(LocalizationKeys.UpdateChecking);
+            Assert.Equal(new[]
+            {
+                "False " + shown, unreadable, checking, unreadable, checking, ready, checking, ready + T(LocalizationKeys.UpdateDowngradeBlocked),
+            }, steps);
 
             string appCs = File.ReadAllText(Path.Combine(DesktopSource(), "App.xaml.cs"));
             Assert.Contains("HandoffFailed = failureKey => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null, failureKey)))", appCs);

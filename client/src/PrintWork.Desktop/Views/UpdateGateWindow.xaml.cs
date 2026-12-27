@@ -69,8 +69,11 @@ namespace PrintWork.Desktop.Views
         private async System.Threading.Tasks.Task RefreshManifestAsync()
         {
             CancellationToken ct = _downloadCts.Token;
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            string errorKey = LocalizationKeys.ErrorKey("manifest_unavailable");
             if (_manifest is null)
             {
+                UpdateBtn.IsEnabled = false;
                 try
                 {
                     UpdateEvaluationResult check = await _updateService.CheckForUpdatesAsync(ct);
@@ -79,6 +82,10 @@ namespace PrintWork.Desktop.Views
                         return;
                     }
                     _manifest = check.Manifest;
+                    if (check.TimedOut)
+                    {
+                        errorKey = LocalizationKeys.UpdateTimeout;
+                    }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -93,10 +100,13 @@ namespace PrintWork.Desktop.Views
             {
                 return;
             }
+            // Without a manifest the button reads it again: a mandatory gate has no other way on.
+            UpdateBtnIcon.Kind = _manifest is null ? PackIconLucideKind.RefreshCw : PackIconLucideKind.CloudDownload;
+            UpdateBtnText.Text = loc.Get(_manifest is null ? LocalizationKeys.UpdateRetry : LocalizationKeys.BtnDownloadAndUpdate);
             if (_manifest is null)
             {
-                StatusText.Text = DesktopLocalizationProvider.Instance.Get(LocalizationKeys.ErrorKey("manifest_unavailable"));
-                UpdateBtn.IsEnabled = false;
+                StatusText.Text = loc.Get(errorKey);
+                UpdateBtn.IsEnabled = true;
                 return;
             }
 
@@ -121,7 +131,7 @@ namespace PrintWork.Desktop.Views
             ReleaseNotesBox.Text = _manifest.ReleaseNotes;
             if (!_isMandatory)
             {
-                HeaderMessageText.Text = DesktopLocalizationProvider.Instance.Format(
+                HeaderMessageText.Text = loc.Format(
                     LocalizationKeys.LoginSoftUpdateBanner, _manifest.LatestVersion);
             }
             UpdateBtn.IsEnabled = true;
@@ -129,12 +139,26 @@ namespace PrintWork.Desktop.Views
 
         private async void OnDownloadAndUpdateClick(object sender, RoutedEventArgs e)
         {
-            if (_manifest is null)
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            CancellationToken ct = _downloadCts.Token;
+            // Read again on each press: the server that sent the last manifest may be the one that failed.
+            bool retry = _manifest is null;
+            _manifest = null;
+            StatusText.Text = loc.Get(LocalizationKeys.UpdateChecking);
+            await RefreshManifestAsync();
+            if (ct.IsCancellationRequested)
             {
                 return;
             }
-            CancellationToken ct = _downloadCts.Token;
-            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            if (retry || _manifest is null)
+            {
+                if (_manifest is not null)
+                {
+                    StatusText.Text = string.Empty;
+                }
+                UpdateBtn.Focus(); // lost while the button was disabled
+                return;
+            }
             UpdateBtn.IsEnabled = false;
             StatusText.Text = loc.Get(LocalizationKeys.UpdateDownloading);
             var progress = new Progress<double>(ratio =>

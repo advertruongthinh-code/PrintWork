@@ -227,6 +227,51 @@ jobs:
           }
           Write-Host 'NuGet vulnerability audit passed with 0 vulnerable packages.'
 
+  # Windows 7 workshop PCs stop at Chrome 109. The browser is unpacked by hand on the owner's PC, so only that runner has it.
+  nightly-webui-chromium109:
+    runs-on: [self-hosted, windows, fast]
+    # Up to 60 min of waiting for another heavy test run on the PC, then the build and the suite.
+    timeout-minutes: 120
+    if: vars.USE_SELF_HOSTED_WINDOWS == 'true'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run the Web UI browser suite on Chromium 109
+        shell: pwsh
+        env:
+          PW_QA_CHROME: E:/PrintWork/.dev/tools/chromium-109/chrome-win/chrome.exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path -LiteralPath $env:PW_QA_CHROME -PathType Leaf)) { throw "Chromium 109 is missing: $env:PW_QA_CHROME" }
+          $version = (Get-Item -LiteralPath $env:PW_QA_CHROME).VersionInfo.ProductVersion
+          if ($version -notlike '109.*') { throw "Expected Chromium 109, found '$version'" }
+
+          # The PC is also a work PC: low priority (child processes inherit it), and one heavy test run at a time.
+          (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
+          $mutex = [Threading.Mutex]::new($false, 'Global\PrintWorkHeavyTest')
+          try { $free = $mutex.WaitOne([TimeSpan]::FromMinutes(60)) } catch [Threading.AbandonedMutexException] { $free = $true }
+          if (-not $free) { throw 'Another heavy test run held the PC for 60 minutes' }
+          $results = Join-Path ([IO.Path]::GetTempPath()) ('pw-webui109-' + [guid]::NewGuid().ToString('N') + '.ndjson')
+          try {
+            & dotnet build client/PrintWork.sln --configuration Release
+            if ($LASTEXITCODE -ne 0) { throw "dotnet build failed ($LASTEXITCODE)" }
+
+            # Same run and receipt as verify.ps1, with at most 2 browsers at once.
+            $tests = @(Get-ChildItem -LiteralPath client/tests/WebUI -Filter '*.test.mjs' | Sort-Object Name | ForEach-Object { $_.FullName })
+            $receipt = (Resolve-Path -LiteralPath scripts/tooling/webui-receipt.mjs).Path
+            & node --test --test-concurrency=2 --test-reporter=spec --test-reporter-destination=stdout "--test-reporter=$(([uri]$receipt).AbsoluteUri)" "--test-reporter-destination=$results" @tests
+            if ($LASTEXITCODE -ne 0) { throw "Web UI browser tests failed on Chromium $version" }
+            & node $receipt $results @tests
+            if ($LASTEXITCODE -ne 0) { throw 'Web UI browser tests were skipped, empty or partial' }
+            Write-Host "Web UI browser suite passed on Chromium $version."
+          } finally {
+            Remove-Item -LiteralPath $results -Force -ErrorAction SilentlyContinue
+            $mutex.ReleaseMutex()
+          }
+
   nightly-stale-docs:
     if: github.event_name == 'workflow_dispatch' || vars.USE_SELF_HOSTED_NAS == 'true' || vars.USE_SELF_HOSTED_WINDOWS == 'true' || !github.event.repository.private
     runs-on: ${{ vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || (vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest') }}
@@ -249,7 +294,7 @@ jobs:
     # A timed-out or cancelled job is as unverified as a failed one, so it opens the same issue. Read the job results:
     # cancelled() reports a cancelled workflow, not a job stopped by its timeout.
     if: always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
-    needs: [nightly-server-linux, nightly-client-nuget-audit, nightly-stale-docs]
+    needs: [nightly-server-linux, nightly-client-nuget-audit, nightly-webui-chromium109, nightly-stale-docs]
     runs-on: [self-hosted, printwork-light]
     timeout-minutes: 10
     permissions:
@@ -264,6 +309,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RES_NAS: ${{ needs.nightly-server-linux.result }}
           RES_NUGET: ${{ needs.nightly-client-nuget-audit.result }}
+          RES_WEBUI: ${{ needs.nightly-webui-chromium109.result }}
           RES_DOCS: ${{ needs.nightly-stale-docs.result }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -272,7 +318,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Failed to search existing nightly issues' }
 
           $match = @($existing | Where-Object { $_.title -eq $issueTitle }) | Select-Object -First 1
-          $summaryLine = "- Run: $($env:RUN_URL)`n- nightly-server-linux: $($env:RES_NAS)`n- nightly-client-nuget-audit: $($env:RES_NUGET)`n- nightly-stale-docs: $($env:RES_DOCS)"
+          $summaryLine = "- Run: $($env:RUN_URL)`n- nightly-server-linux: $($env:RES_NAS)`n- nightly-client-nuget-audit: $($env:RES_NUGET)`n- nightly-webui-chromium109: $($env:RES_WEBUI)`n- nightly-stale-docs: $($env:RES_DOCS)"
 
           if ($null -ne $match) {
             & gh issue comment $match.number --repo $env:GH_REPO --body "Nightly run failed again:`n$summaryLine"

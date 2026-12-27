@@ -56,6 +56,76 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public void Only_theme_and_units_come_from_the_shared_file_and_it_stays_as_it_was()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path, new Version(10, 0));
+            store.SaveUiPreferences(new UiPreferences
+            {
+                ThemeMode = ThemeMode.Dark, DisplayDimUnit = "cm", DisplayAreaUnit = "cm2", FrozenColumnCount = 1,
+                KanbanPinnedOrderIds = { "7" }, RecentPerformers = { new RecentPerformerEntry() }, ColumnWidths = { ["code"] = 99 },
+            });
+            string shared = Path.Combine(tmp.Path, "ui_prefs.json");
+            string before = File.ReadAllText(shared);
+
+            UiPreferences first = store.CreateUiLayoutScope(DeploymentA, "in01", store.BeginUiLayoutSession(), 1).Load();
+
+            Assert.Equal((ThemeMode.Dark, "cm", "cm2"), (first.ThemeMode, first.DisplayDimUnit, first.DisplayAreaUnit));
+            Assert.Equal(2, first.FrozenColumnCount);
+            Assert.Empty(first.KanbanPinnedOrderIds);
+            Assert.Empty(first.RecentPerformers);
+            Assert.Empty(first.ColumnWidths);
+            Assert.Equal(before, File.ReadAllText(shared));
+
+            File.WriteAllText(shared, "{ broken");
+            Assert.Equal("mm", store.CreateUiLayoutScope(DeploymentA, "in02", store.UiLayoutSessionGeneration, 1).Load().DisplayDimUnit);
+            Assert.Equal("{ broken", File.ReadAllText(shared));
+        }
+
+        [Fact]
+        public void A_file_without_the_kinds_of_the_cards_opens_full_cards_and_a_damaged_one_keeps_what_is_right()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path, new Version(10, 0));
+            UiLayoutScope scope = store.CreateUiLayoutScope(DeploymentA, "in01", store.BeginUiLayoutSession(), 1);
+
+            File.WriteAllText(scope.PrefsPath, "{\"kanban_group_by\":\"printer\"}");
+            Assert.Equal(("printer", "full", 0), (scope.Load().KanbanGroupBy, scope.Load().KanbanCardMode, scope.Load().KanbanCardModes.Count));
+
+            File.WriteAllText(scope.PrefsPath, "{\"kanban_card_mode\":\"tiny\",\"kanban_card_modes\":[{\"order_id\":7,\"mode\":\"header\"},{\"order_id\":9,\"mode\":\"tiny\"},null," +
+                "{\"order_id\":8,\"mode\":\"compact\"},{\"order_id\":7,\"mode\":\"full\"}]}");
+            UiPreferences loaded = scope.Load();
+            Assert.Equal("full", loaded.KanbanCardMode);
+            Assert.Equal(new[] { (8L, "compact"), (7L, "full") }, loaded.KanbanCardModes.Select(m => (m.OrderId, m.Mode!)));
+
+            File.WriteAllText(scope.PrefsPath, "{\"kanban_card_mode\":null,\"kanban_card_modes\":null}");
+            Assert.Equal(("full", 0), (scope.Load().KanbanCardMode, scope.Load().KanbanCardModes.Count));
+        }
+
+        [Fact]
+        public void A_layout_file_of_another_account_is_refused_and_one_without_an_owner_still_loads()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path, new Version(10, 0));
+            long session = store.BeginUiLayoutSession();
+            string mine = store.GetUiPrefsPath(DeploymentA, "in01");
+            File.WriteAllText(mine, "{\"FrozenColumnCount\":1}"); // as the test builds wrote it
+            UiLayoutScope scope = store.CreateUiLayoutScope(DeploymentA, "in01", session, 1);
+            Assert.Equal(1, scope.Load().FrozenColumnCount);
+
+            Assert.NotNull(scope.UpdateColumnPreferences(prefs => prefs.FrozenColumnCount = 3));
+            Assert.Equal(3, scope.Load().FrozenColumnCount);
+            foreach (UiLayoutScope other in new[]
+            {
+                store.CreateUiLayoutScope(DeploymentA, "in02", session, 1), store.CreateUiLayoutScope(DeploymentB, "in01", session, 1),
+            })
+            {
+                File.Copy(mine, other.PrefsPath);
+                Assert.Equal(2, other.Load().FrozenColumnCount);
+            }
+        }
+
+        [Fact]
         public void StaleWindowSessionOrPreResetSavesAreDropped()
         {
             using var tmp = new TempDirScope();

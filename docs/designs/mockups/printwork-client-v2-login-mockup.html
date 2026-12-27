@@ -393,6 +393,16 @@
   }
   .sub-title { font-size: 13px; font-weight: 580; color: var(--ink-primary); }
 
+  .unc-section { flex-shrink: 0; }
+  .unc-toggle {
+    width: 100%; height: 24px; padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--ink-secondary);
+    display: flex; align-items: center; gap: 6px; font-family: inherit; cursor: pointer;
+  }
+  .unc-toggle:hover { background: var(--fill-ghost-hover); }
+  .unc-toggle svg { width: 14px; height: 14px; display: block; }
+  .unc-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+  .unc-fields { padding-top: 8px; }
+
   .settings-body {
     flex: 1;
     min-height: 0;
@@ -567,8 +577,16 @@
     background: var(--bg-canvas);
     display: flex;
     align-items: center;
-    justify-content: flex-end;
+    justify-content: space-between;
+    gap: 12px;
   }
+  .upd { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .upd-btn { height: 30px; padding: 0 10px; border: 1px solid var(--border-hairline); border-radius: 8px; background: transparent; color: var(--ink-primary); font-family: inherit; cursor: pointer; white-space: nowrap; }
+  .upd-btn:hover { background: var(--fill-ghost-hover); }
+  .upd-btn:disabled { opacity: .55; cursor: default; }
+  .upd-text { font-size: 12px; color: var(--ink-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .upd-text.ok { color: var(--success); }
+  .upd-text.err { color: var(--danger); }
 </style>
 </head>
 <body>
@@ -580,6 +598,10 @@
   <button type="button" class="demo-chip" data-scenario="remote-ok">Từ xa</button>
   <button type="button" class="demo-chip" data-scenario="offline">Ngoại tuyến</button>
   <button type="button" class="demo-chip" data-scenario="bad-pw">Thử lỗi mật khẩu</button>
+  <span class="demo-label">Kiểm tra cập nhật (mở Cài đặt rồi bấm nút):</span>
+  <button type="button" class="demo-chip" data-update="latest">Không có bản mới</button>
+  <button type="button" class="demo-chip" data-update="found">Có bản mới</button>
+  <button type="button" class="demo-chip" data-update="failed">Không hỏi được</button>
 </div>
 
 <main class="stage">
@@ -713,9 +735,31 @@
           </div>
 
           <div class="ep-list" id="epList"></div>
+          <div class="unc-section">
+            <button type="button" class="unc-toggle" id="uncToggle" aria-expanded="false" aria-controls="uncFields">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+              <span class="sub-title">Thư mục mạng</span>
+            </button>
+            <div class="unc-fields hidden" id="uncFields" role="group" aria-labelledby="uncToggle">
+              <div class="field">
+                <label for="uncSanXuatInput">Đường dẫn SMB SanXuat (Văn phòng)</label>
+                <input id="uncSanXuatInput" class="input-ctrl mono" type="text" value="\\10.0.0.10\SanXuat" spellcheck="false" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="uncDropzoneInput">Đường dẫn SMB XuatFile (Văn phòng)</label>
+                <input id="uncDropzoneInput" class="input-ctrl mono" type="text" value="\\10.0.0.10\XuatFile" spellcheck="false" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="uncWorkshopInput">Đường dẫn SMB NAS xưởng</label>
+                <input id="uncWorkshopInput" class="input-ctrl mono" type="text" value="\\192.168.1.10\SanXuat" spellcheck="false" autocomplete="off" />
+              </div>
+              <div class="ep-form-err hidden" id="uncErr" role="alert">Đường dẫn SMB phải có dạng \\máy\thư mục.</div>
+            </div>
+          </div>
         </div>
 
         <div class="settings-footer">
+          <div class="upd"><button type="button" class="upd-btn" id="updBtn">Kiểm tra cập nhật</button><span class="upd-text" id="updText" role="status">Bản đang dùng: 0.8.0</span></div>
           <button type="button" class="btn btn-primary" id="saveSettingsBtn">Lưu cài đặt</button>
         </div>
       </div>
@@ -1009,6 +1053,26 @@
     setFormMessage("", "");
   }
 
+  // Folded every time Settings opens; a wrong folder opens it at the field.
+  const uncToggle = document.getElementById("uncToggle"), uncFields = document.getElementById("uncFields");
+  function showUncFields(open) {
+    uncToggle.setAttribute("aria-expanded", String(open));
+    uncFields.classList.toggle("hidden", !open);
+    if (open) uncFields.scrollIntoView({ block: "nearest" });
+  }
+  function checkUnc() {
+    const bad = Array.from(uncFields.querySelectorAll("input")).filter(function (input) {
+      const wrong = !/^\\\\[^\\/:*?"<>|\s]+\\[^\\/:*?"<>|]+(\\[^\\/:*?"<>|]+)*\\?$/.test(input.value.trim()) || input.value.indexOf("..") >= 0;
+      input.classList.toggle("invalid", wrong);
+      input.setAttribute("aria-invalid", String(wrong));
+      return wrong;
+    });
+    document.getElementById("uncErr").classList.toggle("hidden", !bad.length);
+    if (bad.length) { showUncFields(true); bad[0].focus(); }
+    return !bad.length;
+  }
+  uncToggle.addEventListener("click", function () { showUncFields(uncToggle.getAttribute("aria-expanded") !== "true"); });
+
   function switchView(next) {
     state.view = next;
     if (next === "settings") {
@@ -1017,6 +1081,8 @@
       clearEpFormValidation();
       epForm.classList.add("hidden");
       settingsBody.insertBefore(epForm, epListEl);
+      showUncFields(false);
+      showUpdateState("idle");
       loginView.classList.add("hidden");
       settingsView.classList.remove("hidden");
       settingsBtn.classList.add("active");
@@ -1047,7 +1113,7 @@
   });
 
   saveSettingsBtn.addEventListener("click", function () {
-    if (!draftEndpoints.length) return;
+    if (!draftEndpoints.length || !checkUnc()) return;
     state.endpoints = draftEndpoints.map(function (e) { return Object.assign({}, e); });
     if (!state.endpoints.some(function (e) { return e.id === state.selectedId; })) {
       state.selectedId = state.endpoints[0].id;
@@ -1371,7 +1437,7 @@
   });
 
   function applyScenario(key) {
-    document.querySelectorAll(".demo-chip").forEach(function (c) {
+    document.querySelectorAll("[data-scenario]").forEach(function (c) {
       c.classList.toggle("active", c.getAttribute("data-scenario") === key);
     });
     if (state.view === "settings") switchView("login");
@@ -1418,7 +1484,38 @@
     }
   }
 
-  document.querySelectorAll(".demo-chip").forEach(function (chip) {
+  // Version check at the foot of Settings: button, text, tone.
+  const UPDATE_STATES = {
+    idle: ["Kiểm tra cập nhật", "Bản đang dùng: 0.8.0", ""],
+    checking: ["Kiểm tra cập nhật", "Đang kiểm tra...", ""],
+    latest: ["Kiểm tra cập nhật", "0.8.0 là bản mới nhất", "ok"],
+    found: ["Cập nhật ngay", "Có bản mới 0.9.0", ""],
+    failed: ["Kiểm tra cập nhật", "Chưa kiểm tra được", "err"]
+  };
+  const updBtn = document.getElementById("updBtn");
+  const updText = document.getElementById("updText");
+  let updateResult = "latest";
+  let updateTimer = 0;
+  function showUpdateState(name) {
+    clearTimeout(updateTimer);
+    updBtn.textContent = UPDATE_STATES[name][0];
+    updBtn.disabled = name === "checking";
+    updText.textContent = UPDATE_STATES[name][1];
+    updText.className = "upd-text " + UPDATE_STATES[name][2];
+  }
+  updBtn.addEventListener("click", function () {
+    showUpdateState("checking");
+    updateTimer = setTimeout(function () { showUpdateState(updateResult); updBtn.focus(); }, 900);
+  });
+  document.querySelectorAll("[data-update]").forEach(function (chip) {
+    chip.addEventListener("click", function () {
+      updateResult = chip.getAttribute("data-update");
+      document.querySelectorAll("[data-update]").forEach(function (c) { c.classList.toggle("active", c === chip); });
+      switchView("settings");
+    });
+  });
+
+  document.querySelectorAll("[data-scenario]").forEach(function (chip) {
     chip.addEventListener("click", function () {
       applyScenario(chip.getAttribute("data-scenario"));
     });

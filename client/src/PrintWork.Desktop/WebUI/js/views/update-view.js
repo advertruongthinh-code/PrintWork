@@ -120,24 +120,27 @@ export function createUpdateView(root, { t, onStart, onExit, onCheck }) {
     row("Update_LatestVersion", status.latest_version);
 
     const showProgress = PROGRESS_STATES.includes(state);
+    // Core stays on "required" when the manifest cannot be read under the lock; the error says so.
+    const failed = state === "failed" || state === "manifest_error" || (state === "required" && Boolean(status.error_key));
+    const label = failed ? null : STATE_LABEL[state];
     const pct = state === "preparing" ? Math.max(0, Math.min(100, Number(status.progress_percent) || 0)) : 100;
-    progressLabel.classList.toggle("hidden", !showProgress && !STATE_LABEL[state]);
+    progressLabel.classList.toggle("hidden", !label);
     progress.classList.toggle("hidden", !showProgress);
-    progressText.textContent = STATE_LABEL[state] ? t(STATE_LABEL[state]) : "";
+    progressText.textContent = label ? t(label) : "";
     progressPct.textContent = showProgress ? pct + "%" : "";
     fill.style.setProperty("width", pct + "%");
     progress.setAttribute("aria-valuenow", String(pct));
 
-    const failed = state === "failed" || state === "manifest_error";
     msg.className = failed ? "form-err error" : "form-err";
-    msg.textContent = state === "manifest_error" ? t("Err_manifest_unavailable")
-      : state === "failed" ? t(status.error_key || "Update_Failed") : "";
+    msg.textContent = failed ? t(status.error_key || "Update_Failed") : "";
 
     primaryBtn.textContent = t(failed ? "Update_Retry" : "Login_UpdateNow");
     primaryBtn.disabled = BUSY_STATES.includes(state) || (failed && status.can_retry !== true);
     exitBtn.disabled = status.can_exit !== true;
-    // A focused button that turns disabled would drop focus to the page body.
-    if (focused && (focused === title || focused.disabled)) focus();
+    // A focused button that turns disabled would drop focus to the page body. The title keeps it while the update runs: on Exit a second Enter would close the program.
+    if (focused && (focused === title || focused.disabled)) {
+      if (BUSY_STATES.includes(state)) title.focus(); else focus();
+    }
   }
 
   return { render, focus };

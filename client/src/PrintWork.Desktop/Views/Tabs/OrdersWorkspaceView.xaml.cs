@@ -1436,7 +1436,15 @@ namespace PrintWork.Desktop.Views.Tabs
             BatchConfirmResult? res = await ShowBatchDialogAsync(BatchDialogMode.Duplicate, LocalizationKeys.BatchDuplicate);
             if (res is not null)
             {
-                BatchActionReport report = await _vm.BatchDuplicateStagedOrdersAsync(res.ReceivedDate, res.ConfirmedSnapshots);
+                ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+                BatchActionReport report = await _vm.BatchDuplicateStagedOrdersAsync(res.ReceivedDate, res.ConfirmedSnapshots,
+                    busy => MessageBox.Show(
+                        Window.GetWindow(this),
+                        loc.Format(LocalizationKeys.BatchDuplicateRepeatConfirm, busy.Count),
+                        loc.Get(LocalizationKeys.BatchDuplicate),
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning,
+                        MessageBoxResult.No) == MessageBoxResult.Yes);
                 ShowBatchReport(report, LocalizationKeys.BatchDuplicate);
             }
         }

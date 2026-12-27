@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -12,6 +13,8 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using PrintWork.Core.Contracts;
+using PrintWork.Desktop.Resources;
 
 namespace PrintWork.Desktop.Services
 {
@@ -88,6 +91,14 @@ namespace PrintWork.Desktop.Services
         public const int MaxConnections = 32;
         public const int MaxHeaderBytes = 16 * 1024;
         public const int MaxJsonBodyBytes = 64 * 1024;
+        /// <summary>100 dropzone paths of about 250 UTF-16 units at 3 UTF-8 bytes each, or 2,000 rows to duplicate at about 45 bytes.</summary>
+        public const int MaxPathListBodyBytes = 128 * 1024;
+        /// <summary>Excel export: 2,000 {id, revision} pairs of about 40 bytes, 2,000 selected IDs and the 21 column keys.</summary>
+        public const int MaxExportBodyBytes = 256 * 1024;
+        /// <summary>The server's own cap of role-mapping.json (up to 4,096 entries).</summary>
+        public const int MaxRoleMappingBodyBytes = 1024 * 1024;
+        /// <summary>Actions that name their target in the path: an empty body or "{}".</summary>
+        public const int MaxActionBodyBytes = 1024;
         public static readonly TimeSpan RequestReadTimeout = TimeSpan.FromSeconds(10);
         public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
         public static readonly TimeSpan BootCodeLifetime = TimeSpan.FromSeconds(30);
@@ -149,6 +160,28 @@ namespace PrintWork.Desktop.Services
         /// <summary>Embedded HTML served at /ui/{window_id}/; Lat 1 serves login.html, Lat 2 switches by session.</summary>
         public Func<string, string> PageSelector { get; set; } = _ => "login.html";
 
+        /// <summary>--qa only: pages carry pw-qa (performance marks) and, on synthetic data, pw-today (the dataset's fixed day).</summary>
+        public bool QaPages { get; set; }
+        public DateTime? QaToday { get; set; }
+
+        /// <summary>The saved theme, resolved. Pages carry it from their first byte, before their script can ask for the settings.</summary>
+        public Func<bool> DarkTheme { get; set; } = () => false;
+
+        /// <summary>A page connected its lifecycle stream: state events it missed while loading can be sent again.</summary>
+        public event Action? StreamOpened;
+
+        /// <summary>A page is connected right now.</summary>
+        // shortcut: a closed Chrome window counts until a write to it fails (heartbeat 20 s), read lifecycle/close when that matters on Win7.
+        public bool HasOpenPage
+        {
+            get
+            {
+                lock (_windowsLock)
+                {
+                    return _windows.Values.Any(w => w.Stream is { IsClosed: false });
+                }
+            }
+        }
 
         public static IReadOnlyDictionary<string, byte[]> LoadEmbeddedWebFiles(Assembly assembly)
         {
@@ -238,6 +271,7 @@ namespace PrintWork.Desktop.Services
                 foreach (WindowLease lease in _windows.Values)
                 {
                     lease.DocumentId = null;
+                    lease.Held.Clear(); // another account may be next
                     if (lease.Stream is not null)
                     {
                         streams.Add(lease.Stream);
@@ -251,6 +285,7 @@ namespace PrintWork.Desktop.Services
             }
         }
 
+        /// <summary>A window without a stream, whose page is still loading, gets the event as soon as its stream opens.</summary>
         public void Broadcast(string eventName, object payload)
         {
             string frame = "event: " + eventName + "\ndata: " +
@@ -264,7 +299,14 @@ namespace PrintWork.Desktop.Services
                     if (lease.Stream is not null)
                     {
                         streams.Add(lease.Stream);
+                        continue;
                     }
+                    // shortcut: a window that was closed keeps its newest 500 events, unregister it on close when more than one can pile up.
+                    if (lease.Held.Count == 500)
+                    {
+                        lease.Held.RemoveAt(0);
+                    }
+                    lease.Held.Add(frame);
                 }
             }
             foreach (SseStream s in streams)
@@ -426,6 +468,11 @@ namespace PrintWork.Desktop.Services
                         await ServeLifecycleStreamAsync(stream, request).ConfigureAwait(false);
                         return;
                     }
+                    if (parsed.Path.StartsWith("/local/api/", StringComparison.Ordinal) && !IsCurrentDocument(request.WindowId, request.DocumentId))
+                    {
+                        // The body may take seconds: a page whose session ended meanwhile must not write as the next account.
+                        rejection = LocalResponse.Error(409, "stale_window");
+                    }
                 }
 
                 LocalResponse response;
@@ -506,7 +553,7 @@ namespace PrintWork.Desktop.Services
                 return fetchSite is null or "none" or "same-origin" ? null : LocalResponse.Error(403, "local_origin_rejected");
             }
 
-            if (p.Method is not ("GET" or "POST" or "PUT" or "DELETE"))
+            if (p.Method is not ("GET" or "POST" or "PUT" or "PATCH" or "DELETE"))
             {
                 return LocalResponse.Error(405, "method_not_allowed");
             }
@@ -519,10 +566,9 @@ namespace PrintWork.Desktop.Services
                 return LocalResponse.Error(403, "local_origin_rejected");
             }
 
-            bool isStream = p.Method == "GET" && p.Path == LifecycleStreamPath;
-            if (isStream)
+            if (p.Method == "GET" && (p.Path == LifecycleStreamPath || OfficeBridge.IsImagePath(p.Path)))
             {
-                // EventSource cannot send headers: require Sec-Fetch-Site, else a verified Origin or Referer.
+                // EventSource and img cannot send headers: require Sec-Fetch-Site, else a verified Origin or Referer.
                 if (fetchSite is null && origins.Count == 0 && referers.Count == 0)
                 {
                     return LocalResponse.Error(403, "local_origin_rejected");
@@ -646,10 +692,16 @@ namespace PrintWork.Desktop.Services
             }
             string metas = "<meta name=\"pw-csrf\" content=\"" + _csrfToken + "\">" +
                 "<meta name=\"pw-window\" content=\"" + windowId + "\">" +
-                "<meta name=\"pw-document\" content=\"" + documentId + "\">";
-            text = text.Insert(head + "<head>".Length, metas);
+                "<meta name=\"pw-document\" content=\"" + documentId + "\">" +
+                TextMeta("pw-load-failed", LocalizationKeys.ShellViewLoadFailed) + TextMeta("pw-reload", LocalizationKeys.OfficeReload) + // js/load-guard.js
+                (QaPages ? "<meta name=\"pw-qa\" content=\"1\">" : string.Empty) +
+                (QaToday is DateTime day ? "<meta name=\"pw-today\" content=\"" + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "\">" : string.Empty);
+            text = text.Insert(head + "<head>".Length, metas).Replace("<html", "<html data-theme=\"" + (DarkTheme() ? "dark" : "light") + "\"");
             return new LocalResponse(200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(text));
         }
+
+        private static string TextMeta(string name, string key) =>
+            "<meta name=\"" + name + "\" content=\"" + WebUtility.HtmlEncode(DesktopLocalizationProvider.Instance.Get(key)) + "\">";
 
         private LocalResponse ServeStatic(string path)
         {
@@ -681,6 +733,9 @@ namespace PrintWork.Desktop.Services
                     // One stream per document: a reconnect replaces the previous socket.
                     superseded = lease!.Stream;
                     lease.Stream = sse;
+                    // Under the lock, so that nothing broadcast from now on gets ahead of them.
+                    _ = sse.WriteAsync(string.Concat(lease.Held));
+                    lease.Held.Clear();
                 }
             }
             if (!current)
@@ -689,6 +744,7 @@ namespace PrintWork.Desktop.Services
                 return;
             }
             superseded?.Close();
+            StreamOpened?.Invoke();
             try
             {
                 while (!sse.IsClosed && !_stop.IsCancellationRequested)
@@ -816,9 +872,20 @@ namespace PrintWork.Desktop.Services
             return sb.ToString();
         }
 
-        /// <summary>Only /local/api writes carry a body, all small JSON; pages, statics and GETs take none.</summary>
+        /// <summary>Only /local/api writes carry a body, small JSON unless the route is listed here; pages, statics and GETs take none.</summary>
         internal static int BodyLimitFor(string method, string path) =>
-            method != "GET" && path.StartsWith("/local/api/", StringComparison.Ordinal) ? MaxJsonBodyBytes : 0;
+            method == "GET" || !path.StartsWith("/local/api/", StringComparison.Ordinal) ? 0 : path switch
+            {
+                "/local/api/exports/xlsx" or "/local/api/reports/monthly/live/export" => MaxExportBodyBytes,
+                "/local/api/admin/role-mapping" => MaxRoleMappingBodyBytes,
+                "/local/api/admin/sessions/revoke-all" => MaxActionBodyBytes,
+                "/local/api/dropzone/files" or "/local/api/dropzone/files/remove" or "/local/api/orders/batch-draft" or
+                    "/local/api/orders/batch/duplicate" => MaxPathListBodyBytes,
+                _ when method == "DELETE" || path.StartsWith("/local/api/archives/", StringComparison.Ordinal) ||
+                    path.EndsWith("/finalize", StringComparison.Ordinal) || path.EndsWith("/xlsx", StringComparison.Ordinal) ||
+                    path.EndsWith("/revoke", StringComparison.Ordinal) || path.EndsWith("/dismiss", StringComparison.Ordinal) => MaxActionBodyBytes,
+                _ => MaxJsonBodyBytes,
+            };
 
         private static string? MimeFor(string path)
         {
@@ -838,6 +905,7 @@ namespace PrintWork.Desktop.Services
         private static string ReasonPhrase(int status) => status switch
         {
             200 => "OK",
+            201 => "Created",
             202 => "Accepted",
             204 => "No Content",
             302 => "Found",
@@ -848,6 +916,7 @@ namespace PrintWork.Desktop.Services
             405 => "Method Not Allowed",
             409 => "Conflict",
             413 => "Payload Too Large",
+            422 => "Unprocessable Entity",
             426 => "Upgrade Required",
             431 => "Request Header Fields Too Large",
             501 => "Not Implemented",
@@ -860,6 +929,7 @@ namespace PrintWork.Desktop.Services
         {
             public string? DocumentId { get; set; }
             public SseStream? Stream { get; set; }
+            public List<string> Held { get; } = new();
         }
 
         private sealed class SseStream

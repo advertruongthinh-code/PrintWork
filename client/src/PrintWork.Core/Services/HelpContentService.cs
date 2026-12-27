@@ -31,6 +31,14 @@ namespace PrintWork.Core.Services
         [JsonPropertyName("roles")]
         public List<string> Roles { get; set; } = new();
 
+        /// <summary>About a screen the WPF shells do not have, or have read-only.</summary>
+        [JsonPropertyName("web_only")]
+        public bool WebOnly { get; set; }
+
+        /// <summary>Describes a WPF screen that looks or works differently on the Web; the Web has its own chapter under the same id.</summary>
+        [JsonPropertyName("wpf_only")]
+        public bool WpfOnly { get; set; }
+
         [JsonPropertyName("sections")]
         public List<HelpSection> Sections { get; set; } = new();
     }
@@ -75,6 +83,14 @@ namespace PrintWork.Core.Services
         }
 
         public IReadOnlyList<HelpChapter> Chapters => _catalog.Chapters;
+
+        /// <summary>The help of the WPF shells.</summary>
+        public HelpContentService WithoutWebOnly() =>
+            new(new HelpDocumentCatalog { Chapters = _catalog.Chapters.Where(c => !c.WebOnly).ToList() });
+
+        /// <summary>The help of the Web screens.</summary>
+        public HelpContentService WithoutWpfOnly() =>
+            new(new HelpDocumentCatalog { Chapters = _catalog.Chapters.Where(c => !c.WpfOnly).ToList() });
 
         public static HelpContentService Parse(string? json)
         {
@@ -167,6 +183,14 @@ namespace PrintWork.Core.Services
             if (screen is "office-reports")
             {
                 return FindExistingOrDefault("reports-area");
+            }
+            if (screen is "office-admin" && _catalog.Chapters.Any(c => c.Id == "catalog-admin"))
+            {
+                return FindExistingOrDefault("catalog-admin");
+            }
+            if (screen is "office-system")
+            {
+                return FindExistingOrDefault("system-access");
             }
             if (screen is "office-orders" or "office-admin")
             {

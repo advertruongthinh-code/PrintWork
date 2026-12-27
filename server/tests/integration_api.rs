@@ -6287,6 +6287,51 @@ async fn lat0_catalog_rbac_coordinator_crud_and_operator_forbidden() {
     assert_eq!(st_pp_del, StatusCode::OK, "{del_res}");
     assert_eq!(del_res["action"], "hard_deleted");
 
+    // A pair of its own, so the operator checks below keep the linked printer and material.
+    let (_, spare_mat) = send(
+        &office,
+        "POST",
+        "/api/catalogs/materials",
+        Some(&coord),
+        Some(json!({ "name": "Backlit", "sort_order": 2 })),
+    )
+    .await;
+    let spare_mid = must_some(spare_mat["id"].as_i64(), "spare_mid");
+    let (st_m_patch, mat_patched) = send(
+        &office,
+        "PATCH",
+        &format!("/api/catalogs/materials/{spare_mid}"),
+        Some(&coord),
+        Some(json!({ "name": "Backlit 2", "expected_token": spare_mat["read_token"] })),
+    )
+    .await;
+    assert_eq!(st_m_patch, StatusCode::OK, "{mat_patched}");
+    assert_eq!(mat_patched["name"], "Backlit 2");
+    let (_, spare_printer) = send(
+        &office,
+        "POST",
+        "/api/catalogs/printers",
+        Some(&coord),
+        Some(json!({ "code": "SPARE", "name": "Spare", "max_width_mm": 1000, "sort_order": 2 })),
+    )
+    .await;
+    for (kind, item) in [("materials", &mat_patched), ("printers", &spare_printer)] {
+        let id = must_some(item["id"].as_i64(), "spare id");
+        let token = must_some(item["read_token"].as_str(), "spare token");
+        let (st, deleted) = send(
+            &office,
+            "DELETE",
+            &format!(
+                "/api/catalogs/{kind}/{id}?expected_token={token}&expected_action=hard_deleted"
+            ),
+            Some(&coord),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{kind}: {deleted}");
+        assert_eq!(deleted["action"], "hard_deleted", "{kind}");
+    }
+
     // Operator can read catalogs, gets 403 forbidden_role on every catalog write and role-mapping.
     assert_eq!(
         send(&workshop, "GET", "/api/catalogs/printers", Some(&op), None)
@@ -7347,6 +7392,64 @@ async fn lat0_role_mapping_put_aborts_with_drift_when_disk_changes_before_rename
 }
 
 #[tokio::test]
+async fn lat0_role_mapping_two_parallel_puts_let_exactly_one_through() {
+    let hooks = TestHooks::new();
+    let (h, office) = new_office_harness_with_hooks(
+        Some(Arc::clone(&hooks)),
+        None,
+        standard_role_mapping_pairs(),
+    );
+    let dep = h.deployment_id.to_string();
+    let boss = must_some(
+        login_via(&office, "boss", "secret").await.1["token"].as_str(),
+        "boss",
+    )
+    .to_string();
+    let (_, rm0) = send(&office, "GET", "/api/admin/role-mapping", Some(&boss), None).await;
+    let rev0 = must_some(rm0["revision"].as_str(), "rev0").to_string();
+
+    let put = |label: &str| {
+        let (office, boss, dep) = (office.clone(), boss.clone(), dep.clone());
+        let body = label_only_put_body(&rev0, label);
+        tokio::spawn(async move {
+            send_with_dep(
+                &office,
+                "PUT",
+                "/api/admin/role-mapping",
+                Some(&boss),
+                Some(&dep),
+                Some(body),
+            )
+            .await
+        })
+    };
+    // The first PUT stands between its checks and its write while the second one arrives.
+    let gate = hooks.pause_at(HookPoint::BeforeIntentWrite);
+    let first = put("First Label");
+    gate.wait_reached().await;
+    let second = put("Second Label");
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!second.is_finished(), "the second PUT must wait its turn");
+    gate.release();
+
+    let (st1, val1) = must(first.await, "first put");
+    let (st2, val2) = must(second.await, "second put");
+    assert_eq!(st1, StatusCode::OK, "{val1}");
+    assert_eq!(st2, StatusCode::CONFLICT, "{val2}");
+    assert_eq!(val2["error_code"], "revision_conflict");
+
+    let (_, after) = send(&office, "GET", "/api/admin/role-mapping", Some(&boss), None).await;
+    assert_eq!(after["revision"], val1["revision"]);
+    let on_disk = must(
+        std::fs::read_to_string(&h.role_mapping_path),
+        "mapping file",
+    );
+    assert!(on_disk.contains("First Label") && !on_disk.contains("Second Label"));
+    assert_eq!(must(h.db.list_role_mapping_history(), "history").len(), 1);
+    assert!(must(h.db.get_role_mapping_change(), "intent").is_none());
+}
+
+#[tokio::test]
 async fn lat0_after_auth_session_race_across_write_families() {
     // Helper: pause a coordinator write at AfterAuthSession, run permission-changing PUT,
     // release the paused write -> must return 401 session_revoked with zero side effects.
@@ -7358,6 +7461,11 @@ async fn lat0_after_auth_session_race_across_write_families() {
         "settings_put",
         "monthly_finalize",
         "publish_dropzone",
+        "order_edit",
+        "order_complete",
+        "replace_file",
+        "printer_materials",
+        "session_revoke",
     ];
 
     for case in cases {
@@ -7386,7 +7494,17 @@ async fn lat0_after_auth_session_race_across_write_families() {
             std::fs::write(h.dropzone_dir.join("race.tif"), b"race-data"),
             "write dz",
         );
-        let draft_id_for_publish = if case == "publish_dropzone" {
+        must(
+            std::fs::write(h.dropzone_dir.join("race2.tif"), b"race-data-2"),
+            "write dz 2",
+        );
+        let needs_order = [
+            "publish_dropzone",
+            "order_edit",
+            "order_complete",
+            "replace_file",
+        ];
+        let order_id = if needs_order.contains(&case) {
             let (st, created) = send(
                 &office,
                 "POST",
@@ -7415,6 +7533,53 @@ async fn lat0_after_auth_session_race_across_write_families() {
         } else {
             None
         };
+        let mut order_rev = 1;
+        if case == "order_complete" || case == "replace_file" {
+            let oid = must_some(order_id, "oid");
+            let (st, published) = send(
+                &office,
+                "POST",
+                &format!("/api/orders/{oid}/publish"),
+                Some(&coord),
+                Some(json!({ "expected_revision": 1 })),
+            )
+            .await;
+            assert_eq!(st, StatusCode::OK, "{published}");
+            order_rev = must_some(
+                published["order"]["revision"].as_i64(),
+                "published revision",
+            );
+        }
+        let matrix_uri = format!("/api/catalogs/printers/{p1}/materials");
+        let (_, matrix) = send(&office, "GET", &matrix_uri, Some(&coord), None).await;
+        let matrix_token = matrix["read_token"].clone();
+        let conn = must(
+            rusqlite::Connection::open(h._root.path().join("printwork.db")),
+            "open db",
+        );
+        let coord_session: i64 = must(
+            conn.query_row(
+                "SELECT id FROM sessions WHERE username = 'coord1'",
+                [],
+                |row| row.get(0),
+            ),
+            "coord session",
+        );
+        // Everything a write family could leave behind, audit rows included.
+        let traces = || -> String {
+            must(
+                conn.query_row(
+                    "SELECT (SELECT COUNT(*) FROM orders) || '/' || (SELECT TOTAL(revision) FROM orders)
+                        || '/' || (SELECT COUNT(*) FROM order_events)
+                        || '/' || (SELECT COUNT(*) FROM order_file_versions)
+                        || '/' || (SELECT COUNT(*) FROM printer_materials)
+                        || '/' || (SELECT COUNT(*) FROM admin_audit_log)",
+                    [],
+                    |row| row.get(0),
+                ),
+                "traces",
+            )
+        };
 
         let (_, rm0) = send(&office, "GET", "/api/admin/role-mapping", Some(&boss), None).await;
         let rev0 = must_some(rm0["revision"].as_str(), "rev0").to_string();
@@ -7422,7 +7587,7 @@ async fn lat0_after_auth_session_race_across_write_families() {
         // Arm one-shot pause at AfterAuthSession for the target write request.
         let gate = hooks.pause_at(HookPoint::AfterAuthSession);
         let office_cl = office.clone();
-        let actor_tok = if case == "settings_put" {
+        let actor_tok = if ["settings_put", "order_complete", "session_revoke"].contains(&case) {
             boss.clone()
         } else {
             coord.clone()
@@ -7492,13 +7657,70 @@ async fn lat0_after_auth_session_race_across_write_families() {
                     .await
                 }
                 "publish_dropzone" => {
-                    let oid = must_some(draft_id_for_publish, "oid");
+                    let oid = must_some(order_id, "oid");
                     send(
                         &office_cl,
                         "POST",
                         &format!("/api/orders/{oid}/publish"),
                         Some(&actor_tok),
                         Some(json!({ "expected_revision": 1 })),
+                    )
+                    .await
+                }
+                "order_edit" => {
+                    let oid = must_some(order_id, "oid");
+                    send(
+                        &office_cl,
+                        "PATCH",
+                        &format!("/api/orders/{oid}"),
+                        Some(&actor_tok),
+                        Some(json!({ "expected_revision": order_rev, "customer_name": "Blocked Edit" })),
+                    )
+                    .await
+                }
+                "order_complete" => {
+                    let oid = must_some(order_id, "oid");
+                    send(
+                        &office_cl,
+                        "POST",
+                        &format!("/api/orders/{oid}/complete"),
+                        Some(&actor_tok),
+                        Some(json!({ "expected_revision": order_rev })),
+                    )
+                    .await
+                }
+                "replace_file" => {
+                    let oid = must_some(order_id, "oid");
+                    send(
+                        &office_cl,
+                        "POST",
+                        &format!("/api/orders/{oid}/replace-file"),
+                        Some(&actor_tok),
+                        Some(json!({
+                            "expected_revision": order_rev,
+                            "dropzone_rel_path": "race2.tif",
+                            "reason_code": "customer_file_updated"
+                        })),
+                    )
+                    .await
+                }
+                "printer_materials" => {
+                    send(
+                        &office_cl,
+                        "PUT",
+                        &matrix_uri,
+                        Some(&actor_tok),
+                        Some(json!({ "material_ids": [], "expected_token": matrix_token })),
+                    )
+                    .await
+                }
+                "session_revoke" => {
+                    send(
+                        &office_cl,
+                        "POST",
+                        &format!("/api/admin/sessions/{coord_session}/revoke"),
+                        Some(&actor_tok),
+                        None,
                     )
                     .await
                 }
@@ -7548,6 +7770,7 @@ async fn lat0_after_auth_session_race_across_write_families() {
 
         // Drain the SessionRevoked events emitted by PUT.
         while rx.try_recv().is_ok() {}
+        let traces_before = traces();
 
         // Release paused write -> must fail inside BEGIN IMMEDIATE with 401 session_revoked!
         gate.release();
@@ -7557,6 +7780,7 @@ async fn lat0_after_auth_session_race_across_write_families() {
 
         // Zero business events emitted after release.
         assert!(rx.try_recv().is_err(), "{case} emitted unexpected event");
+        assert_eq!(traces(), traces_before, "{case} left rows behind");
 
         // Verify zero side effects for each write family.
         match case {
@@ -7584,7 +7808,7 @@ async fn lat0_after_auth_session_race_across_write_families() {
                 assert!(view.reports.is_empty());
             }
             "publish_dropzone" => {
-                let oid = must_some(draft_id_for_publish, "oid");
+                let oid = must_some(order_id, "oid");
                 let detail = must(
                     h.db.get_order_detail(
                         oid,
@@ -7593,6 +7817,13 @@ async fn lat0_after_auth_session_race_across_write_families() {
                     "detail",
                 );
                 assert!(detail.order.published_at.is_none());
+                assert!(
+                    !h.backend.recycled().is_empty(),
+                    "rolled back file must be recycled"
+                );
+                assert!(must(h.db.list_pending_recycle_paths(), "pending").is_empty());
+            }
+            "replace_file" => {
                 assert!(
                     !h.backend.recycled().is_empty(),
                     "rolled back file must be recycled"

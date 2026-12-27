@@ -324,6 +324,8 @@ button:focus-visible { outline: 2px solid var(--focus-blue); outline-offset: 1px
 
 /* Hide until the dictionary is applied, avoids a flash of empty labels */
 html:not(.pw-ready) body { visibility: hidden; }
+.pw-empty-state { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--ink-secondary); font-size: 12.5px; padding: 24px; }
+.pw-empty-state .btn { margin-left: 12px; }
 
 /* ===== Login shell 440 x 454 (docs/designs/mockups/printwork-client-v2-login-mockup.html) ===== */
 body.pw-login { overflow: hidden; display: flex; flex-direction: column; }
@@ -520,16 +522,39 @@ body.pw-login { overflow: hidden; display: flex; flex-direction: column; }
 .ep-form-err { margin-top: 2px; font-size: 11px; line-height: 1.3; font-weight: 500; color: var(--danger); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Three SMB roots, as in SettingsDialog (item 8); below the route cards so the mockup's first screen is unchanged */
-.unc-section { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; flex-shrink: 0; }
+.unc-section { flex-shrink: 0; }
+.unc-toggle {
+  width: 100%; height: 24px; padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--ink-secondary);
+  display: flex; align-items: center; gap: 6px; font-family: inherit; cursor: pointer;
+}
+.unc-toggle:hover { background: var(--fill-ghost-hover); }
+.unc-toggle:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.unc-toggle svg { width: 14px; height: 14px; display: block; }
+.unc-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.unc-fields { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; scroll-margin-bottom: 16px; }
 .unc-section .field { margin-bottom: 0; }
 .unc-section .input-ctrl { height: 30px; font-family: var(--font-mono); font-size: 11.5px; }
 .unc-section .input-ctrl.is-invalid { box-shadow: inset 0 0 0 1px var(--danger); }
 
 .settings-footer {
-  height: 46px; min-height: 46px; padding: 0 16px; box-shadow: inset 0 1px 0 0 var(--border-hairline);
-  background: var(--bg-canvas); display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+  min-height: 46px; padding: 6px 16px; box-shadow: inset 0 1px 0 0 var(--border-hairline);
+  background: var(--bg-canvas); display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
-.settings-footer .form-err { flex: 1; min-width: 0; margin: 0; }
+/* A message takes the place of the version text only, on as many lines as it needs. */
+.settings-footer .form-err { flex: 1; min-width: 0; height: auto; margin: 0; white-space: normal; }
+.settings-footer .form-err:empty { position: absolute; }
+.settings-footer .form-err:not(:empty) + .set-upd-text { display: none; }
+.settings-footer .btn { flex-shrink: 0; }
+.set-upd { flex: 1 1 auto; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.set-upd-btn {
+  height: 30px; padding: 0 10px; flex-shrink: 0; border: 1px solid var(--border-hairline); border-radius: 8px;
+  background: transparent; color: var(--ink-primary); font-family: inherit; cursor: pointer; white-space: nowrap;
+}
+.set-upd-btn:hover { background: var(--fill-ghost-hover); }
+.set-upd-btn:disabled { opacity: .55; cursor: default; }
+.set-upd-text { font-size: 12px; color: var(--ink-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set-upd-text.ok { color: var(--success); }
+.set-upd-text.err { color: var(--danger); }
 
 /* ===== Update gate (HTTP 426) and update progress, js/views/update-view.js ===== */
 .view-update { padding: 16px; }
@@ -581,5 +606,7 @@ body.pw-login { overflow: hidden; display: flex; flex-direction: column; }
   .update-pill span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .form-err, .ep-form-err { height: auto; white-space: normal; }
   .confirm-foot, .confirm-btns { flex-wrap: wrap; }
-  .settings-footer { height: auto; flex-wrap: wrap; padding: 6px 16px; }
+  .settings-footer { flex-wrap: wrap; }
+  .settings-footer .form-err { flex-basis: 100%; }
+  .set-upd { flex-wrap: wrap; }
 }

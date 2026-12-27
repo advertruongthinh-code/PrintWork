@@ -196,11 +196,11 @@ namespace PrintWork.Core.ViewModels
 
         public string Ds923Text => _detail is null
             ? "-"
-            : _loc.Get(LocalizationKeys.NasStateKey(_detail.NasStatus.Ds923));
+            : _loc.Get(LocalizationKeys.NasStateKey(WebOrderProjector.Ds923State(_detail.Order, _detail.NasStatus)));
 
         public string Ds918Text => _detail is null
             ? "-"
-            : _loc.Get(LocalizationKeys.NasStateKey(_detail.NasStatus.Ds918));
+            : _loc.Get(_detail.Order.PublishedAt is null ? LocalizationKeys.NasNotPublished : LocalizationKeys.NasStateKey(_detail.NasStatus.Ds918));
 
         public string Ds923Tone => _detail is null
             ? "draft"
@@ -233,7 +233,7 @@ namespace PrintWork.Core.ViewModels
 
         public string NasStatusSummaryText => _detail is null
             ? "-"
-            : $"DS923+: {_loc.Get(LocalizationKeys.NasStateKey(_detail.NasStatus.Ds923))} | DS918+: {_loc.Get(LocalizationKeys.NasStateKey(_detail.NasStatus.Ds918))}";
+            : $"DS923+: {Ds923Text} | DS918+: {Ds918Text}";
 
         public string CurrentFilePathDisplay => _detail is null
             ? "-"

@@ -43,8 +43,8 @@ function Invoke-PrintWorkWebUiNodeChecks {
   try {
     & node 'scripts/tooling/test-webui-compat.mjs'
     if ($LASTEXITCODE -ne 0) { throw 'WebUI compatibility gate failed' }
-    & node --test 'tests/tooling/webui-compat-rules.test.mjs' 'client/tests/WebUI/gh-filter-engine.test.mjs'
-    if ($LASTEXITCODE -ne 0) { throw 'WebUI compatibility rule samples or filter engine unit tests failed' }
+    & node --test 'tests/tooling/webui-compat-rules.test.mjs' 'tests/tooling/ui-smoke-webui.test.mjs' 'tests/tooling/webui-receipt.test.mjs' 'client/tests/WebUI/gh-filter-engine.test.mjs'
+    if ($LASTEXITCODE -ne 0) { throw 'WebUI compatibility rule samples, smoke fixture guard, receipt samples or filter engine unit tests failed' }
   } finally { Pop-Location }
 }
 
@@ -435,10 +435,6 @@ try {
       if ($LASTEXITCODE -ne 0) { throw 'UI/UX Mockup Parity gate failed' }
       Invoke-PrintWorkWebUiNodeChecks
     }
-    # The embedded Web UI in a headless Chrome or Edge (CHROME_PATH overrides); a missing browser fails, it never skips.
-    $webUiTests = @(Get-ChildItem -LiteralPath (Join-Path $root 'client/tests/WebUI') -Filter '*.test.mjs' | Sort-Object Name | ForEach-Object { $_.FullName })
-    & node --test @webUiTests
-    if ($LASTEXITCODE -ne 0) { throw 'WebUI browser tests failed' }
     $slnFiles = @($repoFiles | Where-Object { $_ -match '\.sln$' })
     $csprojFiles = @($repoFiles | Where-Object { $_ -match '\.csproj$' })
     if ($slnFiles.Count -gt 0) {
@@ -507,6 +503,19 @@ try {
         }
       }
     }
+    # The embedded Web UI in a headless Chrome (PW_QA_CHROME picks it); a missing browser fails, it never skips.
+    # After the build: built-desktop.test.mjs drives the PrintWork.Desktop.exe that was just built and fails without it.
+    $webUiTests = @(Get-ChildItem -LiteralPath (Join-Path $root 'client/tests/WebUI') -Filter '*.test.mjs' | Sort-Object Name | ForEach-Object { $_.FullName })
+    $receiptTool = Join-Path $PSScriptRoot 'webui-receipt.mjs'
+    $webUiResults = Join-Path ([IO.Path]::GetTempPath()) ('pw-webui-' + [guid]::NewGuid().ToString('N') + '.ndjson')
+    try {
+      & node --test --test-reporter=spec --test-reporter-destination=stdout "--test-reporter=$(([uri]$receiptTool).AbsoluteUri)" "--test-reporter-destination=$webUiResults" @webUiTests
+      if ($LASTEXITCODE -ne 0) { throw 'WebUI browser tests failed' }
+      & node $receiptTool $webUiResults @webUiTests
+      if ($LASTEXITCODE -ne 0) { throw 'WebUI browser tests were skipped, empty or partial' }
+    } finally { Remove-Item -LiteralPath $webUiResults -Force -ErrorAction SilentlyContinue }
+    # The receipt CI Gate asks for from webui_stage 2 on.
+    if ($env:GITHUB_OUTPUT) { Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'webui_passed=true' }
   }
 }
 finally {

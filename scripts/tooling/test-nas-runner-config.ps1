@@ -82,6 +82,7 @@ $expected = @(
   # These must run exactly when hosted minutes may be gone, or only on the local machines.
   @{ File = '.github/workflows/runner-fallback.yml'; Job = 'fall-back-to-local'; RunsOn = $localOnly },
   @{ File = '.github/workflows/ci.yml'; Job = 'notify-auto-merge'; RunsOn = $localOnly },
+  @{ File = '.github/workflows/nightly.yml'; Job = 'nightly-webui-chromium109'; RunsOn = '[self-hosted, windows, fast]' },
   @{ File = '.github/workflows/nightly.yml'; Job = 'reset-runner-mode'; RunsOn = $localOnly },
   @{ File = '.github/workflows/nightly.yml'; Job = 'notify-nightly-failure'; RunsOn = $localOnly }
 )

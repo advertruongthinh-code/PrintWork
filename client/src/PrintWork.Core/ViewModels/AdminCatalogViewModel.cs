@@ -342,7 +342,7 @@ namespace PrintWork.Core.ViewModels
             }
 
             AdminSettingsPayload settings = await _apiClient.GetAdminSettingsAsync(ct);
-            FileRetentionDaysText = settings.FileRetentionDays.ToString(CultureInfo.InvariantCulture);
+            FileRetentionDaysText = settings.FileRetentionDays?.ToString(CultureInfo.InvariantCulture) ?? FileRetentionDaysText;
 
             List<SessionRecord> sessions = await _apiClient.ListSessionsAsync(ct);
             long nowMs = _clock().ToUnixTimeMilliseconds();
@@ -755,7 +755,7 @@ namespace PrintWork.Core.ViewModels
             try
             {
                 AdminSettingsPayload updated = await _apiClient.PutAdminSettingsAsync(days, ct);
-                FileRetentionDaysText = updated.FileRetentionDays.ToString(CultureInfo.InvariantCulture);
+                FileRetentionDaysText = updated.FileRetentionDays?.ToString(CultureInfo.InvariantCulture) ?? FileRetentionDaysText;
                 StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
             }
             catch (Exception ex)

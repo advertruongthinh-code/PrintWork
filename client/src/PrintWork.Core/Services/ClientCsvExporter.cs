@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace PrintWork.Core.Services
 {
@@ -48,6 +49,8 @@ namespace PrintWork.Core.Services
             {
                 value = "'" + value;
             }
+            // Excel set to split columns at ; or a tab starts a new cell inside this field.
+            value = Regex.Replace(value, "([;\\t\\r\\n][\\s\"]*)(?=[=+\\-@])", "$1'");
 
             return "\"" + value.Replace("\"", "\"\"") + "\"";
         }

@@ -86,6 +86,18 @@ try {
     throw "Verify fingerprint failed to invalidate on server/build.rs, .c, or .h change"
   }
 
+  # The picture fingerprint follows the Web UI sample data and capture scripts, not the test suites.
+  New-Item -ItemType Directory -Force -Path (Join-Path $fakeRepo 'client\src\PrintWork.Desktop'), (Join-Path $fakeRepo 'client\tests\WebUI\harness'), (Join-Path $fakeRepo 'client\tests\fixtures') | Out-Null
+  $pictureFp = Get-PrintWorkDesktopFingerprint $fakeRepo
+  foreach ($case in @(
+      @('client\tests\fixtures\orders.json', $true), @('client\tests\WebUI\capture-office.mjs', $true),
+      @('client\tests\WebUI\harness\serve.mjs', $true), @('client\tests\WebUI\kanban.test.mjs', $false))) {
+    [IO.File]::WriteAllText((Join-Path $fakeRepo $case[0]), '{}', [Text.UTF8Encoding]::new($false))
+    $nextFp = Get-PrintWorkDesktopFingerprint $fakeRepo
+    if (($nextFp -ne $pictureFp) -ne $case[1]) { throw "Unexpected picture fingerprint after a change of $($case[0])" }
+    $pictureFp = $nextFp
+  }
+
   & pwsh -NoProfile -File (Join-Path $rootPath 'scripts\tooling\test-mockup-parity.ps1') -Root $rootPath | Out-Null
   if ($LASTEXITCODE -ne 0) {
     throw '23g: test-mockup-parity.ps1 must pass on current repo'

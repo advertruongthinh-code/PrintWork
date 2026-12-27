@@ -49,10 +49,12 @@
     --drop-glow: rgba(37, 125, 224, 0.18);
 
     --brand-navy: #1B365D;
+    --navy-text: #1B365D; /* navy for text; on dark the brand navy has 2.57:1 */
     --brand-navy-hover: #142947;
     --brand-orange: #C24E0E;
     --brand-orange-bg: rgba(194, 78, 14, 0.10);
     --focus-blue: #257de0;
+    --blue-text: #1B62B5; /* blue for text, 4.5:1 on canvas, hover and selection */
     --sel-bg: #EBF3FC;
 
     --st-ready-bg: rgba(37, 125, 224, 0.12);
@@ -142,10 +144,12 @@
     --tooltip-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 2px 8px rgba(0, 0, 0, 0.30);
 
     --brand-navy: #2D5A9E;
+    --navy-text: #6aabf1;
     --brand-navy-hover: #3669B5;
     --brand-orange: #F0803C;
     --brand-orange-bg: rgba(240, 128, 60, 0.15);
     --focus-blue: #257de0;
+    --blue-text: #6AABF1;
     --sel-bg: #1D2F45;
 
     --st-ready-bg: rgba(37, 125, 224, 0.16);
@@ -314,7 +318,7 @@
   }
   .sb-nav-left { display: inline-flex; align-items: center; gap: 9px; min-width: 0; overflow: hidden; }
   .sb-nav-left svg { flex-shrink: 0; }
-  .sb-kbd-hint { font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted); flex-shrink: 0; }
+  .sb-kbd-hint { font-family: var(--font-mono); font-size: 11px; color: var(--ink-secondary); flex-shrink: 0; }
   .sb-nav-btn:hover { background: var(--fill-ghost-hover); color: var(--ink-primary); }
   .sb-nav-btn.active { background: var(--fill-sidebar-selected); color: var(--ink-primary); font-weight: 550; }
   .sb-tree-group { display: flex; flex-direction: column; width: 100%; }
@@ -388,7 +392,7 @@
   }
   .sb-user-meta { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
   .sb-user-name { font-size: 12.5px; font-weight: 600; color: var(--ink-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sb-user-role { font-size: 11px; color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sb-user-role { font-size: 11px; color: var(--ink-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .app-main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100%; overflow: hidden; background: var(--bg-canvas); }
 
   .brand { display: flex; align-items: center; gap: 6px; min-width: 0; flex-shrink: 0; }
@@ -410,7 +414,7 @@
   .btn:disabled { opacity: 0.40; cursor: not-allowed; }
   .btn-primary { background: var(--btn-primary-bg); box-shadow: none; color: var(--btn-primary-ink); font-weight: 550; }
   .btn-primary:hover:not(:disabled) { background: var(--btn-primary-hover); }
-  .btn-danger { background: var(--danger); box-shadow: none; color: #FFFFFF; }
+  .btn-danger { background: var(--danger); box-shadow: none; color: var(--btn-primary-ink); }
   .btn-danger:hover:not(:disabled) { opacity: 0.9; }
   .btn-danger-ghost { color: var(--danger); background: var(--danger-bg); box-shadow: none; }
   .btn-danger-ghost:hover:not(:disabled) { filter: brightness(1.06); }
@@ -517,7 +521,7 @@
   .date-nav-mid:hover:not(:disabled) { background: var(--fill-ghost-hover); }
   .date-nav-mid-lead { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
   .w-open-file { width: 92px; }
-  .w-footer-act { width: 112px; }
+  .w-footer-act { flex: 0 1 112px; min-width: min-content; padding: 0 6px; } /* gives way when five buttons show, never into its text */
   .w-footer-save { width: 74px; }
 
   .toolbar .btn.adaptive-btn {
@@ -541,7 +545,7 @@
   }
   .cal-st-btn:hover { background: var(--fill-ghost-hover); color: var(--ink-primary); }
   .cal-st-btn.active { background: var(--seg-thumb); color: var(--ink-primary); font-weight: 600; box-shadow: var(--thumb-shadow); }
-  .cal-st-cnt { font-size: 11px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+  .cal-st-cnt { font-size: 11px; color: var(--ink-secondary); font-variant-numeric: tabular-nums; }
   .cal-st-btn.active .cal-st-cnt { color: var(--ink-secondary); }
 
   /* 3-Mode Adaptive Buttons: Icon+Text -> Icon-Only | Text-Only -> Icon-Only */
@@ -560,7 +564,7 @@
     .toolbar .adaptive-btn .btn-ico { display: inline-flex !important; margin-right: 0 !important; transform: translateX(-1px); }
     .toolbar .adaptive-btn .btn-txt { display: none !important; }
   }
-  @container (max-width: 318px) {
+  @container (max-width: 332px) { /* a panel narrower than 348px */
     .rp-footer .adaptive-btn { width: 32px !important; padding: 0 !important; }
     .rp-footer .adaptive-btn .btn-ico { display: inline-flex !important; }
     .rp-footer .adaptive-btn .btn-txt { display: none !important; }
@@ -580,6 +584,16 @@
   }
   .seg-btn.icon-only { width: 25px; padding: 0; }
   .seg-btn.active { background: var(--seg-thumb); color: var(--ink-primary); box-shadow: var(--thumb-shadow); }
+  .card-mode-seg { border-radius: 7px; background: var(--border-hairline); box-shadow: none; }
+  .card-mode-seg .seg-btn { padding: 0 10px; border-radius: 5px; font-size: 13px; font-weight: 400; }
+  .card-mode-seg .seg-btn.active { font-weight: 600; }
+  /* Narrow window with a wide sidebar: the drawings give way, every word and the search box stay. */
+  @container (max-width: 735px) {
+    .w-kanban-group { width: 144px; }
+    .date-nav-mid.sort-nav-mid { min-width: 132px; }
+    :is(.w-kanban-group, .sort-nav-mid) .date-nav-mid-lead > :first-child { display: none; }
+    .card-mode-seg .seg-btn { padding: 0 8px; }
+  }
 
   /* Unified GitHub-style Filter Bar + Legacy Search Box */
   .search-box {
@@ -589,7 +603,7 @@
   }
   .search-box:focus-within { box-shadow: inset 0 0 0 1px var(--focus-blue); background: var(--bg-canvas); }
   .search-box input { border: none; background: transparent; outline: none; width: 100%; min-width: 0; font-size: 12.5px; text-overflow: ellipsis; }
-  .search-box input::placeholder { color: var(--ink-muted); }
+  .search-box input::placeholder { color: var(--ink-secondary); }
 
   .gh-filter-box {
     flex: 1 1 0; min-width: 120px; max-width: none; height: 30px; border-radius: 8px; background: var(--bg-input);
@@ -607,7 +621,7 @@
     flex: 1 0 110px; min-width: 100px; height: 24px; border: none; background: transparent; outline: none; padding: 0 2px;
     font-family: var(--font-mono); font-size: 12px; line-height: 24px; color: var(--ink-primary); caret-color: var(--focus-blue);
   }
-  .gh-filter-chip-input::placeholder { font-family: var(--font-sans); font-size: 12.5px; color: var(--ink-muted); }
+  .gh-filter-chip-input::placeholder { font-family: var(--font-sans); font-size: 12.5px; color: var(--ink-secondary); }
   .gh-fchip {
     display: inline-flex; align-items: center; height: 22px; border-radius: 6px;
     border: 1px solid var(--border-control); background: var(--bg-canvas);
@@ -635,7 +649,7 @@
   }
   .gh-fchip-vals {
     height: 100%; padding: 0 5px; display: inline-flex; align-items: center; gap: 4px;
-    background: rgba(37, 125, 224, 0.10); color: var(--focus-blue); font-weight: 600;
+    background: rgba(37, 125, 224, 0.10); color: var(--blue-text); font-weight: 600;
   }
   html[data-theme="dark"] .gh-fchip-vals { background: rgba(56, 139, 253, 0.16); color: #6aabf1; }
   .gh-fchip-const {
@@ -660,7 +674,7 @@
   .gh-fchip-text .gh-fchip-x { width: 18px; height: 20px; }
   .ce-op-pill { height: 24px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border-control); background: transparent; color: var(--ink-secondary); font-family: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
   .ce-op-pill:hover { background: var(--bg-hover); color: var(--ink-primary); }
-  .ce-op-pill.active { background: var(--sel-bg); border-color: var(--focus-blue); color: var(--focus-blue); }
+  .ce-op-pill.active { background: var(--sel-bg); border-color: var(--focus-blue); color: var(--blue-text); }
   .ce-head-title { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--ink-primary); }
   .ce-mode-list { display: flex; flex-direction: column; gap: 2px; padding: 3px; border-radius: 8px; border: 1px solid var(--border-hairline); background: var(--bg-subtle); margin-bottom: 6px; }
   .ce-mode-row {
@@ -674,8 +688,8 @@
   .ce-mode-left { display: inline-flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; }
   .ce-mode-left svg { color: var(--ink-muted); flex-shrink: 0; }
   .ce-mode-row.active .ce-mode-left svg { color: var(--focus-blue); }
-  .ce-mode-var { font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted); flex-shrink: 0; }
-  .ce-mode-row.active .ce-mode-var { color: var(--focus-blue); }
+  .ce-mode-var { font-family: var(--font-mono); font-size: 11px; color: var(--ink-secondary); flex-shrink: 0; }
+  .ce-mode-row.active .ce-mode-var { color: var(--blue-text); }
   .gh-bar-actions { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; align-self: flex-start; height: 24px; }
   .gh-filter-box.is-expanded {
     height: auto; min-height: 68px; max-height: 172px;
@@ -760,15 +774,16 @@
     display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
   }
   .w11-nav-btn:hover { background: var(--fill-ghost-hover); color: var(--ink-primary); }
-  .w11-dow { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-bottom: 4px; text-align: center; font-size: 11px; font-weight: 600; color: var(--ink-muted); }
+  .w11-dow { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-bottom: 4px; text-align: center; font-size: 11px; font-weight: 600; color: var(--ink-secondary); }
   .w11-grid-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
   .w11-day {
     width: 30px; height: 30px; margin: 0 auto; border: none; border-radius: 8px; background: transparent; color: var(--ink-primary);
     font-family: var(--font-mono); font-size: 12px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
   }
   .w11-day:hover { background: var(--fill-ghost-hover); }
-  .w11-day.other-month { color: var(--ink-muted); opacity: 0.45; }
-  .w11-day.is-today { box-shadow: inset 0 0 0 1.5px var(--focus-blue); color: var(--focus-blue); font-weight: 650; }
+  .w11-day.other-month { color: var(--ink-secondary); }
+  .w11-day.is-today { box-shadow: inset 0 0 0 1.5px var(--focus-blue); color: var(--blue-text); font-weight: 650; }
+  .w11-day.is-today:hover:not(.is-selected) { background: var(--sel-bg); }
   .w11-day.is-selected { background: var(--focus-blue); color: #fff; font-weight: 650; box-shadow: none; }
   .w11-grid-my { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 4px 0; }
   .w11-my-btn {
@@ -776,15 +791,16 @@
     font-family: inherit; font-size: 12px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
   }
   .w11-my-btn:hover { background: var(--fill-ghost-hover); }
-  .w11-my-btn.other-month { color: var(--ink-muted); opacity: 0.45; }
-  .w11-my-btn.is-current { box-shadow: inset 0 0 0 1.5px var(--focus-blue); color: var(--focus-blue); font-weight: 650; }
+  .w11-my-btn.other-month { color: var(--ink-secondary); }
+  .w11-my-btn.is-current { box-shadow: inset 0 0 0 1.5px var(--focus-blue); color: var(--blue-text); font-weight: 650; }
+  .w11-my-btn.is-current:hover:not(.is-selected) { background: var(--sel-bg); }
   .w11-my-btn.is-selected { background: var(--focus-blue); color: #fff; font-weight: 650; box-shadow: none; }
   .w11-my-btn.is-disabled,
   .w11-day.is-disabled { opacity: 0.35; pointer-events: none; cursor: not-allowed; }
   .w11-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border-hairline); }
   .w11-foot.is-single { justify-content: center; }
   .w11-foot-btn {
-    height: 28px; padding: 0 10px; border: none; border-radius: 8px; background: transparent; color: var(--focus-blue);
+    height: 28px; padding: 0 10px; border: none; border-radius: 8px; background: transparent; color: var(--blue-text);
     font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
   }
   .w11-foot.is-single .w11-foot-btn { width: 100%; }
@@ -847,6 +863,16 @@
   .pw-panel-head.rep-pane-bar.has-query-bar .cat-pane-title { padding-left: 4px; font-size: 13px; font-weight: 650; }
   .pw-panel-head.rep-pane-bar.has-query-bar .gh-filter-box { min-width: 120px; }
   .rep-split-wrap.is-horizontal .pw-panel-head.rep-pane-bar.has-query-bar { overflow: hidden; }
+  .pw-switch {
+    display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: 28px; padding: 0; border: 0; border-radius: 4px; background: transparent;
+    color: var(--ink-secondary); font-family: inherit; font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer;
+  }
+  .pw-switch > span { overflow: hidden; text-overflow: ellipsis; }
+  .pw-switch > i { position: relative; flex-shrink: 0; width: 32px; height: 18px; border-radius: 9px; background: var(--ink-muted); }
+  .pw-switch > i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg-canvas); }
+  .pw-switch[aria-checked="true"] { color: var(--ink-primary); }
+  .pw-switch[aria-checked="true"] > i { background: var(--ink-primary); }
+  .pw-switch[aria-checked="true"] > i::after { left: 16px; }
   .pw-panel-head.arch-detail-bar.hidden { display: none; }
   .pw-panel-title-group { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; font-weight: 600; color: var(--ink-primary); }
   .pw-panel-title-group svg { flex-shrink: 0; color: var(--ink-secondary); }
@@ -1137,11 +1163,12 @@
   }
   .gh-col-state-btn:hover { background: var(--fill-ghost-hover); }
   .gh-sort-toggle {
-    height: 22px; padding: 0 4px; border: none; border-radius: 6px; background: transparent; color: var(--focus-blue);
+    height: 22px; padding: 0 4px; border: none; border-radius: 6px; background: transparent; color: var(--blue-text);
     display: inline-flex; align-items: center; gap: 2px; font-family: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer;
     transition: background-color 120ms var(--ease-snap), color 120ms var(--ease-snap);
   }
   .gh-sort-toggle:hover { background: var(--fill-ghost-hover); }
+  .gh-sort-toggle svg { color: var(--focus-blue); }
   .gh-group-gap td {
     height: 12px !important; padding: 0 !important; background: var(--gh-group-gap-bg) !important;
     border: none !important; cursor: default !important;
@@ -1168,7 +1195,7 @@
     background: var(--fill-ghost-selected); color: var(--ink-secondary); font-size: 11.5px; font-weight: 600;
     display: inline-flex; align-items: center; justify-content: center;
   }
-  .gh-group-desc { font-size: 12.5px; font-weight: 400; color: var(--ink-muted); }
+  .gh-group-desc { font-size: 12.5px; font-weight: 400; color: var(--ink-secondary); }
   .gh-group-chev { transition: transform 140ms var(--ease-snap); }
   .gh-group-row.collapsed .gh-group-chev { transform: rotate(-90deg); }
   .col-resizer { position: absolute; top: 0; right: -7px; bottom: 0; width: 14px; cursor: col-resize; z-index: 8; }
@@ -1203,13 +1230,13 @@
   .pw-table tbody td.align-right { text-align: right; }
 
   .cell-code { font-weight: 650; color: var(--ink-primary); }
-  .cell-ver { font-size: 11px; color: var(--ink-muted); font-weight: 500; margin-left: 5px; }
+  .cell-ver { font-size: 11px; color: var(--ink-secondary); font-weight: 500; margin-left: 5px; }
   .cell-primary { font-weight: 500; color: var(--ink-primary); }
   .cell-secondary { color: var(--ink-secondary); }
-  .cell-muted { color: var(--ink-muted); }
+  .cell-muted { color: var(--ink-secondary); }
   .cell-overdue { color: var(--danger); font-weight: 600; }
 
-  .new-record-row td { color: var(--ink-muted); background: var(--bg-sidebar); }
+  .new-record-row td { color: var(--ink-secondary); background: var(--bg-sidebar); }
   .inline-cell-input {
     width: 100%; height: 26px; border: 1px solid transparent; border-radius: 4px; background: transparent;
     padding: 0 6px; font-size: 12.5px; outline: none;
@@ -1272,7 +1299,7 @@
   .cal-grid-wrap { width: 268px; padding: 10px 12px; flex-shrink: 0; overflow-y: auto; user-select: none; }
   .cal-layout.is-horizontal .cal-grid-wrap { width: auto; padding: 10px 12px 12px 12px; overflow-y: visible; }
   .cal-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-bottom: 4px; }
-  .cal-weekday { text-align: center; font-size: 11px; font-weight: 600; color: var(--ink-muted); padding: 2px 0; }
+  .cal-weekday { text-align: center; font-size: 11px; font-weight: 600; color: var(--ink-secondary); padding: 2px 0; }
   .cal-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
   .cal-day {
     height: 28px; border-radius: 8px; border: 1px solid transparent; background: var(--bg-canvas);
@@ -1303,11 +1330,11 @@
   .day-sum-title { font-size: 13px; font-weight: 650; color: var(--ink-primary); }
   .sum-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .sum-stat-box { padding: 8px 10px; border-radius: 6px; background: var(--bg-canvas); border: 1px solid var(--border-hairline); }
-  .sum-stat-label { font-size: 11px; color: var(--ink-muted); margin-bottom: 2px; }
+  .sum-stat-label { font-size: 11px; color: var(--ink-secondary); margin-bottom: 2px; }
   .sum-stat-val { font-size: 16px; font-weight: 650; color: var(--ink-primary); }
   .progress-track { height: 4px; border-radius: 2px; background: var(--bg-input); overflow: hidden; }
   .progress-fill { height: 100%; background: var(--success); border-radius: 2px; }
-  .sum-section-title { font-size: 11.5px; font-weight: 600; color: var(--ink-muted); margin-bottom: 4px; }
+  .sum-section-title { font-size: 11.5px; font-weight: 600; color: var(--ink-secondary); margin-bottom: 4px; }
   .filter-list { display: flex; flex-direction: column; gap: 2px; }
   .filter-row {
     height: 26px; padding: 0 8px; border-radius: 6px; border: none; background: transparent;
@@ -1315,9 +1342,9 @@
     display: flex; align-items: center; justify-content: space-between; cursor: pointer; width: 100%; text-align: left;
   }
   .filter-row:hover { background: var(--bg-hover); }
-  .filter-row.active { background: var(--sel-bg); color: var(--focus-blue); font-weight: 600; }
+  .filter-row.active { background: var(--sel-bg); color: var(--blue-text); font-weight: 600; }
   .filter-row-left { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .filter-row-right { font-size: 12px; color: var(--ink-muted); white-space: nowrap; flex-shrink: 0; }
+  .filter-row-right { font-size: 12px; color: var(--ink-secondary); white-space: nowrap; flex-shrink: 0; }
 
   .cal-agenda { flex: 1; min-width: 320px; min-height: 168px; display: flex; flex-direction: column; background: var(--bg-canvas); overflow: hidden; }
   .agenda-list { flex: 1; min-height: 0; overflow: auto; }
@@ -1351,7 +1378,7 @@
   .week-item .k-card-specs-line { justify-content: space-between; }
   .week-item-meta {
     margin-top: 7px; display: flex; align-items: center; justify-content: space-between; gap: 6px;
-    font-size: 12px; color: var(--ink-muted); min-width: 0;
+    font-size: 12px; color: var(--ink-secondary); min-width: 0;
   }
 
   /* Tab 3: Flush v1 Kanban */
@@ -1362,8 +1389,8 @@
   .kanban-col.drop-valid { outline: 2px solid var(--focus-blue); outline-offset: -2px; background: rgba(37, 125, 224, 0.06); }
   .kanban-col.drop-invalid { outline: 2px solid var(--danger); outline-offset: -2px; background: rgba(180, 35, 24, 0.06); }
   .kanban-col-head { height: 47px; min-height: 47px; padding: 0 10px 0 12px; background: var(--bg-sidebar); border-bottom: none; box-shadow: inset 0 -1px 0 var(--border-line); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .kanban-col-title { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .col-count { font-size: 11.5px; font-weight: 600; color: var(--ink-muted); background: var(--bg-input); padding: 1px 7px; border-radius: 9999px; }
+  .kanban-col-title { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .col-count { font-size: 11.5px; font-weight: 600; color: var(--ink-secondary); background: var(--bg-input); padding: 1px 7px; border-radius: 9999px; }
   .kanban-collapsed-label { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 12px; font-weight: 600; color: var(--ink-secondary); white-space: nowrap; margin-top: 10px; }
   .kanban-col-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
   .kanban-group { display: flex; flex-direction: column; gap: 8px; margin-bottom: 0; flex-shrink: 0; }
@@ -1371,7 +1398,7 @@
   .kanban-group-hdr {
     width: 100%; height: 28px; padding: 0 6px; border-radius: 7px;
     border: none; background: transparent;
-    color: var(--ink-primary); font-family: inherit; font-size: 12.5px; font-weight: 600;
+    color: var(--ink-primary); font-family: inherit; font-size: 13.5px; font-weight: 600;
     display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; text-align: left;
     transition: background-color 120ms var(--ease-snap), color 120ms var(--ease-snap);
   }
@@ -1379,7 +1406,7 @@
   .kanban-group-left { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
   .kanban-group-chevron { flex-shrink: 0; transition: transform 140ms ease; color: var(--ink-muted); }
   .kanban-group.collapsed .kanban-group-chevron { transform: rotate(-90deg); }
-  .kanban-group-count { font-size: 12px; font-weight: 500; color: var(--ink-muted); flex-shrink: 0; }
+  .kanban-group-count { font-size: 12px; font-weight: 500; color: var(--ink-secondary); flex-shrink: 0; }
   .kanban-group-meta { font-size: 11.5px; font-weight: 550; color: var(--ink-secondary); white-space: nowrap; flex-shrink: 0; }
   .kanban-group-body {
     margin: 0; padding: 0; border-left: none;
@@ -1398,9 +1425,9 @@
   .k-card.selected { background: var(--sel-bg); border-color: var(--focus-blue); }
   .k-card.dragging { opacity: 0.45; }
   .k-card-header {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 5px 10px; background: #E9E9E7; border-bottom: 1px solid var(--border-hairline); color: var(--ink-primary);
-    font-size: 11.5px; font-weight: 600; min-width: 0;
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    padding: 5px 6px 5px 10px; background: #E9E9E7; border-bottom: 1px solid var(--border-hairline); color: var(--ink-primary);
+    font-size: 12.5px; font-weight: 600; min-width: 0;
   }
   .k-card[draggable="true"] .k-card-header { cursor: grab; user-select: none; }
   .k-card[draggable="true"] .k-card-header:active { cursor: grabbing; }
@@ -1410,12 +1437,17 @@
   html[data-theme="dark"] .k-card.selected .k-card-header { background: rgba(75, 150, 235, 0.18); color: #BFDBFE; }
   .k-card-header.overdue { background: rgba(180, 35, 24, 0.09); color: var(--danger); font-weight: 600; }
   html[data-theme="dark"] .k-card-header.overdue { background: rgba(248, 113, 113, 0.14); color: #FCA5A5; }
-  .k-card-due-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .k-card-header-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-  .k-card-area { font-size: 11.5px; font-weight: 700; color: var(--ink-primary); white-space: nowrap; }
+  .k-card.selected .k-card-header.overdue { background: rgba(180, 35, 24, 0.14); color: var(--danger); }
+  html[data-theme="dark"] .k-card.selected .k-card-header.overdue { background: rgba(248, 113, 113, 0.2); color: #FCA5A5; }
+  /* The area drops under the time when both do not fit in one line. */
+  .k-card-lead { flex: 1; min-width: 0; margin-right: -4px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 4px; }
+  .k-card-due-text { white-space: nowrap; }
+  .k-card-name { display: none; font-size: 13.5px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+  .k-card-header-right { display: flex; align-items: center; flex-shrink: 0; }
+  .k-card-area { font-size: 12.5px; font-weight: 700; color: var(--ink-primary); white-space: nowrap; }
   .k-card-header.overdue .k-card-area { color: var(--danger); }
   html[data-theme="dark"] .k-card-header.overdue .k-card-area { color: #FCA5A5; }
-  .k-card-body { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 0; }
+  .k-card-body { padding: 9px 11px 11px; display: flex; flex-direction: column; gap: 0; }
   .k-card-prod { display: flex; flex-direction: column; gap: 3px; }
   .k-card-spec-primary { color: var(--ink-primary); font-weight: 650; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .k-card-material { font-size: 12px; font-weight: 600; color: var(--ink-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1423,12 +1455,15 @@
   .k-card-finishes { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
   .k-finish-badge { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 9999px; background: var(--sel-bg); color: var(--brand-navy); border: 1px solid rgba(27, 54, 93, 0.14); font-size: 11px; font-weight: 500; line-height: 1.25; }
   html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); color: #93C5FD; border-color: rgba(147, 197, 253, 0.22); }
-  .k-card-ref { margin-top: 8px; display: flex; align-items: center; font-size: 12px; color: var(--ink-muted); min-width: 0; }
+  .k-card-ref { margin-top: 8px; display: flex; align-items: center; font-size: 13.5px; color: var(--ink-secondary); min-width: 0; }
   .k-card-cust { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .k-card-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
-  .k-card-actions .btn { height: 30px; font-size: 12px; line-height: 1.35; width: 100%; border-color: transparent; background: var(--bg-canvas); }
+  .k-card-actions .btn { height: 36px; padding: 0 4px; gap: 4px; font-size: 13.5px; line-height: 1.35; width: 100%; border-color: transparent; background: var(--bg-canvas); }
   .k-card-actions .btn-success-ghost { background: var(--success-bg); color: var(--success); }
-  .pin-btn { width: 20px; height: 20px; border: none; background: transparent; color: var(--ink-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 4px; padding: 0; opacity: 0.35; flex-shrink: 0; }
+  .pin-btn, .mode-btn { width: 24px; height: 24px; border: none; background: transparent; color: var(--ink-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 4px; padding: 0; flex-shrink: 0; }
+  .pin-btn { opacity: 0.35; }
+  .mode-btn { color: var(--ink-secondary); }
+  .k-card:not([data-mode="header"]) .mode-btn svg { transform: rotate(180deg); }
   .k-card:hover .pin-btn, .pin-btn.pinned { opacity: 1; }
   .pin-btn.pinned { color: var(--brand-orange); }
   .k-card.pin-drop-before { box-shadow: inset 0 2px 0 var(--brand-orange); }
@@ -1436,16 +1471,48 @@
 
   @container (min-width: 340px) {
     .k-card-actions { display: flex; justify-content: flex-end; gap: 6px; }
-    .k-card-actions .btn { width: 106px; }
+    .k-card-actions .btn { width: 124px; }
   }
+
+  /* Medium text of the workshop card; the week calendar uses the same classes at its own sizes. */
+  .k-card .k-card-spec-primary { font-size: 14.5px; }
+  .k-card .k-card-material, .k-card .k-card-specs-line { font-size: 14px; }
+  .k-card .k-finish-badge { font-size: 12.5px; }
+  .k-card .k-card-spec-primary, .k-card .k-card-material, .k-card .k-card-cust { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+
+  /* Three kinds of card: full (above), compact, header */
+  .k-card:not([data-mode="full"]) .k-card-lead { margin-right: 0; }
+  .k-card:not([data-mode="full"]) .k-card-name { display: block; }
+  .k-card:not([data-mode="full"]) :is(.k-card-due-text, .k-card-area, .k-card-finishes, .k-card-ref) { display: none; }
+  .k-card[data-mode="compact"] .k-card-body { padding: 6px 11px 9px; }
+  .k-card[data-mode="compact"] .k-card-prod { flex-flow: row wrap; gap: 0 8px; line-height: 1.35; }
+  .k-card[data-mode="compact"] .k-card-spec-primary { font-size: 14px; font-weight: 700; }
+  .k-card[data-mode="compact"] .k-card-specs-line { flex-basis: 100%; }
+  .k-card[data-mode="compact"] .k-card-actions { margin-top: 6px; }
+  .k-card[data-mode="header"] .k-card-header { border-bottom: none; }
+  .k-card[data-mode="header"] .k-card-body { padding: 0; }
+  .k-card[data-mode="header"] :is(.k-card-prod, .k-card-actions) { display: none; }
 
   /* Tab 5: Reports & Monthly Packaging */
   .rep-monthly-toolbar { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0; }
   .rep-monthly-toolbar.hidden { display: none !important; }
   .report-kpi-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 8px; border-bottom: 1px solid var(--border-hairline); background: var(--bg-sidebar); }
   .kpi-box { padding: 8px 10px; border-radius: 6px; background: var(--bg-canvas); border: 1px solid var(--border-hairline); }
-  .kpi-lbl { font-size: 11px; color: var(--ink-muted); }
+  .kpi-lbl { font-size: 11px; color: var(--ink-secondary); }
   .kpi-val { font-size: 15px; font-weight: 650; margin-top: 2px; }
+  /* Two area charts under the KPI strip, folded until their button in the bottom bar opens them */
+  .rep-charts-strip { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; border-bottom: 1px solid var(--border-hairline); background: var(--bg-sidebar); flex-shrink: 0; }
+  .rep-chart-card { padding: 8px 10px; border-radius: 6px; background: var(--bg-canvas); border: 1px solid var(--border-hairline); display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .rep-chart-title { font-size: 11.5px; font-weight: 600; color: var(--ink-secondary); }
+  .rep-chart-list { display: flex; flex-direction: column; gap: 4px; max-height: 88px; overflow-y: auto; }
+  .rep-chart-row { display: grid; grid-template-columns: minmax(72px, 128px) 1fr auto; align-items: center; gap: 8px; font-size: 12px; }
+  .rep-chart-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rep-chart-track { height: 6px; border-radius: 3px; background: var(--bg-input); overflow: hidden; }
+  .rep-chart-fill { height: 100%; border-radius: 3px; background: var(--focus-blue); min-width: 2px; }
+  .rep-chart-fill.is-printer { background: var(--brand-navy); }
+  html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-ink); }
+  .rep-chart-val { font-size: 11.5px; color: var(--ink-secondary); white-space: nowrap; }
+  .rep-chart-empty { font-size: 12px; color: var(--ink-secondary); padding: 4px 0; }
   .arch-tabs-bar {
     display: flex; align-items: center; gap: 3px; flex: 1 1 0; min-width: 0;
     height: 32px; padding: 0 2px;
@@ -1480,7 +1547,7 @@
   .arch-tab:hover .arch-tab-ico { opacity: 1; }
   .arch-tab-ro {
     display: inline-flex; align-items: center; justify-content: center;
-    width: 15px; height: 15px; flex-shrink: 0; color: var(--ink-muted);
+    width: 15px; height: 15px; flex-shrink: 0; color: var(--ink-secondary);
   }
   .arch-tab.active .arch-tab-ro { color: var(--focus-blue); }
   .arch-tab-label {
@@ -1546,12 +1613,13 @@
   }
   .rp-hero-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 2px 0 8px 0; border-bottom: 1px solid var(--border-hairline); margin-bottom: 4px; }
   .rp-hero-cust { flex: 1; min-width: 0; font-size: 15px; font-weight: 650; border: 1px solid transparent; border-radius: 4px; background: transparent; padding: 3px 6px; margin-left: -6px; outline: none; }
+  .rp-hero-cust::placeholder, .rp-note::placeholder { color: var(--ink-secondary); }
   .rp-hero-cust:hover:not([readonly]) { background: var(--bg-input); }
   .rp-hero-cust:focus:not([readonly]) { background: var(--bg-canvas); border-color: var(--focus-blue); }
 
   .rp-section-sep { height: 1px; background: var(--border-hairline); margin: 6px 0; }
   .prop-row { display: grid; grid-template-columns: 102px 1fr; align-items: center; min-height: 30px; gap: 8px; }
-  .prop-label { font-size: 12px; color: var(--ink-muted); white-space: nowrap; }
+  .prop-label { font-size: 12px; color: var(--ink-secondary); white-space: nowrap; }
   .prop-val-btn, .prop-val-input {
     width: 100%; height: 28px; padding: 0 7px; border-radius: 5px; border: 1px solid transparent; background: transparent;
     color: var(--ink-primary); font-family: inherit; font-size: 12.5px; text-align: left;
@@ -1563,7 +1631,7 @@
   .prop-val-btn:disabled { cursor: default; opacity: 1; }
   .prop-val-static { padding: 0 7px; font-size: 12.5px; color: var(--ink-primary); }
   .dim-grid { display: grid; grid-template-columns: 1fr 1fr auto 52px; gap: 4px; align-items: center; }
-  .dim-unit-static { font-size: 11.5px; color: var(--ink-muted); padding: 0 3px; white-space: nowrap; }
+  .dim-unit-static { font-size: 11.5px; color: var(--ink-secondary); padding: 0 3px; white-space: nowrap; }
   .rp-batch-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; width: 100%; }
   .rp-batch-grid .btn { width: 100%; height: 32px; justify-content: center; line-height: 1.35; }
   .dim-input { width: 100%; height: 26px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--border-hairline); background: var(--bg-canvas); font-size: 12px; text-align: right; outline: none; }
@@ -1573,7 +1641,7 @@
     min-height: 22px; height: auto; padding: 2px 8px; line-height: 1.3; border-radius: 9999px; border: 1px solid var(--border-control); background: transparent;
     color: var(--ink-secondary); font-family: inherit; font-size: 11px; cursor: pointer; display: inline-flex; align-items: center;
   }
-  .pp-chip.active { background: var(--sel-bg); border-color: var(--focus-blue); color: var(--focus-blue); font-weight: 600; }
+  .pp-chip.active { background: var(--sel-bg); border-color: var(--focus-blue); color: var(--blue-text); font-weight: 600; }
   .pp-chip.ro { cursor: default; }
   .rp-note { width: 100%; min-height: 44px; padding: 5px 7px; border-radius: 5px; border: 1px solid transparent; background: transparent; font-size: 12.5px; resize: vertical; outline: none; }
   .rp-note:hover:not([readonly]) { background: var(--bg-input); }
@@ -1611,11 +1679,11 @@
     background-image: linear-gradient(var(--bg-hover), var(--bg-hover));
   }
   .rp-tab-btn:focus-visible::before { box-shadow: 0 0 0 2px var(--focus-blue); }
-  .rp-tab-cnt { font-size: 12px; color: var(--ink-muted); font-weight: 450; }
+  .rp-tab-cnt { font-size: 12px; color: var(--ink-secondary); font-weight: 450; }
   .rp-tab-btn.active .rp-tab-cnt { color: var(--ink-secondary); }
   .rp-hist-section { display: flex; flex-direction: column; gap: 6px; }
   .rp-hist-sec-title {
-    font-size: 11px; font-weight: 600; color: var(--ink-muted);
+    font-size: 11px; font-weight: 600; color: var(--ink-secondary);
     text-transform: uppercase; letter-spacing: 0.03em; padding: 2px 0;
   }
   .rp-hist-list { display: flex; flex-direction: column; gap: 6px; }
@@ -1624,11 +1692,11 @@
     padding: 7px 10px; border-radius: 8px;
     background: var(--bg-subtle); border: 1px solid var(--border-hairline);
   }
-  .rp-hist-empty { font-size: 12px; color: var(--ink-muted); padding: 6px 2px; }
+  .rp-hist-empty { font-size: 12px; color: var(--ink-secondary); padding: 6px 2px; }
 
   .rp-footer { border-top: 1px solid var(--border-hairline); background: var(--bg-sidebar); padding: 8px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
   .rp-footer-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .rp-footer-actions { display: flex; align-items: center; gap: 6px; }
+  .rp-footer-actions { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
 
   /* Confirmation Modal Dialog (z-index 70: below .popover 80 & .pw-tooltip 95) */
   .pw-modal-backdrop {
@@ -1654,16 +1722,17 @@
   /* Popovers & GitHub Column/Suggestions Menus (14px radius, CDS v2) */
   .popover { position: fixed; z-index: 80; min-width: 196px; padding: 6px; border-radius: 14px; background: var(--bg-popover); border: none; box-shadow: var(--shadow-popover); display: none; }
   .popover.open { display: block; }
-  .pop-title { font-size: 11px; font-weight: 600; color: var(--ink-muted); padding: 4px 10px; }
+  .pop-title { font-size: 11px; font-weight: 600; color: var(--ink-secondary); padding: 4px 10px; }
   .pop-item { width: 100%; min-height: 28px; padding: 4px 10px; border-radius: 8px; border: none; background: transparent; color: var(--ink-primary); font-family: inherit; font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; text-align: left; }
   .pop-item:hover:not(:disabled) { background: var(--fill-ghost-hover); }
   .pop-item:disabled { opacity: 0.40; cursor: not-allowed; }
   .pop-item.active { background: var(--fill-ghost-selected); color: var(--ink-primary); font-weight: 600; }
+  .pop-item.active .pop-user-sub { color: var(--ink-primary); }
   .pop-sep { height: 1px; background: var(--border-line-muted); margin: 4px 8px; }
-  .pop-user-sub { font-size: 11px; color: var(--ink-muted); font-weight: 400; }
+  .pop-user-sub { font-size: 11px; color: var(--ink-secondary); font-weight: 400; }
   .pop-tag {
     font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 9999px;
-    background: var(--sel-bg); color: var(--focus-blue); white-space: nowrap; flex-shrink: 0;
+    background: var(--sel-bg); color: var(--blue-text); white-space: nowrap; flex-shrink: 0;
   }
   .gh-menu-item {
     width: 100%; min-height: 28px; padding: 4px 10px; border-radius: 8px; border: none; background: transparent;
@@ -1694,6 +1763,7 @@
   .cf-sort-row { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
   .cf-input { width: 100%; height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border-control); background: var(--bg-canvas); font-size: 12px; outline: none; }
   .cf-input:focus { border-color: var(--focus-blue); }
+  .cf-input::placeholder { color: var(--ink-secondary); }
   .cf-list { max-height: 150px; overflow-y: auto; border: 1px solid var(--border-hairline); border-radius: 6px; padding: 4px; display: flex; flex-direction: column; gap: 2px; }
   .cf-val-row { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: 4px; font-size: 12px; cursor: pointer; }
   .cf-val-row:hover { background: var(--bg-hover); }
@@ -1702,7 +1772,8 @@
   .pw-tooltip { position: fixed; z-index: 99; padding: 3px 8px; border-radius: 6px; background: var(--tooltip-bg); color: var(--tooltip-ink); font-size: 12.5px; line-height: 18px; pointer-events: none; display: none; white-space: nowrap; box-shadow: var(--tooltip-shadow); }
   .pw-tooltip kbd { margin-left: 6px; color: var(--tooltip-kbd); font-family: var(--font-mono); font-size: 11.5px; }
   .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 98; padding: 8px 14px; border-radius: 8px; background: var(--ink-primary); color: var(--bg-canvas); font-size: 12.5px; font-weight: 500; box-shadow: var(--shadow-toast); display: none; align-items: center; gap: 10px; }
-  .toast.show { display: flex; }
+  .toast.show { display: flex; pointer-events: none; } /* lets a click through to the bar under it, except on its button */
+  .toast .btn { pointer-events: auto; }
 
   .hidden { display: none !important; }
 </style>
@@ -1880,6 +1951,7 @@
           </button>
           <button type="button" class="date-nav-step" id="calNextBtn" data-tip="Tháng sau" aria-label="Tháng sau"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></button>
         </div>
+        <button type="button" class="gh-fchip hidden" id="calPrinterChip"><span class="gh-fchip-vals" id="calPrinterChipText"></span><span class="gh-fchip-x"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span></button>
       </div>
       <div class="search-box hidden" id="calSearchWrap" style="flex:1 1 0;min-width:96px;width:auto;">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--ink-muted)" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
@@ -1920,6 +1992,11 @@
           <button type="button" class="date-nav-step" id="kanbanSortDirBtn" data-tip="Thứ tự: Giảm dần" aria-label="Đổi thứ tự sắp xếp">
             <svg id="kanbanSortDirIcon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3v10M4.5 9.5L8 13l3.5-3.5"/></svg>
           </button>
+        </div>
+        <div class="seg-group card-mode-seg" id="kanbanCardModeSeg" role="radiogroup" aria-label="Kiểu thẻ">
+          <button type="button" class="seg-btn" role="radio" data-card-mode="full">Đầy đủ</button>
+          <button type="button" class="seg-btn" role="radio" data-card-mode="compact">Gọn</button>
+          <button type="button" class="seg-btn" role="radio" data-card-mode="header">Tiêu đề</button>
         </div>
       </div>
       <div class="search-box" style="flex:1 1 0;min-width:96px;width:auto;">
@@ -2081,10 +2158,12 @@
         <!-- Monthly Reporting Sub-view -->
         <div id="repMonthlyView" style="display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;">
           <div class="report-kpi-strip" id="repKpiStrip"></div>
+          <div class="rep-charts-strip hidden" id="repChartsStrip"></div>
           <div class="rep-split-wrap" id="repSplitWrap">
             <div class="pw-split-pane pw-clip-host" id="repSnapPane" style="flex:0 0 192px;">
               <div class="pw-panel-head rep-pane-bar" data-panel-drag="rep-snaps">
                 <span class="cat-pane-title">Lịch sử chốt tháng</span>
+                <button type="button" class="pw-switch hidden" id="repAutoClose" role="switch" aria-checked="false" data-tip="Tự chốt 23:59 ngày 1 hằng tháng"><span>Tự chốt 23:59 ngày 1 hằng tháng</span><i></i></button>
               </div>
               <div class="table-wrap" id="repSnapTableWrap" style="flex:1;">
                 <table class="pw-table" id="repSnapshotsTable">
@@ -2114,6 +2193,10 @@
                   <span class="ico-notif-badge badge-blue num" id="repSnapBtnCount">2</span>
                 </span>
                 <span class="btn-txt">Lịch sử chốt tháng</span>
+              </button>
+              <button type="button" class="btn adaptive-btn btn-tb-neutral" id="toggleRepChartsBtn" data-tip="Hiện biểu đồ sản lượng" aria-label="Biểu đồ sản lượng tháng (m²)" aria-expanded="false" aria-controls="repChartsStrip">
+                <span class="btn-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg></span>
+                <span class="btn-txt">Biểu đồ</span>
               </button>
               <button class="btn btn-primary adaptive-btn" id="repFinalizeBtn" data-tip="Chốt tháng">
                 <span class="btn-ico"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/></svg></span>
@@ -2261,6 +2344,9 @@
           <span class="col-count num" id="dzCount">3</span>
         </div>
         <div class="pw-panel-actions">
+          <button type="button" class="btn-icon" id="dzPickBtn" data-tip="Chọn tệp" aria-label="Chọn tệp">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
           <button type="button" class="btn-icon" id="dzDeleteBtn" data-tip="Gỡ tệp" data-kbd="Del" style="color:var(--danger);">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
           </button>
@@ -2332,6 +2418,7 @@
     change_printer: ["printer_maintenance_switch", "printer_load_balance", "data_entry_correction"],
     complete: ["late_completion_cover", "data_entry_correction"],
     reopen: ["print_defect_reprint", "customer_file_updated", "data_entry_correction"],
+    done_at: [], // a written reason only
     cancel_delete: ["customer_cancelled", "duplicate_order", "data_entry_correction"]
   };
   function getReasonsForGroup(groupKey) {
@@ -2360,38 +2447,38 @@
     { id: "o3", code: "PW-2612-003", version: 1, customer: "Nội thất Hoàng Gia", status: "done", printer: "Taimes T5", material: "PP có keo", widthMm: 1500, heightMm: 4000, qty: 2, dimUnit: "mm", areaUnit: "m2", finishes: ["Cán màng mờ"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-12-01", dueDate: "2026-12-02", dueTime: "09:00 AM", doneAt: "02/12/2026 08:45 AM", updated: 1620, relPath: "2026-12/PW-2612-003_HoangGia.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Giao quầy lễ tân", versions: ["v1 · PW-2612-003_HoangGia.tif (01/12 04:00 PM)"], events: ["08:45 AM · Hoàn thành · Nguyễn Văn An", "01/12 04:00 PM · Phát hành · Lê Thu Hà"] },
     { id: "o4", code: "PW-2612-004", version: 1, customer: "Phòng khám Tâm An", status: "ready", printer: "Mimaki JV150", material: "Backlit film", widthMm: 1200, heightMm: 3500, qty: 1, dimUnit: "mm", areaUnit: "m2", finishes: [], performer: "Lê Quốc Cường", assignee: "Lê Thu Hà", received: "2026-12-02", dueDate: "2026-12-02", dueTime: "10:15 AM", updated: 1650, relPath: "2026-12/PW-2612-004_TamAn.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Hộp đèn siêu mỏng", versions: ["v1 · PW-2612-004_TamAn.tif (02/12 07:30 AM)"], events: ["07:30 AM · Phát hành · Lê Thu Hà"] },
     { id: "o5", code: "PW-2612-005", version: 1, customer: "Công ty An Khang", status: "ready", printer: "Taimes T5", material: "Bạt không gân", widthMm: 3200, heightMm: 10000, qty: 1, dimUnit: "m", areaUnit: "m2", finishes: ["Chừa biên 5cm"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-12-02", dueDate: "2026-12-03", dueTime: "05:00 PM", updated: 1695, relPath: "2026-12/PW-2612-005_AnKhang_backdrop.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Chừa biên 5cm mỗi cạnh", versions: ["v1 · PW-2612-005_AnKhang_backdrop.tif (02/12 07:50 AM)"], events: ["07:50 AM · Phát hành · Lê Thu Hà"] },
-    { id: "o6", code: "PW-2612-006", version: 1, customer: "Cafe Sáng Tạo", status: "cancelled", printer: "Mimaki JV150", material: "Decal sữa cán mờ", widthMm: 1400, heightMm: 2000, qty: 1, dimUnit: "mm", areaUnit: "m2", finishes: [], performer: "Trần Minh Bình", assignee: "Lê Thu Hà", received: "2026-12-01", dueDate: "2026-12-01", dueTime: "11:30 AM", updated: 1500, relPath: "2026-12/PW-2612-006_CafeSangTao.pdf", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Khách hoãn khai trương", versions: ["v1 · PW-2612-006_CafeSangTao.pdf (01/12 09:00 AM)"], events: ["01/12 10:15 AM · Đã hủy · Lê Thu Hà (Khách hủy đơn)"] },
+    { id: "o6", code: "PW-2612-006", version: 1, customer: "Cafe Sáng Tre", status: "cancelled", printer: "Mimaki JV150", material: "Decal sữa cán mờ", widthMm: 1400, heightMm: 2000, qty: 1, dimUnit: "mm", areaUnit: "m2", finishes: [], performer: "Trần Minh Bình", assignee: "Lê Thu Hà", received: "2026-12-01", dueDate: "2026-12-01", dueTime: "11:30 AM", updated: 1500, relPath: "2026-12/PW-2612-006_CafeSangTre.pdf", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Khách hoãn khai trương", versions: ["v1 · PW-2612-006_CafeSangTre.pdf (01/12 09:00 AM)"], events: ["01/12 10:15 AM · Đã hủy · Lê Thu Hà (Khách hủy đơn)"] },
     { id: "o7", code: "PW-2612-007", version: 0, customer: "Showroom Tân Phát", status: "draft", printer: "Taimes T5", material: "Bạt Hiflex 3.2m", widthMm: 3100, heightMm: 5000, qty: 3, dimUnit: "mm", areaUnit: "m2", finishes: ["Đóng khoen 4 góc"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-12-02", dueDate: "2026-12-04", dueTime: "03:00 PM", updated: 1710, relPath: "XuatFile/2026-12/TanPhat_Facade.tif", ds923: "Trong khay nhập", ds918: "Chưa phát hành", zone: "office_lan", note: "Chờ khách duyệt màu", versions: [], events: ["08:25 AM · Tạo nháp · Lê Thu Hà"] },
     { id: "o8", code: "PW-2612-008", version: 1, customer: "Nhà hàng Biển Đông", status: "ready", printer: "Konica 512i", material: "Bạt Hiflex 3.2m", widthMm: 3200, heightMm: 8000, qty: 1, dimUnit: "m", areaUnit: "m2", finishes: ["Đóng khoen 4 góc"], performer: "Lê Quốc Cường", assignee: "Lê Thu Hà", received: "2026-12-02", dueDate: "2026-12-03", dueTime: "11:00 AM", updated: 1640, relPath: "2026-12/PW-2612-008_BienDong.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Băng rôn khai trương", versions: ["v1 · PW-2612-008_BienDong.tif (02/12 08:05 AM)"], events: ["08:05 AM · Phát hành · Lê Thu Hà"] },
-    { id: "o9", code: "PW-2612-009", version: 1, customer: "Trung tâm Anh ngữ VUS", status: "ready", printer: "Mimaki JV150", material: "PP có keo", widthMm: 800, heightMm: 1800, qty: 4, dimUnit: "mm", areaUnit: "m2", finishes: ["Cán màng mờ"], performer: "Trần Minh Bình", assignee: "Lê Thu Hà", received: "2026-12-02", dueDate: "2026-12-03", dueTime: "02:00 PM", updated: 1630, relPath: "2026-12/PW-2612-009_VUS_Standee.pdf", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Standee cuốn 4 bộ", versions: ["v1 · PW-2612-009_VUS_Standee.pdf (02/12 08:12 AM)"], events: ["08:12 AM · Phát hành · Lê Thu Hà"] },
-    { id: "o10", code: "PW-2612-010", version: 1, customer: "Ngân hàng ACB Chi nhánh 3", status: "done", printer: "Mimaki JV150", material: "Backlit film", widthMm: 1200, heightMm: 2400, qty: 2, dimUnit: "mm", areaUnit: "m2", finishes: [], performer: "Lê Quốc Cường", assignee: "Lê Thu Hà", received: "2026-12-01", dueDate: "2026-12-02", dueTime: "10:00 AM", doneAt: "02/12/2026 09:15 AM", updated: 1610, relPath: "2026-12/PW-2612-010_ACB.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Hộp đèn quầy giao dịch", versions: ["v1 · PW-2612-010_ACB.tif (01/12 03:20 PM)"], events: ["09:15 AM · Hoàn thành · Lê Quốc Cường"] },
-    { id: "o11", code: "PW-2612-011", version: 1, customer: "Trường Tiểu học Bình Minh", status: "ready", printer: "Taimes T5", material: "Bạt không gân", widthMm: 3000, heightMm: 4500, qty: 1, dimUnit: "m", areaUnit: "m2", finishes: ["Chừa biên 5cm"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-12-02", dueDate: "2026-12-04", dueTime: "09:30 AM", updated: 1600, relPath: "2026-12/PW-2612-011_BinhMinh.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Phông sân khấu", versions: ["v1 · PW-2612-011_BinhMinh.tif (02/12 08:30 AM)"], events: ["08:30 AM · Phát hành · Lê Thu Hà"] },
-    { id: "o12", code: "PW-2612-012", version: 0, customer: "Cửa hàng Điện máy Xanh", status: "draft", printer: "Mimaki JV150", material: "Decal sữa cán mờ", widthMm: 1000, heightMm: 1500, qty: 6, dimUnit: "mm", areaUnit: "m2", finishes: ["Cán màng mờ", "Cắt bế viền"], performer: "Trần Minh Bình", assignee: "Lê Thu Hà", received: "2026-12-02", dueDate: "2026-12-05", dueTime: "04:00 PM", updated: 1590, relPath: "XuatFile/2026-12/DMX_Tem.pdf", ds923: "Trong khay nhập", ds918: "Chưa phát hành", zone: "office_lan", note: "Tem dán tủ lạnh", versions: [], events: ["08:35 AM · Tạo nháp · Lê Thu Hà"] },
+    { id: "o9", code: "PW-2612-009", version: 1, customer: "Trung tâm Anh ngữ ZUV", status: "ready", printer: "Mimaki JV150", material: "PP có keo", widthMm: 800, heightMm: 1800, qty: 4, dimUnit: "mm", areaUnit: "m2", finishes: ["Cán màng mờ"], performer: "Trần Minh Bình", assignee: "Lê Thu Hà", received: "2026-12-02", dueDate: "2026-12-03", dueTime: "02:00 PM", updated: 1630, relPath: "2026-12/PW-2612-009_ZUV_Standee.pdf", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Standee cuốn 4 bộ", versions: ["v1 · PW-2612-009_ZUV_Standee.pdf (02/12 08:12 AM)"], events: ["08:12 AM · Phát hành · Lê Thu Hà"] },
+    { id: "o10", code: "PW-2612-010", version: 1, customer: "Ngân hàng ZOB Chi nhánh 3", status: "done", printer: "Mimaki JV150", material: "Backlit film", widthMm: 1200, heightMm: 2400, qty: 2, dimUnit: "mm", areaUnit: "m2", finishes: [], performer: "Lê Quốc Cường", assignee: "Lê Thu Hà", received: "2026-12-01", dueDate: "2026-12-02", dueTime: "10:00 AM", doneAt: "02/12/2026 09:15 AM", updated: 1610, relPath: "2026-12/PW-2612-010_ZOB.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Hộp đèn quầy giao dịch", versions: ["v1 · PW-2612-010_ZOB.tif (01/12 03:20 PM)"], events: ["09:15 AM · Hoàn thành · Lê Quốc Cường"] },
+    { id: "o11", code: "PW-2612-011", version: 1, customer: "Trường Tiểu học Bình Mây", status: "ready", printer: "Taimes T5", material: "Bạt không gân", widthMm: 3000, heightMm: 4500, qty: 1, dimUnit: "m", areaUnit: "m2", finishes: ["Chừa biên 5cm"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-12-02", dueDate: "2026-12-04", dueTime: "09:30 AM", updated: 1600, relPath: "2026-12/PW-2612-011_BinhMay.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Phông sân khấu", versions: ["v1 · PW-2612-011_BinhMay.tif (02/12 08:30 AM)"], events: ["08:30 AM · Phát hành · Lê Thu Hà"] },
+    { id: "o12", code: "PW-2612-012", version: 0, customer: "Cửa hàng Điện máy Nhum", status: "draft", printer: "Mimaki JV150", material: "Decal sữa cán mờ", widthMm: 1000, heightMm: 1500, qty: 6, dimUnit: "mm", areaUnit: "m2", finishes: ["Cán màng mờ", "Cắt bế viền"], performer: "Trần Minh Bình", assignee: "Lê Thu Hà", received: "2026-12-02", dueDate: "2026-12-05", dueTime: "04:00 PM", updated: 1590, relPath: "XuatFile/2026-12/DMN_Tem.pdf", ds923: "Trong khay nhập", ds918: "Chưa phát hành", zone: "office_lan", note: "Tem dán tủ lạnh", versions: [], events: ["08:35 AM · Tạo nháp · Lê Thu Hà"] },
     { id: "o13", code: "PW-2612-013", version: 1, customer: "Khách sạn Hoa Hồng", status: "sync", printer: "Taimes T5", material: "Bạt Hiflex 3.2m", widthMm: 2800, heightMm: 6000, qty: 1, dimUnit: "m", areaUnit: "m2", finishes: ["Đóng khoen 4 góc"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-12-02", dueDate: "2026-12-04", dueTime: "10:00 AM", updated: 1580, relPath: "2026-12/PW-2612-013_HoaHong.tif", ds923: "Có tệp", ds918: "Chờ đồng bộ", zone: "office_lan", note: "Pano mặt tiền", versions: ["v1 · PW-2612-013_HoaHong.tif (02/12 08:40 AM)"], events: ["08:40 AM · Phát hành · Lê Thu Hà"] },
     { id: "o14", code: "PW-2612-014", version: 1, customer: "Tiệm bánh Hạnh Phúc", status: "done", printer: "Mimaki JV150", material: "PP có keo", widthMm: 900, heightMm: 1200, qty: 3, dimUnit: "mm", areaUnit: "m2", finishes: ["Cán màng mờ"], performer: "Trần Minh Bình", assignee: "Lê Thu Hà", received: "2026-12-01", dueDate: "2026-12-02", dueTime: "08:00 AM", doneAt: "02/12/2026 07:55 AM", updated: 1570, relPath: "2026-12/PW-2612-014_HanhPhuc.pdf", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Menu dán kính", versions: ["v1 · PW-2612-014_HanhPhuc.pdf (01/12 02:15 PM)"], events: ["07:55 AM · Hoàn thành · Trần Minh Bình"] },
     { id: "o15", code: "PW-2612-015", version: 1, customer: "Phòng gym Titan", status: "ready", printer: "Konica 512i", material: "Bạt Hiflex 3.2m", widthMm: 3200, heightMm: 7500, qty: 1, dimUnit: "m", areaUnit: "m2", finishes: ["Đóng khoen 4 góc"], performer: "Lê Quốc Cường", assignee: "Lê Thu Hà", received: "2026-12-02", dueDate: "2026-12-05", dueTime: "01:30 PM", updated: 1560, relPath: "2026-12/PW-2612-015_TitanGym.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Bảng hiệu ngoài trời", versions: ["v1 · PW-2612-015_TitanGym.tif (02/12 08:45 AM)"], events: ["08:45 AM · Phát hành · Lê Thu Hà"] },
     { id: "o16", code: "PW-2612-016", version: 1, customer: "Spa Ngọc Lan", status: "ready", printer: "Mimaki JV150", material: "Backlit film", widthMm: 1000, heightMm: 2000, qty: 2, dimUnit: "mm", areaUnit: "m2", finishes: [], performer: "Trần Minh Bình", assignee: "Lê Thu Hà", received: "2026-12-02", dueDate: "2026-12-05", dueTime: "05:30 PM", updated: 1550, relPath: "2026-12/PW-2612-016_NgocLan.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Tranh đèn sảnh", versions: ["v1 · PW-2612-016_NgocLan.tif (02/12 08:50 AM)"], events: ["08:50 AM · Phát hành · Lê Thu Hà"] },
-    { id: "o17", code: "PW-2612-017", version: 1, customer: "Công ty Xây dựng Hòa Bình", status: "done", printer: "Taimes T5", material: "Bạt không gân", widthMm: 3000, heightMm: 9000, qty: 1, dimUnit: "m", areaUnit: "m2", finishes: ["Chừa biên 5cm"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-12-01", dueDate: "2026-12-02", dueTime: "11:00 AM", doneAt: "02/12/2026 10:20 AM", updated: 1540, relPath: "2026-12/PW-2612-017_HoaBinh.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Hàng rào công trình", versions: ["v1 · PW-2612-017_HoaBinh.tif (01/12 04:45 PM)"], events: ["10:20 AM · Hoàn thành · Nguyễn Văn An"] },
-    { id: "o18", code: "PW-2612-018", version: 1, customer: "Đại lý Xe máy Thành Công", status: "ready", printer: "Taimes T5", material: "Bạt Hiflex 3.2m", widthMm: 2500, heightMm: 5000, qty: 2, dimUnit: "m", areaUnit: "m2", finishes: ["Đóng khoen 4 góc"], performer: "Lê Quốc Cường", assignee: "Lê Thu Hà", received: "2026-12-02", dueDate: "2026-12-06", dueTime: "09:00 AM", updated: 1530, relPath: "2026-12/PW-2612-018_ThanhCong.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Banner khuyến mãi", versions: ["v1 · PW-2612-018_ThanhCong.tif (02/12 08:55 AM)"], events: ["08:55 AM · Phát hành · Lê Thu Hà"] },
-    { id: "o19", code: "PW-2612-019", version: 1, customer: "Bệnh viện Hoàn Mỹ", status: "ready", printer: "Mimaki JV150", material: "PP có keo", widthMm: 1200, heightMm: 2400, qty: 3, dimUnit: "mm", areaUnit: "m2", finishes: ["Cán màng mờ"], performer: "Trần Minh Bình", assignee: "Lê Thu Hà", received: "2026-12-08", dueDate: "2026-12-10", dueTime: "03:00 PM", updated: 1520, relPath: "2026-12/PW-2612-019_HoanMy.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Bảng chỉ dẫn tầng 2", versions: ["v1 · PW-2612-019_HoanMy.tif (08/12 08:58 AM)"], events: ["08:58 AM · Phát hành · Lê Thu Hà"] },
-    { id: "o20", code: "PW-2611-245", version: 1, customer: "Showroom Ô tô Kia", status: "done", printer: "Taimes T5", material: "Bạt không gân", widthMm: 3000, heightMm: 6000, qty: 1, dimUnit: "m", areaUnit: "m2", finishes: ["Chừa biên 5cm"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-11-25", dueDate: "2026-11-26", dueTime: "04:00 PM", doneAt: "26/11/2026 02:15 PM", updated: 1400, relPath: "2026-11/PW-2611-245_Kia.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Đã bàn giao tháng trước", versions: ["v1 · PW-2611-245_Kia.tif (25/11 09:00 AM)"], events: ["26/11 02:15 PM · Hoàn thành · Nguyễn Văn An"] }
+    { id: "o17", code: "PW-2612-017", version: 1, customer: "Công ty Xây dựng Hòa Thềm", status: "done", printer: "Taimes T5", material: "Bạt không gân", widthMm: 3000, heightMm: 9000, qty: 1, dimUnit: "m", areaUnit: "m2", finishes: ["Chừa biên 5cm"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-12-01", dueDate: "2026-12-02", dueTime: "11:00 AM", doneAt: "02/12/2026 10:20 AM", updated: 1540, relPath: "2026-12/PW-2612-017_HoaThem.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Hàng rào công trình", versions: ["v1 · PW-2612-017_HoaThem.tif (01/12 04:45 PM)"], events: ["10:20 AM · Hoàn thành · Nguyễn Văn An"] },
+    { id: "o18", code: "PW-2612-018", version: 1, customer: "Đại lý Xe máy Thành Sậy", status: "ready", printer: "Taimes T5", material: "Bạt Hiflex 3.2m", widthMm: 2500, heightMm: 5000, qty: 2, dimUnit: "m", areaUnit: "m2", finishes: ["Đóng khoen 4 góc"], performer: "Lê Quốc Cường", assignee: "Lê Thu Hà", received: "2026-12-02", dueDate: "2026-12-06", dueTime: "09:00 AM", updated: 1530, relPath: "2026-12/PW-2612-018_ThanhSay.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Banner khuyến mãi", versions: ["v1 · PW-2612-018_ThanhSay.tif (02/12 08:55 AM)"], events: ["08:55 AM · Phát hành · Lê Thu Hà"] },
+    { id: "o19", code: "PW-2612-019", version: 1, customer: "Bệnh viện Hoàn Khế", status: "ready", printer: "Mimaki JV150", material: "PP có keo", widthMm: 1200, heightMm: 2400, qty: 3, dimUnit: "mm", areaUnit: "m2", finishes: ["Cán màng mờ"], performer: "Trần Minh Bình", assignee: "Lê Thu Hà", received: "2026-12-08", dueDate: "2026-12-10", dueTime: "03:00 PM", updated: 1520, relPath: "2026-12/PW-2612-019_HoanKhe.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "office_lan", note: "Bảng chỉ dẫn tầng 2", versions: ["v1 · PW-2612-019_HoanKhe.tif (08/12 08:58 AM)"], events: ["08:58 AM · Phát hành · Lê Thu Hà"] },
+    { id: "o20", code: "PW-2611-245", version: 1, customer: "Showroom Ô tô Kiu", status: "done", printer: "Taimes T5", material: "Bạt không gân", widthMm: 3000, heightMm: 6000, qty: 1, dimUnit: "m", areaUnit: "m2", finishes: ["Chừa biên 5cm"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-11-25", dueDate: "2026-11-26", dueTime: "04:00 PM", doneAt: "26/11/2026 02:15 PM", updated: 1400, relPath: "2026-11/PW-2611-245_Kiu.tif", ds923: "Có tệp", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Đã bàn giao tháng trước", versions: ["v1 · PW-2611-245_Kiu.tif (25/11 09:00 AM)"], events: ["26/11 02:15 PM · Hoàn thành · Nguyễn Văn An"] }
   ];
 
   const MONTHLY_REPORTS = [
     { id: "mr1", rev: "Rev 2 (Thủ công)", createdAt: "02/12/2026 08:30 AM", by: "Quản lý - Phạm Minh", orders: 42, areaM2: 418.5, div: "Khớp hoàn toàn", tone: "done", zone: "office_lan" },
-    { id: "mr2", rev: "Rev 1 (Tự động)", createdAt: "01/12/2026 11:59 PM", by: "Hệ thống", orders: 41, areaM2: 406.5, div: "Lệch 1 đơn sau chốt", tone: "sync", zone: "office_lan" }
+    { id: "mr2", rev: "Rev 1 (Tự động)", createdAt: "01/12/2026 11:59 PM", by: "Hệ thống", orders: 41, areaM2: 406.5, div: "Lệch 1 đơn sau chốt", tone: "sync", zone: null }
   ];
 
   const ARCHIVES = [
     { id: "ar1", file: "archive-2026-07_2026-09.zip", range: "07/2026 – 09/2026", createdAt: "05/10/2026 09:15 AM", by: "Quản lý - Phạm Minh", count: 312, areaM2: 3420.8, sha: "Hợp lệ", rows: [
-      { id: "ao1", code: "PW-2609-188", version: 2, customer: "Ngân hàng Á Châu", status: "done", printer: "Taimes T5", material: "Bạt Hiflex 3.2m", widthMm: 3000, heightMm: 4000, qty: 2, dimUnit: "m", areaUnit: "m2", finishes: ["Đóng khoen 4 góc", "Chừa biên 5cm"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-09-27", dueDate: "2026-09-29", dueTime: "05:00 PM", doneAt: "29/09/2026 04:10 PM", seenAt: "29/09 01:15 PM", updated: 1300, relPath: "2026-09/PW-2609-188_ACB.tif", ds923: "Lưu trữ ZIP", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Đóng gói lưu trữ quý 3", versions: ["v2 · PW-2609-188_ACB.tif (28/09 09:10 AM)", "v1 · PW-2609-188_ACB.tif (27/09 02:00 PM)"], events: ["29/09 04:10 PM · Hoàn thành · Nguyễn Văn An", "28/09 09:10 AM · Phát hành v2 · Lê Thu Hà"], archived: true },
-      { id: "ao2", code: "PW-2608-094", version: 1, customer: "Siêu thị Coop", status: "done", printer: "Mimaki JV150", material: "Decal sữa cán mờ", widthMm: 1250, heightMm: 3400, qty: 2, dimUnit: "mm", areaUnit: "m2", finishes: ["Cán màng mờ", "Cắt bế viền"], performer: "Trần Minh Bình", assignee: "Lê Thu Hà", received: "2026-08-17", dueDate: "2026-08-18", dueTime: "11:00 AM", doneAt: "18/08/2026 10:20 AM", seenAt: "18/08 08:05 AM", updated: 1200, relPath: "2026-08/PW-2608-094_Coop.tif", ds923: "Lưu trữ ZIP", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Đã bàn giao", versions: ["v1 · PW-2608-094_Coop.tif (17/08 03:20 PM)"], events: ["18/08 10:20 AM · Hoàn thành · Trần Minh Bình", "17/08 03:20 PM · Phát hành v1 · Lê Thu Hà"], archived: true },
-      { id: "ao4", code: "PW-2609-142", version: 1, customer: "Công ty Điện lực Miền Nam", status: "done", printer: "Konica 512i", material: "Bạt không gân", widthMm: 3000, heightMm: 6000, qty: 1, dimUnit: "m", areaUnit: "m2", finishes: ["Chừa biên 5cm"], performer: "Lê Quốc Cường", assignee: "Phạm Minh", received: "2026-09-19", dueDate: "2026-09-21", dueTime: "04:00 PM", doneAt: "21/09/2026 02:30 PM", seenAt: "21/09 09:40 AM", updated: 1250, relPath: "2026-09/PW-2609-142_EVN.tif", ds923: "Lưu trữ ZIP", ds918: "Đã đồng bộ", zone: "office_lan", note: "Backdrop hội nghị quý 3", versions: ["v1 · PW-2609-142_EVN.tif (19/09 10:15 AM)"], events: ["21/09 02:30 PM · Hoàn thành · Lê Quốc Cường"], archived: true },
-      { id: "ao5", code: "PW-2607-051", version: 1, customer: "Chuỗi Cà phê Highland", status: "done", printer: "Mimaki JV150", material: "PP có keo", widthMm: 1200, heightMm: 2400, qty: 4, dimUnit: "mm", areaUnit: "m2", finishes: ["Cán màng mờ"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-07-14", dueDate: "2026-07-15", dueTime: "10:00 AM", doneAt: "15/07/2026 09:45 AM", seenAt: "15/07 07:50 AM", updated: 1100, relPath: "2026-07/PW-2607-051_Highland.tif", ds923: "Lưu trữ ZIP", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Standee chiến dịch hè", versions: ["v1 · PW-2607-051_Highland.tif (14/07 04:05 PM)"], events: ["15/07 09:45 AM · Hoàn thành · Nguyễn Văn An"], archived: true }
+      { id: "ao1", code: "PW-2609-188", version: 2, customer: "Ngân hàng Ó Châu", status: "done", printer: "Taimes T5", material: "Bạt Hiflex 3.2m", widthMm: 3000, heightMm: 4000, qty: 2, dimUnit: "m", areaUnit: "m2", finishes: ["Đóng khoen 4 góc", "Chừa biên 5cm"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-09-27", dueDate: "2026-09-29", dueTime: "05:00 PM", doneAt: "29/09/2026 04:10 PM", seenAt: "29/09 01:15 PM", updated: 1300, relPath: "2026-09/PW-2609-188_ZOB.tif", ds923: "Lưu trữ ZIP", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Đóng gói lưu trữ quý 3", versions: ["v2 · PW-2609-188_ZOB.tif (28/09 09:10 AM)", "v1 · PW-2609-188_ZOB.tif (27/09 02:00 PM)"], events: ["29/09 04:10 PM · Hoàn thành · Nguyễn Văn An", "28/09 09:10 AM · Phát hành v2 · Lê Thu Hà"], archived: true },
+      { id: "ao2", code: "PW-2608-094", version: 1, customer: "Siêu thị Lani", status: "done", printer: "Mimaki JV150", material: "Decal sữa cán mờ", widthMm: 1250, heightMm: 3400, qty: 2, dimUnit: "mm", areaUnit: "m2", finishes: ["Cán màng mờ", "Cắt bế viền"], performer: "Trần Minh Bình", assignee: "Lê Thu Hà", received: "2026-08-17", dueDate: "2026-08-18", dueTime: "11:00 AM", doneAt: "18/08/2026 10:20 AM", seenAt: "18/08 08:05 AM", updated: 1200, relPath: "2026-08/PW-2608-094_Lani.tif", ds923: "Lưu trữ ZIP", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Đã bàn giao", versions: ["v1 · PW-2608-094_Lani.tif (17/08 03:20 PM)"], events: ["18/08 10:20 AM · Hoàn thành · Trần Minh Bình", "17/08 03:20 PM · Phát hành v1 · Lê Thu Hà"], archived: true },
+      { id: "ao4", code: "PW-2609-142", version: 1, customer: "Công ty Điện lực Miền Sậy", status: "done", printer: "Konica 512i", material: "Bạt không gân", widthMm: 3000, heightMm: 6000, qty: 1, dimUnit: "m", areaUnit: "m2", finishes: ["Chừa biên 5cm"], performer: "Lê Quốc Cường", assignee: "Phạm Minh", received: "2026-09-19", dueDate: "2026-09-21", dueTime: "04:00 PM", doneAt: "21/09/2026 02:30 PM", seenAt: "21/09 09:40 AM", updated: 1250, relPath: "2026-09/PW-2609-142_MienSay.tif", ds923: "Lưu trữ ZIP", ds918: "Đã đồng bộ", zone: "office_lan", note: "Backdrop hội nghị quý 3", versions: ["v1 · PW-2609-142_MienSay.tif (19/09 10:15 AM)"], events: ["21/09 02:30 PM · Hoàn thành · Lê Quốc Cường"], archived: true },
+      { id: "ao5", code: "PW-2607-051", version: 1, customer: "Chuỗi Cà phê Hivuland", status: "done", printer: "Mimaki JV150", material: "PP có keo", widthMm: 1200, heightMm: 2400, qty: 4, dimUnit: "mm", areaUnit: "m2", finishes: ["Cán màng mờ"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-07-14", dueDate: "2026-07-15", dueTime: "10:00 AM", doneAt: "15/07/2026 09:45 AM", seenAt: "15/07 07:50 AM", updated: 1100, relPath: "2026-07/PW-2607-051_Hivuland.tif", ds923: "Lưu trữ ZIP", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Standee chiến dịch hè", versions: ["v1 · PW-2607-051_Hivuland.tif (14/07 04:05 PM)"], events: ["15/07 09:45 AM · Hoàn thành · Nguyễn Văn An"], archived: true }
     ]},
     { id: "ar2", file: "archive-2026-04_2026-06.zip", range: "04/2026 – 06/2026", createdAt: "04/07/2026 10:00 AM", by: "Lê Thu Hà", count: 289, areaM2: 2980.2, sha: "Hợp lệ", rows: [
       { id: "ao3", code: "PW-2606-210", version: 1, customer: "Trung tâm Anh ngữ", status: "done", printer: "Taimes T5", material: "PP có keo", widthMm: 2000, heightMm: 4000, qty: 2, dimUnit: "m", areaUnit: "m2", finishes: ["Cán màng mờ"], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: "2026-06-27", dueDate: "2026-06-28", dueTime: "04:00 PM", doneAt: "28/06/2026 03:30 PM", seenAt: "28/06 11:00 AM", updated: 1000, relPath: "2026-06/PW-2606-210_AnhNgu.tif", ds923: "Lưu trữ ZIP", ds918: "Đã đồng bộ", zone: "workshop_lan", note: "Bảng tuyển sinh hè", versions: ["v1 · PW-2606-210_AnhNgu.tif (27/06 01:10 PM)"], events: ["28/06 03:30 PM · Hoàn thành · Nguyễn Văn An"], archived: true },
-      { id: "ao6", code: "PW-2605-119", version: 2, customer: "Showroom Nội thất Minh Long", status: "done", printer: "Konica 512i", material: "Bạt Hiflex 3.2m", widthMm: 2500, heightMm: 4000, qty: 2, dimUnit: "m", areaUnit: "m2", finishes: ["Đóng khoen 4 góc"], performer: "Lê Quốc Cường", assignee: "Phạm Minh", received: "2026-05-18", dueDate: "2026-05-20", dueTime: "02:00 PM", doneAt: "20/05/2026 01:15 PM", seenAt: "20/05 09:20 AM", updated: 950, relPath: "2026-05/PW-2605-119_MinhLong.tif", ds923: "Lưu trữ ZIP", ds918: "Đã đồng bộ", zone: "office_lan", note: "Băng rôn khai trương", versions: ["v2 · PW-2605-119_MinhLong.tif (19/05 08:30 AM)"], events: ["20/05 01:15 PM · Hoàn thành · Lê Quốc Cường"], archived: true }
+      { id: "ao6", code: "PW-2605-119", version: 2, customer: "Showroom Nội thất Minh Lau", status: "done", printer: "Konica 512i", material: "Bạt Hiflex 3.2m", widthMm: 2500, heightMm: 4000, qty: 2, dimUnit: "m", areaUnit: "m2", finishes: ["Đóng khoen 4 góc"], performer: "Lê Quốc Cường", assignee: "Phạm Minh", received: "2026-05-18", dueDate: "2026-05-20", dueTime: "02:00 PM", doneAt: "20/05/2026 01:15 PM", seenAt: "20/05 09:20 AM", updated: 950, relPath: "2026-05/PW-2605-119_MinhLau.tif", ds923: "Lưu trữ ZIP", ds918: "Đã đồng bộ", zone: "office_lan", note: "Băng rôn khai trương", versions: ["v2 · PW-2605-119_MinhLau.tif (19/05 08:30 AM)"], events: ["20/05 01:15 PM · Hoàn thành · Lê Quốc Cường"], archived: true }
     ]}
   ];
 
@@ -2521,6 +2608,8 @@
     kanbanSelectedIds: new Set(),
     kanbanSelectedCol: null,
     kanbanPinned: ["o5", "o1"],
+    kanbanCardMode: "full", // full | compact | header
+    kanbanCardModes: {}, // order id -> its own kind, until the board changes its kind
     repSub: "monthly", // monthly | archive
     repMonth: "2026-12",
     repSnapColFilters: {},
@@ -2704,6 +2793,7 @@
       kanbanSort: ["updated", "due", "area"].includes(s.kanbanSort) ? s.kanbanSort : "updated",
       kanbanSortDir: s.kanbanSortDir === "asc" ? "asc" : "desc",
       kanbanCollapsed: Array.isArray(s.kanbanCollapsed) ? [...new Set(s.kanbanCollapsed)].sort() : [],
+      kanbanCardMode: ["full", "compact", "header"].includes(s.kanbanCardMode) ? s.kanbanCardMode : "full",
       panelLayout: (() => {
         const calLeftHidden = normBool(pl.calLeftHidden, false);
         const calAgendaHidden = normBool(pl.calAgendaHidden, false) && !calLeftHidden;
@@ -2724,6 +2814,7 @@
           repSnapW: Math.round(normNum(pl.repSnapW, 280, 900, basePl.repSnapW)),
           repSnapHidden,
           repItemsHidden,
+          repChartsOpen: normBool(pl.repChartsOpen, false),
           repHorizontal: normBool(pl.repHorizontal, false),
           repReversed: normBool(pl.repReversed, true),
           catSplitRatio: Number(normNum(pl.catSplitRatio, 0.10, 0.90, basePl.catSplitRatio).toFixed(4)),
@@ -2805,6 +2896,7 @@
     });
     return {
       ...core,
+      kanbanCardModes: { ...state.kanbanCardModes }, // kept, but no customized layout by itself
       prefs: {
         themeMode: state.themeMode,
         displayDimUnit: state.displayDimUnit,
@@ -2858,6 +2950,7 @@
     if ($("kanbanGroupLabel")) $("kanbanGroupLabel").textContent = `Nhóm: ${groupShort[state.kanbanGroup] || "Không"}`;
     if ($("kanbanSortLabel")) $("kanbanSortLabel").textContent = `Xếp: ${sortLabels[state.kanbanSort] || "Cập nhật mới"}`;
     if (typeof updateKanbanSortDirUi === "function") updateKanbanSortDirUi();
+    syncKanbanCardModes();
   }
 
   function syncCalModeSegUi() {
@@ -2906,6 +2999,8 @@
       state.kanbanSort = core.kanbanSort;
       state.kanbanSortDir = core.kanbanSortDir;
       state.kanbanCollapsed = new Set(core.kanbanCollapsed);
+      state.kanbanCardMode = core.kanbanCardMode;
+      state.kanbanCardModes = { ...(saved && saved.kanbanCardModes) };
       state.panelLayout = cloneJson(core.panelLayout);
       applyOrdersCols(core.ordersCols, "ordersCols");
       applyColWidths(state.calAgendaCols, core.calAgendaCols);
@@ -3677,23 +3772,13 @@
     return (o.status === "ready" || o.status === "sync") && o.dueDate && (o.dueDate < TODAY || (o.dueDate === TODAY && o.dueTime === "10:15 AM"));
   }
   function uncPath(o) {
+    if (!o.relPath) return "";
     const root = state.role === "operator" ? "\\\\192.168.1.10\\SanXuat\\" : "\\\\10.0.0.10\\SanXuat\\";
     return o.relPath.startsWith("XuatFile/") ? `\\\\10.0.0.10\\${o.relPath.replace(/\//g, "\\")}` : `${root}${o.relPath.replace(/\//g, "\\")}`;
   }
 
   function isSuppressed(actionKey) {
-    const key = `${state.role}:${actionKey}`;
-    if (state.sessionSuppressed.has(key)) return true;
-    try {
-      const raw = localStorage.getItem(`pw_sup_${key}`);
-      if (raw && Number(raw) > Date.now()) return true;
-    } catch (_) {}
-    return false;
-  }
-  function setSuppressed(actionKey, scope) {
-    const key = `${state.role}:${actionKey}`;
-    if (scope === "session") state.sessionSuppressed.add(key);
-    else if (scope === "day") try { localStorage.setItem(`pw_sup_${key}`, String(Date.now() + 86400000)); } catch (_) {}
+    return state.sessionSuppressed.has(actionKey); // until the page closes or the account changes, stored nowhere
   }
 
   let toastTimer = null;
@@ -3701,12 +3786,15 @@
     $("toastMsg").textContent = msg;
     $("toastResetSupBtn").classList.toggle("hidden", !withReset);
     $("pwToast").classList.add("show");
+    toastFor(3200);
+  }
+  // It stays while the pointer or the focus is on its button.
+  function toastFor(ms) {
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => $("pwToast").classList.remove("show"), 3200);
+    toastTimer = setTimeout(() => { if ($("pwToast").matches(":hover, :focus-within")) toastFor(400); else $("pwToast").classList.remove("show"); }, ms);
   }
   $("toastResetSupBtn").onclick = () => {
     state.sessionSuppressed.clear();
-    try { Object.keys(localStorage).filter((k) => k.startsWith("pw_sup_")).forEach((k) => localStorage.removeItem(k)); } catch (_) {}
     showToast("Đã bật lại toàn bộ xác nhận");
   };
 
@@ -4189,7 +4277,7 @@
         <label class="cf-val-row">
           <input type="checkbox" data-cfv="${esc(v)}" ${tempSelected.has(v) ? "checked" : ""} />
           <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(v)}</span>
-          <span class="num" style="color:var(--ink-muted);">(${counts.get(v)})</span>
+          <span class="num" style="color:var(--ink-secondary);">(${counts.get(v)})</span>
         </label>
       `).join("");
       $("cfList").querySelectorAll("[data-cfv]").forEach((cb) => {
@@ -4257,6 +4345,7 @@
     document.querySelector('[data-tab="calendar"]').classList.remove("hidden");
 
     document.querySelectorAll(".manager-only-cat").forEach((b) => b.classList.toggle("hidden", !isMgr));
+    $("repAutoClose").classList.toggle("hidden", !isMgr);
     if (!isMgr && (state.catTab === "sessions" || state.catTab === "ad_mapping")) {
       state.catTab = "catalogs";
     }
@@ -4297,7 +4386,7 @@
         <div class="pop-sep"></div>
         <div class="pop-title" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
           <span>Bố cục giao diện</span>
-          <span id="uiLayoutStatusBadge" class="pop-tag" style="${customized ? "" : "background:var(--bg-input);color:var(--ink-muted);"}">${customized ? "Đã tùy chỉnh" : "Mặc định"}</span>
+          <span id="uiLayoutStatusBadge" class="pop-tag" style="${customized ? "" : "background:var(--bg-input);color:var(--ink-secondary);"}">${customized ? "Đã tùy chỉnh" : "Mặc định"}</span>
         </div>
         <button type="button" class="gh-menu-item" id="saveUiLayoutBtn">
           <span class="gh-menu-left">${saveIco}<span>Lưu bố cục hiện tại</span></span>
@@ -4305,6 +4394,13 @@
         </button>
         <button type="button" class="gh-menu-item" id="resetUiLayoutBtn">
           <span class="gh-menu-left">${resetIco}<span>Đặt lại bố cục mặc định</span></span>
+        </button>
+        <div class="pop-sep"></div>
+        <button type="button" class="gh-menu-item" id="openHelpBtn">
+          <span class="gh-menu-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg><span>Hướng dẫn sử dụng (F1)</span></span>
+        </button>
+        <button type="button" class="gh-menu-item" id="logoutBtn">
+          <span class="gh-menu-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg><span>Đăng xuất</span></span>
         </button>
       </div>
     `, false);
@@ -4315,6 +4411,7 @@
         saveCurrentUserLayout(true);
         state.role = nextRole;
         try { localStorage.setItem(ACTIVE_ROLE_STORAGE_KEY, nextRole); } catch (_) {}
+        state.sessionSuppressed.clear();
         clearConfirmHost();
         closePopover();
         loadUserUiLayout(state.role);
@@ -4331,6 +4428,13 @@
     });
     if ($("saveUiLayoutBtn")) $("saveUiLayoutBtn").onclick = () => { saveCurrentUserLayout(false); closePopover(); };
     if ($("resetUiLayoutBtn")) $("resetUiLayoutBtn").onclick = () => { resetCurrentUserUiLayout(); };
+    $("openHelpBtn").onclick = () => { closePopover(); showToast("Mở Hướng dẫn sử dụng PrintWork"); };
+    $("logoutBtn").onclick = () => {
+      const leave = () => { location.href = "printwork-client-v2-login-mockup.html"; };
+      closePopover();
+      if (!state.panelDirty) { leave(); return; }
+      requestConfirm({ host: "panel", actionKey: "logout", message: "Có thay đổi chưa lưu. Bỏ thay đổi và đăng xuất?", danger: true, requireReason: false, allowSuppress: false, onConfirm: leave });
+    };
   };
 
   function isInspectorSupportedTab() {
@@ -4714,11 +4818,11 @@
     if (k === "printer") return o.printer;
     if (k === "material") return o.material;
     if (k === "performer") return o.performer;
-    if (k === "area") return formatAreaNum(computeAreaMm2(o.widthMm, o.heightMm, o.qty));
+    if (k === "area") return o.widthMm && o.heightMm ? formatAreaNum(computeAreaMm2(o.widthMm, o.heightMm, o.qty)) : "";
     if (k === "due") return o.dueDate ? `${formatShortDateVN(o.dueDate)} ${o.dueTime}` : "";
     if (k === "received") return o.received ? formatShortDateVN(o.received) : "";
     if (k === "doneAt") return o.doneAt || "";
-    if (k === "dims") return formatDimPair(o.widthMm, o.heightMm);
+    if (k === "dims") return o.widthMm && o.heightMm ? formatDimPair(o.widthMm, o.heightMm) : "";
     if (k === "qty") return String(o.qty ?? "");
     if (k === "finishes") return Array.isArray(o.finishes) && o.finishes.length ? o.finishes.join(", ") : "—";
     if (k === "assignee") return o.assignee || "—";
@@ -5288,8 +5392,8 @@
             ${distinct.map((v) => {
               const chk = selectedSet.has(stripAccents(v));
               const dot = fm.colKey === "status" ? `<span class="gh-ac-dot" style="width:8px;height:8px;background:${statusDotColorVar(v)};"></span>` : "";
-              return `<label class="cf-val-row"><input type="checkbox" data-ce-chk="${esc(v)}" ${chk ? "checked" : ""} />${dot}<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(v)}</span><span class="num" style="color:var(--ink-muted);">(${counts.get(v)})</span></label>`;
-            }).join("") || `<div style="padding:6px;font-size:12px;color:var(--ink-muted);">Không có giá trị.</div>`}
+              return `<label class="cf-val-row"><input type="checkbox" data-ce-chk="${esc(v)}" ${chk ? "checked" : ""} />${dot}<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(v)}</span><span class="num" style="color:var(--ink-secondary);">(${counts.get(v)})</span></label>`;
+            }).join("") || `<div style="padding:6px;font-size:12px;color:var(--ink-secondary);">Không có giá trị.</div>`}
           </div>
         `;
       } else if (fm.valueType === "number") {
@@ -5303,7 +5407,7 @@
           ${draftExpr === ".." ? `
             <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:6px;align-items:center;">
               <input type="text" class="cf-input num" id="ceNumA" value="${esc(r1 || "0")}" placeholder="Từ" />
-              <span style="color:var(--ink-muted);">..</span>
+              <span style="color:var(--ink-secondary);">..</span>
               <input type="text" class="cf-input num" id="ceNumB" value="${esc(r2 || "20")}" placeholder="Đến" />
             </div>
           ` : `<input type="text" class="cf-input num" id="ceNumA" value="${esc(curStr || "10")}" placeholder="Giá trị..." />`}
@@ -5369,7 +5473,7 @@
         <div class="cf-wrap" style="width:296px;">
           <div class="pop-title" style="padding:0 2px 4px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border-hairline);margin-bottom:4px;">
             <span class="ce-head-title"><span style="width:14px;height:14px;display:inline-flex;color:var(--focus-blue);">${fm.icon}</span><span>Lọc: ${esc(fm.label)}</span></span>
-            <span class="mono" style="font-size:10.5px;color:var(--ink-muted);">${fm.token}</span>
+            <span class="mono" style="font-size:10.5px;color:var(--ink-secondary);">${fm.token}</span>
           </div>
           ${modRows}
           ${valUi}
@@ -5646,7 +5750,7 @@
             const dotHtml = fm.colKey === "status"
               ? `<span class="gh-ac-dot" style="background:${statusDotColorVar(v)};"></span>`
               : (fm.icon || "");
-            return `<button type="button" class="gh-ac-row" data-ac-i="${idx}"><span class="gh-ac-left">${dotHtml}<span>${esc(v)}</span></span><span class="num" style="font-size:11.5px;color:var(--ink-muted);">${counts.get(v)}</span></button>`;
+            return `<button type="button" class="gh-ac-row" data-ac-i="${idx}"><span class="gh-ac-left">${dotHtml}<span>${esc(v)}</span></span><span class="num" style="font-size:11.5px;color:var(--ink-secondary);">${counts.get(v)}</span></button>`;
           }).join("");
           if (vals.length && matchedPresets.length) {
             pinnedRowsHtml = presetRows;
@@ -5665,7 +5769,7 @@
           const maxH = pinnedRowsHtml ? 180 : 240;
           bodyHtml += `<div class="gh-ac-scroll" style="max-height:${maxH}px;overflow-y:auto;">${scrollRowsHtml}</div>`;
         }
-        if (!bodyHtml) bodyHtml = `<div style="padding:8px 12px;font-size:12px;color:var(--ink-muted);">Enter để lọc "${esc(partialRaw)}"</div>`;
+        if (!bodyHtml) bodyHtml = `<div style="padding:8px 12px;font-size:12px;color:var(--ink-secondary);">Enter để lọc "${esc(partialRaw)}"</div>`;
 
         const visualBtnLbl = fm.valueType === "date" ? "Chọn lịch..." : fm.showValueList ? "Chọn nhiều..." : "Tùy chỉnh...";
         openPopover(boxEl, `
@@ -5735,7 +5839,7 @@
       itemsHtml += `<div class="gh-ac-scroll" style="max-height:${maxH}px;overflow-y:auto;">${fieldsHtml}</div>`;
     }
     if (!matchedFields.length && !matchedOps.length && !isExclude && partialNorm) {
-      itemsHtml = `<div style="padding:8px 12px;font-size:12px;color:var(--ink-muted);">Enter để lọc "${esc(partialWord)}"</div>`;
+      itemsHtml = `<div style="padding:8px 12px;font-size:12px;color:var(--ink-secondary);">Enter để lọc "${esc(partialWord)}"</div>`;
     }
 
     openPopover(boxEl, itemsHtml);
@@ -5919,11 +6023,11 @@
     $("dzList").innerHTML = DROPZONE_FILES.length ? DROPZONE_FILES.map((f) => `
       <div class="dz-item ${state.dzSelectedIds.has(f.id) ? "selected" : ""}" data-dz="${f.id}">
         <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(f.name)}</div>
-        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--ink-muted);">
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--ink-secondary);">
           <span>${esc(f.age)}</span><span class="num">${f.mtime}</span>
         </div>
       </div>
-    `).join("") : `<div class="dz-empty" style="padding:18px 10px;text-align:center;color:var(--ink-muted);font-size:12px;">Khay nhập file in trống.</div>`;
+    `).join("") : `<div class="dz-empty" style="padding:18px 10px;text-align:center;color:var(--ink-secondary);font-size:12px;">Khay nhập file in trống.</div>`;
   }
 
   function acceptDroppedFiles(fileList) {
@@ -5988,6 +6092,7 @@
   $("dropzoneDrawer").addEventListener("mouseenter", () => { if (!state.dropzoneDocked) clearTimeout(dzFloatHideTimer); });
   $("dropzoneDrawer").addEventListener("mouseleave", scheduleCloseFloatDropzone);
   $("dzDeleteBtn").onclick = deleteSelectedDropzone;
+  $("dzPickBtn").onclick = () => showToast("Mở hộp chọn tệp từ XuatFile");
 
   let dzMarquee = null;
   $("dzList").addEventListener("mousedown", (e) => {
@@ -6353,7 +6458,7 @@
       performer: o.performer || "",
       widthMm: o.widthMm,
       heightMm: o.heightMm,
-      qty: o.qty ?? 1,
+      qty: o.qty,
       dueDate: o.dueDate || "",
       received: o.received || "",
       finishes: Array.isArray(o.finishes) ? [...o.finishes] : [],
@@ -6377,7 +6482,7 @@
       } else if (f === "heightMm") {
         const n = parseFloat(val);
         if (Number.isFinite(n) && n > 0) draft.heightMm = Math.round(n * mul);
-      } else if (f === "qty") draft.qty = Math.max(1, parseInt(val, 10) || 1);
+      } else if (f === "qty") draft.qty = val === "" ? o.qty : Math.max(1, parseInt(val, 10) || 1);
       else if (f === "dueDate") draft.dueDate = val || "";
       else if (f === "received" && val) draft.received = val;
       else if (f === "finishes") draft.finishes = val.split(",").map((x) => x.trim()).filter(Boolean);
@@ -6391,7 +6496,7 @@
       || draft.performer !== (o.performer || "")
       || draft.widthMm !== o.widthMm
       || draft.heightMm !== o.heightMm
-      || draft.qty !== (o.qty ?? 1)
+      || draft.qty !== o.qty
       || draft.dueDate !== (o.dueDate || "")
       || draft.received !== (o.received || "")
       || finishesChanged
@@ -6419,18 +6524,25 @@
       return;
     }
     const prObj = PRINTERS.find((p) => p.name === draft.printer);
-    if (prObj && Math.min(draft.widthMm, draft.heightMm) > prObj.width) {
-      showToast(`Kích thước vượt quá khổ tối đa (${prObj.width} mm) của máy ${prObj.name}`);
+    if (prObj && Math.min(draft.widthMm, draft.heightMm) > prObj.maxWidthMm) {
+      showToast(`Kích thước vượt quá khổ tối đa (${prObj.maxWidthMm} mm) của máy ${prObj.name}`);
+      return;
+    }
+    if (!draft.material && o.version > 0) {
+      showToast(whyEmptied(o.material));
+      const matPick = edTr.querySelector('[data-edit-field="material"]');
+      if (matPick) matPick.focus();
       return;
     }
     const matObj = MATERIALS.find((m) => m.name === draft.material);
-    if (matObj && !matObj.printers.includes(draft.printer)) {
+    if (matObj && draft.printer && !matObj.printers.includes(draft.printer)) {
       showToast(`Vật liệu ${draft.material} không tương thích với máy ${draft.printer}`);
       return;
     }
 
     const applySave = (reasonText) => {
       Object.assign(o, draft);
+      if (o.dueDate && !o.dueTime) o.dueTime = "05:00 PM";
       o.updated = Date.now();
       const actor = state.role === "manager" ? "Quản lý sản xuất - Phạm Minh" : "Lê Thu Hà";
       if (o.version === 0) {
@@ -6464,7 +6576,7 @@
     requestConfirm({
       host: "orders",
       actionKey: "inline_edit_published",
-      reasonGroup: "edit",
+      reasonGroup: draft.printer !== (o.printer || "") ? "change_printer" : "edit",
       message: `Lưu thay đổi lệnh đã phát hành ${o.code}?`,
       danger: false,
       requireReason: true,
@@ -6489,7 +6601,7 @@
   function renderOrderRowHtml(o, visCols, frozenOffsets, lastFrozenKey, ctx = ORDERS_VIEWS.orders) {
     const sel = state[ctx.selectedIdsKey].has(o.id);
     const isEd = !ctx.readOnly && state.editingOrderId === o.id;
-    const areaVal = formatAreaNum(computeAreaMm2(o.widthMm, o.heightMm, o.qty));
+    const areaVal = orderColVal(o, "area");
     const dueStr = o.dueDate ? `${formatShortDateVN(o.dueDate)} ${o.dueTime}` : "";
     const cells = visCols.map((c) => {
       const fClass = c.frozen ? `col-frozen ${c.key === lastFrozenKey ? "col-frozen-edge" : ""}` : "";
@@ -6502,12 +6614,12 @@
         if (c.key === "performer") return `<td ${tdAttr}><button type="button" class="pw-cell-pick is-edit" data-edit-field="performer" data-val="${esc(o.performer || "")}" data-pop-trigger="1"><span class="pw-cell-pick-val"><span>${esc(o.performer || "")}</span></span><span class="pw-cell-pick-ico">${ICON_CHEVRON}</span></button></td>`;
         if (c.key === "dims") {
           const mul = dimDivisor();
-          const wDisp = Math.round((o.widthMm / mul) * 100) / 100;
-          const hDisp = Math.round((o.heightMm / mul) * 100) / 100;
-          return `<td ${tdAttr}><div style="display:flex;align-items:center;gap:4px;"><input type="number" step="any" min="0.01" class="inline-edit-inp num" data-edit-field="widthMm" value="${esc(String(wDisp))}" style="min-width:0;" /><span style="color:var(--ink-muted);font-size:11px;">x</span><input type="number" step="any" min="0.01" class="inline-edit-inp num" data-edit-field="heightMm" value="${esc(String(hDisp))}" style="min-width:0;" /></div></td>`;
+          const wDisp = o.widthMm ? Math.round((o.widthMm / mul) * 100) / 100 : "";
+          const hDisp = o.heightMm ? Math.round((o.heightMm / mul) * 100) / 100 : "";
+          return `<td ${tdAttr}><div style="display:flex;align-items:center;gap:4px;"><input type="number" step="any" min="0.01" class="inline-edit-inp num" data-edit-field="widthMm" value="${esc(String(wDisp))}" style="min-width:0;" /><span style="color:var(--ink-secondary);font-size:11px;">x</span><input type="number" step="any" min="0.01" class="inline-edit-inp num" data-edit-field="heightMm" value="${esc(String(hDisp))}" style="min-width:0;" /></div></td>`;
         }
-        if (c.key === "qty") return `<td ${tdAttr}><input type="number" min="1" class="inline-edit-inp num" data-edit-field="qty" value="${esc(String(o.qty ?? 1))}" /></td>`;
-        if (c.key === "due") return `<td ${tdAttr}>${renderDateBtnHtml("inlineEditDue", o.dueDate || TODAY, "Giao dự kiến", 'data-edit-field="dueDate" data-allow-clear="1" style="height:26px;font-size:12px;"')}</td>`;
+        if (c.key === "qty") return `<td ${tdAttr}><input type="number" min="1" class="inline-edit-inp num" data-edit-field="qty" value="${esc(String(o.qty ?? ""))}" /></td>`;
+        if (c.key === "due") return `<td ${tdAttr}>${renderDateBtnHtml("inlineEditDue", o.dueDate, "Giao dự kiến", 'data-edit-field="dueDate" data-allow-clear="1" style="height:26px;font-size:12px;"')}</td>`;
         if (c.key === "received") return `<td ${tdAttr}>${renderDateBtnHtml("inlineEditRec", o.received || TODAY, "Ngày nhận", 'data-edit-field="received" style="height:26px;font-size:12px;"')}</td>`;
         if (c.key === "finishes") return `<td ${tdAttr}><input type="text" class="inline-edit-inp" data-edit-field="finishes" value="${esc((o.finishes || []).join(", "))}" /></td>`;
         if (c.key === "note") return `<td ${tdAttr}><input type="text" class="inline-edit-inp" data-edit-field="note" value="${esc(o.note || "")}" /></td>`;
@@ -6523,7 +6635,7 @@
       if (c.key === "due") return `<td data-col-key="due" class="num ${isOverdue(o) ? "cell-overdue" : "cell-muted"} ${fClass}" ${fStyle}>${dueStr}</td>`;
       if (c.key === "received") return `<td data-col-key="received" class="num cell-muted ${fClass}" ${fStyle}>${esc(o.received ? formatShortDateVN(o.received) : "—")}</td>`;
       if (c.key === "doneAt") return `<td data-col-key="doneAt" class="num cell-muted ${fClass}" ${fStyle}>${esc(o.doneAt || "—")}</td>`;
-      if (c.key === "dims") return `<td data-col-key="dims" class="num cell-secondary ${fClass}" ${fStyle}>${esc(formatDimPair(o.widthMm, o.heightMm))}</td>`;
+      if (c.key === "dims") return `<td data-col-key="dims" class="num cell-secondary ${fClass}" ${fStyle}>${esc(orderColVal(o, "dims") || "—")}</td>`;
       if (c.key === "qty") return `<td data-col-key="qty" class="align-right num cell-primary ${fClass}" ${fStyle}>${esc(String(o.qty ?? ""))}</td>`;
       if (c.key === "finishes") return `<td data-col-key="finishes" class="${fClass}" ${fStyle}>${Array.isArray(o.finishes) && o.finishes.length ? `<div class="finish-chips-cell">${o.finishes.map((fn) => `<span class="finish-chip">${esc(fn)}</span>`).join("")}</div>` : `<span class="cell-muted">—</span>`}</td>`;
       if (c.key === "assignee") return `<td data-col-key="assignee" class="cell-secondary ${fClass}" ${fStyle}>${esc(o.assignee || "—")}</td>`;
@@ -6639,7 +6751,7 @@
 
     const colSpanAll = visCols.length + 1;
     if (!rows.length) {
-      tbodyEl.innerHTML = `<tr><td colspan="${colSpanAll}" style="text-align:center;padding:24px;color:var(--ink-muted);">Không có lệnh phù hợp.</td></tr>`;
+      tbodyEl.innerHTML = `<tr><td colspan="${colSpanAll}" style="text-align:center;padding:24px;color:var(--ink-secondary);">Không có lệnh phù hợp.</td></tr>`;
     } else if (groupByCol) {
       const groups = new Map();
       rows.forEach((o) => {
@@ -6753,9 +6865,9 @@
             const curH = hInp && parseFloat(hInp.value) > 0 ? Math.round(parseFloat(hInp.value) * mul) : (edOrder ? edOrder.heightMm : 0);
             let opts = [];
             if (f === "printer") {
-              opts = PRINTERS.filter((p) => p.active && Math.min(curW, curH) <= p.width).map((p) => ({ value: p.name, label: `${p.name} (${p.width})` }));
+              opts = PRINTERS.filter((p) => p.active && Math.min(curW, curH) <= p.maxWidthMm).map((p) => ({ value: p.name, label: `${p.name} (${p.width})` }));
             } else if (f === "material") {
-              opts = MATERIALS.filter((m) => m.active && m.printers.includes(curPrinter)).map((m) => ({ value: m.name, label: m.name }));
+              opts = MATERIALS.filter((m) => m.active && (!curPrinter || m.printers.includes(curPrinter))).map((m) => ({ value: m.name, label: m.name }));
             } else if (f === "performer") {
               opts = PERFORMERS.map((u) => ({ value: u.display, label: u.display }));
             }
@@ -6770,11 +6882,12 @@
               if (f === "printer") {
                 const matPick = edTr.querySelector('[data-edit-field="material"]');
                 if (matPick) {
-                  const compat = MATERIALS.filter((m) => m.active && m.printers.includes(nextVal));
-                  if (compat.length && !compat.some((m) => m.name === matPick.dataset.val)) {
-                    matPick.dataset.val = compat[0].name;
+                  if (nextVal !== curPrinter && !takesMaterial(nextVal, matPick.dataset.val)) {
+                    const back = edOrder && edOrder.printer === nextVal ? edOrder.material : ""; // the saved printer brings the saved material back
+                    if (matPick.dataset.val && !back) showToast(whyEmptied(matPick.dataset.val));
+                    matPick.dataset.val = back;
                     const mSpan = matPick.querySelector(".pw-cell-pick-val span");
-                    if (mSpan) mSpan.textContent = compat[0].name;
+                    if (mSpan) mSpan.textContent = back;
                   }
                 }
               }
@@ -6808,6 +6921,26 @@
     return rows;
   }
 
+  // A material the new printer cannot take is emptied, never replaced: the user chooses again.
+  const MATERIAL_UNFIT = "Vật liệu này không tương thích với máy in đã chọn.";
+  const takesMaterial = (printer, material) => MATERIALS.some((m) => m.active && m.name === material && m.printers.includes(printer));
+  const whyEmptied = (material) => MATERIALS.some((m) => m.name === material && !m.active) ? "Vật liệu này đã ngừng dùng. Hãy chọn vật liệu khác." : MATERIAL_UNFIT;
+  const savedMaterial = (o) => (ORDERS.find((x) => x.id === o.id) || {}).material;
+  const materialEmptied = (o) => !o.material && o.version > 0; // a draft may be saved without one
+  const materialRefused = (o) => o.status === "draft" && Boolean(o.printer && o.material) && !takesMaterial(o.printer, o.material); // saved as it is, not published
+  // What the server wants before it publishes: every one of these filled in, and a file.
+  function missingToPublish(o) {
+    return [[o.customer, "Khách hàng"], [o.performer, "Thợ in"], [o.received, "Ngày nhận"], [o.printer, "Máy in"], [o.material, "Vật liệu in"], [o.widthMm && o.heightMm, "Kích thước"], [o.qty, "Số lượng"], [o.relPath, "Tệp in"]]
+      .filter((x) => !x[0]).map((x) => x[1]);
+  }
+  // An order that is not cancelled yet is cancelled first and deleted in the same step.
+  function askSoftDelete(targets, batch) {
+    const open = targets.filter((o) => o.status !== "cancelled").length;
+    const what = !batch ? `Xóa lệnh ${targets[0].code}?` : `Xóa ${targets.length} lệnh đã chọn?`;
+    const first = !open ? "" : `${!batch ? "Lệnh chưa hủy nên" : `${open} lệnh chưa hủy`} sẽ được hủy trước rồi xóa, và thẻ biến khỏi màn hình xưởng. `;
+    return `${what} ${first}Lệnh đã xóa không khôi phục được.`;
+  }
+
   function renderOrderBatchGroup(bar, selectedSet, hostKey, idPrefix, onClear) {
     if (!bar) return false;
     const list = ORDERS.filter((o) => selectedSet.has(o.id));
@@ -6819,11 +6952,12 @@
       return false;
     }
     const hasDraft = list.some((o) => o.status === "draft");
-    const hasEditable = list.some((o) => o.status !== "cancelled");
+    const isEditable = (o) => o.status !== "done" && o.status !== "cancelled"; // a completed order is reopened first
+    const hasEditable = list.some(isEditable);
     const hasPendingPub = list.some((o) => o.status === "ready" || o.status === "sync");
     const hasDone = list.some((o) => o.status === "done");
     const hasNonCancel = list.some((o) => o.status !== "cancelled");
-    const hasPubOrCancel = list.some((o) => o.version > 0);
+    const hasPubOrCancel = list.some((o) => o.status !== "draft");
     const isCoord = state.role === "coordinator";
     const closeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
     const pubId = `${idPrefix}BatchPublishBtn`;
@@ -6854,9 +6988,11 @@
     `;
 
     $(pubId).onclick = () => {
-      const drafts = list.filter((o) => o.status === "draft");
+      const all = list.filter((o) => o.status === "draft");
+      const drafts = all.filter((o) => !missingToPublish(o).length);
+      const held = all.filter((o) => !drafts.includes(o));
       drafts.forEach((o) => { o.status = "ready"; o.version = 1; o.ds923 = "Có tệp"; o.ds918 = "Đã đồng bộ"; o.events.unshift(`Phát hành · ${state.role === "manager" ? "Quản lý" : "Điều phối viên"}`); });
-      showToast(`Đã phát hành ${drafts.length} lệnh`);
+      showToast(held.length ? `Thành công ${drafts.length} mục, lỗi ${held.length} mục. ${held.map((o) => `${o.code}: Chưa gửi, còn thiếu: ${missingToPublish(o).join(", ")}`).join(". ")}` : `Đã phát hành ${drafts.length} lệnh`);
       renderAll();
     };
     $(perfId).onclick = () => {
@@ -6864,7 +7000,7 @@
       pop.querySelectorAll("[data-obp]").forEach((b) => b.onclick = () => {
         const nextPerf = b.dataset.obp;
         closePopover();
-        const targets = list.filter((o) => o.status !== "cancelled");
+        const targets = list.filter(isEditable);
         const applyPerf = (r) => {
           const actor = state.role === "manager" ? "Quản lý sản xuất - Phạm Minh" : "Lê Thu Hà";
           targets.forEach((o) => {
@@ -6874,11 +7010,8 @@
           });
           showToast(`Đã giao cho ${nextPerf}`); renderAll();
         };
-        if (isCoord && targets.some((o) => o.version > 0)) {
-          requestConfirm({ host: hostKey, actionKey: "batch_performer", reasonGroup: "edit", message: `Giao thợ in "${nextPerf}" cho ${targets.length} lệnh (gồm lệnh đã phát hành)?`, danger: false, requireReason: true, allowSuppress: false, onConfirm: applyPerf });
-        } else {
-          applyPerf("");
-        }
+        const hasPub = targets.some((o) => o.version > 0);
+        requestConfirm({ host: hostKey, actionKey: "batch_performer", reasonGroup: "edit", message: `Giao thợ in "${nextPerf}" cho ${targets.length} lệnh${hasPub ? " (gồm lệnh đã phát hành)" : ""}?`, danger: false, requireReason: isCoord && hasPub, allowSuppress: false, onConfirm: applyPerf });
       });
     };
     $(prId).onclick = () => {
@@ -6887,33 +7020,29 @@
         const nextPr = b.dataset.obpr;
         closePopover();
         const prObj = PRINTERS.find((p) => p.name === nextPr);
-        const targets = list.filter((o) => o.status !== "cancelled");
-        if (prObj && targets.some((o) => Math.min(o.widthMm, o.heightMm) > prObj.width)) {
-          showToast(`Có lệnh vượt khổ tối đa (${prObj.width} mm) của máy ${nextPr}`);
+        const targets = list.filter(isEditable);
+        if (prObj && targets.some((o) => Math.min(o.widthMm, o.heightMm) > prObj.maxWidthMm)) {
+          showToast(`Có lệnh vượt khổ tối đa (${prObj.maxWidthMm} mm) của máy ${nextPr}`);
           return;
         }
         const applyPr = (r) => {
           const actor = state.role === "manager" ? "Quản lý sản xuất - Phạm Minh" : "Lê Thu Hà";
-          const compat = MATERIALS.filter((m) => m.active && m.printers.includes(nextPr));
-          targets.forEach((o) => {
+          const held = targets.filter((o) => o.material && !takesMaterial(nextPr, o.material)); // refused one by one, as the server does
+          targets.filter((o) => !held.includes(o)).forEach((o) => {
             o.printer = nextPr;
-            if (compat.length && !compat.some((m) => m.name === o.material)) o.material = compat[0].name;
             o.updated = Date.now();
             if (o.version > 0) o.events.unshift(`Đổi máy in ${nextPr} · ${actor} (${state.role === "manager" ? "manager_override" : r})`);
           });
-          showToast("Đã đổi máy in hàng loạt"); renderAll();
+          showToast(held.length ? `Thành công ${targets.length - held.length} mục, lỗi ${held.length} mục. ${held.map((o) => `${o.code}: ${MATERIAL_UNFIT}`).join(" ")}` : "Đã đổi máy in hàng loạt"); renderAll();
         };
-        if (isCoord && targets.some((o) => o.version > 0)) {
-          requestConfirm({ host: hostKey, actionKey: "batch_printer", reasonGroup: "change_printer", message: `Đổi máy in sang "${nextPr}" cho ${targets.length} lệnh đã chọn?`, danger: false, requireReason: true, allowSuppress: false, onConfirm: applyPr });
-        } else {
-          applyPr("");
-        }
+        requestConfirm({ host: hostKey, actionKey: "batch_printer", reasonGroup: "change_printer", message: `Đổi máy in sang "${nextPr}" cho ${targets.length} lệnh đã chọn?`, danger: false, requireReason: isCoord && targets.some((o) => o.version > 0), allowSuppress: false, onConfirm: applyPr });
       });
     };
     $(stId).onclick = () => {
       const items = [
         hasPendingPub ? `<button class="pop-item" data-obs="done"><span>Hoàn thành</span></button>` : "",
         hasDone ? `<button class="pop-item" data-obs="reopen"><span>Mở lại</span></button>` : "",
+        `<button class="pop-item" data-obs="duplicate"><span>Nhân bản thành Nháp</span></button><div class="pop-sep"></div>`,
         hasNonCancel ? `<button class="pop-item" data-obs="cancelled" style="color:var(--danger);"><span>Hủy lệnh</span></button>` : "",
         hasDraft ? `<button class="pop-item" data-obs="del_draft" style="color:var(--danger);"><span>Xóa nháp</span></button>` : "",
         hasPubOrCancel ? `<button class="pop-item" data-obs="soft_del" style="color:var(--danger);"><span>Xóa mềm</span></button>` : ""
@@ -6936,6 +7065,13 @@
           }});
           return;
         }
+        if (act === "duplicate") {
+          requestConfirm({ host: hostKey, actionKey: "batch_duplicate", message: `Nhân bản ${list.length} lệnh thành nháp?`, danger: false, requireReason: false, allowSuppress: false, onConfirm: () => {
+            list.forEach((o) => { duplicateAsDraft(o); state.selectedTableIds.delete(o.id); state.calSelectedIds.delete(o.id); });
+            showToast(`Nhân bản thành Nháp. Thành công ${list.length} mục, lỗi 0 mục.`); renderAll();
+          }});
+          return;
+        }
         if (act === "cancelled") {
           const targets = list.filter((o) => o.status !== "cancelled");
           const needReason = isCoord && targets.some((o) => o.status !== "draft");
@@ -6955,10 +7091,11 @@
           return;
         }
         if (act === "soft_del") {
-          const targets = list.filter((o) => o.version > 0);
-          requestConfirm({ host: hostKey, actionKey: "batch_soft_del", reasonGroup: "cancel_delete", message: `Xóa mềm ${targets.length} lệnh đã phát hành?`, danger: true, requireReason: isCoord, allowSuppress: false, onConfirm: () => {
+          const targets = list.filter((o) => o.status !== "draft");
+          const held = list.filter((o) => o.status === "draft");
+          requestConfirm({ host: hostKey, actionKey: "batch_soft_del", reasonGroup: "cancel_delete", message: askSoftDelete(targets, true) + (held.length ? ` ${held.length} lệnh nháp đang chọn không bị xóa ở bước này.` : ""), danger: true, requireReason: isCoord, allowSuppress: false, onConfirm: () => {
             targets.forEach((t) => { const idx = ORDERS.indexOf(t); if (idx >= 0) ORDERS.splice(idx, 1); state.selectedTableIds.delete(t.id); state.calSelectedIds.delete(t.id); });
-            showToast(`Đã xóa mềm ${targets.length} lệnh`); renderAll();
+            showToast(`Xóa mềm. Thành công ${targets.length} mục, lỗi ${held.length} mục.${held.length ? ` ${held.map((o) => o.code).join(", ")}: Chưa xóa: lệnh nháp dùng mục Xóa nháp` : ""}`); renderAll();
           }});
         }
       });
@@ -7006,9 +7143,9 @@
           <button type="button" class="pop-item ${state.ordersScope === o.k ? "active" : ""}" data-ord-scope="${o.k}">
             <span style="display:flex;flex-direction:column;gap:1px;">
               <span>${o.l}</span>
-              ${o.desc ? `<span style="font-size:11px;font-weight:400;color:var(--ink-muted);">${o.desc}</span>` : ""}
+              ${o.desc ? `<span style="font-size:11px;font-weight:400;color:var(--ink-secondary);">${o.desc}</span>` : ""}
             </span>
-            <span class="num" style="font-size:11.5px;color:var(--ink-muted);">${getScopeOrders(o.k).length}</span>
+            <span class="num" style="font-size:11.5px;color:var(--ink-secondary);">${getScopeOrders(o.k).length}</span>
           </button>
         `).join("")}
         <div class="pop-sep"></div>
@@ -7173,6 +7310,7 @@
       state.lastAnchorId = oid;
       openOrderInspectorPinned(oid, true);
       renderOrdersTable();
+      showToast("Không thể thực hiện thao tác ở trạng thái hiện tại của lệnh.");
       return;
     }
     if (state.editingOrderId) commitInlineOrderEdit(true, true);
@@ -7186,21 +7324,25 @@
     renderOrdersTable();
   }
   $("exportOrdersBtn").onclick = () => showToast(state.selectedTableIds.size > 0 ? `Đã xuất ${state.selectedTableIds.size} lệnh đã chọn` : `Đã xuất ${getFilteredOrders().length} lệnh`);
+  // A new draft carries only its date and the office user who made it; the caller adds the file, or the values it copies.
+  function addDraft(extra) {
+    const no = Math.max(0, ...ORDERS.map((o) => Number(o.code.slice(-3)))) + 1;
+    const o = Object.assign({
+      id: `o${Date.now()}_${no}`, version: 0, customer: "", status: "draft", printer: "", material: "", widthMm: null, heightMm: null, qty: null, dimUnit: "mm", areaUnit: "m2",
+      finishes: [], performer: "", assignee: getUserProfile().name, received: TODAY, dueDate: "", dueTime: "", relPath: "", ds923: "Chờ tệp", ds918: "Chưa phát hành", zone: "office_lan", note: ""
+    }, extra, { code: `PW-2612-${String(no).padStart(3, "0")}`, updated: Date.now(), versions: [] });
+    ORDERS.unshift(o);
+    return o;
+  }
+  // The copy keeps the values and waits for its own file; it has no delivery date.
+  function duplicateAsDraft(o) {
+    const { customer, printer, material, widthMm, heightMm, qty, finishes, performer, received, note } = o;
+    addDraft({ customer, printer, material, widthMm, heightMm, qty, finishes: [...finishes], performer, received, note, events: [`Nhân bản nháp · ${getUserProfile().name}`] });
+  }
   $("newOrderBtn").onclick = () => {
     const picked = DROPZONE_FILES.filter((f) => state.dzSelectedIds.has(f.id));
     if (picked.length > 0) {
-      const createdIds = [];
-      picked.forEach((f, idx) => {
-        const id = `o${Date.now()}${idx}`;
-        createdIds.push(id);
-        ORDERS.unshift({
-          id, code: `PW-2612-0${ORDERS.length + 1}`, version: 0, customer: "Khách mới (Nhập file in)", status: "draft",
-          printer: "Taimes T5", material: "Bạt Hiflex 3.2m", widthMm: 2000, heightMm: 3000, qty: 1, dimUnit: "mm", areaUnit: "m2",
-          finishes: [], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: TODAY, dueDate: TODAY, dueTime: "05:00 PM",
-          updated: Date.now(), relPath: f.relPath, ds923: "Trong khay nhập", ds918: "Chưa phát hành", zone: "office_lan",
-          note: "", versions: [], events: ["Vừa tạo nháp từ khay nhập file in"]
-        });
-      });
+      const createdIds = picked.map((f) => addDraft({ relPath: f.relPath, ds923: "Trong khay nhập", events: ["Vừa tạo nháp từ khay nhập file in"] }).id);
       state.dzSelectedIds.clear();
       state.dzAnchorId = null;
       state.selectedTableIds = new Set(createdIds);
@@ -7210,17 +7352,11 @@
       renderAll();
       return;
     }
-    const id = `o${Date.now()}`;
-    ORDERS.unshift({
-      id, code: `PW-2612-0${ORDERS.length + 1}`, version: 0, customer: "", status: "draft",
-      printer: "Taimes T5", material: "Bạt Hiflex 3.2m", widthMm: 1000, heightMm: 1000, qty: 1, dimUnit: "mm", areaUnit: "m2",
-      finishes: [], performer: "Nguyễn Văn An", assignee: "Lê Thu Hà", received: TODAY, dueDate: TODAY, dueTime: "05:00 PM",
-      updated: Date.now(), relPath: `2026-12/PW-2612-0${ORDERS.length + 1}.tif`, ds923: "Chờ tệp", ds918: "Chưa phát hành", zone: "office_lan",
-      note: "", versions: [], events: ["Tạo nháp mới"]
-    });
+    const { id, code } = addDraft({ events: ["Tạo nháp mới"] });
     state.selectedTableIds = new Set([id]);
     state.lastAnchorId = id;
     selectOrderForInspector(id, true);
+    showToast(`Đã tạo lệnh nháp ${code}`);
     renderAll();
   };
 
@@ -7244,8 +7380,15 @@
 
   /* ---------- Tab 2: Calendar ---------- */
   const WEEKDAY_NAMES = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"];
+  const ofCalPrinter = (o) => !state.calFilterPrinter || o.printer === state.calFilterPrinter;
+  // The sample totals cover every printer; with one chosen, the day counts its own orders.
+  function dayMetrics(iso) {
+    if (!state.calFilterPrinter) return DAY_METRICS[iso];
+    const list = ORDERS.filter((o) => o.dueDate === iso && ofCalPrinter(o));
+    return list.length ? { orders: list.length, unprintedM2: list.filter((o) => o.status === "ready" || o.status === "sync").reduce((n, o) => n + computeAreaMm2(o.widthMm, o.heightMm, o.qty) / 1_000_000, 0) } : null;
+  }
   function getHeatClass(iso) {
-    const m = DAY_METRICS[iso];
+    const m = dayMetrics(iso);
     if (!m || m.unprintedM2 <= 0) return "";
     if (m.unprintedM2 >= 90) return "heat-4";
     if (m.unprintedM2 >= 30) return "heat-3";
@@ -7346,6 +7489,9 @@
   function renderCalendar() {
     $("calMonthLabel").textContent = `Tháng ${state.calMonth + 1}/${state.calYear}`;
     const isWeek = state.calMode === "week";
+    $("calPrinterChip").classList.toggle("hidden", !state.calFilterPrinter);
+    $("calPrinterChipText").textContent = `Đang lọc: ${state.calFilterPrinter}`;
+    $("calPrinterChip").setAttribute("aria-label", `Bỏ lọc máy in ${state.calFilterPrinter}`);
     if ($("calSearchWrap")) $("calSearchWrap").classList.toggle("hidden", !isWeek);
     if ($("calStatusFilters")) $("calStatusFilters").classList.toggle("hidden", !isWeek);
     $("calMonthView").classList.toggle("hidden", isWeek);
@@ -7363,7 +7509,7 @@
     for (let i = 0; i < startOffset; i++) cells += `<button class="cal-day empty" tabindex="-1"></button>`;
     for (let d = 1; d <= daysInMonth; d++) {
       const iso = `${state.calYear}-${String(state.calMonth + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-      const m = DAY_METRICS[iso];
+      const m = dayMetrics(iso);
       const tip = m ? `${formatDateVN(iso)}: ${m.orders} đơn · ${m.unprintedM2.toFixed(1)} m² chưa in` : `${formatDateVN(iso)}: Không có đơn`;
       const isSel = selDateSet.has(iso);
       cells += `<button class="cal-day ${getHeatClass(iso)} ${iso === TODAY ? "today" : ""} ${isSel ? "selected" : ""}" data-iso="${iso}" data-tip="${tip}" aria-selected="${isSel ? "true" : "false"}">${d}</button>`;
@@ -7375,19 +7521,20 @@
     let totalOrders = 0;
     let unprintedM2 = 0;
     selDates.forEach((iso) => {
-      const m = DAY_METRICS[iso];
+      const m = dayMetrics(iso);
       if (m) {
         totalOrders += m.orders;
         unprintedM2 += m.unprintedM2;
       } else {
-        const list = ORDERS.filter((o) => o.dueDate === iso);
+        const list = ORDERS.filter((o) => o.dueDate === iso && ofCalPrinter(o));
         totalOrders += list.length;
         unprintedM2 += list.filter((o) => o.status === "ready" || o.status === "sync")
           .reduce((s, o) => s + computeAreaMm2(o.widthMm, o.heightMm, o.qty) / 1_000_000, 0);
       }
     });
-    const doneCount = dayOrders.filter((o) => o.status === "done").length;
-    const pct = dayOrders.length ? Math.round((doneCount / dayOrders.length) * 100) : 0;
+    const counted = dayOrders.filter(ofCalPrinter);
+    const doneCount = counted.filter((o) => o.status === "done").length;
+    const pct = counted.length ? Math.round((doneCount / counted.length) * 100) : 0;
 
     const printerM2 = {};
     dayOrders.forEach((o) => {
@@ -7402,7 +7549,7 @@
           <div class="sum-stat-box"><div class="sum-stat-label">Chưa in</div><div class="sum-stat-val num">${unprintedM2.toFixed(1)} m²</div></div>
         </div>
         <div>
-          <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-muted);margin-bottom:4px;"><span>Tiến độ hoàn thành</span><span class="num">${pct}%</span></div>
+          <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-secondary);margin-bottom:4px;"><span>Tiến độ hoàn thành</span><span class="num">${pct}%</span></div>
           <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
         </div>
       </div>
@@ -7428,7 +7575,7 @@
       if (k === "area") return formatAreaNum(computeAreaMm2(o.widthMm, o.heightMm, o.qty));
       return "";
     };
-    const baseAgendaRows = dayOrders.filter((o) => !state.calFilterPrinter || o.printer === state.calFilterPrinter);
+    const baseAgendaRows = dayOrders.filter(ofCalPrinter);
     const agendaRows = applyColFiltersAndSort(baseAgendaRows, state.calAgendaColFilters, calAgendaVal);
 
     const aCols = state.calAgendaCols;
@@ -7461,7 +7608,7 @@
         }).join("")}
         <td class="gh-fill-spacer"></td>
       </tr>
-    `).join("") : `<tr><td colspan="${aCols.length + 1}" style="text-align:center;padding:24px 12px;color:var(--ink-muted);">${isMultiDates ? "Không có đơn phù hợp trong các ngày đã chọn." : "Không có đơn phù hợp trong ngày này."}</td></tr>`;
+    `).join("") : `<tr><td colspan="${aCols.length + 1}" style="text-align:center;padding:24px 12px;color:var(--ink-secondary);">${isMultiDates ? "Không có đơn phù hợp trong các ngày đã chọn." : "Không có đơn phù hợp trong ngày này."}</td></tr>`;
     renderCalendarBatchBar();
   }
 
@@ -7475,14 +7622,14 @@
       weekDates.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
     }
     const weekDateSet = new Set(weekDates);
-    renderCalStatusFilters(ORDERS.filter((o) => weekDateSet.has(o.dueDate)));
+    renderCalStatusFilters(ORDERS.filter((o) => weekDateSet.has(o.dueDate) && ofCalPrinter(o)));
     let html = "";
     for (let i = 0; i < 7; i++) {
       const iso = weekDates[i];
       const items = ORDERS.filter((o) => {
         if (o.dueDate !== iso) return false;
         if (state.calFilterStatus && o.status !== state.calFilterStatus) return false;
-        if (state.calFilterPrinter && o.printer !== state.calFilterPrinter) return false;
+        if (!ofCalPrinter(o)) return false;
         if (q && !stripAccents(`${o.code} ${o.customer} ${o.material} ${o.printer} ${o.performer} ${STATUS_META[o.status].label}`).includes(q)) return false;
         return true;
       });
@@ -7690,6 +7837,13 @@
     state.calFilterStatus = state.calFilterStatus === st.dataset.calSt ? null : st.dataset.calSt;
     renderCalendar();
   });
+  function clearCalPrinter() {
+    state.calFilterPrinter = null;
+    renderCalendar();
+    $("calMonthBtn").focus(); // the chip is gone
+  }
+  $("calPrinterChip").onclick = clearCalPrinter;
+  $("calPrinterChip").onkeydown = (e) => { if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); clearCalPrinter(); } };
   $("calDaySummary").addEventListener("click", (e) => {
     const pr = e.target.closest("[data-cal-pr]");
     if (pr) { state.calFilterPrinter = state.calFilterPrinter === pr.dataset.calPr ? null : pr.dataset.calPr; renderCalendar(); }
@@ -7828,7 +7982,7 @@
           `;
         }).join("");
       }
-      if (!colOrders.length) bodyHtml = `<div style="padding:20px 8px;text-align:center;color:var(--ink-muted);font-size:12px;">Không có lệnh phù hợp.</div>`;
+      if (!colOrders.length) bodyHtml = `<div style="padding:20px 8px;text-align:center;color:var(--ink-secondary);font-size:12px;">Không có lệnh phù hợp.</div>`;
 
       return `
         <div class="kanban-col" data-col="${col.key}">
@@ -7872,6 +8026,40 @@
     };
   }
 
+  function kanbanModeOf(id) { return state.kanbanCardModes[id] || state.kanbanCardMode; }
+  function kanbanNextMode(mode) { return { full: "compact", compact: "header", header: "full" }[mode]; }
+  function kanbanModeTip(id) {
+    const o = ORDERS.find((x) => x.id === id);
+    return `Chuyển sang kiểu ${{ full: "Đầy đủ", compact: "Gọn", header: "Tiêu đề" }[kanbanNextMode(kanbanModeOf(id))]}: ${o.code}`;
+  }
+  // The kind is an attribute of the card, so changing it redraws nothing: the scroll position and the focus stay.
+  function syncKanbanCardModes() {
+    document.querySelectorAll("#kanbanCardModeSeg [data-card-mode]").forEach((b) => {
+      const on = b.dataset.cardMode === state.kanbanCardMode;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", String(on));
+      b.tabIndex = on ? 0 : -1;
+    });
+    document.querySelectorAll("#kanbanBoard .k-card").forEach((c) => {
+      const btn = c.querySelector(".mode-btn"), tip = kanbanModeTip(c.dataset.oid);
+      c.dataset.mode = kanbanModeOf(c.dataset.oid);
+      btn.setAttribute("data-tip", tip);
+      btn.setAttribute("aria-label", tip);
+    });
+  }
+  function setKanbanCardMode(mode) {
+    const kept = [...document.querySelectorAll("#kanbanBoard .kanban-col-body")].map((box) => {
+      const top = box.getBoundingClientRect().top;
+      const card = [...box.querySelectorAll(".k-card")].find((c) => c.getBoundingClientRect().bottom > top);
+      return { box, card, y: card && Math.max(top, card.getBoundingClientRect().top) };
+    });
+    state.kanbanCardMode = mode;
+    state.kanbanCardModes = {};
+    syncKanbanCardModes();
+    kept.forEach(({ box, card, y }) => { if (card && box.scrollTop) box.scrollTop += card.getBoundingClientRect().top - y; });
+    scheduleSaveUserLayout();
+  }
+
   function renderKanbanCard(o, col, isBulk) {
     const sel = state.kanbanSelectedIds.has(o.id) || state.selectedOrderId === o.id;
     const pinned = state.kanbanPinned.includes(o.id);
@@ -7888,13 +8076,19 @@
       </div>
     ` : "";
     return `
-      <div class="k-card ${sel ? "selected" : ""}" data-oid="${o.id}" data-col="${col.key}" data-pinned="${pinned ? "1" : "0"}" draggable="${col.draggable || pinned}">
+      <div class="k-card ${sel ? "selected" : ""}" data-oid="${o.id}" data-col="${col.key}" data-pinned="${pinned ? "1" : "0"}" data-mode="${kanbanModeOf(o.id)}" draggable="${col.draggable || pinned}">
         <div class="k-card-header ${isOverdue(o) ? "overdue" : ""}">
-          <span class="k-card-due-text num">${dueText || "Chưa đặt hạn"}</span>
-          <div class="k-card-header-right">
+          <div class="k-card-lead">
+            <span class="k-card-due-text num">${dueText || "Chưa đặt hạn"}</span>
             <span class="k-card-area num">${areaText}</span>
+            <span class="k-card-name">${esc(o.customer)}</span>
+          </div>
+          <div class="k-card-header-right">
             <button class="pin-btn ${pinned ? "pinned" : ""}" data-pin="${o.id}" data-tip="${pinned ? "Bỏ ghim" : "Ghim lên đầu"}">
               <svg width="12" height="12" viewBox="0 0 16 16" fill="${pinned ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.5"><path d="M5.5 2.5h5l-.8 4.2 2 2v1.3H8.6V14l-.6.8-.6-.8V10H4.3V8.7l2-2-.8-4.2z"/></svg>
+            </button>
+            <button type="button" class="mode-btn" data-card-step="${o.id}" data-tip="${esc(kanbanModeTip(o.id))}" aria-label="${esc(kanbanModeTip(o.id))}">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
             </button>
           </div>
         </div>
@@ -7935,6 +8129,16 @@
     if (colEl) { state.kanbanCollapsed.delete(colEl.dataset.col); renderKanban(); scheduleSaveUserLayout(); return; }
     const colBtn = e.target.closest("[data-collapse]");
     if (colBtn) { state.kanbanCollapsed.add(colBtn.dataset.collapse); renderKanban(); scheduleSaveUserLayout(); return; }
+    const modeBtn = e.target.closest("[data-card-step]");
+    if (modeBtn) {
+      e.stopPropagation();
+      const id = modeBtn.dataset.cardStep, next = kanbanNextMode(kanbanModeOf(id));
+      delete state.kanbanCardModes[id];
+      if (next !== state.kanbanCardMode) state.kanbanCardModes[id] = next;
+      syncKanbanCardModes();
+      scheduleSaveUserLayout();
+      return;
+    }
     const pinBtn = e.target.closest("[data-pin]");
     if (pinBtn) {
       e.stopPropagation();
@@ -8118,10 +8322,51 @@
       scheduleSaveUserLayout();
     });
   };
+  $("kanbanCardModeSeg").addEventListener("click", (e) => { const b = e.target.closest("[data-card-mode]"); if (b) setKanbanCardMode(b.dataset.cardMode); });
+  $("kanbanCardModeSeg").addEventListener("keydown", (e) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const all = [...e.currentTarget.children];
+    const b = all[(all.indexOf(e.target) + step + all.length) % all.length];
+    b.focus();
+    setKanbanCardMode(b.dataset.cardMode);
+  });
   $("kanbanSearch").oninput = (e) => { state.kanbanQuery = e.target.value; $("kanbanSearchClear").classList.toggle("hidden", !state.kanbanQuery); renderKanban(); };
   $("kanbanSearchClear").onclick = () => { state.kanbanQuery = ""; $("kanbanSearch").value = ""; $("kanbanSearchClear").classList.add("hidden"); renderKanban(); };
 
   /* ---------- Tab 4: Reports & Monthly Packaging ---------- */
+  function areaStats(rows, key) {
+    const sums = new Map();
+    rows.forEach((o) => {
+      const name = String(o[key] || "").trim() || "-";
+      const b = sums.get(name) || { name, mm2: 0, orders: 0 };
+      b.mm2 += computeAreaMm2(o.widthMm, o.heightMm, o.qty);
+      b.orders += 1;
+      sums.set(name, b);
+    });
+    return [...sums.values()].sort((a, b) => b.mm2 - a.mm2);
+  }
+  function renderRepCharts() {
+    const open = state.panelLayout.repChartsOpen;
+    const btn = $("toggleRepChartsBtn");
+    btn.classList.toggle("active", open);
+    btn.setAttribute("aria-expanded", String(open));
+    btn.dataset.tip = open ? "Ẩn biểu đồ sản lượng" : "Hiện biểu đồ sản lượng";
+    $("repChartsStrip").classList.toggle("hidden", !open);
+    const done = open ? ORDERS.filter((o) => o.status === "done") : [];
+    $("repChartsStrip").innerHTML = !open ? "" : [["Sản lượng m² theo nhân viên in", "performer", ""], ["Sản lượng m² theo máy in", "printer", " is-printer"]].map(([title, key, cls]) => {
+      const stats = areaStats(done, key);
+      const rows = stats.map((b) => `<div class="rep-chart-row"><span class="rep-chart-name" title="${esc(b.name)}">${esc(b.name)}</span><div class="rep-chart-track"><div class="rep-chart-fill${cls}" style="width:${Math.max(2, Math.round((b.mm2 / (stats[0].mm2 || 1)) * 100))}%;"></div></div><span class="rep-chart-val num">${formatArea(b.mm2)} · ${b.orders} đơn</span></div>`).join("");
+      return `<div class="rep-chart-card"><div class="rep-chart-title">${title}</div>${rows ? `<div class="rep-chart-list">${rows}</div>` : `<div class="rep-chart-empty">Chưa có lệnh hoàn thành trong kỳ này để vẽ biểu đồ.</div>`}</div>`;
+    }).join("");
+  }
+  $("toggleRepChartsBtn").onclick = () => {
+    state.panelLayout.repChartsOpen = !state.panelLayout.repChartsOpen;
+    renderRepCharts();
+    scheduleSaveUserLayout();
+  };
+
   function renderReports() {
     renderArchTabsBar();
     const isArch = state.repSub === "archive";
@@ -8142,6 +8387,7 @@
       <div class="kpi-box"><div class="kpi-lbl">Bản chốt mới nhất</div><div class="kpi-val">${MONTHLY_REPORTS[0].rev}</div></div>
       <div class="kpi-box"><div class="kpi-lbl">Đối soát</div><div class="kpi-val" style="color:var(--success);">Khớp hoàn toàn</div></div>
     `;
+    renderRepCharts();
 
     const snapVal = (r, k) => k === "rev" ? r.rev : k === "createdAt" ? r.createdAt : k === "by" ? r.by : k === "orders" ? String(r.orders) : k === "area" ? formatAreaNum(r.areaM2 * 1_000_000) : r.div;
     const filteredSnaps = applyColFiltersAndSort(MONTHLY_REPORTS, state.repSnapColFilters, snapVal);
@@ -8164,7 +8410,7 @@
       if (c.key === "orders") return `<td class="align-right num">${r.orders}</td>`;
       if (c.key === "area") return `<td class="align-right num">${formatAreaNum(r.areaM2 * 1_000_000)}</td>`;
       return `<td><span class="badge ${r.tone === "done" ? "badge-done" : "badge-sync"}"><span class="badge-dot"></span><span>${r.div}</span></span></td>`;
-    }).join("")}<td class="gh-fill-spacer"></td></tr>`).join("") : `<tr><td colspan="${state.repSnapCols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-muted);">Không có bản chốt phù hợp.</td></tr>`;
+    }).join("")}<td class="gh-fill-spacer"></td></tr>`).join("") : `<tr><td colspan="${state.repSnapCols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-secondary);">Không có bản chốt phù hợp.</td></tr>`;
 
     renderOrdersQueryTable(ORDERS_VIEWS.repItems);
     setIconBadge("repExportIcoWrap", "repExportBadge", state.repItemSelectedIds.size);
@@ -8328,7 +8574,7 @@
         if (c.key === "area") return `<td class="align-right num">${formatAreaNum(a.areaM2 * 1_000_000)}</td>`;
         return `<td><span class="badge badge-done"><span class="badge-dot"></span><span>${a.sha}</span></span></td>`;
       }).join("")}<td class="gh-fill-spacer"></td></tr>
-    `).join("") : `<tr><td colspan="${lCols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-muted);">Không có gói lưu trữ phù hợp.</td></tr>`;
+    `).join("") : `<tr><td colspan="${lCols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-secondary);">Không có gói lưu trữ phù hợp.</td></tr>`;
 
     const archBatchEl = $("archBatchActions");
     if (archBatchEl) {
@@ -8432,6 +8678,20 @@
       switchArchiveTab(val === "list" ? null : val);
     });
   }
+  $("repAutoClose").onclick = () => {
+    const set = (on) => $("repAutoClose").setAttribute("aria-checked", String(on));
+    if ($("repAutoClose").getAttribute("aria-checked") === "true") { set(false); return; }
+    requestConfirm({
+      host: "reports",
+      actionKey: "auto_close",
+      message: "Bật tự chốt hằng tháng? 23:59 ngày 1, máy chủ chốt tháng trước; nếu tháng trước chưa có bản chốt đầy đủ thì chốt ngay. Tháng đã chốt chỉ Quản lý sửa được giờ hoàn thành.",
+      okLabel: "Bật",
+      danger: false,
+      requireReason: false,
+      allowSuppress: false,
+      onConfirm: () => set(true)
+    });
+  };
   $("repFinalizeBtn").onclick = () => {
     requestConfirm({
       host: "reports",
@@ -8567,9 +8827,9 @@
             <button type="button" class="pop-item ${isAct ? "active" : ""}" data-arch-preset="${p.k}">
               <span style="display:flex;flex-direction:column;gap:1px;">
                 <span>${esc(p.l)}</span>
-                <span style="font-size:11px;font-weight:400;color:var(--ink-muted);">${esc(p.desc)}</span>
+                <span style="font-size:11px;font-weight:400;color:var(--ink-secondary);">${esc(p.desc)}</span>
               </span>
-              <span class="num" style="font-size:11.5px;color:var(--ink-muted);">${esc(rightText)}</span>
+              <span class="num" style="font-size:11.5px;color:var(--ink-secondary);">${esc(rightText)}</span>
             </button>
           `;
         }).join("")}
@@ -8651,7 +8911,7 @@
         <div class="cf-wrap" style="width:356px;">
           <div class="pop-title" style="padding:0 2px 5px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border-hairline);margin-bottom:4px;">
             <span style="font-size:12px;font-weight:600;color:var(--ink-primary);">Vật liệu tương thích</span>
-            <span class="mono" style="font-size:11px;color:var(--focus-blue);font-weight:600;">${esc(printer.name)}</span>
+            <span class="mono" style="font-size:11px;color:var(--blue-text);font-weight:600;">${esc(printer.name)}</span>
           </div>
           <input type="text" class="cf-input" id="pcSearch" value="${esc(searchQ)}" placeholder="Tìm vật liệu..." />
           <label class="cf-val-row" style="font-size:11.5px;color:var(--ink-secondary);">
@@ -8664,7 +8924,7 @@
               if (editingMatId === m.id && canEdit) {
                 return `<div class="cf-val-row" style="gap:4px;"><input type="text" class="cf-input" id="pcRenameInp" value="${esc(m.name)}" style="height:24px;flex:1;" /><button type="button" class="btn btn-primary" id="pcRenameSave" style="height:24px;padding:0 8px;font-size:11px;">Lưu</button></div>`;
               }
-              const inactiveMark = !m.active ? ` <span style="color:var(--ink-muted);font-size:11px;">(Ngừng dùng)</span>` : "";
+              const inactiveMark = !m.active ? ` <span style="color:var(--ink-secondary);font-size:11px;">(Ngừng dùng)</span>` : "";
               const rowActs = canEdit ? `
                 <span style="display:inline-flex;align-items:center;gap:2px;flex-shrink:0;">
                   <button type="button" class="btn-icon" data-pc-edit="${m.id}" style="width:22px;height:22px;" title="Đổi tên">${pencilIco}</button>
@@ -8672,7 +8932,7 @@
                 </span>
               ` : "";
               return `<div class="cf-val-row" style="justify-content:space-between;gap:6px;"><label style="display:flex;align-items:center;gap:6px;flex:1;min-width:0;cursor:pointer;"><input type="checkbox" data-pc-chk="${m.id}" ${chk ? "checked" : ""} ${!canEdit ? "disabled" : ""} /><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.name)}${inactiveMark}</span></label>${rowActs}</div>`;
-            }).join("") || `<div style="padding:8px;font-size:12px;color:var(--ink-muted);">Không tìm thấy vật liệu.</div>`}
+            }).join("") || `<div style="padding:8px;font-size:12px;color:var(--ink-secondary);">Không tìm thấy vật liệu.</div>`}
           </div>
           ${canEdit ? `
             <div style="display:flex;gap:4px;margin-top:2px;">
@@ -8815,7 +9075,7 @@
           }).join("")}<td class="gh-fill-spacer"></td>
         </tr>
       `;
-    }).join("") : `<tr><td colspan="${cols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-muted);">Không có máy in phù hợp.</td></tr>`) + newPrRowHtml;
+    }).join("") : `<tr><td colspan="${cols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-secondary);">Không có máy in phù hợp.</td></tr>`) + newPrRowHtml;
 
     const selPr = state.prSelectedIds.size;
     $("prBatchBar").classList.toggle("hidden", !canEdit || selPr < 1);
@@ -8852,7 +9112,7 @@
           <td class="gh-fill-spacer"></td>
         </tr>
       `;
-    }).join("") : `<tr><td colspan="${cols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-muted);">Không có gia công phù hợp.</td></tr>`) + newPpRowHtml;
+    }).join("") : `<tr><td colspan="${cols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-secondary);">Không có gia công phù hợp.</td></tr>`) + newPpRowHtml;
 
     const selPp = state.ppSelectedIds.size;
     $("ppBatchBar").classList.toggle("hidden", !canEdit || selPp < 1);
@@ -8876,7 +9136,7 @@
       adSaveBar.classList.toggle("hidden", !showAdBar);
       if (showAdBar) {
         adSaveBar.innerHTML = `
-          <span style="font-size:12px;color:var(--ink-secondary);">Chưa lưu <code class="mono">role-mapping.json</code> — lưu sẽ thu hồi phiên đang mở.</span>
+          <span style="font-size:12px;color:var(--ink-secondary);">Chưa lưu <code class="mono">role-mapping.json</code>. Chỉ người bị đổi quyền phải đăng nhập lại.</span>
           <div class="toolbar-group">
             <button type="button" class="btn" id="adDiscardBtn">Hoàn tác</button>
             <button type="button" class="btn btn-primary" id="adSaveBtn">Lưu ánh xạ AD</button>
@@ -8891,21 +9151,26 @@
         $("adSaveBtn").onclick = () => {
           const mgrCount = AD_ROLE_MAPPINGS.filter((x) => x.role === "manager").length;
           if (mgrCount < 1) { showToast("Phải giữ ít nhất 1 Quản lý sản xuất trong ánh xạ AD"); return; }
+          // Sessions carry no SID here: a changed entry stands for everyone of its old role.
+          const lacks = (list, x) => !list.some((y) => y.sid === x.sid && y.kind === x.kind && y.role === x.role);
+          const lost = AD_ROLE_MAPPINGS_SAVED.filter((x) => lacks(AD_ROLE_MAPPINGS, x)).map((x) => x.role);
+          const rights = lost.length > 0 || AD_ROLE_MAPPINGS.some((x) => lacks(AD_ROLE_MAPPINGS_SAVED, x));
           requestConfirm({
             host: "catalog",
             actionKey: "save_ad_mapping",
-            message: "Lưu role-mapping.json và thu hồi các phiên khác?",
-            danger: true,
+            message: rights ? "Lưu ánh xạ AD và đổi quyền? Chỉ người bị đổi quyền phải đăng nhập lại, kể cả ở xưởng, nên lưu ngoài ca in. Người vừa chuyển nhóm trong AD giữ quyền cũ tới lần đăng nhập sau; cần đổi ngay thì dùng Thu hồi phiên ở mục Phiên hệ thống." : "Lưu cập nhật tên hiển thị cho ánh xạ AD? Các phiên hiện tại vẫn được giữ nguyên.",
+            danger: rights,
             requireReason: false,
             allowSuppress: false,
             onConfirm: () => {
               AD_ROLE_MAPPINGS_SAVED = JSON.parse(JSON.stringify(AD_ROLE_MAPPINGS));
               state.adMappingDirty = false;
-              for (let i = SYSTEM_SESSIONS.length - 1; i >= 0; i--) {
-                if (!SYSTEM_SESSIONS[i].current) SYSTEM_SESSIONS.splice(i, 1);
+              const open = SYSTEM_SESSIONS.length;
+              for (let i = open - 1; i >= 0; i--) {
+                if (!SYSTEM_SESSIONS[i].current && lost.includes(SYSTEM_SESSIONS[i].role)) SYSTEM_SESSIONS.splice(i, 1);
               }
               renderCatalog();
-              showToast("Đã lưu role-mapping.json và thu hồi phiên cũ");
+              showToast(rights ? `Đã lưu ánh xạ AD và đổi quyền. Số phiên đã đăng xuất: ${open - SYSTEM_SESSIONS.length}.` : "Đã lưu tên hiển thị ánh xạ AD (không cần đăng nhập lại).");
             }
           });
         };
@@ -8943,7 +9208,7 @@
             return `<td class="num cell-muted">${esc(s.expires)}</td>`;
           }).join("")}<td class="gh-fill-spacer"></td>
         </tr>
-      `).join("") : `<tr><td colspan="${cols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-muted);">Không có phiên hoạt động phù hợp.</td></tr>`;
+      `).join("") : `<tr><td colspan="${cols.length + 1}" style="text-align:center;padding:24px;color:var(--ink-secondary);">Không có phiên hoạt động phù hợp.</td></tr>`;
       const selSes = state.catSelectedIds.size;
       const revocableCount = SYSTEM_SESSIONS.filter((s) => state.catSelectedIds.has(s.id) && !s.current).length;
       $("catBatchBar").classList.toggle("hidden", selSes < 1);
@@ -9257,6 +9522,7 @@
     state.selectedOrderId = oid;
     state.panelDraft = JSON.parse(JSON.stringify(o));
     state.panelDirty = false;
+    state.panelToPublish = false;
     clearConfirmHost();
     renderInspector();
   }
@@ -9295,7 +9561,7 @@
     }
     if (o.status === "done") {
       return {
-        canEdit: isOffice, editReason: isCoord,
+        canEdit: false, canEditDoneAt: isOffice, editReason: isCoord, // reopen first; only the completion time stays editable
         canPublish: false, canComplete: false,
         canReopen: isOffice, reopenReason: isCoord,
         canCancel: isOffice, cancelReason: isCoord,
@@ -9307,7 +9573,7 @@
     return {
       canEdit: false, editReason: false,
       canPublish: false, canComplete: false, canReopen: false, canCancel: false,
-      canSoftDelete: isOffice, delReason: isCoord && o.version > 0,
+      canSoftDelete: isOffice, delReason: isCoord,
       canReplaceFile: false
     };
   }
@@ -9349,13 +9615,15 @@
 
     const o = state.panelDraft;
     if (!o) {
-      hdrTitle.innerHTML = `<span class="rp-code" style="color:var(--ink-muted);">Chi tiết lệnh</span>`;
-      body.innerHTML = `<div style="padding:32px 16px;text-align:center;color:var(--ink-muted);">Chọn một lệnh để xem chi tiết.</div>`;
+      hdrTitle.innerHTML = `<span class="rp-code" style="color:var(--ink-secondary);">Chi tiết lệnh</span>`;
+      body.innerHTML = `<div style="padding:32px 16px;text-align:center;color:var(--ink-secondary);">Chọn một lệnh để xem chi tiết.</div>`;
       return;
     }
 
     const perms = getAllowedOrderActions(o, state.role);
-    const ro = !perms.canEdit; // STRICT READ-ONLY in Workshop AND Cancelled!
+    const ro = !perms.canEdit; // STRICT READ-ONLY in Workshop, Cancelled AND Done!
+    const missing = state.panelToPublish && o.status === "draft" ? missingToPublish(o) : [];
+    const need = (label) => missing.includes(label) ? `<div class="prop-error">Cần có ${label} trước khi phát hành.</div>` : "";
     const isKanbanReady = state.tab === "kanban" && o.status === "ready";
     const areaMm2 = computeAreaMm2(o.widthMm, o.heightMm, o.qty);
     const printerObj = PRINTERS.find((p) => p.name === o.printer);
@@ -9369,7 +9637,7 @@
       ${badgeHtml(o.status)}
     `;
 
-    const ext = (o.relPath || "").split(".").pop().toUpperCase() || "TIF";
+    const ext = (o.relPath || "").split(".").pop().toUpperCase();
     const pathStr = uncPath(o);
     const showOpenFileBtn = !isKanbanReady; // Zero duplicate with Kanban Sẵn sàng in card!
     const dispW = formatDimVal(o.widthMm);
@@ -9382,7 +9650,7 @@
     const histCnt = (o.versions ? o.versions.length : 0) + (o.events ? o.events.length : 0);
     const fileBlockHtml = `
       <div class="rp-file-block">
-        <div class="rp-preview-box" id="rpPreviewBox" data-tip="Mở tệp (${esc(ext)})">
+        <div class="rp-preview-box" id="rpPreviewBox" data-tip="${ext ? `Mở tệp (${esc(ext)})` : "Chờ tệp"}">
           <svg width="100%" height="100%" viewBox="0 0 320 152" preserveAspectRatio="xMidYMid meet" style="display:block;">
             <rect x="0" y="0" width="320" height="152" fill="var(--bg-subtle)" />
             <g transform="translate(${((320 - artW) / 2).toFixed(1)}, ${((152 - artH) / 2).toFixed(1)})">
@@ -9390,20 +9658,21 @@
               <rect x="6" y="6" width="${(artW - 12).toFixed(1)}" height="${Math.max(18, artH - 12).toFixed(1)}" rx="2" fill="var(--sel-bg)" stroke="var(--focus-blue)" stroke-opacity="0.35" stroke-dasharray="3 2" />
               <path d="M-6 0h5M0 -6v5 M${(artW + 1).toFixed(1)} 0h5M${artW.toFixed(1)} -6v5 M-6 ${artH.toFixed(1)}h5M0 ${(artH + 1).toFixed(1)}v5 M${(artW + 1).toFixed(1)} ${artH.toFixed(1)}h5M${artW.toFixed(1)} ${(artH + 1).toFixed(1)}v5" stroke="var(--ink-muted)" stroke-width="1" />
               <text x="${(artW / 2).toFixed(1)}" y="${(artH / 2 - 4).toFixed(1)}" text-anchor="middle" fill="var(--ink-primary)" font-size="12" font-weight="650">${esc(o.customer || o.code).slice(0, 24)}</text>
-              <text x="${(artW / 2).toFixed(1)}" y="${(artH / 2 + 14).toFixed(1)}" text-anchor="middle" fill="var(--ink-secondary)" font-size="11" font-family="var(--font-mono)">${dispW} × ${dispH} ${state.displayDimUnit} · SL ${o.qty}</text>
+              <text x="${(artW / 2).toFixed(1)}" y="${(artH / 2 + 14).toFixed(1)}" text-anchor="middle" fill="var(--ink-secondary)" font-size="11" font-family="var(--font-mono)">${o.widthMm && o.heightMm ? `${dispW} × ${dispH} ${state.displayDimUnit} · SL ${o.qty || ""}` : ""}</text>
             </g>
           </svg>
-          <span class="mono" style="position:absolute;top:8px;right:8px;padding:2px 6px;border-radius:4px;background:var(--bg-canvas);border:1px solid var(--border-hairline);font-size:10.5px;font-weight:700;color:var(--brand-navy);">${esc(ext)}</span>
+          ${ext ? `<span class="mono" style="position:absolute;top:8px;right:8px;padding:2px 6px;border-radius:4px;background:var(--bg-canvas);border:1px solid var(--border-hairline);font-size:10.5px;font-weight:700;color:var(--navy-text);">${esc(ext)}</span>` : ""}
         </div>
         <div class="rp-sync-row">
           <span class="badge ${o.ds923 === "Có tệp" ? "badge-done" : "badge-draft"}"><span class="badge-dot"></span><span>DS923+: ${esc(o.ds923)}</span></span>
           <span class="badge ${o.ds918 === "Đã đồng bộ" ? "badge-done" : "badge-sync"}"><span class="badge-dot"></span><span>DS918+: ${esc(o.ds918)}</span></span>
         </div>
         <div class="rp-file-row">
-          ${ro ? `<span class="rp-path-input" style="display:block;line-height:28px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(pathStr)}">${esc(pathStr)}</span>` : `<input class="rp-path-input" id="rpPathInput" type="text" value="${esc(pathStr)}" title="${esc(pathStr)}" ${o.status !== "draft" ? "readonly" : ""} />`}
-          ${showOpenFileBtn ? `<button class="btn adaptive-btn w-open-file" id="rpOpenFileBtn" data-tip="Mở tệp"><span class="btn-ico">${ICON_OPEN}</span><span class="btn-txt">Mở tệp</span></button>` : ""}
+          ${ro ? `<span class="rp-path-input" style="display:block;line-height:28px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(pathStr)}">${esc(pathStr)}</span>` : `<input class="rp-path-input" id="rpPathInput" type="text" aria-label="Đường dẫn tệp" value="${esc(pathStr)}" title="${esc(pathStr)}" ${o.status !== "draft" ? "readonly" : ""} />`}
+          ${showOpenFileBtn ? `<button class="btn adaptive-btn w-open-file" id="rpOpenFileBtn" data-tip="Mở tệp" ${o.relPath ? "" : "disabled"}><span class="btn-ico">${ICON_OPEN}</span><span class="btn-txt">Mở tệp</span></button>` : ""}
           ${perms.canReplaceFile ? `<button class="btn-icon" id="rpReplaceFileBtn" data-tip="Thay tệp"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 10V3M5 5.5L8 2.5l3 3M2.5 11.5v2h11v-2"/></svg></button>` : ""}
         </div>
+        ${missing.includes("Tệp in") ? `<div class="prop-error" style="padding-left:0;">Cần gắn tệp in trước khi phát hành.</div>` : ""}
       </div>
     `;
     const tabsBarHtml = `
@@ -9445,8 +9714,9 @@
         <div class="rp-body">
           <div class="rp-hero-row">
             ${ro ? `<span style="font-size:15px;font-weight:650;">${esc(o.customer)}</span>` : `<input class="rp-hero-cust" id="rpCustInput" type="text" value="${esc(o.customer)}" placeholder="Tên khách hàng..." />`}
-            <span class="num" id="rpAreaReadout" style="font-size:15px;font-weight:700;color:var(--brand-navy);white-space:nowrap;">${formatArea(areaMm2)}</span>
+            <span class="num" id="rpAreaReadout" style="font-size:15px;font-weight:700;color:var(--navy-text);white-space:nowrap;">${formatArea(areaMm2)}</span>
           </div>
+          ${need("Khách hàng")}
 
           <div class="prop-row">
             <span class="prop-label">Giao dự kiến</span>
@@ -9455,12 +9725,12 @@
           ${dueErr ? `<div class="prop-error">${dueErr}</div>` : ""}
           <div class="prop-row">
             <span class="prop-label">Ngày nhận</span>
-            <span class="prop-val-static num" style="color:var(--ink-muted);">${formatDateVN(o.received)}</span>
+            ${ro ? `<span class="prop-val-static num" style="color:var(--ink-secondary);">${formatDateVN(o.received)}</span>` : `<button class="prop-val-btn num" id="rpReceivedBtn"><span>${formatDateVN(o.received)}</span>${ICON_CHEVRON}</button>`}
           </div>
           ${o.status === "done" ? `
           <div class="prop-row">
             <span class="prop-label">Hoàn thành</span>
-            ${ro ? `<span class="prop-val-static num">${esc(o.doneAt || "02/12/2026 09:30 AM")}</span>` : `<input class="prop-val-input num" id="rpDoneAtInput" type="text" value="${esc(o.doneAt || "02/12/2026 09:30 AM")}" />`}
+            ${!perms.canEditDoneAt ? `<span class="prop-val-static num">${esc(o.doneAt || "02/12/2026 09:30 AM")}</span>` : `<input class="prop-val-input num" id="rpDoneAtInput" type="text" value="${esc(o.doneAt || "02/12/2026 09:30 AM")}" />`}
           </div>` : ""}
 
           <div class="rp-section-sep"></div>
@@ -9469,29 +9739,33 @@
             <span class="prop-label">Máy in</span>
             ${ro ? `<span class="prop-val-static">${esc(o.printer)}</span>` : `<button class="prop-val-btn" id="rpPrinterBtn" data-pop-trigger="1"><span>${esc(o.printer)}</span>${ICON_CHEVRON}</button>`}
           </div>
+          ${need("Máy in")}
           <div class="prop-row">
             <span class="prop-label">Vật liệu in</span>
             ${ro ? `<span class="prop-val-static">${esc(o.material)}</span>` : `<button class="prop-val-btn" id="rpMaterialBtn" data-pop-trigger="1"><span>${esc(o.material)}</span>${ICON_CHEVRON}</button>`}
           </div>
+          ${need("Vật liệu in") || (!ro && materialEmptied(o) ? `<div class="prop-error">${whyEmptied(savedMaterial(o))}</div>` : state.panelToPublish && materialRefused(o) ? `<div class="prop-error">${whyEmptied(o.material)}</div>` : "")}
           <div class="prop-row prop-row-stack">
             <span class="prop-label">Kích thước &amp; SL</span>
             ${ro ? `<span class="prop-val-static num">${dispW} × ${dispH} ${state.displayDimUnit} · SL ${o.qty}</span>` : `
               <div class="dim-grid">
-                <input class="dim-input num" id="rpWInput" type="number" step="any" value="${dispW}" />
-                <input class="dim-input num" id="rpHInput" type="number" step="any" value="${dispH}" />
+                <input class="dim-input num" id="rpWInput" type="number" step="any" aria-label="Rộng" value="${o.widthMm ? dispW : ""}" />
+                <input class="dim-input num" id="rpHInput" type="number" step="any" aria-label="Dài" value="${o.heightMm ? dispH : ""}" />
                 <span class="dim-unit-static num">${state.displayDimUnit}</span>
-                <input class="dim-input num" id="rpQtyInput" type="number" value="${o.qty}" />
+                <input class="dim-input num" id="rpQtyInput" type="number" aria-label="Số lượng" value="${o.qty || ""}" />
               </div>
             `}
           </div>
           ${widthErr ? `<div class="prop-error">${widthErr}</div>` : ""}
+          ${need("Kích thước")}
+          ${need("Số lượng")}
           <div class="prop-row" style="align-items:start;">
             <span class="prop-label" style="padding-top:4px;">Gia công</span>
             <div class="pp-chips" id="rpFinishes">
               ${FINISHES.filter((f) => !ro || o.finishes.includes(f.name)).map((f) => {
                 const on = o.finishes.includes(f.name);
                 return `<button type="button" class="pp-chip ${on ? "active" : ""} ${ro ? "ro" : ""}" data-pp="${esc(f.name)}" ${ro ? "disabled" : ""}>${esc(f.name)}</button>`;
-              }).join("") || `<span class="prop-val-static" style="color:var(--ink-muted);">Không có</span>`}
+              }).join("") || `<span class="prop-val-static" style="color:var(--ink-secondary);">Không có</span>`}
             </div>
           </div>
 
@@ -9501,9 +9775,10 @@
             <span class="prop-label">Thợ in</span>
             ${ro ? `<span class="prop-val-static">${esc(o.performer)}</span>` : `<button class="prop-val-btn" id="rpPerformerBtn" data-pop-trigger="1"><span>${esc(o.performer)}</span>${ICON_CHEVRON}</button>`}
           </div>
+          ${need("Thợ in")}
           <div class="prop-row">
             <span class="prop-label">Phụ trách</span>
-            <span class="prop-val-static" style="color:var(--ink-muted);">${esc(o.assignee)}</span>
+            <span class="prop-val-static" style="color:var(--ink-secondary);">${esc(o.assignee)}</span>
           </div>
           ${state.role === "manager" ? `<div class="prop-row"><span class="prop-label">Nguồn thao tác</span><span class="prop-val-static" style="font-size:12px;color:var(--ink-secondary);">${esc(ZONE_LABEL[o.zone] || o.zone)}</span></div>` : ""}
           <div class="prop-row" style="align-items:start;">
@@ -9558,12 +9833,13 @@
       }
     };
 
-    if (!ro && $("rpPathInput") && !$("rpPathInput").readOnly) $("rpPathInput").oninput = (e) => { o.relPath = e.target.value; state.panelDirty = true; renderInspectorFooter(o, widthErr, dueErr, isKanbanReady, perms); };
+    if (!ro && $("rpPathInput") && !$("rpPathInput").readOnly) $("rpPathInput").oninput = (e) => { o.relPath = e.target.value.trim().replace(/^\\\\10\.0\.0\.10\\(SanXuat\\)?/i, "").replace(/\\/g, "/"); state.panelDirty = true; renderInspectorFooter(o, widthErr, dueErr, isKanbanReady, perms); };
+
+    if ($("rpDoneAtInput")) $("rpDoneAtInput").oninput = (e) => { o.doneAt = e.target.value; state.panelDirty = true; renderInspectorFooter(o, widthErr, dueErr, isKanbanReady, perms); };
 
     if (!ro && $("rpCustInput")) {
       $("rpCustInput").oninput = (e) => { o.customer = e.target.value; state.panelDirty = true; renderInspectorFooter(o, widthErr, dueErr, isKanbanReady, perms); };
       if ($("rpNoteInput")) $("rpNoteInput").oninput = (e) => { o.note = e.target.value; state.panelDirty = true; renderInspectorFooter(o, widthErr, dueErr, isKanbanReady, perms); };
-      if ($("rpDoneAtInput")) $("rpDoneAtInput").oninput = (e) => { o.doneAt = e.target.value; state.panelDirty = true; renderInspectorFooter(o, widthErr, dueErr, isKanbanReady, perms); };
       ["rpWInput", "rpHInput", "rpQtyInput"].forEach((id) => {
         if ($(id)) $(id).oninput = () => {
           const mul = dimDivisor();
@@ -9578,14 +9854,19 @@
       if ($("rpPrinterBtn")) $("rpPrinterBtn").onclick = () => {
         openPopover($("rpPrinterBtn"), PRINTERS.filter((p) => p.active).map((p) => `<button class="pop-item ${o.printer === p.name ? "active" : ""}" data-val="${esc(p.name)}"><span>${esc(p.name)} (${p.width})</span></button>`).join(""));
         pop.querySelectorAll("[data-val]").forEach((b) => b.onclick = () => {
+          if (b.dataset.val === o.printer) { closePopover(); return; } // the server accepts an unchanged old pair
           o.printer = b.dataset.val;
-          const compat = MATERIALS.filter((m) => m.active && m.printers.includes(o.printer));
-          if (compat.length && !compat.some((m) => m.name === o.material)) o.material = compat[0].name;
+          if (!takesMaterial(o.printer, o.material)) {
+            const saved = ORDERS.find((x) => x.id === o.id);
+            const back = saved && saved.printer === o.printer ? saved.material : "";
+            if (o.material && !back) showToast(whyEmptied(o.material));
+            o.material = back;
+          }
           state.panelDirty = true; closePopover(); renderInspector();
         });
       };
       if ($("rpMaterialBtn")) $("rpMaterialBtn").onclick = () => {
-        const compat = MATERIALS.filter((m) => m.active && m.printers.includes(o.printer));
+        const compat = MATERIALS.filter((m) => m.active && (!o.printer || m.printers.includes(o.printer)));
         openPopover($("rpMaterialBtn"), compat.map((m) => `<button class="pop-item ${o.material === m.name ? "active" : ""}" data-val="${esc(m.name)}"><span>${esc(m.name)}</span></button>`).join(""));
         pop.querySelectorAll("[data-val]").forEach((b) => b.onclick = () => { o.material = b.dataset.val; state.panelDirty = true; closePopover(); renderInspector(); });
       };
@@ -9599,6 +9880,7 @@
         openPopover($("rpPerformerBtn"), PERFORMERS.map((p) => `<button class="pop-item ${o.performer === p.display ? "active" : ""}" data-val="${esc(p.display)}"><span>${esc(p.display)}</span></button>`).join(""));
         pop.querySelectorAll("[data-val]").forEach((b) => b.onclick = () => { o.performer = b.dataset.val; state.panelDirty = true; closePopover(); renderInspector(); });
       };
+      if ($("rpReceivedBtn")) $("rpReceivedBtn").onclick = () => openWin11Calendar($("rpReceivedBtn"), o.received || "", (iso) => { o.received = iso; state.panelDirty = true; renderInspector(); });
       if ($("rpDueBtn")) $("rpDueBtn").onclick = () => {
         const dates = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"];
         const times = ["09:00 AM", "10:15 AM", "02:30 PM", "04:15 PM", "05:00 PM"];
@@ -9608,12 +9890,12 @@
             <div><div class="pop-title">Giờ (12h)</div>${times.map((t) => `<button class="pop-item ${o.dueTime === t ? "active" : ""}" data-dt="${t}"><span class="num">${t}</span></button>`).join("")}</div>
           </div>
         `, true);
-        pop.querySelectorAll("[data-dd]").forEach((b) => b.onclick = () => { o.dueDate = b.dataset.dd; state.panelDirty = true; closePopover(); renderInspector(); });
-        pop.querySelectorAll("[data-dt]").forEach((b) => b.onclick = () => { o.dueTime = b.dataset.dt; state.panelDirty = true; closePopover(); renderInspector(); });
+        pop.querySelectorAll("[data-dd]").forEach((b) => b.onclick = () => { o.dueDate = b.dataset.dd; o.dueTime = o.dueTime || "05:00 PM"; state.panelDirty = true; closePopover(); renderInspector(); });
+        pop.querySelectorAll("[data-dt]").forEach((b) => b.onclick = () => { o.dueTime = b.dataset.dt; o.dueDate = o.dueDate || o.received; state.panelDirty = true; closePopover(); renderInspector(); });
       };
     }
 
-    if ($("rpPreviewBox")) $("rpPreviewBox").onclick = () => showToast(`Đang mở tệp: ${pathStr}`);
+    if ($("rpPreviewBox")) $("rpPreviewBox").onclick = () => { if (o.relPath) showToast(`Đang mở tệp: ${uncPath(o)}`); };
     renderInspectorFooter(o, widthErr, dueErr, isKanbanReady, perms);
   }
 
@@ -9641,15 +9923,23 @@
           ${perms.canComplete ? `<button class="btn btn-success-ghost adaptive-btn sec w-footer-act" id="rpCompleteBtn" data-tip="Hoàn thành"><span class="btn-ico">${ICON_CHECK}</span><span class="btn-txt">Hoàn thành</span></button>` : ""}
           ${perms.canReopen ? `<button class="btn adaptive-btn sec w-footer-act" id="rpReopenBtn" data-tip="Mở lại lệnh"><span class="btn-ico"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 8a5 5 0 1 1 1.5 3.5M3 4.5V8h3.5"/></svg></span><span class="btn-txt">Mở lại</span></button>` : ""}
           ${perms.canCancel ? `<button class="btn btn-danger-ghost adaptive-btn sec w-footer-act" id="rpCancelBtn" data-tip="Hủy lệnh"><span class="btn-ico"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4l8 8M12 4l-8 8"/></svg></span><span class="btn-txt">Hủy lệnh</span></button>` : ""}
-          ${perms.canDeleteDraft ? `<button class="btn-icon" id="rpDelDraftBtn" style="color:var(--danger);box-shadow:inset 0 0 0 1px var(--border-control);" data-tip="Xóa lệnh nháp"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.6 8.5h4.8l.6-8.5"/></svg></button>` : ""}
-          ${perms.canSoftDelete ? `<button class="btn-icon" id="rpSoftDelBtn" style="color:var(--danger);box-shadow:inset 0 0 0 1px var(--border-control);" data-tip="Xóa mềm lệnh"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.6 8.5h4.8l.6-8.5"/></svg></button>` : ""}
+          <button class="btn-icon" id="rpDupBtn" style="box-shadow:inset 0 0 0 1px var(--border-control);" data-tip="Nhân bản thành Nháp" aria-label="Nhân bản thành Nháp"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg></button>
+          ${perms.canDeleteDraft ? `<button class="btn-icon" id="rpDelDraftBtn" style="color:var(--danger);box-shadow:inset 0 0 0 1px var(--border-control);" data-tip="Xóa lệnh nháp" aria-label="Xóa lệnh nháp"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.6 8.5h4.8l.6-8.5"/></svg></button>` : ""}
+          ${perms.canSoftDelete ? `<button class="btn-icon" id="rpSoftDelBtn" style="color:var(--danger);box-shadow:inset 0 0 0 1px var(--border-control);" data-tip="Xóa mềm lệnh" aria-label="Xóa mềm lệnh"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.6 8.5h4.8l.6-8.5"/></svg></button>` : ""}
         </div>
-        ${perms.canEdit ? `<button class="btn ${state.panelDirty ? "btn-primary" : ""} adaptive-btn w-footer-save" id="rpSaveBtn" ${state.panelDirty ? "" : "disabled"} data-tip="Lưu thay đổi"><span class="btn-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg></span><span class="btn-txt">Lưu</span></button>` : ""}
+        ${perms.canEdit || perms.canEditDoneAt ? `<button class="btn ${state.panelDirty ? "btn-primary" : ""} adaptive-btn w-footer-save" id="rpSaveBtn" ${state.panelDirty ? "" : "disabled"} data-tip="Lưu thay đổi"><span class="btn-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg></span><span class="btn-txt">Lưu</span></button>` : ""}
       </div>
     `;
 
     if ($("rpPubBtn")) $("rpPubBtn").onclick = () => {
       if (widthErr || dueErr) return;
+      if (missingToPublish(o).length || materialRefused(o)) {
+        state.panelToPublish = true;
+        state.panelTab = "info";
+        renderInspector();
+        showToast(`Lệnh ${o.code} chưa đủ thông tin để phát hành, chưa gửi gì.`);
+        return;
+      }
       const target = ORDERS.find((x) => x.id === state.selectedOrderId);
       if (target) { Object.assign(target, o, { status: "ready", version: 1, ds923: "Có tệp", ds918: "Đã đồng bộ" }); target.events.unshift(`Phát hành · ${state.role === "manager" ? "Quản lý" : "Điều phối viên"}`); selectOrderForInspector(target.id, true); renderAll(); showToast(`Đã phát hành ${target.code}`); }
     };
@@ -9657,14 +9947,23 @@
     if ($("rpCompleteBtn")) $("rpCompleteBtn").onclick = () => triggerCompleteFlow([state.selectedOrderId], "panel");
     if ($("rpCancelBtn")) $("rpCancelBtn").onclick = () => requestConfirm({ host: "panel", actionKey: "cancel_order", reasonGroup: "cancel_delete", message: `Hủy lệnh ${o.code}?`, danger: true, requireReason: perms.cancelReason, allowSuppress: false, onConfirm: (r) => { const t = ORDERS.find((x) => x.id === state.selectedOrderId); if (t) { const hadPub = t.version > 0; t.status = "cancelled"; if (hadPub) t.events.unshift(`Đã hủy · ${state.role === "manager" ? "Quản lý sản xuất - Phạm Minh (manager_override)" : `Lê Thu Hà (${r})`}`); } selectOrderForInspector(t.id, true); renderAll(); showToast(`Đã hủy ${o.code}`); } });
     if ($("rpReopenBtn")) $("rpReopenBtn").onclick = () => requestConfirm({ host: "panel", actionKey: "reopen_order", reasonGroup: "reopen", message: `Mở lại lệnh ${o.code}?`, danger: false, requireReason: perms.reopenReason, allowSuppress: false, onConfirm: (r) => { const t = ORDERS.find((x) => x.id === state.selectedOrderId); if (t) { t.status = "ready"; t.events.unshift(`Mở lại · ${state.role === "manager" ? "Quản lý sản xuất - Phạm Minh (manager_override)" : `Lê Thu Hà (${r})`}`); } selectOrderForInspector(t.id, true); renderAll(); showToast(`Đã mở lại ${o.code}`); } });
-    if ($("rpSoftDelBtn")) $("rpSoftDelBtn").onclick = () => requestConfirm({ host: "panel", actionKey: "soft_del", reasonGroup: "cancel_delete", message: `Xóa mềm lệnh ${o.code}?`, danger: true, requireReason: perms.delReason, allowSuppress: false, onConfirm: () => { ORDERS.splice(ORDERS.findIndex((x) => x.id === state.selectedOrderId), 1); state.selectedOrderId = null; state.selectedTableIds.clear(); selectOrderForInspector(null, true); renderAll(); showToast("Đã xóa lệnh"); } });
+    if ($("rpSoftDelBtn")) $("rpSoftDelBtn").onclick = () => requestConfirm({ host: "panel", actionKey: "soft_del", reasonGroup: "cancel_delete", message: askSoftDelete([o]), danger: true, requireReason: perms.delReason, allowSuppress: false, onConfirm: () => { ORDERS.splice(ORDERS.findIndex((x) => x.id === state.selectedOrderId), 1); state.selectedOrderId = null; state.selectedTableIds.clear(); selectOrderForInspector(null, true); renderAll(); showToast("Đã xóa lệnh"); } });
+    $("rpDupBtn").onclick = () => requestConfirm({ host: "panel", actionKey: "duplicate_order", message: `Nhân bản lệnh ${o.code} thành nháp?`, danger: false, requireReason: false, allowSuppress: false, onConfirm: () => {
+      duplicateAsDraft(o);
+      renderAll();
+      showToast(`Đã thực hiện "Nhân bản thành Nháp" cho ${o.code}`);
+    } });
     if ($("rpSaveBtn")) $("rpSaveBtn").onclick = () => {
       if (widthErr || dueErr) { showToast(widthErr || dueErr); return; }
-      if (!o.customer.trim()) { showToast("Vui lòng nhập tên khách hàng"); return; }
+      const doneDay = parseDoneAtIso(o.doneAt);
+      if (perms.canEditDoneAt && (!doneDay || doneDay < o.received || doneDay > TODAY)) { showToast("Thời điểm hoàn thành phải từ ngày nhận đến thời điểm hiện tại."); return; }
+      if (o.version > 0 && !o.customer.trim()) { showToast("Vui lòng nhập tên khách hàng"); return; }
+      if (materialEmptied(o)) { showToast(whyEmptied(savedMaterial(o))); $("rpMaterialBtn").focus(); return; }
       const doSave = (r) => {
         const t = ORDERS.find((x) => x.id === state.selectedOrderId);
         if (t) {
           Object.assign(t, JSON.parse(JSON.stringify(o)));
+          if (t.ds923 === "Chờ tệp" && t.relPath) t.ds923 = "Có tệp";
           t.updated = Date.now();
           const actor = state.role === "manager" ? "Quản lý sản xuất - Phạm Minh" : "Lê Thu Hà";
           if (t.version > 0) {
@@ -9675,9 +9974,9 @@
             t.events.unshift(`Sửa nháp · ${actor}`);
           }
         }
-        state.panelDirty = false; renderAll(); showToast(`Đã lưu ${o.code}`);
+        selectOrderForInspector(t.id, true); renderAll(); showToast(`Đã lưu ${o.code}`);
       };
-      if (perms.editReason) requestConfirm({ host: "panel", actionKey: "edit_published", reasonGroup: "edit", message: `Lưu thay đổi lệnh đã phát hành ${o.code}?`, danger: false, requireReason: true, allowSuppress: false, onConfirm: doSave });
+      if (perms.editReason) requestConfirm({ host: "panel", actionKey: "edit_published", reasonGroup: perms.canEditDoneAt ? "done_at" : "edit", message: `Lưu thay đổi lệnh đã phát hành ${o.code}?`, danger: false, requireReason: true, allowSuppress: false, onConfirm: doSave });
       else doSave("");
     };
   }
@@ -9687,10 +9986,11 @@
     const needReason = state.role === "coordinator";
     if (!isWorkshop && !needReason) { applyComplete(ids); return; }
     if (isWorkshop && isSuppressed("workshop_complete")) { applyComplete(ids); return; }
+    const one = ids.length === 1 && findOrderById(ids[0]);
     requestConfirm({
       host, actionKey: isWorkshop ? "workshop_complete" : "coord_complete",
       reasonGroup: "complete",
-      message: isWorkshop ? `Hoàn thành ${ids.length} lệnh? Thợ in không thể hoàn tác.` : `Hoàn thành thay cho xưởng (${ids.length} lệnh)?`,
+      message: isWorkshop ? `Hoàn thành ${one ? `lệnh ${one.code} — ${one.customer}` : `${ids.length} lệnh`}? Thợ in không thể hoàn tác.` : `Hoàn thành thay cho xưởng (${ids.length} lệnh)?`,
       danger: false, requireReason: needReason, allowSuppress: isWorkshop,
       onConfirm: (r) => applyComplete(ids, r)
     });
@@ -9702,7 +10002,7 @@
     state.kanbanSelectedIds.clear();
     if (state.selectedOrderId && ids.includes(state.selectedOrderId)) selectOrderForInspector(state.selectedOrderId, true);
     renderAll();
-    showToast(`Đã hoàn thành ${ids.length} lệnh`, state.role === "operator");
+    showToast(`Đã hoàn thành ${ids.length} lệnh`, state.role === "operator" && isSuppressed("workshop_complete"));
   }
 
   function requestConfirm(cfg) {
@@ -9743,13 +10043,13 @@
           <input class="confirm-reason-input ${defaultReason === "__custom__" ? "" : "hidden"}" id="confirmReasonInput" type="text" placeholder="Nhập lý do..." />
           <div id="confirmReasonErr" class="hidden" style="font-size:11.5px;color:var(--danger);">Lý do cần ít nhất 5 ký tự chữ hoặc số.</div>
         ` : ""}
-        <div class="confirm-btns"><button type="button" class="btn" id="confirmEscBtn" style="min-width:92px;">Hủy (Esc)</button><button type="button" class="btn ${cfg.danger ? "btn-danger" : "btn-primary"}" id="confirmOkBtn" style="min-width:124px;">Xác nhận (Enter)</button></div>
+        ${cfg.allowSuppress ? `<div class="confirm-suppress-row"><label class="confirm-check-label"><input type="checkbox" id="confirmSupCheck" /><span>Không hỏi lại trong phiên này</span></label></div>` : ""}
+        <div class="confirm-btns"><button type="button" class="btn" id="confirmEscBtn" style="min-width:92px;">Hủy (Esc)</button><button type="button" class="btn ${cfg.danger ? "btn-danger" : "btn-primary"}" id="confirmOkBtn" style="min-width:124px;">${cfg.okLabel || "Xác nhận (Enter)"}</button></div>
       </div>
     `;
   }
   function bindConfirmEvents(container, cfg) {
-    let scope = "session";
-    const bar = container.querySelector(".confirm-bar"), reasonSel = container.querySelector("#confirmReasonSelect"), reasonEl = container.querySelector("#confirmReasonInput"), errEl = container.querySelector("#confirmReasonErr"), supCheck = container.querySelector("#confirmSupCheck"), scopeGroup = container.querySelector("#confirmSupScope");
+    const bar = container.querySelector(".confirm-bar"), reasonSel = container.querySelector("#confirmReasonSelect"), reasonEl = container.querySelector("#confirmReasonInput"), errEl = container.querySelector("#confirmReasonErr"), supCheck = container.querySelector("#confirmSupCheck");
     if (reasonSel && reasonEl) {
       const reasonOpts = [
         ...getReasonsForGroup(cfg.reasonGroup).map((r) => ({ value: r.label, label: r.label })),
@@ -9767,7 +10067,6 @@
         });
       };
     }
-    if (scopeGroup) scopeGroup.onclick = (e) => { const b = e.target.closest("[data-scope]"); if (b) { scope = b.dataset.scope; scopeGroup.querySelectorAll(".seg-btn").forEach((x) => x.classList.toggle("active", x === b)); } };
     const doSubmit = () => {
       let reason = "";
       if (cfg.requireReason) {
@@ -9781,7 +10080,7 @@
         }
       }
       if (errEl) errEl.classList.add("hidden");
-      if (cfg.allowSuppress && supCheck && supCheck.checked) setSuppressed(cfg.actionKey, scope);
+      if (supCheck && supCheck.checked) state.sessionSuppressed.add(cfg.actionKey);
       const cb = cfg.onConfirm;
       clearConfirmHost(cfg.host);
       cb(reason);
@@ -9789,7 +10088,8 @@
     container.querySelector("#confirmOkBtn").onclick = doSubmit;
     container.querySelector("#confirmEscBtn").onclick = () => clearConfirmHost(cfg.host);
     bar.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.target.closest("#confirmEscBtn")) { e.preventDefault(); doSubmit(); }
+      if (e.key === "Enter" && e.repeat) e.preventDefault(); // still held from the button that opened the question
+      else if (e.key === "Enter" && !e.target.closest("#confirmEscBtn")) { e.preventDefault(); doSubmit(); }
       else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (pop.classList.contains("open")) closePopover(); else clearConfirmHost(cfg.host); }
     });
     setTimeout(() => (reasonSel || reasonEl || bar).focus(), 0);

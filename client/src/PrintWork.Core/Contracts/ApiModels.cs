@@ -355,6 +355,9 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("release_notes")]
         public string ReleaseNotes { get; set; } = string.Empty;
+
+        /// <summary>The route that answered; the package comes from it and no other. Not part of the JSON.</summary>
+        internal Services.TrustedEndpoint? Endpoint { get; set; }
     }
 
     public sealed class LoginRequest
@@ -625,6 +628,13 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("last_network_zone")]
         public string? LastNetworkZone { get; set; }
+
+        /// <summary>Delivery wave, 0 for a draft; null from a server without delivery milestones (ADR #211).</summary>
+        [JsonPropertyName("delivery_seq")]
+        public int? DeliverySeq { get; set; }
+
+        [JsonPropertyName("last_dispatched_at")]
+        public long? LastDispatchedAt { get; set; }
     }
 
     public sealed class OrderListItemResponse : OrderRecord
@@ -634,6 +644,171 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("nas_status")]
         public DualNasStatus NasStatus { get; set; } = new();
+
+        [JsonPropertyName("delivery_summary")]
+        public DeliverySummary? DeliverySummary { get; set; }
+
+        [JsonPropertyName("my_delivery")]
+        public MyDelivery? MyDelivery { get; set; }
+    }
+
+    /// <summary>Office view of the current delivery wave over all workshop PCs.</summary>
+    public sealed class DeliverySummary
+    {
+        [JsonPropertyName("delivery_seq")]
+        public int DeliverySeq { get; set; }
+
+        [JsonPropertyName("sent_at")]
+        public long? SentAt { get; set; }
+
+        [JsonPropertyName("target_device_count")]
+        public int TargetDeviceCount { get; set; }
+
+        [JsonPropertyName("received_device_count")]
+        public int ReceivedDeviceCount { get; set; }
+
+        [JsonPropertyName("seen_device_count")]
+        public int SeenDeviceCount { get; set; }
+
+        [JsonPropertyName("first_received_at")]
+        public long? FirstReceivedAt { get; set; }
+
+        [JsonPropertyName("first_seen_at")]
+        public long? FirstSeenAt { get; set; }
+
+        [JsonPropertyName("seen_queued_offline")]
+        public bool SeenQueuedOffline { get; set; }
+
+        /// <summary>One of waiting_device, sent, received, seen.</summary>
+        [JsonPropertyName("aggregate_state")]
+        public string AggregateState { get; set; } = string.Empty;
+
+        [JsonPropertyName("wave_reason")]
+        public string? WaveReason { get; set; }
+    }
+
+    /// <summary>Workshop view: the delivery to the PC that asks.</summary>
+    public sealed class MyDelivery
+    {
+        [JsonPropertyName("delivery_id")]
+        public string DeliveryId { get; set; } = string.Empty;
+
+        [JsonPropertyName("delivery_seq")]
+        public int DeliverySeq { get; set; }
+
+        [JsonPropertyName("file_version")]
+        public int FileVersion { get; set; }
+
+        /// <summary>One of sent, received, seen, superseded.</summary>
+        [JsonPropertyName("state")]
+        public string State { get; set; } = string.Empty;
+
+        [JsonPropertyName("sent_at")]
+        public long SentAt { get; set; }
+
+        [JsonPropertyName("received_at")]
+        public long? ReceivedAt { get; set; }
+
+        [JsonPropertyName("seen_at")]
+        public long? SeenAt { get; set; }
+
+        [JsonPropertyName("seen_queued_offline")]
+        public bool SeenQueuedOffline { get; set; }
+    }
+
+    /// <summary>Office view of one PC in the current wave.</summary>
+    public sealed class DeviceDelivery
+    {
+        [JsonPropertyName("device_id")]
+        public string DeviceId { get; set; } = string.Empty;
+
+        [JsonPropertyName("state")]
+        public string State { get; set; } = string.Empty;
+
+        [JsonPropertyName("sent_at")]
+        public long SentAt { get; set; }
+
+        [JsonPropertyName("received_at")]
+        public long? ReceivedAt { get; set; }
+
+        [JsonPropertyName("seen_at")]
+        public long? SeenAt { get; set; }
+
+        [JsonPropertyName("seen_queued_offline")]
+        public bool SeenQueuedOffline { get; set; }
+
+        [JsonPropertyName("performer_username")]
+        public string PerformerUsername { get; set; } = string.Empty;
+    }
+
+    public sealed class DeliveryAckItem
+    {
+        public const string Received = "received";
+        public const string Seen = "seen";
+
+        [JsonPropertyName("delivery_id")]
+        public string DeliveryId { get; set; } = string.Empty;
+
+        [JsonPropertyName("order_id")]
+        public long OrderId { get; set; }
+
+        [JsonPropertyName("delivery_seq")]
+        public int DeliverySeq { get; set; }
+
+        [JsonPropertyName("file_version")]
+        public int FileVersion { get; set; }
+
+        [JsonPropertyName("milestone")]
+        public string Milestone { get; set; } = string.Empty;
+
+        [JsonPropertyName("queued_offline")]
+        public bool QueuedOffline { get; set; }
+    }
+
+    public sealed class DeliveryAckRequest
+    {
+        [JsonPropertyName("items")]
+        public IReadOnlyList<DeliveryAckItem> Items { get; set; } = new List<DeliveryAckItem>();
+    }
+
+    public sealed class DeliveryAckResponse
+    {
+        [JsonPropertyName("results")]
+        public List<DeliveryAckResult> Results { get; set; } = new();
+    }
+
+    public sealed class DeliveryAckResult
+    {
+        [JsonPropertyName("delivery_id")]
+        public string DeliveryId { get; set; } = string.Empty;
+
+        [JsonPropertyName("milestone")]
+        public string Milestone { get; set; } = string.Empty;
+
+        /// <summary>One of applied, already_applied, ignored_stale, rejected.</summary>
+        [JsonPropertyName("status")]
+        public string Status { get; set; } = string.Empty;
+
+        [JsonPropertyName("ignored_stale")]
+        public bool IgnoredStale { get; set; }
+
+        [JsonPropertyName("revision")]
+        public long? Revision { get; set; }
+
+        [JsonPropertyName("current_file_version")]
+        public int? CurrentFileVersion { get; set; }
+
+        [JsonPropertyName("current_delivery_seq")]
+        public int? CurrentDeliverySeq { get; set; }
+
+        [JsonPropertyName("status_code")]
+        public int? StatusCode { get; set; }
+
+        [JsonPropertyName("error_code")]
+        public string? ErrorCode { get; set; }
+
+        [JsonPropertyName("message")]
+        public string? Message { get; set; }
     }
 
     public sealed class OrderListResponse
@@ -760,6 +935,15 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("nas_status")]
         public DualNasStatus NasStatus { get; set; } = new();
+
+        [JsonPropertyName("delivery_summary")]
+        public DeliverySummary? DeliverySummary { get; set; }
+
+        [JsonPropertyName("my_delivery")]
+        public MyDelivery? MyDelivery { get; set; }
+
+        [JsonPropertyName("deliveries")]
+        public List<DeviceDelivery> Deliveries { get; set; } = new();
     }
 
     public class DraftInput
@@ -865,6 +1049,27 @@ namespace PrintWork.Core.Contracts
         [JsonPropertyName("expected_revision")]
         public long ExpectedRevision { get; set; }
 
+        [JsonIgnore]
+        public long? MaterialId
+        {
+            get => MaterialChange.ValueKind == JsonValueKind.Number ? MaterialChange.GetInt64() : (long?)null;
+            set => MaterialChange = value.HasValue ? JsonSerializer.SerializeToElement(value.Value) : default;
+        }
+
+        // Undefined is omitted: the server keeps the material. JSON null empties it on a draft; only the web form sends that.
+        [JsonPropertyName("material_id")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public JsonElement MaterialChange
+        {
+            get => _materialChange;
+            set => _materialChange = value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ||
+                (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out _))
+                ? value
+                : throw new JsonException("material_id must be an integer or null.");
+        }
+
+        private JsonElement _materialChange;
+
         [JsonPropertyName("customer_name")]
         public string? CustomerName { get; set; }
 
@@ -879,9 +1084,6 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("printer_id")]
         public long? PrinterId { get; set; }
-
-        [JsonPropertyName("material_id")]
-        public long? MaterialId { get; set; }
 
         [JsonPropertyName("width_mm")]
         public long? WidthMm { get; set; }
@@ -943,6 +1145,10 @@ namespace PrintWork.Core.Contracts
         [JsonPropertyName("printer_id")]
         public long PrinterId { get; set; }
 
+        /// <summary>Saved with the printer, so only the new pair is checked. Null keeps the material.</summary>
+        [JsonPropertyName("material_id")]
+        public long? MaterialId { get; set; }
+
         [JsonPropertyName("reason_code")]
         public string? ReasonCode { get; set; }
 
@@ -993,6 +1199,10 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("client_completed_at_ms")]
         public long? ClientCompletedAtMs { get; set; }
+
+        /// <summary>Soft delete only: also takes a published order that is not cancelled and cancels it first. Unset is not sent, and the server then deletes cancelled orders only.</summary>
+        [JsonPropertyName("cancel_first")]
+        public bool? CancelFirst { get; set; }
     }
 
     public sealed class OrderListQuery
@@ -1083,6 +1293,10 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("reason_text")]
         public string? ReasonText { get; set; }
+
+        /// <summary>Soft delete only, see <see cref="RevisionReasonRequest.CancelFirst"/>.</summary>
+        [JsonPropertyName("cancel_first")]
+        public bool? CancelFirst { get; set; }
     }
 
     public sealed class BatchCompleteItemsRequest
@@ -1303,6 +1517,14 @@ namespace PrintWork.Core.Contracts
         [JsonPropertyName("has_post_finalize_changes")]
         public bool HasPostFinalizeChanges { get; set; }
 
+        /// <summary>"manual" or "auto"; absent from older servers.</summary>
+        [JsonPropertyName("kind")]
+        public string? Kind { get; set; }
+
+        /// <summary>Absent from older servers and for versions that had changed before the server counted.</summary>
+        [JsonPropertyName("changed_orders")]
+        public long? ChangedOrders { get; set; }
+
         [JsonPropertyName("created_at")]
         public long CreatedAt { get; set; }
 
@@ -1356,6 +1578,14 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("done_at")]
         public long DoneAt { get; set; }
+
+        /// <summary>Live items only: closed snapshots and older servers do not send it.</summary>
+        [JsonPropertyName("file_version")]
+        public int? FileVersion { get; set; }
+
+        /// <summary>Unix seconds as on orders; live items only, absent from older servers.</summary>
+        [JsonPropertyName("expected_delivery_at")]
+        public long? ExpectedDeliveryAt { get; set; }
 
         [JsonPropertyName("last_network_zone")]
         public string? LastNetworkZone { get; set; }
@@ -1576,8 +1806,13 @@ namespace PrintWork.Core.Contracts
 
     public sealed class AdminSettingsPayload
     {
+        /// <summary>Always in an answer; left out of a change that is not about it.</summary>
         [JsonPropertyName("file_retention_days")]
-        public long FileRetentionDays { get; set; }
+        public long? FileRetentionDays { get; set; }
+
+        /// <summary>Absent from older servers; left out of a change that is not about it.</summary>
+        [JsonPropertyName("monthly_auto_close")]
+        public bool? MonthlyAutoClose { get; set; }
 
         [JsonPropertyName("network_zone")]
         public string? NetworkZone { get; set; }
@@ -1623,6 +1858,64 @@ namespace PrintWork.Core.Contracts
     {
         [JsonPropertyName("items")]
         public List<SessionRecord> Items { get; set; } = new();
+    }
+
+    public sealed class RoleMappingEntryRecord
+    {
+        [JsonPropertyName("sid")]
+        public string Sid { get; set; } = string.Empty;
+
+        [JsonPropertyName("kind")]
+        public string Kind { get; set; } = string.Empty;
+
+        [JsonPropertyName("role")]
+        public string Role { get; set; } = string.Empty;
+
+        [JsonPropertyName("display_name_snapshot")]
+        public string? DisplayNameSnapshot { get; set; }
+    }
+
+    public class RoleMappingResponse
+    {
+        /// <summary>True when a save signs out only the people whose role it changes; an older server sends nothing and signs out everyone.</summary>
+        [JsonPropertyName("revokes_changed_only")]
+        public bool? RevokesChangedOnly { get; set; }
+
+        [JsonPropertyName("schema_version")]
+        public int SchemaVersion { get; set; }
+
+        [JsonPropertyName("updated_utc")]
+        public string? UpdatedUtc { get; set; }
+
+        [JsonPropertyName("revision")]
+        public string Revision { get; set; } = string.Empty;
+
+        [JsonPropertyName("hash")]
+        public string Hash { get; set; } = string.Empty;
+
+        [JsonPropertyName("entries")]
+        public List<RoleMappingEntryRecord> Entries { get; set; } = new();
+    }
+
+    public sealed class PutRoleMappingRequest
+    {
+        [JsonPropertyName("schema_version")]
+        public int SchemaVersion { get; set; }
+
+        [JsonPropertyName("expected_revision")]
+        public string ExpectedRevision { get; set; } = string.Empty;
+
+        [JsonPropertyName("entries")]
+        public List<RoleMappingEntryRecord> Entries { get; set; } = new();
+    }
+
+    public sealed class PutRoleMappingResponse : RoleMappingResponse
+    {
+        [JsonPropertyName("reauth_required")]
+        public bool ReauthRequired { get; set; }
+
+        [JsonPropertyName("sessions_revoked")]
+        public int SessionsRevoked { get; set; }
     }
 
     public sealed class RevokeAllResponse

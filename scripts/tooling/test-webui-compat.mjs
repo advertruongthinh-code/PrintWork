@@ -1,4 +1,4 @@
-// Static Chrome 109 compatibility, CSP/XSS, i18n key, and webui_stage gate.
+// Static Chrome 109 compatibility, CSP/XSS, i18n key, webui_stage and required-case gate.
 // Usage: node scripts/tooling/test-webui-compat.mjs [--root <dir>] [--base-ref <git-ref>]
 
 import { execFileSync } from 'node:child_process';
@@ -9,6 +9,7 @@ import { checkSource } from './webui-compat-rules.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STAGE_ORDER = ['0', '1', '2', '3a', '3b'];
+const CASES = 'client/tests/WebUI/required-cases.json';
 
 const REQUIRED_BY_STAGE = {
   '0': [
@@ -28,13 +29,34 @@ const REQUIRED_BY_STAGE = {
     'client/src/PrintWork.Desktop/WebUI/js/core/store.js',
     'client/src/PrintWork.Desktop/WebUI/js/core/table-controller.js',
     'client/tests/WebUI/gh-filter-ui.test.mjs',
-    'client/tests/WebUI/required-cases.json',
+    'client/tests/WebUI/orders-table.test.mjs',
+    'client/tests/WebUI/orders-edit.test.mjs',
+    'client/tests/WebUI/orders-batch.test.mjs',
+    'client/tests/WebUI/office-panels.test.mjs',
+    'client/tests/WebUI/office-states.test.mjs',
+    'client/tests/WebUI/office-layout.test.mjs',
+    'client/tests/WebUI/office-actions.test.mjs',
+    'client/tests/WebUI/office-tray.test.mjs',
+    'client/tests/WebUI/office-keyboard.test.mjs',
+    'client/tests/WebUI/office-calendar.test.mjs',
+    'client/tests/WebUI/office-contrast.test.mjs',
+    'client/tests/WebUI/built-desktop.test.mjs',
+    CASES,
   ],
   '3a': [
     'client/src/PrintWork.Desktop/WebUI/js/views/kanban-view.js',
     'client/src/PrintWork.Desktop/WebUI/js/views/reports-view.js',
     'client/src/PrintWork.Desktop/WebUI/js/views/catalog-admin-view.js',
     'client/src/PrintWork.Desktop/WebUI/js/views/help-view.js',
+    'client/src/PrintWork.Desktop/WebUI/js/views/archives-view.js',
+    'client/src/PrintWork.Desktop/WebUI/js/views/filter-bar.js',
+    'client/tests/WebUI/kanban.test.mjs',
+    'client/tests/WebUI/reports-view.test.mjs',
+    'client/tests/WebUI/catalog-admin-view.test.mjs',
+    'client/tests/WebUI/archives-view.test.mjs',
+    'client/tests/WebUI/help-view.test.mjs',
+    'client/tests/WebUI/filter-bar.test.mjs',
+    'client/tests/WebUI/column-layout.test.mjs',
   ],
   '3b': [],
 };
@@ -111,7 +133,7 @@ function checkStageProgression(root, currentStage, baseRef) {
     throw new Error('webui_stage_base_unavailable: cannot read ui-baselines.json from ' + effectiveBase);
   }
   const baseManifest = JSON.parse(rawBase);
-  if (baseManifest.webui_stage === undefined) return;
+  if (baseManifest.webui_stage === undefined) return effectiveBase;
   const baseIdx = STAGE_ORDER.indexOf(String(baseManifest.webui_stage));
   if (baseIdx < 0) {
     throw new Error('Invalid base webui_stage "' + String(baseManifest.webui_stage) + '"');
@@ -119,6 +141,27 @@ function checkStageProgression(root, currentStage, baseRef) {
   if (curIdx < baseIdx) {
     throw new Error('webui_stage regression: ' + String(baseManifest.webui_stage) + ' -> ' + currentStage);
   }
+  return effectiveBase;
+}
+
+// Returns what is wrong: a case of the base commit that left the list, or a listed case that no test runs.
+// A replaced case stays named in "replaces" of the case that took over.
+function checkRequiredCases(root, base) {
+  const full = path.join(root, CASES);
+  if (!fs.existsSync(full)) return []; // reported with the required files of the stage
+  const { cases, fixture } = JSON.parse(fs.readFileSync(full, 'utf8'));
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const inBase = git('ls-tree', '--full-tree', '--name-only', base, '--', CASES) !== '';
+  const before = inBase ? JSON.parse(git('show', base + ':' + CASES)).cases : [];
+  const kept = new Set(cases.flatMap((c) => [c.id, c.replaces]));
+  const errors = before.filter((c) => !kept.has(c.id)).map((c) => 'Required case removed without a replacement: ' + c.id);
+
+  // gh-filter-ui.test.mjs makes one "query:<id>" test per Orders query of the fixture and names the others in its source.
+  const source = fs.readFileSync(path.join(root, 'client/tests/WebUI/gh-filter-ui.test.mjs'), 'utf8');
+  const queries = new Set(JSON.parse(fs.readFileSync(path.join(root, fixture), 'utf8')).cases
+    .filter((c) => c.view === 'orders' && c.actor !== 'op-1').map((c) => 'query:' + c.id));
+  const named = new Set([...source.matchAll(/^test\("([^":]+)/gm)].map((m) => m[1]));
+  return errors.concat(cases.filter((c) => !(c.kind === 'query' ? queries : named).has(c.id)).map((c) => 'Required case has no test: ' + c.id));
 }
 
 function main() {
@@ -129,10 +172,10 @@ function main() {
   }
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const stage = typeof manifest.webui_stage === 'string' ? manifest.webui_stage : '';
-  checkStageProgression(root, stage, baseRef);
+  const base = checkStageProgression(root, stage, baseRef);
 
   const stageIdx = STAGE_ORDER.indexOf(stage);
-  const errors = [];
+  const errors = checkRequiredCases(root, base);
 
   // Required files for stages 0..currentStage.
   for (let i = 0; i <= stageIdx; i++) {

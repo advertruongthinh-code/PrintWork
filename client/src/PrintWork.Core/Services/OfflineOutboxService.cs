@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -23,12 +24,15 @@ namespace PrintWork.Core.Services
     /// <summary>
     /// Workshop offline queue for one deployment and one canonical account. Keeps the existing
     /// offline_outbox_&lt;scope&gt;.json format, writes durably, and never treats an unreadable file as empty.
+    /// The newest instance owns the file: the copy of a shell that lost the window can neither send nor save over it.
     /// </summary>
     public sealed class OfflineOutboxService
     {
         public const int BatchSize = 50;
+        private static readonly ConcurrentDictionary<string, FileOwner> Owners = new(StringComparer.OrdinalIgnoreCase);
 
         private readonly LocalConfigStore _store;
+        private readonly FileOwner _file;
         private readonly object _sync = new();
         private List<OfflineOutboxItem> _items = new();
 
@@ -42,7 +46,12 @@ namespace PrintWork.Core.Services
             _store = store;
             DeploymentId = deploymentId;
             Username = username.Trim();
-            StorageState = Load();
+            _file = Owners.GetOrAdd(Path.GetFullPath(store.GetOfflineOutboxPath(deploymentId, Username)), _ => new FileOwner());
+            lock (_file)
+            {
+                _file.Token = _sync;
+                StorageState = Load();
+            }
         }
 
         public Guid DeploymentId { get; }
@@ -52,7 +61,9 @@ namespace PrintWork.Core.Services
 
         /// <summary>Set after the session was revoked; cleared only by <see cref="Resume"/> for the same scope.</summary>
         public bool IsSuspended { get; private set; }
-        public bool CanSend => !IsLocked && !IsSuspended;
+        /// <summary>False once another instance opened the same file.</summary>
+        public bool IsOwner => ReferenceEquals(_file.Token, _sync);
+        public bool CanSend => !IsLocked && !IsSuspended && IsOwner;
 
         public List<OfflineOutboxItem> Snapshot()
         {
@@ -76,7 +87,7 @@ namespace PrintWork.Core.Services
         {
             lock (_sync)
             {
-                if (IsLocked)
+                if (IsLocked || !IsOwner)
                 {
                     return false;
                 }
@@ -98,6 +109,26 @@ namespace PrintWork.Core.Services
                     throw new InvalidOperationException("The offline queue is locked after an unreadable file.");
                 }
                 PersistNoLock(new List<OfflineOutboxItem>(items));
+            }
+        }
+
+        /// <summary>Atomically removes conflict entries for one order and persists; returns false if locked or none matched.</summary>
+        public bool TryDismissConflict(long orderId)
+        {
+            lock (_sync)
+            {
+                if (IsLocked || !IsOwner)
+                {
+                    return false;
+                }
+                var next = _items.Where(item => !(item.OrderId == orderId &&
+                    string.Equals(item.SyncState, OfflineOutboxItem.SyncStateConflict, StringComparison.Ordinal))).ToList();
+                if (next.Count == _items.Count)
+                {
+                    return false;
+                }
+                PersistNoLock(next);
+                return true;
             }
         }
 
@@ -128,8 +159,7 @@ namespace PrintWork.Core.Services
         };
 
         /// <summary>Removes synced items and marks rejected ones as conflicts, then persists once.</summary>
-        public OutboxApplyResult ApplyResponse(IReadOnlyList<OfflineOutboxItem> chunk, BatchOrderResponse response,
-            Func<BatchOrderFailed, string> conflictMessage)
+        public OutboxApplyResult ApplyResponse(IReadOnlyList<OfflineOutboxItem> chunk, BatchOrderResponse response)
         {
             lock (_sync)
             {
@@ -151,11 +181,15 @@ namespace PrintWork.Core.Services
                         continue;
                     }
                     item.SyncState = OfflineOutboxItem.SyncStateConflict;
-                    item.LastError = conflictMessage(fail);
+                    item.LastError = fail.ErrorCode;
                     conflicts.Add(item);
                 }
 
-                PersistNoLock(next);
+                if (IsOwner)
+                {
+                    // Otherwise the new owner still holds these items and replays them with the same client_op_id.
+                    PersistNoLock(next);
+                }
                 return new OutboxApplyResult(synced, conflicts);
             }
         }
@@ -165,8 +199,20 @@ namespace PrintWork.Core.Services
 
         private void PersistNoLock(List<OfflineOutboxItem> next)
         {
-            _store.SaveOfflineOutbox(DeploymentId, Username, next);
+            lock (_file)
+            {
+                if (!IsOwner)
+                {
+                    throw new InvalidOperationException("Another shell owns the offline queue file.");
+                }
+                _store.SaveOfflineOutbox(DeploymentId, Username, next);
+            }
             _items = next;
+        }
+
+        private sealed class FileOwner
+        {
+            public volatile object? Token;
         }
 
         private OutboxStorageState Load()

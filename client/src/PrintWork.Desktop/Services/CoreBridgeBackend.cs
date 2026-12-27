@@ -26,9 +26,13 @@ namespace PrintWork.Desktop.Services
         private readonly object _updateLock = new();
         private UpdateStatusView _update;
         private ReleaseManifestResponse? _manifest;
+        private bool _startWanted;
+        private bool _checking; // the state does not tell: a lock that arrives during a check makes it "required"
+        private string? _checkRoute; // of the check under way; null when Core picks
+        private string? _nextRoute; // chosen while a check of another route was under way
 
         public CoreBridgeBackend(ApiClient api, LocalConfigStore store, UpdateService updates,
-            Func<RememberedSession?> currentSession, Action exitForInstaller, Func<IEnumerable<string>>? policyShareRoots = null)
+            Func<RememberedSession?> currentSession, Action exitForInstaller, Func<IEnumerable<string>>? policyShareRoots = null, OfficeBridge? office = null)
         {
             _api = api;
             _store = store;
@@ -36,24 +40,31 @@ namespace PrintWork.Desktop.Services
             _currentSession = currentSession;
             _exitForInstaller = exitForInstaller;
             _policyShareRoots = policyShareRoots ?? (() => LocalSmbProbe.ApprovedShareRoots(api.Routes.Endpoints));
+            Office = office;
             _update = new UpdateStatusView { CurrentVersion = api.ClientVersion, CanExit = true };
+            // Before any window reacts: nothing may use an operator's queue file behind the 426 gate.
+            updates.MandatoryUpdateRequired += (_, _) => Office?.CloseWorkshop();
             updates.MandatoryUpdateRequired += (_, _) => SetState(v =>
             {
                 if (v.State is "idle" or "checking" or "up_to_date" or "optional_available" or "manifest_error")
                 {
                     v.State = "required";
+                    v.ErrorKey = null; // of an earlier check, not of this lock
                 }
             });
-            // server.hello soft signal: only a reminder; starting still needs a manifest from update/check.
+            // server.hello soft signal: only a reminder, it brings no manifest.
             updates.UpdateAvailable += (_, version) => SetState(v =>
             {
-                if (v.State is "idle" or "up_to_date")
+                if (v.State is "idle" or "up_to_date" or "manifest_error" or "optional_available")
                 {
                     v.State = "optional_available";
                     v.LatestVersion = version;
+                    v.ErrorKey = null;
                 }
             });
         }
+
+        public OfficeBridge? Office { get; }
 
         public event Action<UpdateStatusView>? UpdateStatusChanged;
 
@@ -81,17 +92,25 @@ namespace PrintWork.Desktop.Services
                 view.Routes.Add(new RouteView
                 {
                     EndpointId = endpoint.Id,
-                    Label = LoginViewModel.LocalizeEndpointLabel(endpoint.Id, endpoint.Label, DesktopLocalizationProvider.Instance),
+                    Label = RouteName(endpoint.Id, endpoint.Label, endpoint.Origin),
                     Origin = endpoint.Origin.GetLeftPart(UriPartial.Authority),
                     Locked = user.All(u => u.Id != endpoint.Id),
-                    // The workshop route stays out of the office login list until it answers.
-                    Hidden = endpoint.Id == "lan-workshop" && status != RouteStatus.Online,
+                    // Out of the office login list while nothing answers there. One still to be confirmed shows, or a new PC could never confirm it.
+                    Hidden = endpoint.Id == "lan-workshop" && status == RouteStatus.Offline,
                     Status = status,
                     LatencyMs = status == RouteStatus.Online ? probe?.RoundtripMs : null,
                     ObservedDeploymentId = probe?.ObservedDeploymentId is Guid id && id != Guid.Empty ? id.ToString("D") : null,
                 });
             }
             return view;
+        }
+
+        /// <summary>The page shows the address next to the name, so a stored name that ends in "(address)" goes out without it.</summary>
+        internal static string RouteName(string id, string label, Uri origin)
+        {
+            string name = LoginViewModel.LocalizeEndpointLabel(id, label, DesktopLocalizationProvider.Instance);
+            string tail = " (" + origin.Host + ")";
+            return name.EndsWith(tail, StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - tail.Length) : name;
         }
 
         public Task<RoutesView> PutRoutesAsync(string expectedRevision, IReadOnlyList<RouteEdit> routes, CancellationToken ct)
@@ -124,7 +143,7 @@ namespace PrintWork.Desktop.Services
                         LocalConfigStore.TryNormalizeEndpointOrigin(old.BaseUrl, out string oldOrigin) &&
                         string.Equals(oldOrigin, origin, StringComparison.OrdinalIgnoreCase);
                     string label = edit.Label.Trim();
-                    if (old is not null && label == LoginViewModel.LocalizeEndpointLabel(old.Id, old.Label, DesktopLocalizationProvider.Instance))
+                    if (old is not null && label == RouteName(old.Id, old.Label, new Uri(old.BaseUrl)))
                     {
                         label = old.Label; // the page sent back the displayed name: not a rename
                     }
@@ -213,6 +232,7 @@ namespace PrintWork.Desktop.Services
                 ConfirmedCustomOrigin = _api.ConfirmedSessionOrigin,
             };
             Authenticated?.Invoke(session, remember);
+            _ = CheckForUpdateAsync(CancellationToken.None, endpointId);
             return ToAuth(resp.Actor, resp.DeploymentId);
         }
 
@@ -275,6 +295,7 @@ namespace PrintWork.Desktop.Services
             cfg.OfficeDropzoneUncRoot = settings.OfficeDropzoneUncRoot.Trim();
             cfg.OfficeSanXuatUncRoot = settings.OfficeSanxuatUncRoot.Trim();
             _store.SaveConfig(cfg);
+            Office?.WorkshopRootChanged();
             UiPreferences prefs = _store.LoadUiPreferences();
             prefs.ThemeMode = theme;
             _store.SaveUiPreferences(prefs);
@@ -289,54 +310,98 @@ namespace PrintWork.Desktop.Services
             }
         }
 
-        public async Task<UpdateStatusView> CheckForUpdateAsync(CancellationToken ct)
+        public async Task<UpdateStatusView> CheckForUpdateAsync(CancellationToken ct, string? endpointId = null)
         {
+            bool locked = _updates.IsMandatoryLocked;
+            ReleaseManifestResponse? start = null;
             lock (_updateLock)
             {
-                if (_update.State is "checking" or "preparing" or "ready_to_handoff" or "handing_off")
+                if (_checking || _update.State is "preparing" or "ready_to_handoff" or "handing_off")
                 {
+                    if (_checking)
+                    {
+                        _update.State = "checking";
+                    }
+                    if (endpointId is not null)
+                    {
+                        _nextRoute = endpointId == _checkRoute ? null : endpointId;
+                    }
                     return Copy(_update);
                 }
+                _checking = true;
                 _update.State = "checking";
+                _checkRoute = endpointId;
+                _nextRoute = null;
             }
             PublishUpdate();
-            UpdateEvaluationResult result = await _updates.CheckForUpdatesAsync(ct);
-            lock (_updateLock)
+            for (; ; )
             {
-                _manifest = result.Manifest ?? _manifest;
-                // A later manifest error never lifts a 426 or below-minimum lock.
-                _update.State = _updates.IsMandatoryLocked ? "required" : result.Status switch
+                UpdateEvaluationResult result;
+                try
                 {
-                    UpdateEvaluationStatus.UpToDate => "up_to_date",
-                    UpdateEvaluationStatus.SoftUpdateAvailable => "optional_available",
-                    _ => "manifest_error",
-                };
-                _update.LatestVersion = _manifest?.LatestVersion;
-                _update.MinSupportedVersion = _manifest?.MinSupportedVersion;
-                _update.ErrorKey = result.Status == UpdateEvaluationStatus.ManifestUnavailable ? "Err_manifest_unavailable" : null;
-                _update.CanRetry = _manifest is not null && _update.State is "required" or "optional_available";
+                    result = await _updates.CheckForUpdatesAsync(ct, endpointId is null ? null : Find(endpointId));
+                }
+                catch (Exception ex)
+                {
+                    _store.LogWarning($"Web update check failed: {ex.GetType().Name}");
+                    result = new UpdateEvaluationResult { Status = UpdateEvaluationStatus.ManifestUnavailable, CurrentVersion = _api.ClientVersion };
+                }
+                lock (_updateLock)
+                {
+                    if (_nextRoute is not null && _updates.IsMandatoryLocked == locked)
+                    {
+                        endpointId = _checkRoute = _nextRoute;
+                        _nextRoute = null;
+                        continue;
+                    }
+                    _manifest = result.Manifest ?? _manifest;
+                    // A later manifest error never lifts a 426 or below-minimum lock.
+                    _update.State = _updates.IsMandatoryLocked ? "required" : result.Status switch
+                    {
+                        UpdateEvaluationStatus.UpToDate => "up_to_date",
+                        UpdateEvaluationStatus.SoftUpdateAvailable => "optional_available",
+                        _ => "manifest_error",
+                    };
+                    _update.LatestVersion = _manifest?.LatestVersion;
+                    _update.MinSupportedVersion = _manifest?.MinSupportedVersion;
+                    _update.ErrorKey = result.Status == UpdateEvaluationStatus.UpToDate && locked ? LocalizationKeys.UpdateDowngradeBlocked // another server set the lock
+                        : result.Status != UpdateEvaluationStatus.ManifestUnavailable ? null
+                        : result.TimedOut ? LocalizationKeys.UpdateTimeout : "Err_manifest_unavailable";
+                    _update.CanRetry = _update.State is "required" or "optional_available";
+                    // A lock that this check brought opens the gate, and only a click there starts the update.
+                    if (_startWanted && _updates.IsMandatoryLocked == locked &&
+                        result.Status is UpdateEvaluationStatus.SoftUpdateAvailable or UpdateEvaluationStatus.MandatoryUpdateRequired)
+                    {
+                        start = result.Manifest;
+                        _update.State = "preparing";
+                        _update.ProgressPercent = 0;
+                        _update.CanRetry = false;
+                    }
+                    _startWanted = false;
+                    _checking = false;
+                }
+                break;
             }
             PublishUpdate();
+            if (start is not null)
+            {
+                _ = RunUpdateAsync(start);
+            }
             return GetUpdateStatus();
         }
 
-        public UpdateStatusView StartUpdate()
+        /// <summary>Reads the manifest first: a reminder of the server brings none, and an earlier one may be out of date.</summary>
+        public UpdateStatusView StartUpdate(string? endpointId = null)
         {
-            ReleaseManifestResponse manifest;
             lock (_updateLock)
             {
-                if (_manifest is null || _update.State is "preparing" or "ready_to_handoff" or "handing_off")
+                if (_update.State is "preparing" or "ready_to_handoff" or "handing_off")
                 {
                     return Copy(_update);
                 }
-                manifest = _manifest;
-                _update.State = "preparing";
-                _update.ProgressPercent = 0;
-                _update.ErrorKey = null;
-                _update.CanRetry = false;
+                _startWanted = true; // a check already under way takes it along
             }
-            PublishUpdate();
-            _ = RunUpdateAsync(manifest);
+            _ = CheckForUpdateAsync(CancellationToken.None, endpointId);
             return GetUpdateStatus();
         }
 

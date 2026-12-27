@@ -2,6 +2,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { launch } from "./harness/browser.mjs";
+import { lowContrast as probe } from "./low-contrast.mjs";
 
 let browser;
 before(async () => { browser = await launch(); });
@@ -84,6 +85,7 @@ test("bad address and SMB fields point to their message until they change", asyn
   assert.deepEqual(await aria(page, "epUrlInput"), [null, null, false]);
   await page.key("Escape");
 
+  await click(page, "#uncToggle");
   await page.run(() => { const n = document.getElementById("uncSanXuatInput"); n.focus(); n.select(); });
   await page.type("C:/SanXuat");
   await click(page, "#saveSettingsBtn");
@@ -94,12 +96,224 @@ test("bad address and SMB fields point to their message until they change", asyn
   await page.close();
 });
 
+// [is the section open, are its fields on screen, does the body scroll]
+const folders = (page) => page.run(() => {
+  const body = document.getElementById("settingsBody");
+  return [document.getElementById("uncToggle").getAttribute("aria-expanded"), document.getElementById("uncSanXuatInput").getClientRects().length > 0, body.scrollHeight > body.clientHeight];
+});
+const setRoot = (page, id, value) => page.run((i, v) => { const n = document.getElementById(i); n.value = v; n.dispatchEvent(new Event("input", { bubbles: true })); }, id, value);
+
+test("the network folders are folded each time Settings opens, and then nothing scrolls", async () => {
+  const page = await browser.open("mockup");
+  for (const step of ["first", "again"]) {
+    await click(page, "#settingsBtn");
+    assert.deepEqual(await folders(page), ["false", false, false], step);
+    assert.equal(await shown(page, "settingsScrollThumb"), false, step);
+    await page.run(() => document.getElementById("uncToggle").focus());
+    await page.key("Enter");
+    assert.deepEqual(await folders(page), ["true", true, true], step);
+    assert.equal(await shown(page, "settingsScrollThumb"), true, step);
+    assert.ok(await page.run(() => document.getElementById("uncWorkshopInput").getBoundingClientRect().bottom <= document.getElementById("settingsBody").getBoundingClientRect().bottom), "all three fields are in sight");
+    if (step === "again") {
+      await page.key(" ");
+      assert.deepEqual(await folders(page), ["false", false, false]);
+    }
+    await click(page, "#settingsBtn");
+  }
+  await page.close();
+});
+
+test("a folder typed and then folded away is still saved", async () => {
+  const page = await openSettings();
+  await click(page, "#uncToggle");
+  await setRoot(page, "uncDropzoneInput", "\\\\10.0.0.10\\XuatFile2");
+  await click(page, "#uncToggle");
+  await click(page, "#saveSettingsBtn");
+  await page.until("document.getElementById('settingsView').classList.contains('hidden')");
+  await click(page, "#settingsBtn"); // filled from the answer of the save
+  assert.equal(await page.run(() => document.getElementById("uncDropzoneInput").value), "\\\\10.0.0.10\\XuatFile2");
+  await page.close();
+});
+
+test("a folded folder that is wrong opens the section at its field", async () => {
+  const page = await openSettings();
+  await click(page, "#uncToggle");
+  await setRoot(page, "uncDropzoneInput", "C:/XuatFile");
+  await click(page, "#uncToggle");
+  await click(page, "#saveSettingsBtn");
+  assert.deepEqual((await folders(page)).slice(0, 2), ["true", true]);
+  assert.equal(await focused(page), "uncDropzoneInput");
+  assert.deepEqual(await aria(page, "uncDropzoneInput"), ["true", "settingsMsg", true]);
+
+  // Core refuses a host it does not know, without naming the field; the other changed folder is fine.
+  await setRoot(page, "uncWorkshopInput", "\\\\192.168.1.10\\SanXuat2");
+  await setRoot(page, "uncDropzoneInput", "\\\\may-la\\XuatFile");
+  await click(page, "#uncToggle");
+  await click(page, "#saveSettingsBtn");
+  await page.until("document.getElementById('uncToggle').getAttribute('aria-expanded') === 'true'");
+  assert.equal(await focused(page), "uncDropzoneInput");
+  assert.deepEqual(await aria(page, "uncDropzoneInput"), ["true", "settingsMsg", true]);
+  assert.deepEqual(await aria(page, "uncWorkshopInput"), [null, null, false]);
+  await page.close();
+});
+
+test("a stored folder that is already wrong opens the section with Settings", async () => {
+  const page = await browser.open("bad-folder");
+  await click(page, "#settingsBtn");
+  assert.deepEqual((await folders(page)).slice(0, 2), ["true", true]);
+  assert.equal(await focused(page), "uncSanXuatInput");
+  await page.close();
+});
+
 test("starting an update keeps focus inside the update view", async () => {
   const page = await browser.open("update-required", { ready: "document.activeElement.classList.contains('btn-primary')" });
   await page.key("Enter");
   await page.until("document.querySelector('.upd-progress:not(.hidden)')");
   assert.equal(await focused(page), "updTitle");
   await page.close();
+});
+
+test("an optional update without a manifest returns to the login form and says why", async () => {
+  const page = await browser.open("soft-update-down");
+  await page.until("!document.getElementById('updatePill').classList.contains('hidden')");
+  await click(page, "#updatePill");
+  await page.until("!document.getElementById('pwModal').classList.contains('hidden')");
+  await click(page, "#pwModalCard .btn-primary");
+  await page.until("document.getElementById('formMsg').classList.contains('error') && document.getElementById('formMsg').textContent");
+  assert.equal(await page.run(() => document.getElementById("updateView").offsetParent), null);
+  await page.close();
+});
+
+const footer = (page) => page.run(() => {
+  const b = document.getElementById("setUpdBtn"), x = document.getElementById("setUpdText");
+  return [b.textContent, b.disabled, x.textContent, x.className.split(" ")[1] || ""];
+});
+const CHECK = "Ki\u1ec3m tra c\u1eadp nh\u1eadt", NOW = "C\u1eadp nh\u1eadt ngay";
+const qa = (page, path, body) => page.run(async (p, b) => { const r = await fetch(p, b ? { method: "POST", body: b } : {}); return r.status === 204 ? null : r.json(); }, path, body ? JSON.stringify(body) : null);
+const checked = (page) => page.until("!document.getElementById('setUpdBtn').disabled");
+
+test("the version check in Settings goes through its five states and asks the chosen server", async () => {
+  const results = {
+    "lan-ok": [CHECK, false, "0.8.0 l\u00e0 b\u1ea3n m\u1edbi nh\u1ea5t", "ok"],
+    "soft-update": [NOW, false, "C\u00f3 b\u1ea3n m\u1edbi 0.9.2", ""],
+    "soft-update-down": [CHECK, false, "Ch\u01b0a ki\u1ec3m tra \u0111\u01b0\u1ee3c", "err"]
+  };
+  for (const [scenario, result] of Object.entries(results)) {
+    const page = await browser.open(scenario);
+    const before = (await qa(page, "/qa/control", {})).writes.length;
+    await page.run(() => document.querySelectorAll(".route-row")[1].click());
+    await click(page, "#settingsBtn");
+    assert.deepEqual(await footer(page), [CHECK, false, "B\u1ea3n \u0111ang d\u00f9ng: 0.8.0", ""]);
+    await qa(page, "/qa/hold");
+    await click(page, "#setUpdBtn");
+    assert.deepEqual(await footer(page), [CHECK, true, "\u0110ang ki\u1ec3m tra...", ""]);
+    await qa(page, "/qa/release");
+    await checked(page);
+    assert.deepEqual(await footer(page), result, scenario);
+    assert.equal(await focused(page), "setUpdBtn", scenario);
+    assert.equal(await shown(page, "updatePill"), scenario === "soft-update-down", scenario); // a found version stands in the footer
+    const writes = (await qa(page, "/qa/control", {})).writes.slice(before);
+    assert.deepEqual(writes.map((w) => [w.path.split("/").pop(), Object.keys(w.body)]), [["check", ["endpoint_id"]]]); // nothing is installed
+    assert.equal(writes[0].body.endpoint_id, await page.run(async () => (await (await fetch("/local/api/routes", { headers: { "X-PrintWork-Local-Token": "qa-csrf" } })).json()).routes.filter((r) => !r.hidden)[1].endpoint_id));
+    await page.key("Tab");
+    assert.equal(await focused(page), "saveSettingsBtn");
+    await page.close();
+  }
+});
+
+test("a check keeps the unsaved settings, and so does an update that could not start", async () => {
+  const page = await browser.open("soft-update-lost");
+  await click(page, "#settingsBtn");
+  await click(page, ".ep-card:nth-child(4) .danger");
+  const names = () => page.run(() => Array.from(document.querySelectorAll(".ep-name"), (n) => n.textContent));
+  const draft = await names();
+  await click(page, "#setUpdBtn");
+  await checked(page);
+  assert.deepEqual(await names(), draft);
+  await click(page, "#setUpdBtn");
+  await page.until("document.querySelector('#setUpdText.err')");
+  assert.equal(await shown(page, "settingsView"), true);
+  assert.deepEqual(await names(), draft);
+  assert.equal(await focused(page), "setUpdBtn");
+  await page.close();
+});
+
+test("a check that finds a required update opens its own screen", async () => {
+  const page = await browser.open("late-required");
+  await click(page, "#settingsBtn");
+  await click(page, "#setUpdBtn");
+  await page.until("!document.getElementById('updateView').classList.contains('hidden')");
+  await page.close();
+});
+
+test("a required update whose manifest cannot be read says so and can be tried again", async () => {
+  const page = await browser.open("required-down", { ready: "document.activeElement.classList.contains('btn-primary')" });
+  const gate = () => page.run(() => {
+    const q = (s) => document.querySelector("#updateView " + s);
+    return [q(".form-err").textContent, Boolean(q(".upd-progress-label").offsetParent), q(".btn-primary").textContent, q(".btn-primary").disabled];
+  });
+  const ready = await gate();
+  assert.deepEqual([ready[0], ready[1], ready[3]], ["", true, false]);
+  for (let i = 0; i < 2; i++) {
+    await qa(page, "/qa/hold");
+    await click(page, "#updateView .btn-primary");
+    await page.until("!document.querySelector('#updateView .form-err').textContent && document.querySelector('#updateView .btn-primary').disabled");
+    await qa(page, "/qa/release");
+    await page.until("document.querySelector('#updateView .form-err').textContent");
+    assert.deepEqual(await gate(), ["Ch\u01b0a \u0111\u1ecdc \u0111\u01b0\u1ee3c th\u00f4ng tin phi\u00ean b\u1ea3n t\u1eeb m\u00e1y ch\u1ee7.", false, "Th\u1eed l\u1ea1i", false]);
+  }
+  await page.close();
+});
+
+test("Enter tries a failed required update again and never reaches Exit", async () => {
+  const page = await browser.open("required-down", { ready: "document.activeElement.classList.contains('btn-primary')" });
+  await page.run(() => { window.took = []; document.addEventListener("focusin", (e) => window.took.push(e.target.id || (e.target.classList.contains("btn-primary") ? "primary" : "exit"))); });
+  for (let i = 1; i <= 2; i++) {
+    await page.key("Enter");
+    await page.until(`window.took.filter((x) => x !== "updTitle").length === ${i}`);
+    await page.until("document.querySelector('#updateView .form-err').textContent");
+  }
+  assert.deepEqual(await page.run(() => window.took), ["updTitle", "primary", "updTitle", "primary"]);
+  await page.close();
+});
+
+test("a message in the footer of Settings takes the place of the version text only", async () => {
+  for (const size of [undefined, { width: 220, height: 227 }]) {
+    const page = await browser.open("bad-folder", size);
+    await click(page, "#settingsBtn");
+    await click(page, "#saveSettingsBtn");
+    await page.until("document.getElementById('settingsMsg').textContent");
+    const at = await page.run(() => ["setUpdBtn", "settingsMsg", "saveSettingsBtn", "setUpdText"].map((id) => {
+      const n = document.getElementById(id), r = n.getBoundingClientRect();
+      return { shown: Boolean(n.offsetParent), left: r.left, right: r.right, top: r.top, bottom: r.bottom, cut: n.scrollWidth > n.clientWidth || n.scrollHeight > n.clientHeight + 1 };
+    }));
+    assert.deepEqual(at.map((b) => b.shown), [true, true, true, false], JSON.stringify(at));
+    at.slice(0, 3).forEach((b, i, all) => {
+      assert.ok(!b.cut && b.left >= 0 && b.right <= (size ? 220 : 440), JSON.stringify(at));
+      assert.ok(!i || all[i - 1].right <= b.left || all[i - 1].bottom <= b.top, JSON.stringify(at)); // side by side or below
+    });
+    await click(page, "#setUpdBtn");
+    await page.until("document.querySelector('#setUpdText.ok')");
+    assert.equal(await shown(page, "settingsView") && await page.run(() => Boolean(document.getElementById("setUpdText").offsetParent)), true);
+    await page.close();
+  }
+});
+
+test("a long version number leaves Save settings whole, also at 200 % zoom", async () => {
+  for (const size of [undefined, { width: 220, height: 227 }]) {
+    const page = await browser.open("soft-update-long", size);
+    await click(page, "#settingsBtn");
+    await click(page, "#setUpdBtn");
+    await checked(page);
+    const at = await page.run(() => {
+      const box = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom]; };
+      const save = document.getElementById("saveSettingsBtn"), text = document.getElementById("setUpdText");
+      return { save: box("saveSettingsBtn"), text: box("setUpdText"), whole: save.scrollWidth <= save.clientWidth, cut: text.scrollWidth > text.clientWidth, width: innerWidth };
+    });
+    assert.ok(at.whole && !at.cut && at.save[1] <= at.width && at.text[1] <= at.width, JSON.stringify(at));
+    assert.ok(at.text[1] <= at.save[0] || at.text[3] <= at.save[2], JSON.stringify(at));
+    await page.close();
+  }
 });
 
 test("at 200 % zoom the login view scrolls to a full-height server list and the submit button", async () => {
@@ -155,13 +369,91 @@ test("servers can be added, edited and deleted, then saved together", async () =
   await page.close();
 });
 
+test("signing in asks for both fields, says a wrong password and sends the remember choice", async () => {
+  const page = await browser.open("lan-ok");
+  // Bodies of the sign-in requests; the page leaves this harness unchanged when it succeeds.
+  await page.run(() => { const f = window.fetch; window.sent = []; window.fetch = (u, o) => { if (String(u).endsWith("/auth/login")) window.sent.push(JSON.parse(o.body)); return f(u, o); }; });
+  const message = () => page.run(() => document.getElementById("formMsg").textContent);
+  const word = (key) => page.run(async (k) => (await import("/local/i18n.js")).I18N[k], key);
+  await click(page, "#usernameInput");
+  await page.type("an.nv");
+  await page.key("Enter");
+  assert.equal(await message(), await word("Login_NeedCredentials"));
+  assert.deepEqual(await page.run(() => window.sent), []);
+  await click(page, "#passwordInput");
+  await page.type("wrong");
+  await page.key("Enter");
+  const refused = await word("Err_ad_invalid_credentials");
+  await page.until("document.getElementById('formMsg').textContent === " + JSON.stringify(refused));
+  await page.run(() => document.getElementById("passwordInput").select());
+  await page.type("dung-mat-khau");
+  await click(page, "#rememberChk");
+  await page.key("Enter");
+  await page.until("window.sent.filter((b) => b.step === 'credentials').length === 2");
+  assert.deepEqual(await page.run(() => window.sent.filter((b) => b.step === "credentials").map((b) => [b.username, b.password, b.remember])), [["an.nv", "wrong", true], ["an.nv", "dung-mat-khau", false]]);
+  await page.until("document.getElementById('submitBtn').disabled");
+  await page.close();
+});
+
+test("closing Settings without saving drops the added server and changes nothing", async () => {
+  const page = await openSettings();
+  const rows = () => page.run(() => Array.from(document.querySelectorAll(".route-row .route-name"), (n) => n.textContent));
+  const cards = () => page.run(() => document.querySelectorAll(".ep-card").length);
+  const was = [await rows(), await cards()];
+  await click(page, "#addEpBtn");
+  await page.type("May nhap");
+  await page.key("Enter");
+  await page.type("may-nhap.local");
+  await page.key("Enter");
+  assert.equal(await cards(), was[1] + 1);
+  await page.key("Escape");
+  assert.deepEqual(await rows(), was[0]);
+  await click(page, "#settingsBtn");
+  assert.equal(await cards(), was[1]);
+  await page.close();
+});
+
+test("the automatic theme follows Windows, also while the page is open", async () => {
+  const page = await browser.open("lan-ok");
+  assert.deepEqual(await page.run(() => Array.from(document.querySelectorAll("[data-theme-choice]"), (n) => n.dataset.themeChoice).sort()), ["auto", "dark", "light"]);
+  await click(page, '[data-theme-choice="auto"]');
+  for (const scheme of ["dark", "light"]) {
+    await page.scheme(scheme);
+    await page.until("document.documentElement.dataset.theme === '" + scheme + "'");
+  }
+  await page.close();
+});
+
+test("the page starts in the theme the host sent, before any settings are read", async () => {
+  // The update gate never reads the settings, so only the served page can say dark here.
+  const page = await browser.open("update-required", { theme: "dark", ready: "document.querySelector('.upd-actions')" });
+  await page.scheme("light");
+  await page.run(() => { delete document.documentElement.dataset.theme; });
+  await page.reload();
+  await page.until("document.documentElement.dataset.theme && document.querySelector('.upd-actions')");
+  assert.equal(await page.run(() => document.documentElement.dataset.theme), "dark");
+  await page.close();
+});
+
+test("the page cannot be zoomed, and other Ctrl keys and the plain wheel keep working", async () => {
+  const page = await browser.open("lan-ok");
+  assert.deepEqual(await page.run(() => {
+    const blocked = (e) => !document.getElementById("usernameInput").dispatchEvent(e);
+    const key = (k, ctrlKey) => blocked(new KeyboardEvent("keydown", { key: k, ctrlKey, bubbles: true, cancelable: true }));
+    const wheel = (ctrlKey) => blocked(new WheelEvent("wheel", { deltaY: -100, ctrlKey, bubbles: true, cancelable: true }));
+    return { zoom: [wheel(true), ...["+", "=", "-", "_", "0"].map((k) => key(k, true))], rest: [wheel(false), key("a", true), key("v", true), key("0", false), key("-", false)] };
+  }), { zoom: [true, true, true, true, true, true], rest: [false, false, false, false, false] });
+  await page.close();
+});
+
 test("Settings opens only once the server list has loaded, and saving then keeps every server", async () => {
   const page = await browser.open("slow-routes", { ready: "document.documentElement.classList.contains('pw-ready')" });
   assert.equal(await page.run(() => document.getElementById("settingsBtn").disabled), true);
+  assert.equal(await page.run(() => document.getElementById("submitBtn").disabled), true); // no server verified yet
   await click(page, "#settingsBtn");
   assert.equal(await shown(page, "settingsView"), false);
   await page.run(() => fetch("/qa/release").then(() => null));
-  await page.until("!document.getElementById('settingsBtn').disabled");
+  await page.until("!document.getElementById('settingsBtn').disabled && !document.getElementById('submitBtn').disabled");
   const before = await page.run(() => document.querySelectorAll(".route-row").length);
   await click(page, "#settingsBtn");
   assert.equal((await savedRoutes(page)).length, before);
@@ -301,40 +593,7 @@ test("dragging a server card still reorders", async () => {
   await page.close();
 });
 
-// Every visible text below 4.5:1 (WCAG 1.4.3) as "ratio text"; disabled controls are exempt.
-const lowContrast = (page, root) => page.run((selector) => {
-  const rgba = (c) => { const v = c.match(/[\d.]+/g).map(Number); return v.length === 3 ? [...v, 1] : v; };
-  const over = (top, under, alpha) => [0, 1, 2].map((i) => top[i] * alpha + under[i] * (1 - alpha));
-  const luminance = (c) => {
-    const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  };
-  const low = [];
-  function check(n, color, text) {
-    if (n.closest(":disabled") || n.closest(".hidden") || !n.getClientRects().length) return;
-    let bg = [255, 255, 255], opacity = 1;
-    for (const a of (function chain(e) { return e ? [...chain(e.parentElement), e] : []; })(n)) {
-      const style = getComputedStyle(a), layer = rgba(style.backgroundColor);
-      bg = over(layer, bg, layer[3]);
-      opacity *= Number(style.opacity);
-    }
-    const fg = rgba(color), l = [luminance(over(fg, bg, fg[3] * opacity)), luminance(bg)].sort((x, y) => y - x);
-    const ratio = (l[0] + 0.05) / (l[1] + 0.05);
-    if (fg[3] > 0 && ratio < 4.5) low.push(ratio.toFixed(2) + " " + text);
-  }
-  const scope = document.querySelector(selector);
-  const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
-  let seen = 0;
-  while (walker.nextNode()) {
-    const text = walker.currentNode.data.trim(), n = walker.currentNode.parentElement;
-    if (text) { seen++; check(n, getComputedStyle(n).color, text); }
-  }
-  scope.querySelectorAll("input").forEach((n) => {
-    if (n.placeholder) check(n, getComputedStyle(n, "::placeholder").color, n.placeholder);
-    check(n, getComputedStyle(n).color, n.id);
-  });
-  return seen ? low : ["no text found"];
-}, root);
+const lowContrast = (page, root) => page.run(probe, root);
 
 for (const theme of ["light", "dark"]) {
   test("all text on Login, Settings and the dialogs reaches 4.5:1, " + theme, async () => {
@@ -343,6 +602,7 @@ for (const theme of ["light", "dark"]) {
     await login.run(() => document.querySelectorAll(".route-right").forEach((n) => { n.className = "route-right num probing"; }));
     assert.deepEqual(await lowContrast(login, "#routeList"), []);
     await click(login, "#settingsBtn");
+    await click(login, "#uncToggle");
     await click(login, "#addEpBtn");
     assert.deepEqual(await lowContrast(login, "body"), []);
     await login.run(() => document.getElementById("epUrlInput").focus());

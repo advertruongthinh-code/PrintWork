@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title data-i18n="App_Title"></title>
+<link rel="stylesheet" href="/css/printwork-office.css">
+<link rel="stylesheet" href="/css/printwork-workshop.css">
+<link rel="stylesheet" href="/css/printwork-admin.css">
+<script src="/js/load-guard.js"></script>
+<script type="module" src="/js/views/shell.js"></script>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="pw-sidebar" id="pwSidebar">
+    <div class="sb-head">
+      <button type="button" class="btn-icon" id="sidebarToggleBtn" data-kbd="Ctrl+B" data-icon="panel-left"></button>
+      <div class="brand">
+        <span class="brand-wordmark" aria-label="PrintWork"><span class="bw-print">Print</span><span class="bw-work">Work</span></span>
+      </div>
+      <div class="sb-head-tail sb-expanded-only">
+        <button type="button" class="btn-icon sb-head-btn" id="unitsBtn" data-icon="ruler" data-icon-size="15" data-i18n-tip="Office_Units" data-i18n-aria-label="Office_Units"></button>
+        <div class="seg-group sb-theme-seg" id="themeSeg" role="group" data-i18n-aria-label="Theme_Group">
+          <button type="button" class="seg-btn icon-only" data-theme-mode="light" data-icon="sun" data-icon-size="12.5" data-i18n-tip="Theme_Light" data-i18n-aria-label="Theme_Light"></button>
+          <button type="button" class="seg-btn icon-only" data-theme-mode="dark" data-icon="moon" data-icon-size="12.5" data-i18n-tip="Theme_Dark" data-i18n-aria-label="Theme_Dark"></button>
+          <button type="button" class="seg-btn icon-only" data-theme-mode="auto" data-icon="monitor" data-icon-size="12.5" data-i18n-tip="Office_ThemeMachine" data-i18n-aria-label="Office_ThemeMachine"></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sb-nav" id="sbNav">
+      <nav id="mainNav" class="pw-main-nav hidden">
+        <button type="button" class="sb-nav-btn" data-tab="orders" data-roles="manager coordinator" data-i18n-tip="Tab_Orders">
+          <span class="sb-nav-left"><span data-icon="clipboard-list"></span><span class="sb-txt" data-i18n="Tab_Orders"></span></span>
+        </button>
+        <button type="button" class="sb-nav-btn" data-tab="calendar" data-i18n-tip="Tab_Calendar">
+          <span class="sb-nav-left"><span data-icon="calendar"></span><span class="sb-txt" data-i18n="Tab_Calendar"></span></span>
+        </button>
+        <button type="button" class="sb-nav-btn" data-tab="kanban" data-roles="operator" data-i18n-tip="Workshop_Title">
+          <span class="sb-nav-left"><span data-icon="square-kanban"></span><span class="sb-txt" data-i18n="Workshop_Title"></span></span>
+        </button>
+        <div class="sb-tree-group" data-tree-group="reports" data-roles="manager coordinator">
+          <div class="sb-nav-row">
+            <button type="button" class="sb-tree-chev" data-tree-toggle data-icon="chevron-down" data-icon-size="14" data-icon-stroke="2"></button>
+            <button type="button" class="sb-nav-btn" data-tab="reports" data-i18n-tip="Nav_Reports">
+              <span class="sb-nav-left"><span data-icon="chart-column"></span><span class="sb-txt" data-i18n="Nav_Reports"></span></span>
+            </button>
+          </div>
+          <div class="sb-tree-children">
+            <div class="sb-tree-node"><button type="button" class="sb-sub-btn" data-tab="reports" data-i18n-tip="Btn_FinalizeMonth"><span class="sb-txt" data-i18n="Btn_FinalizeMonth"></span></button></div>
+            <div class="sb-tree-node"><button type="button" class="sb-sub-btn" data-tab="archives" data-i18n-tip="Nav_Archives"><span class="sb-txt" data-i18n="Nav_Archives"></span></button></div>
+          </div>
+        </div>
+        <div class="sb-tree-group" data-tree-group="catalog" data-roles="manager coordinator">
+          <div class="sb-nav-row">
+            <button type="button" class="sb-tree-chev" data-tree-toggle data-icon="chevron-down" data-icon-size="14" data-icon-stroke="2"></button>
+            <button type="button" class="sb-nav-btn" data-tab="catalog" data-i18n-tip="Office_TabAdmin">
+              <span class="sb-nav-left"><span data-icon="f-material"></span><span class="sb-txt" data-i18n="Office_TabAdmin"></span></span>
+            </button>
+          </div>
+          <div class="sb-tree-children">
+            <div class="sb-tree-node"><button type="button" class="sb-sub-btn" data-tab="catalog" data-sub="catalogs" data-i18n-tip="Admin_CatalogsTitle"><span class="sb-txt" data-i18n="Admin_CatalogsTitle"></span></button></div>
+            <div class="sb-tree-node" data-roles="manager"><button type="button" class="sb-sub-btn" data-tab="catalog" data-sub="sessions" data-i18n-tip="Nav_Sessions"><span class="sb-txt" data-i18n="Nav_Sessions"></span></button></div>
+            <div class="sb-tree-node" data-roles="manager"><button type="button" class="sb-sub-btn" data-tab="catalog" data-sub="ad_mapping" data-i18n-tip="Nav_AdMapping"><span class="sb-txt" data-i18n="Nav_AdMapping"></span></button></div>
+          </div>
+        </div>
+      </nav>
+    </div>
+
+    <div class="sb-footer" id="sbFooter">
+      <button type="button" class="sb-user-btn" id="roleBtn" data-pop-trigger="1" aria-haspopup="true" aria-expanded="false" data-i18n-tip="Office_AccountMenu">
+        <span class="sb-user-left">
+          <span class="sb-avatar" id="roleAvatar"></span>
+          <span class="sb-txt sb-user-meta">
+            <span class="sb-user-name" id="roleUserName"></span>
+            <span class="sb-user-role" id="roleLabel"></span>
+          </span>
+        </span>
+        <span class="sb-user-chev" data-icon="chevron-down" data-icon-size="12"></span>
+      </button>
+    </div>
+  </aside>
+
+  <div class="pw-splitter pw-splitter-v pw-sidebar-edge" id="sidebarEdge" tabindex="0" role="separator" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="360"></div>
+
+  <div class="app-main-col" id="appMainCol">
+    <div class="subbar-host" id="subbarHost">
+      <button type="button" class="btn-icon sb-reopen-btn hidden" id="sbReopenBtn" data-kbd="Ctrl+B" data-icon="panel-left" data-i18n-tip="Office_SidebarOpen" data-i18n-aria-label="Office_SidebarOpen"></button>
+
+      <div class="toolbar hidden" id="tb-orders">
+        <div class="gh-filter-box" id="ordersFilterBox" data-pop-trigger="1">
+          <div class="gh-filter-chips-scroll" id="ordersFilterChipsScroll">
+            <span id="ordersFilterChips" class="pw-contents"></span>
+            <input id="ordersSearch" class="gh-filter-chip-input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sharedPopover" autocomplete="off" spellcheck="false" data-i18n-placeholder="Office_FilterPlaceholder" data-i18n-aria-label="Office_FilterPlaceholder">
+          </div>
+          <div class="gh-bar-actions">
+            <button type="button" class="gh-bar-clear-btn hidden" id="ordersClearGroup" data-icon="list-x" data-icon-size="13" data-i18n-tip="Office_ClearGroup" data-i18n-aria-label="Office_ClearGroup"></button>
+            <button type="button" class="gh-bar-clear-btn hidden" id="ordersClearSorts" data-icon="arrow-up-down" data-icon-size="13" data-i18n-tip="Office_ClearSorts" data-i18n-aria-label="Office_ClearSorts"></button>
+            <button type="button" class="gh-bar-clear-btn hidden" id="ordersSearchClear" data-icon="funnel-x" data-icon-size="13" data-i18n-tip="Office_ClearFilters" data-i18n-aria-label="Office_ClearFilters"></button>
+            <button type="button" class="gh-bar-clear-btn gh-bar-expand-btn" id="ordersFilterExpandBtn" aria-expanded="false" data-icon="maximize-2" data-icon-size="13" data-i18n-tip="Office_ExpandFilter" data-i18n-aria-label="Office_ExpandFilter"></button>
+          </div>
+        </div>
+        <div class="toolbar-group">
+          <button type="button" class="btn w-orders-scope" id="ordersScopeBtn" data-pop-trigger="1" aria-haspopup="true" aria-expanded="false" data-i18n-tip="Office_Scope">
+            <span class="pw-scope-lead"><span class="pw-ink-secondary" data-icon="calendar" data-icon-size="13"></span><span id="ordersScopeLabel" class="pw-ellipsis"></span></span>
+            <span class="pw-ink-muted" data-icon="chevron-down" data-icon-size="12"></span>
+          </button>
+          <button type="button" class="btn-icon pw-btn-30" id="ordersColsBtn" data-pop-trigger="1" data-icon="columns-3" data-icon-size="15" data-i18n-tip="Office_VisibleColumns" data-i18n-aria-label="Office_VisibleColumns"></button>
+          <button type="button" class="btn-icon inspector-toggle-btn active" data-inspector-toggle="1" data-kbd="Ctrl+." data-icon="panel-right" data-icon-size="15"></button>
+        </div>
+      </div>
+
+      <div class="toolbar hidden" id="tb-calendar">
+        <div class="toolbar-group">
+          <div class="date-nav-pill">
+            <button type="button" class="date-nav-step" id="calPrevBtn" data-icon="chevron-left" data-icon-size="13" data-i18n-tip="Calendar_PrevPeriod" data-i18n-aria-label="Calendar_PrevPeriod"></button>
+            <button type="button" class="date-nav-mid" id="calMonthBtn">
+              <span class="date-nav-mid-lead"><span class="pw-ink-secondary" data-icon="calendar" data-icon-size="13"></span><span id="calMonthLabel" class="pw-ellipsis"></span></span>
+              <span class="pw-ink-muted" data-icon="chevron-down" data-icon-size="12"></span>
+            </button>
+            <button type="button" class="date-nav-step" id="calNextBtn" data-icon="chevron-right" data-icon-size="13" data-i18n-tip="Calendar_NextPeriod" data-i18n-aria-label="Calendar_NextPeriod"></button>
+          </div>
+          <span class="badge badge-sync hidden" id="calIncomplete" data-i18n="Office_Incomplete"></span>
+          <button type="button" class="gh-fchip hidden" id="calPrinterChip"><span class="gh-fchip-vals" id="calPrinterChipText"></span><span class="gh-fchip-x" data-icon="x" data-icon-size="11" data-icon-stroke="2"></span></button>
+        </div>
+        <div class="search-box pw-search-flex hidden" id="calSearchWrap">
+          <span class="pw-ink-muted" data-icon="search-16" data-icon-size="13" data-icon-stroke="1.6"></span>
+          <input id="calSearch" type="text" data-i18n-placeholder="Filter_QuickSearchShort" data-i18n-aria-label="Filter_QuickSearchShort">
+          <button type="button" class="search-clear hidden" id="calSearchClear" data-icon="x-16" data-icon-size="12" data-icon-stroke="1.6" data-i18n-aria-label="Filter_Clear"></button>
+        </div>
+        <div class="cal-status-bar hidden" id="calStatusFilters" role="group" data-i18n-aria-label="Filter_Status"></div>
+        <div class="toolbar-group">
+          <span class="pw-contents" id="calRestorePanes"></span>
+          <div class="seg-group" id="calModeSeg">
+            <button type="button" class="seg-btn active" data-cal-mode="month" data-i18n="Calendar_Month"></button>
+            <button type="button" class="seg-btn" data-cal-mode="week" data-i18n="Calendar_Week"></button>
+          </div>
+          <button type="button" class="btn-icon inspector-toggle-btn active" data-inspector-toggle="1" data-kbd="Ctrl+." data-icon="panel-right" data-icon-size="15"></button>
+        </div>
+      </div>
+
+      <div class="toolbar hidden" id="tb-kanban">
+        <div class="toolbar-group">
+          <button type="button" class="btn w-kanban-group" id="kanbanGroupBtn" data-pop-trigger="1" aria-haspopup="true" aria-expanded="false" data-i18n-tip="Kanban_GroupMenu">
+            <span class="date-nav-mid-lead"><span class="pw-ink-secondary" data-icon="f-material" data-icon-size="13"></span><span id="kanbanGroupLabel" class="pw-ellipsis"></span></span>
+            <span class="pw-ink-muted" data-icon="chevron-down" data-icon-size="12"></span>
+          </button>
+          <div class="date-nav-pill">
+            <button type="button" class="date-nav-mid sort-nav-mid" id="kanbanSortBtn" data-pop-trigger="1" aria-haspopup="true" aria-expanded="false" data-i18n-tip="Kanban_SortMenu">
+              <span class="date-nav-mid-lead"><span class="pw-ink-secondary" data-icon="arrow-up-down" data-icon-size="13"></span><span id="kanbanSortLabel" class="pw-ellipsis"></span></span>
+              <span class="pw-ink-muted" data-icon="chevron-down" data-icon-size="12"></span>
+            </button>
+            <button type="button" class="date-nav-step" id="kanbanSortDirBtn"></button>
+          </div>
+          <div class="seg-group card-mode-seg" id="kanbanCardModeSeg" role="radiogroup" data-i18n-aria-label="Kanban_CardModes">
+            <button type="button" class="seg-btn" role="radio" data-card-mode="full" data-i18n="Kanban_CardFull"></button>
+            <button type="button" class="seg-btn" role="radio" data-card-mode="compact" data-i18n="Kanban_CardCompact"></button>
+            <button type="button" class="seg-btn" role="radio" data-card-mode="header" data-i18n="Kanban_CardHeader"></button>
+          </div>
+        </div>
+        <div class="search-box pw-search-flex">
+          <span class="pw-ink-muted" data-icon="search-16" data-icon-size="13" data-icon-stroke="1.6"></span>
+          <input id="kanbanSearch" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="Filter_QuickSearchShort" data-i18n-aria-label="Filter_QuickSearchShort">
+          <button type="button" class="search-clear hidden" id="kanbanSearchClear" data-icon="x-16" data-icon-size="12" data-icon-stroke="1.6" data-i18n-aria-label="Filter_Clear"></button>
+        </div>
+        <div class="toolbar-group">
+          <button type="button" class="btn-icon inspector-toggle-btn active" data-inspector-toggle="1" data-kbd="Ctrl+." data-icon="panel-right" data-icon-size="15"></button>
+        </div>
+      </div>
+
+      <!-- Filled by js/views/reports-view.js, archives-view.js and catalog-admin-view.js, as are the sections view-reports, view-archives and view-catalog. -->
+      <div class="toolbar hidden" id="tb-reports"></div>
+      <div class="toolbar hidden" id="tb-archives"></div>
+      <div class="toolbar hidden" id="tb-catalog"></div>
+    </div>
+
+    <div class="pw-notices" id="pwNotices" role="status" data-tab="orders"></div>
+
+    <div class="workspace" id="workspaceRoot">
+      <main class="main-pane" id="mainPane">
+        <section id="view-orders" class="pw-view pw-rel hidden">
+          <div class="orders-split" id="ordersSplitArea">
+            <div class="table-wrap" id="ordersTableWrap" tabindex="0">
+              <table class="pw-table" id="ordersTable">
+                <thead id="ordersThead"></thead>
+                <tbody id="ordersTbody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="pw-splitter pw-splitter-h hidden" id="dzBottomSplitter" tabindex="0" role="separator" aria-orientation="horizontal"></div>
+          <div class="pw-bottom-dock pw-clip-host hidden" id="ordersBottomDock"></div>
+          <div class="orders-bottom-bar" id="ordersBottomBar">
+            <div class="toolbar-group" id="ordersLeftActions">
+              <button type="button" class="btn adaptive-btn btn-tb-neutral tone-import btn-tb-import" id="toggleDropzoneBtn" data-kbd="Ctrl+D" data-i18n-aria-label="Office_DropzoneTitle">
+                <span class="btn-ico ico-badge-wrap" id="dzIcoWrap"><span data-icon="file-up"></span><span class="ico-notif-badge badge-orange num hidden" id="dzBtnCount"></span></span>
+                <span class="btn-txt" data-i18n="Office_ImportFiles"></span>
+              </button>
+              <button type="button" class="btn adaptive-btn btn-tb-neutral tone-draft btn-tb-draft" id="newOrderBtn">
+                <span class="btn-ico ico-badge-wrap" id="newOrderIcoWrap"><span data-icon="file-plus"></span><span class="ico-notif-badge badge-blue num hidden" id="newOrderBadge"></span></span>
+                <span class="btn-txt" data-i18n="Btn_CreateDraftShort"></span>
+              </button>
+              <button type="button" class="btn adaptive-btn btn-tb-neutral tone-excel btn-tb-excel" id="exportOrdersBtn" data-i18n-tip="Office_ExportTip">
+                <span class="btn-ico ico-badge-wrap" id="exportOrdersIcoWrap"><span data-icon="file-spreadsheet"></span><span class="ico-notif-badge badge-excel num hidden" id="exportOrdersBadge"></span></span>
+                <span class="btn-txt" data-i18n="Btn_ExportExcelShort"></span>
+              </button>
+            </div>
+            <div class="toolbar-group orders-batch-group hidden" id="ordersBatchActions"></div>
+          </div>
+        </section>
+
+        <section id="view-calendar" class="pw-view hidden">
+          <div class="cal-layout" id="calMonthView">
+            <div class="cal-left pw-clip-host" id="calLeft">
+              <div class="cal-grid-wrap">
+                <div class="cal-weekdays">
+                  <div class="cal-weekday" data-i18n="Office_Dow_Mon"></div><div class="cal-weekday" data-i18n="Office_Dow_Tue"></div><div class="cal-weekday" data-i18n="Office_Dow_Wed"></div>
+                  <div class="cal-weekday" data-i18n="Office_Dow_Thu"></div><div class="cal-weekday" data-i18n="Office_Dow_Fri"></div><div class="cal-weekday" data-i18n="Office_Dow_Sat"></div><div class="cal-weekday" data-i18n="Office_Dow_Sun"></div>
+                </div>
+                <div class="cal-days" id="calDaysGrid"></div>
+              </div>
+              <div class="day-summary" id="calDaySummary"></div>
+            </div>
+            <div class="pw-splitter pw-splitter-h" id="calSplitter" tabindex="0" role="separator" aria-orientation="horizontal"></div>
+            <div class="cal-agenda pw-clip-host" id="calAgenda">
+              <div class="agenda-list table-wrap" id="agendaList" tabindex="0">
+                <table class="pw-table" id="calAgendaTable">
+                  <thead id="calAgendaThead"></thead>
+                  <tbody id="calAgendaTbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <div class="week-grid hidden" id="calWeekView"></div>
+          <div class="view-bottom-bar hidden" id="calBottomBar"><div class="toolbar-group orders-batch-group hidden" id="calBatchActions"></div></div>
+        </section>
+
+        <section id="view-kanban" class="pw-view hidden">
+          <div class="kanban-board" id="kanbanBoard" tabindex="-1"></div>
+          <div class="view-bottom-bar hidden" id="kanbanBottomBar"><div class="toolbar-group orders-batch-group" id="kanbanBatchActions"></div></div>
+        </section>
+
+        <section id="view-reports" class="pw-view hidden"></section>
+        <section id="view-archives" class="pw-view hidden"></section>
+        <section id="view-catalog" class="pw-view hidden"></section>
+      </main>
+
+      <div class="pw-splitter pw-splitter-v hidden" id="rightDockSplitter" tabindex="0" role="separator" aria-orientation="vertical"></div>
+      <div class="pw-side-dock pw-clip-host hidden" id="rightDock"></div>
+
+      <aside class="dropzone-drawer pw-clip-host hidden" id="dropzoneDrawer" tabindex="0">
+        <div class="pw-panel-head dz-head">
+          <div class="pw-panel-title-group">
+            <span data-icon="file-up" data-icon-size="14"></span>
+            <span class="pw-panel-title-text" data-i18n="Office_DropzoneTitle"></span>
+            <span class="col-count num" id="dzCount"></span>
+          </div>
+          <div class="pw-panel-actions">
+            <button type="button" class="btn-icon" id="dzPickBtn" data-icon="plus" data-icon-size="14" data-i18n-tip="Office_PickFiles" data-i18n-aria-label="Office_PickFiles"></button>
+            <button type="button" class="btn-icon pw-ico-danger" id="dzDeleteBtn" data-kbd="Del" data-icon="trash" data-icon-size="13" data-i18n-tip="Office_RemoveFile" data-i18n-aria-label="Office_RemoveFile"></button>
+          </div>
+        </div>
+        <div class="dz-list pw-rel" id="dzList"></div>
+      </aside>
+
+      <aside class="right-panel pw-clip-host" id="rightPanel">
+        <div class="pw-panel-head rp-header" id="rpHeader"><span class="rp-title-wrap" id="rpHeaderTitle"></span></div>
+        <div id="rpContent" class="pw-rp-content"></div>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<div class="popover" id="sharedPopover"></div>
+<div class="pw-modal-backdrop hidden" id="pwConfirmModal" role="dialog" aria-modal="true" aria-labelledby="pwConfirmMsg"><div class="pw-modal-card" id="pwConfirmCard"></div></div>
+<div class="pw-modal-backdrop hidden" id="pwUpdateGate" role="dialog" aria-modal="true" aria-labelledby="updTitle"><div class="pw-modal-card pw-upd-card" id="pwUpdateView"></div></div>
+<div class="pw-modal-backdrop hidden" id="pwHelp" role="dialog" aria-modal="true" aria-labelledby="helpTitle"><div class="pw-modal-card pw-help-card" id="pwHelpCard"></div></div>
+<div class="pw-win11-cal" id="pwWin11Cal"></div>
+<div class="pw-hide-wash" id="pwHideWash"></div>
+<div class="pw-hide-pill" id="pwHidePill"></div>
+<div class="pw-drop-overlay" id="pwDropOverlay"><div class="pw-drop-pill" data-i18n="Office_PaneMoveHere"></div></div>
+<div class="marquee-box" id="marqueeBox"></div>
+<div class="pw-tooltip" id="pwTooltip"></div>
+<div class="toast" id="pwToast" role="status"><span id="toastMsg"></span><button class="btn hidden" type="button" id="toastAskBtn" data-i18n="Kanban_AskAgain"></button></div>
+<div class="pw-osb pw-osb-v" id="pwOsbV" aria-hidden="true"><div class="pw-osb-thumb" id="pwOsbVThumb"></div></div>
+<div class="pw-osb pw-osb-h" id="pwOsbH" aria-hidden="true"><div class="pw-osb-thumb" id="pwOsbHThumb"></div></div>
+</body>
+</html>

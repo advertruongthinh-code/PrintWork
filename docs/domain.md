@@ -52,16 +52,16 @@ Lấy `objectSid` trên DS923+ bằng SSH (cần `sudo`, và PATH của SSH khô
 
 ## Lệnh sản xuất
 
-- Mỗi lệnh có khách hàng, đúng một nhân viên phụ trách, ngày nhận, đúng một file xuất in, chiều dài, chiều rộng, số lượng, máy in, vật liệu và các post-process.
-- Người dùng nhập chiều dài và chiều rộng trước; số lượng, máy in, vật liệu chỉ mở sau khi hai trường này hợp lệ.
+- Mỗi lệnh có khách hàng, đúng một nhân viên phụ trách, ngày nhận, chiều dài, chiều rộng, số lượng, máy in, vật liệu và các post-process. Lệnh đã phát hành có đúng một file xuất in; lệnh nháp có thể chưa có file, và chưa phát hành được cho tới khi có file.
+- Khi tạo lệnh, số lượng, máy in và vật liệu mở sẵn, không phải nhập chiều dài và chiều rộng trước (chủ dự án chốt 2026-12-26).
 - Database lưu chiều dài và chiều rộng bằng mm; diện tích lưu bằng m², tính bằng `dài × rộng × số lượng / 1 000 000`, làm tròn 6 chữ số.
 - Mỗi lệnh lưu hai đơn vị hiển thị riêng: một cho dài rộng (mm, cm, m) và một cho diện tích (mm², cm², m²).
 - Máy in có chiều rộng tối đa; chiều dài không giới hạn vì dùng cuộn. Điều kiện vừa khổ là `min(dài, rộng) <= chiều rộng tối đa`, vì file xoay được.
-- Máy in và vật liệu lọc lẫn nhau: chọn máy in thì chỉ hiện vật liệu máy đó in được; chọn vật liệu trước thì chỉ hiện máy in phù hợp khổ và in được vật liệu đó. Đổi kích thước làm máy in không còn vừa khổ thì báo lỗi tại field.
+- Chọn máy in thì chỉ hiện vật liệu máy đó in được; chọn vật liệu không lọc máy in, mọi máy in đang dùng vẫn hiện. Đổi sang máy in không in được vật liệu đang chọn thì vật liệu để trống và người dùng chọn lại, không tự thay loại khác (chủ dự án chốt 2026-12-26). Đổi kích thước làm máy in không còn vừa khổ thì báo lỗi tại field.
 - Post-process là danh mục riêng, một lệnh chọn được nhiều mục.
 - Không có component; mỗi lệnh một file. Không tách kích thước từ tên file, không đọc metadata.
 - PrintWork không đọc nội dung hay metadata bên trong file (pixel, độ phân giải, dung lượng) để điền thông số đơn, nhưng theo dõi sự tồn tại của file trên thư mục `SanXuat` do từng máy cấu hình và tiếp nhận file từ Dropzone (riêng ảnh xem trước JPEG `<= 320 px` do sidecar cô lập tạo theo mục [Ảnh xem trước (Đợt 3)](#ảnh-xem-trước-đợt-3) bên dưới). Đường dẫn lưu tương đối so với gốc `SanXuat` (Văn phòng: `\\10.0.0.10\SanXuat`; Xưởng: `\\192.168.1.10\SanXuat`).
-- Quy tắc đường dẫn phân biệt theo nguồn: tệp nguồn trước phát hành từ Dropzone (`XuatFile`), đường dẫn tương đối nhập tay theo allowlist hiện có, và kết quả do Server tạo sau phát hành (`SanXuat/<YYYY-MM-DD>/<file>`). Quy tắc kiểm tra phía Server hiện tại giữ nguyên (tương đối, không chứa `..`, đúng ba đoạn, đuôi file thuộc allowlist); nếu cần thay đổi chính sách nhận đường dẫn sẽ trình riêng.
+- Quy tắc đường dẫn phân biệt theo nguồn: tệp nguồn trước phát hành từ Dropzone (`XuatFile`), đường dẫn tương đối nhập tay theo allowlist hiện có, và kết quả do Server tạo sau phát hành (`SanXuat/<YYYY-MM-DD>/<file>`). Quy tắc kiểm tra phía Server hiện tại giữ nguyên (tương đối, không chứa `..`, đuôi file thuộc allowlist; nguồn Dropzone 1 đến 10 đoạn, đường dẫn nhập tay 2 đến 6 đoạn, kết quả do Server tạo luôn là ngày và tên tệp dưới `SanXuat`); nếu cần thay đổi chính sách nhận đường dẫn sẽ trình riêng.
 - Phát hành bị chặn khi thiếu đường dẫn, chiều dài, chiều rộng hoặc số lượng; lỗi hiện tại field.
 - Phát hành ghi `published_at`; không có revision, mỗi lệnh chỉ phát hành một lần.
 
@@ -88,7 +88,8 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 ## Sửa lệnh và version
 
 - Nháp: sửa mọi trường trừ người phụ trách; không bắt lý do, không tạo version.
-- Từ lúc phát hành: sửa mọi trường, bắt buộc lý do, trừ quản lý; hệ thống lưu `order_versions` trước khi ghi đè.
+- Đã phát hành và Chưa hoàn thành: sửa mọi trường, bắt buộc lý do, trừ quản lý; mỗi lần sửa ghi vào `order_events` cả nội dung trước và sau.
+- Hoàn thành: phải Mở lại trước rồi mới sửa; riêng Thời điểm hoàn thành sửa được ngay như trên.
 - Vật liệu khi sửa một lệnh (`PATCH`): không gửi `material_id` nghĩa là giữ nguyên; gửi `null` là để trống, chỉ dùng được trên nháp, kể cả khi máy in của nháp đã ngừng dùng (kích thước mới gửi kèm vẫn phải vừa khổ). Lệnh đã phát hành luôn phải có vật liệu; nháp thiếu vật liệu không phát hành được.
 - Đổi máy in trên lệnh đã phát hành (`change-printer`) có thể gửi kèm `material_id` để đổi cả hai trong một lần: server chỉ kiểm cặp mới, ghi một sự kiện `printer_changed` nêu cả hai thay đổi, mở một đợt giao và báo xưởng như đổi máy in. Đổi máy in hàng loạt không nhận vật liệu. Chỉ đổi vật liệu mà giữ máy in thì sửa bằng `PATCH`; `change-printer` từ chối (`400 validation_failed`).
 - Nháp giữ nguyên cặp máy in và vật liệu đã lưu thì sửa được trường khác, kể cả khi máy in hoặc vật liệu đó đã ngừng dùng hay không còn tương thích; khổ in vẫn được kiểm. Chọn cặp khác và phát hành vẫn đòi máy in, vật liệu còn dùng và tương thích.
@@ -124,7 +125,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 - Có hai chế độ xem: lịch sử gồm mọi version của lệnh kèm lý do và người sửa; hiện tại chỉ dữ liệu mới nhất.
 - Xuất số liệu thủ công chọn khoảng ngày A đến B, không đổi trạng thái, cũng có hai chế độ xem.
 - Định dạng CSV UTF-8 có BOM và XLSX, mở được bằng LibreOffice.
-- Bảng hiện hành của tháng hiện phiên bản tệp (`file_version`) và thời điểm giao dự kiến (`expected_delivery_at`) lấy từ lệnh hiện tại; các bản đã chốt giữ nguyên dữ liệu lúc chốt và không lưu hai giá trị này. Tệp Excel của bản đã chốt lấy hai cột này từ lệnh hiện tại.
+- Bảng hiện hành của tháng hiện phiên bản tệp (`file_version`) và thời điểm giao dự kiến (`expected_delivery_at`) lấy từ lệnh hiện tại; các bản đã chốt giữ nguyên dữ liệu lúc chốt và không lưu hai giá trị này. Tệp Excel của bản đã chốt lấy hai cột này, ngày nhận và ghi chú từ lệnh tại lúc xuất.
 - Mỗi dòng báo cáo đã chốt đóng băng thêm `post_process_names`: tên các gia công của lệnh tại thời điểm chốt, sắp theo tên và nối bằng `, ` (rỗng nếu không có). Migration `0007` điền ngược giá trị này cho các dòng cũ từ tên danh mục hiện có.
 - Kiểm tra lệch sau chốt so sánh theo định danh bất biến (máy in, vật liệu, tập gia công, kích thước, số lượng, diện tích), không so tên hiển thị, nên đổi tên danh mục không gây báo lệch giả.
 - PrintWork xuất số liệu, không tính lương. Lương do quản lý tính dựa trên nhiều nguồn.
@@ -158,7 +159,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 - Kênh đẩy là `Auto (SSE <-> WebSocket)`, nhịp giữ kết nối và Ping `25` giây để phân biệt máy offline với kết nối bị cắt, tín hiệu tới trong `<= 5` giây khi ổn định. Khi cả hai kênh đẩy lỗi, máy hỏi lại danh sách mỗi `15` giây; không dùng long-poll.
 - Máy offline thì lệnh chưa gửi nằm trong hàng đợi trên chính máy xưởng và được gửi bù khi nối lại (sau khi phiên bị thu hồi thì máy đăng nhập lại rồi gửi tiếp). Mỗi ack giao lệnh idempotent trực tiếp theo cặp `(delivery_id, milestone)`, không cần command ID vì `delivery_id` là mã duy nhất theo lệnh, đợt giao và máy. Dấu đã nhận không lưu trên máy: nối lại thì máy tự gửi theo trạng thái Server trả. Dấu đã xem được lưu bền; gửi bù thì giờ xem là giờ máy chủ nhận được, kèm chữ `gửi bù`. Lỗi gửi dấu không chặn thao tác Hoàn thành. Server không đếm được hàng đợi này.
 - Hợp đồng đầy đủ và điều kiện kiểm thử nằm trong [thiết kế giao lệnh ba mốc](designs/printwork-v1x-delivery-milestones.md) (ADR #211, duyệt ngày 2026-12-25).
-- **Theo dõi đồng bộ file tại xưởng (Observer):** Client máy xưởng cấu hình đường dẫn thư mục máy in trên NAS xưởng (ví dụ `\\192.168.1.10\SanXuat\Taimes`) và dùng Observer (`FileSystemWatcher` kết hợp kiểm tra dự phòng định kỳ/khi có lệnh, bỏ qua file tạm `rsync`) để biết file in từ DS923+ đã đồng bộ về DS918+ hay chưa, hiển thị trạng thái `Chờ đồng bộ về DS918+` hoặc `File đã sẵn sàng`. Trên Client v2, việc theo dõi này giao cho `WorkshopDeliveryService` trong `PrintWork.Core`; chu kỳ dò dự phòng chờ chủ dự án duyệt.
+- **Theo dõi đồng bộ file tại xưởng (Observer):** Client máy xưởng cấu hình đường dẫn thư mục gốc `SanXuat` trên NAS xưởng (`WorkshopUncRoot`, ví dụ `\\192.168.1.10\SanXuat`) và dùng một `FileSystemWatcher` đệ quy (vì Server lưu tệp theo ngày `YYYY-MM-DD/`, còn đường dẫn thủ công cũng tính từ gốc `SanXuat`) kết hợp kiểm tra dự phòng khi nhận lệnh, sau khi nối lại SMB và định kỳ mỗi 30 giây chỉ khi watcher hoặc gốc đang lỗi (bỏ qua file tạm `rsync`) để biết file in từ DS923+ đã đồng bộ về DS918+ hay chưa, hiển thị trạng thái `Chờ đồng bộ về DS918+` hoặc `File đã sẵn sàng`. Trên Client v2, việc theo dõi này giao cho `WorkshopDeliveryService` trong `PrintWork.Core`.
 
 ## Tiếp nhận file thiết kế (Dropzone)
 
@@ -166,7 +167,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 - Thiết kế đặt file xuất in vào chia sẻ SMB `XuatFile` trên `DS923+` và tự quản lý, tự dọn dẹp thư mục này. PrintWork **không bao giờ xóa file gốc trong `XuatFile`**.
 - Quản lý và Điều phối viên duyệt trên SMB rồi **kéo thả nhiều file cùng lúc** vào ngăn Dropzone hoặc **nhấn để mở hộp thoại chọn nhiều file** từ `XuatFile` (hỗ trợ UNC lẫn ổ đĩa ánh xạ; chặn `#recycle`, `@eaDir` và file tạm).
 - Khay chờ Dropzone lưu danh sách dùng chung trên máy chủ và theo dõi tình trạng từng file (`Sẵn sàng`, `Đang ghi`, `Đã gắn nháp`, `Tồn quá 7 ngày`, `Không tìm thấy nữa`). Khi phát hành hoặc thay file, server `FICLONE` bản in vào `SanXuat/<YYYY-MM-DD>/` và gỡ mục khỏi khay chờ.
-- Giao diện Dropzone hỗ trợ hai chế độ xem `Chi tiết` (`Details`) và `Nội dung` (`Content`), chọn nhiều kiểu Explorer (`Ctrl+A`, giữ vùng chọn khi chuột phải), xác nhận khi thao tác `> 5` tệp, chặn tạo nháp quá `100` tệp mỗi lượt và tự chia đoạn `<= 100` tệp khi gỡ khỏi khay chờ.
+- Khay Dropzone có một kiểu danh sách ở Client v2; hai chế độ xem `Chi tiết` (`Details`) và `Nội dung` (`Content`) chỉ có ở màn hình WPF. Khay hỗ trợ chọn nhiều kiểu Explorer (`Ctrl+A`, giữ vùng chọn khi chuột phải), xác nhận khi thao tác `> 5` tệp (gỡ tới 5 tệp thì chạy ngay), chặn tạo nháp quá `100` tệp mỗi lượt và tự chia đoạn `<= 100` tệp khi gỡ khỏi khay chờ.
 
 ## Ảnh xem trước (Đợt 3)
 
@@ -186,7 +187,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 | PrintWork Server trên DS923+ | Docker container (Rust `axum` + SQLite WAL), xác thực qua Synology Directory Server, quản lý Dropzone, polling trạng thái đồng bộ `DS918+` mỗi 15 giây |
 | DS918+ tại xưởng | Đang vận hành: gia nhập domain DS923+ qua Tailscale, đồng bộ một chiều `SanXuat` từ DS923+ qua Synology Shared Folder Sync trên Tailscale (chạy trên nền `rsync`), DS923+ kiểm trạng thái đồng bộ mỗi 15 giây, phục vụ máy xưởng qua SMB (`192.168.1.10`); không chạy PrintWork, không giữ database |
 | PrintWork Deployer (đã duyệt thiết kế, chưa phát hành) | Công cụ WPF chạy trên máy quản trị (gói `PrintWork-Deployer-<ver>-x64.zip`, cùng khóa ký với gói client): triển khai, nâng cấp, chẩn đoán, sao lưu, khôi phục và xóa PrintWork trên DS923+ (và DS918+ khi cần) qua SSH; ghi `role-mapping.json`. Chỉ nạp gói có `deploy-manifest.json` ký hợp lệ |
-| Client | C# WPF (`.NET Framework 4.8`) qua HTTPS/WebSocket tới server DS923+; mở và theo dõi file qua SMB trên LAN cục bộ; **0 máy trạm văn phòng/xưởng cài Tailscale** (chỉ 2 NAS và máy dev có Tailscale) |
+| Client | Client v2: lõi C# (`.NET Framework 4.8`) và giao diện Web nhúng trên `127.0.0.1`, còn màn hình WPF cho tới khi gỡ ở Lát 3b; nối tới server DS923+ qua HTTPS và kênh đẩy (SSE hoặc WebSocket); mở và theo dõi file qua SMB trên LAN cục bộ; **0 máy trạm văn phòng/xưởng cài Tailscale** (chỉ 2 NAS và máy dev có Tailscale) |
 
 - Database SQLite nằm trong `Setup/PrintWork/data`, loại khỏi ShareSync; WAL và SHM không để công cụ đồng bộ chạm vào.
 - Script DSM chạy `sqlite3 .backup` ra `Setup/PrintWork/backup` hằng ngày, giữ 14 bản; Hyper Backup chép thư mục này lên Google Drive. Không có job backup trong app.
@@ -204,11 +205,11 @@ Một gói **Portable duy nhất (`PrintWork-Portable-<ver>-x64.zip`)** giải n
 - Sau đăng nhập, client chọn shell theo role: quản lý và điều phối viên vào shell văn phòng, nhân viên in vào shell xưởng.
 - Shell văn phòng: tạo và phát hành lệnh, xem lịch sử, chốt báo cáo, export, Settings.
 - Shell xưởng: danh sách lệnh, chi tiết, mở đường dẫn, đổi trạng thái.
-- Chạy ẩn dưới khay, giữ WebSocket; bật tắt thông báo theo máy.
+- Chạy ẩn dưới khay, giữ kênh đẩy (SSE hoặc WebSocket). Thông báo luôn hiện, không có nút tắt theo máy (chủ dự án chốt 2026-12-26).
 - **Kiểm tra cập nhật phiên bản mới:** client gọi `GET /api/version` khi khởi động, sau khi đăng nhập, khi người dùng bấm kiểm tra trong Settings và ở màn hình cập nhật bắt buộc (HTTP `426`); không hỏi định kỳ theo thời gian (chủ dự án duyệt 2026-12-25); thay vào đó mỗi lần nối SSE `/api/events`, Server gửi trước tiên sự kiện `server.hello` kèm `latest_version` và `min_supported_version`, client so với bản đang chạy để nhắc bản mới (Server chỉ đổi phiên bản khi triển khai lại, lúc đó mọi luồng SSE rớt và nối lại). Server trả `latest_version`, `min_supported_version`, `download_url`, `sha256`, `signature`, `release_notes`. Dưới `min_supported_version` thì bắt buộc cập nhật (khóa thao tác ghi); còn lại chỉ nhắc mềm để không gián đoạn in ấn. Luôn kiểm khớp `SHA-256` và chữ ký `RSA-SHA256` trước khi giải nén gói Portable `.zip` mới, thay thế tệp trong thư mục đang chạy và khởi động lại; không ép khởi động lại máy xưởng đang chạy RIP.
 - **Kiến trúc Client v2 (Embedded Web UI, ADR #128):** Dải phiên bản phát triển là `0.x.x` lấy từ `VERSION`. Lõi C# `.NET Framework 4.8` (`PrintWork.Core`) giữ phiên máy chủ, mở SMB, xuất Excel, kiểm chữ ký cập nhật và quản lý khay; Embedded Web UI trên `127.0.0.1` (WebView2 trên Win10/11, Chrome 109 `--app=` trên Win7 x64) chỉ gọi thao tác được phép. Giữ dò 3 tuyến mạng (văn phòng mặc định hiển thị 2 tuyến về DS923+); giữ WPF tới khi đạt mốc gỡ 3b. Chức năng đóng sổ/lưu trữ ZIP trên bản thật vẫn chờ wave Server riêng (xem [printwork-client-v2-webui.md](designs/printwork-client-v2-webui.md)).
 - Một phiên bản chạy tại một thời điểm; mở lần hai thì đưa cửa sổ cũ lên.
-- Người dùng có thể ẩn/hiện cột trên các bảng công việc (schema v3 trong `ui_prefs.json`, khóa bảo vệ các cột định danh và cột phục vụ thêm nhanh khi hàng thêm nhanh đang mở; chỉ Quản lý sản xuất thấy các cột nguồn vùng mạng).
+- Người dùng có thể ẩn/hiện cột trên các bảng công việc (schema v3; giao diện Web lưu riêng từng tài khoản trong `ui_prefs_<mã>.json`, màn hình WPF dùng chung `ui_prefs.json`; khóa bảo vệ các cột định danh và cột phục vụ thêm nhanh khi hàng thêm nhanh đang mở; chỉ Quản lý sản xuất thấy các cột nguồn vùng mạng).
 
 ## Ngoài scope
 

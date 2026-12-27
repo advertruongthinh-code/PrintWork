@@ -1,5 +1,5 @@
 {
-  "webui_stage": "1",
+  "webui_stage": "3a",
   "ui_baselines": [
     {
       "id": "desktop-light-brushes-frozen",
@@ -162,6 +162,19 @@
       "pattern": "NotionCardBorder",
       "description": "DropzoneExplorerView.xaml must use flush hairline splits instead of NotionCardBorder",
       "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-webui-dark-tokens",
+      "file": "client/src/PrintWork.Desktop/WebUI/css/printwork-shared-ui.css",
+      "kind": "contains_all_literals",
+      "literals": [
+        "--bg-topbar: #191919;",
+        "--bg-sidebar: #1f1f1f;",
+        "--bg-elevated: #1f1f1f;",
+        "--bg-popover: #303030;"
+      ],
+      "description": "printwork-shared-ui.css must retain the approved dark theme surfaces",
+      "spec_ref": "docs/designs/printwork-client-v2-webui.md"
     },
     {
       "id": "deployer-app-light-theme",

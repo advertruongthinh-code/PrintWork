@@ -69,7 +69,7 @@ Quy trình hiện tại qua Zalo và bản thiết kế v0 còn 5 điểm nghẽ
 ## Ngoài phạm vi
 
 * **Nhiều tệp hoặc nhiều nhân viên in trong một lệnh:** Không gom nhiều tệp vào cùng một mã lệnh. Khi một khách có N tệp, Điều phối viên tách thành N lệnh `1-1` từ `Dropzone` hoặc dùng thao tác `Nhân bản`.
-* **Các phân hệ đã cắt gọn từ v0:** Dời `Đóng sổ` nén lưu trữ lịch sử (`Archive ZIP`), bộ lập lịch tự chốt tháng, xuất CSV, WebSocket delta-replay và các bảng CRUD danh mục lý do ra khỏi v1.0.
+* **Các phân hệ đã cắt gọn từ v0:** Dời `Đóng sổ` nén lưu trữ lịch sử (`Archive ZIP`), bộ lập lịch tự chốt tháng, xuất CSV, WebSocket delta-replay và các bảng CRUD danh mục lý do ra khỏi v1.0. Tự chốt tháng có lại từ [#210](printwork-v1x-catalog-and-order-statistics.md#loại-bản-chốt-số-lệnh-lệch-và-tự-chốt-210).
 * **Thư viện giao diện phụ thuộc Win 10/11 và engine docking ngoài:** Không dùng `BlurWindow`/Acrylic hay thư viện phụ thuộc Win 10/11 gây lỗi trên Windows 7 SP1, và không dùng engine docking rời (`AvalonDock`). Đợt đại tu UI/UX v1.x triển khai trên nền MVVM/XAML đã chuẩn bị với bộ `HandyControl` (bỏ `BlurWindow`), `gong-wpf-dragdrop`, `OxyPlot.Wpf` và `MahApps.Metro.IconPacks.Lucide`, hỗ trợ trình bày bảng kiểu Notion (kẻ ngang/dọc, zebra, đóng băng cột tương thích tạo nhanh) tại Văn phòng và chế độ mặc định Thẻ Notion (`[Thẻ Notion | Bảng]`) tại Xưởng, giữ ngưỡng RAM máy trạm `< 150 MiB`.
 * **Tích hợp phần mềm RIP hoặc đọc nội dung tệp ảnh:** Không giải mã tệp đồ họa để đọc pixel, DPI hay khổ in bên trong tệp; không kết nối trực tiếp PrintExp hay PMS.
 * **Nghiệp vụ kế toán, nhân sự và lập lịch sản xuất:** Không tính lương/đơn giá, chấm công, hao hụt vật tư, tốc độ máy in hay lập lịch/chèn hàng đợi tự động; riêng tab Báo cáo tháng hiển thị thẻ KPI và 2 biểu đồ cột ngang tổng hợp phía client theo thợ in và máy in (không đổi hợp đồng API).
@@ -192,7 +192,7 @@ Từ `21` bảng ở bản v0, hệ thống tinh gọn còn **13 thực thể** 
 | 9 | `order_file_versions` | `id` PK, UNIQUE `(order_id, version_no)` | Lịch sử từng phiên bản tệp in (`V1`, `V2`...), nguồn gốc từng bản (`dropzone`/`manual`) để bảo vệ tệp nhập tay, tên/đường dẫn tệp và thời điểm/người phát hành |
 | 10 | `order_post_processes` | `(order_id, post_process_id)` PK | Liên kết các mục gia công gắn với từng lệnh (`0..N`) |
 | 11 | `order_events` | `id` PK | Bảng sự kiện hợp nhất lưu chuyển trạng thái, dữ liệu trước/sau chỉnh sửa, lý do và dấu vết xóa mềm |
-| 12 | `monthly_reports` | `id` PK, UNIQUE `(year_month, revision_no)` | Lịch sử chốt báo cáo tháng thủ công toàn công ty, người chốt và cờ sai lệch sau chốt |
+| 12 | `monthly_reports` | `id` PK, UNIQUE `(year_month, revision_no)` | Lịch sử chốt báo cáo tháng toàn công ty, chốt tay hoặc máy chủ tự chốt, người chốt và cờ sai lệch sau chốt |
 | 13 | `monthly_report_items` | `id` PK | Ảnh chụp bất biến toàn bộ lệnh `Hoàn thành` trong tháng trên toàn công ty tại thời điểm chốt |
 
 Từ Migration `0009_order_deliveries.sql` (ADR #211), bảng `order_deliveries` giữ mốc đã gửi, đã nhận, đã xem của từng máy xưởng trong từng đợt giao, và `orders` có thêm `delivery_seq`, `last_dispatched_at`, `last_dispatch_reason`. Chi tiết ở [Giao lệnh ba mốc](printwork-v1x-delivery-milestones.md).
@@ -239,7 +239,7 @@ Từ Migration `0009_order_deliveries.sql` (ADR #211), bảng `order_deliveries`
 
 | Mã từ máy chủ (`nas_state`) | Nhãn tiếng Việt tại Máy trạm | Ý nghĩa nghiệp vụ |
 | --- | --- | --- |
-| `in_dropzone` | `Còn ở Dropzone` | Lệnh đang ở trạng thái nháp và tệp nguồn nằm trong `Dropzone` |
+| `in_dropzone` | `DS923+`: `Trong khay nhập`; `DS918+`: `Chưa phát hành` | Lệnh đang ở trạng thái nháp và tệp nguồn nằm trong `Dropzone`. Mọi lệnh chưa phát hành đều ghi `DS918+`: `Chưa phát hành`, kể cả khi máy chủ trả `probe_unavailable`. Nháp chưa có tệp cũng nhận mã này; máy trạm tự ghi `DS923+`: `Chờ tệp` |
 | `syncing` | `Chờ đồng bộ` | Tệp đã phát hành trên `DS923+`, chưa xác nhận hoàn tất trên `DS918+` |
 | `ready` | `Sẵn sàng` | Đã xác nhận tệp đúng phiên bản hiện hành có mặt đầy đủ để sao chép/in |
 | `cleaned_or_missing` | `Đã dọn / Không thấy` | Không thấy tệp trên đĩa (đã đưa vào thùng rác quá hạn hoặc bị xóa ngoài) |

@@ -62,9 +62,10 @@ namespace PrintWork.Core.Tests
             var mismatch = await Assert.ThrowsAsync<ApiException>(() => api.LoginAsync("in01", "fixture-password"));
             Assert.Equal("deployment_mismatch", mismatch.ErrorCode);
             Assert.Null(api.Routes.State.ActiveDataEndpoint);
-            Assert.Equal("1.2.0", (await api.GetVersionAsync()).LatestVersion);
+            ReleaseManifestResponse manifest = await api.GetVersionAsync();
+            Assert.Equal("1.2.0", manifest.LatestVersion);
             string download = Path.Combine(tmp.Path, "installer.exe");
-            await api.DownloadUpdateToFileAsync("/api/updates/printwork.exe", download);
+            await api.DownloadUpdateToFileAsync("/api/updates/printwork.exe", download, endpoint: manifest.Endpoint);
             Assert.Equal("installer fixture", File.ReadAllText(download));
         }
 
@@ -191,12 +192,13 @@ namespace PrintWork.Core.Tests
             using var tmp = new TempDirScope();
             using var handler = new ParallelHealthHandler();
             using var api = new ApiClient(new LocalConfigStore(tmp.Path), "1.0.0", handler, CreateParallelCatalog());
+            api.Routes.ProbeTimeLimit = Timeout.InfiniteTimeSpan; // whoever waits for the silent server never ends
 
             Task<ActiveEndpointState> refresh = api.RefreshRoutesAsync();
             Assert.True(handler.BothStarted.Task.IsCompleted);
             handler.Lan.SetResult(Health(Deployment));
 
-            Assert.Same(refresh, await Task.WhenAny(refresh, Task.Delay(800)));
+            Assert.Same(refresh, await Task.WhenAny(refresh, Task.Delay(10000)));
             Assert.Equal("lan", (await refresh).ActiveDataEndpoint?.Id);
         }
 
@@ -218,10 +220,11 @@ namespace PrintWork.Core.Tests
             using var tmp = new TempDirScope();
             using var handler = new ParallelHealthHandler();
             using var api = new ApiClient(new LocalConfigStore(tmp.Path), "1.0.0", handler, CreateParallelCatalog());
+            api.Routes.ProbeTimeLimit = Timeout.InfiniteTimeSpan; // whoever waits for the silent server never ends
 
             Task<ActiveEndpointState> refresh = api.RefreshRoutesAsync();
             handler.Tunnel.SetResult(Health(Deployment));
-            Assert.Same(refresh, await Task.WhenAny(refresh, Task.Delay(800)));
+            Assert.Same(refresh, await Task.WhenAny(refresh, Task.Delay(10000)));
             Assert.Equal(ActiveTransportKind.Tunnel, (await refresh).TransportKind);
         }
 
@@ -338,6 +341,7 @@ namespace PrintWork.Core.Tests
             using var tmp = new TempDirScope();
             using var handler = new ParallelHealthHandler();
             using var api = new ApiClient(new LocalConfigStore(tmp.Path), "1.0.0", handler, CreateParallelCatalog());
+            Assert.Equal(1200, api.Routes.ProbeTimeLimit.TotalMilliseconds);
 
             Task<ActiveEndpointState> refresh = api.RefreshRoutesAsync();
             Assert.Same(refresh, await Task.WhenAny(refresh, Task.Delay(TimeSpan.FromSeconds(30))));

@@ -27,11 +27,10 @@ namespace PrintWork.Core.ViewModels
         private readonly Func<DateTimeOffset> _clock;
         private readonly Guid? _deploymentId;
         private readonly long? _sessionId;
+        private readonly AlertCatchUpService _alertCatchUp;
 
         private readonly HashSet<long> _urgentAlertOrderIds = new();
         private readonly Dictionary<long, StagedOrderSnapshot> _stagedSelections = new();
-        private readonly HashSet<string> _seenAlertKeys = new(StringComparer.Ordinal);
-        private long? _alertHighWaterEventId;
         private bool _isSubmittingBatch;
         private readonly Dictionary<long, List<long>> _printerMatrix = new();
         private Dictionary<long, string> _postProcessNames = new();
@@ -68,7 +67,8 @@ namespace PrintWork.Core.ViewModels
             ILocalSmbProbe smbProbe,
             ILocalizationProvider loc,
             Func<DateTimeOffset>? clock = null,
-            Guid? deploymentId = null)
+            Guid? deploymentId = null,
+            AlertCatchUpService? alertCatchUp = null)
         {
             _apiClient = apiClient;
             _configStore = configStore;
@@ -77,6 +77,7 @@ namespace PrintWork.Core.ViewModels
             _clock = clock ?? (() => DateTimeOffset.UtcNow);
             _deploymentId = deploymentId ?? apiClient.SessionDeploymentId;
             _sessionId = apiClient.SessionId;
+            _alertCatchUp = alertCatchUp ?? new AlertCatchUpService(apiClient);
 
             Detail = new OrderDetailViewModel(loc);
             OrdersFilterEngine = CreateOrdersFilterEngine(loc, _clock);
@@ -389,7 +390,7 @@ namespace PrintWork.Core.ViewModels
                 : OutboxSummaryText);
 
         public bool CanDismissSelectedConflict => SelectedConflictOutboxItem is not null;
-        public string SelectedConflictMessage => SelectedConflictOutboxItem?.LastError ?? string.Empty;
+        public string SelectedConflictMessage => ErrorTranslator.TranslateStored(SelectedConflictOutboxItem?.LastError, _loc);
 
         public OrderRowItem? SelectedOrder
         {
@@ -898,13 +899,21 @@ namespace PrintWork.Core.ViewModels
                 await FlushOutboxAndRefreshAsync(ct);
                 if (ev.AlertThroughEventId is long through)
                 {
-                    if (_alertHighWaterEventId is null)
+                    try
                     {
-                        _alertHighWaterEventId = through;
+                        AlertCatchUpResult caught = await _alertCatchUp.OnStreamReadyAsync(_currentActor.Username, through, ct);
+                        foreach (OrderAlertEventRecord alert in caught.NewAlerts)
+                        {
+                            _urgentAlertOrderIds.Add(alert.OrderId);
+                            string msg = string.IsNullOrWhiteSpace(alert.AlertKind)
+                                ? _loc.Get(LocalizationKeys.TrayUrgentTitle)
+                                : _loc.Get(LocalizationKeys.AlertKindKey(alert.AlertKind));
+                            UrgentAlertArrived?.Invoke(this, msg);
+                        }
                     }
-                    else if (through > _alertHighWaterEventId.Value)
+                    catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
                     {
-                        await CatchUpAlertsAsync(_alertHighWaterEventId.Value, through, ct);
+                        StatusMessage = _loc.Get(LocalizationKeys.ConnCheckOrdersAfterGap);
                     }
                 }
                 if (hasGap && !IsOfflineMode && string.IsNullOrEmpty(StatusMessage) && !HasOutboxConflicts)
@@ -914,9 +923,13 @@ namespace PrintWork.Core.ViewModels
             }
             else if (string.Equals(ev.Type, "order_urgent_alert", StringComparison.Ordinal))
             {
-                if (ev.EventId.HasValue)
+                if (ev.EventId.HasValue &&
+                    _apiClient.SessionDeploymentId.HasValue &&
+                    _apiClient.SessionId.HasValue &&
+                    !string.IsNullOrWhiteSpace(_currentActor.Username) &&
+                    !_alertCatchUp.TryAcceptLive(_currentActor.Username, ev.EventId.Value, ev.AlertKind))
                 {
-                    _seenAlertKeys.Add($"{ev.EventId.Value}:{ev.AlertKind ?? string.Empty}");
+                    return;
                 }
                 if (ev.OrderId.HasValue)
                 {
@@ -993,7 +1006,12 @@ namespace PrintWork.Core.ViewModels
                         SyncState = OfflineOutboxItem.SyncStatePending,
                     });
                 }
-                outbox.TryEnqueue(nextOutbox);
+                if (!outbox.TryEnqueue(nextOutbox))
+                {
+                    report.UnprocessedIds.AddRange(chunk.Select(s => s.OrderId));
+                    StatusMessage = _loc.Get(LocalizationKeys.ErrorKey("offline_outbox_locked"));
+                    return;
+                }
                 foreach (StagedOrderSnapshot s in chunk)
                 {
                     _stagedSelections.Remove(s.OrderId);
@@ -1047,7 +1065,11 @@ namespace PrintWork.Core.ViewModels
                 SyncState = OfflineOutboxItem.SyncStatePending,
                 LastError = null,
             };
-            outbox.TryEnqueue(new[] { item });
+            if (!outbox.TryEnqueue(new[] { item }))
+            {
+                StatusMessage = _loc.Get(LocalizationKeys.ErrorKey("offline_outbox_locked"));
+                return false;
+            }
             _outbox = outbox.Snapshot();
             ReapplyOutboxOverlays();
             StatusMessage = _loc.Get(LocalizationKeys.MsgOfflineCompleteQueued);
@@ -1087,8 +1109,7 @@ namespace PrintWork.Core.ViewModels
                         OfflineOutboxService.BuildRequest(chunk), ct);
                     IsOfflineMode = false;
 
-                    OutboxApplyResult applied = outbox.ApplyResponse(chunk, resp, fail =>
-                        string.IsNullOrWhiteSpace(fail.Message) ? _loc.Get(LocalizationKeys.ErrorKey(fail.ErrorCode)) : fail.Message);
+                    OutboxApplyResult applied = outbox.ApplyResponse(chunk, resp);
                     _outbox = outbox.Snapshot();
                     foreach (long id in applied.SyncedOrderIds)
                     {
@@ -1108,11 +1129,10 @@ namespace PrintWork.Core.ViewModels
                 }
                 catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
                 {
-                    string msg = ViewModelHelpers.TranslateException(ex, _loc, _configStore.LoadConfig().ServerBaseUrl);
                     foreach (OfflineOutboxItem item in chunk)
                     {
                         item.RetryCount++;
-                        item.LastError = msg;
+                        item.LastError = ErrorTranslator.StoredCode(ex);
                     }
                     outbox.Commit(_outbox);
                     IsOfflineMode = true;
@@ -1457,51 +1477,6 @@ namespace PrintWork.Core.ViewModels
             finally
             {
                 IsSubmittingBatch = false;
-            }
-        }
-
-        private async Task CatchUpAlertsAsync(long afterEventId, long throughEventId, CancellationToken ct)
-        {
-            try
-            {
-                long cursor = afterEventId;
-                while (cursor < throughEventId && !ct.IsCancellationRequested)
-                {
-                    OrderListResponse page = await _apiClient.ListOrdersAsync(new OrderListQuery
-                    {
-                        Limit = 1,
-                        AlertAfterEventId = cursor,
-                        AlertThroughEventId = throughEventId,
-                    }, ct);
-                    if (page.AlertEvents is not null)
-                    {
-                        foreach (OrderAlertEventRecord ev in page.AlertEvents)
-                        {
-                            string key = $"{ev.EventId}:{ev.AlertKind}";
-                            if (_seenAlertKeys.Add(key))
-                            {
-                                _urgentAlertOrderIds.Add(ev.OrderId);
-                                string msg = string.IsNullOrWhiteSpace(ev.AlertKind)
-                                    ? _loc.Get(LocalizationKeys.TrayUrgentTitle)
-                                    : _loc.Get(LocalizationKeys.AlertKindKey(ev.AlertKind));
-                                UrgentAlertArrived?.Invoke(this, msg);
-                            }
-                        }
-                    }
-                    if (page.AlertHasMore == true && page.AlertCursor is long next && next > cursor && next < throughEventId)
-                    {
-                        cursor = next;
-                    }
-                    else
-                    {
-                        _alertHighWaterEventId = throughEventId;
-                        break;
-                    }
-                }
-            }
-            catch
-            {
-                // Preserve previous _alertHighWaterEventId if catch-up is interrupted.
             }
         }
 

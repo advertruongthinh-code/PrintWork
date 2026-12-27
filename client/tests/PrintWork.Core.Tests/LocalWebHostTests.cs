@@ -3,11 +3,14 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using PrintWork.Core.Services;
+using PrintWork.Desktop.Resources;
 using PrintWork.Desktop.Services;
 using Xunit;
 
@@ -89,6 +92,13 @@ namespace PrintWork.Core.Tests
             Assert.Contains("<meta name=\"pw-window\" content=\"" + s.Window + "\">", page.Body);
             Assert.Matches("<meta name=\"pw-csrf\" content=\"[0-9a-f]{64}\">", page.Body);
             Assert.Matches("<meta name=\"pw-document\" content=\"[0-9a-f]{32}\">", page.Body);
+            // The words for a page whose scripts are lost.
+            string words = WebUtility.HtmlDecode(page.Body);
+            Assert.Contains("<meta name=\"pw-load-failed\" content=\"" + DesktopLocalizationProvider.Instance.Get("Shell_ViewLoadFailed") + "\">", words);
+            Assert.Contains("<meta name=\"pw-reload\" content=\"" + DesktopLocalizationProvider.Instance.Get("Office_Reload") + "\">", words);
+            Assert.Contains("<html data-theme=\"light\">", page.Body);
+            _host.DarkTheme = () => true;
+            Assert.Contains("<html data-theme=\"dark\">", (await SendAsync("GET /ui/" + s.Window + "/", "Host: " + HostHeader, s.CookieHeader)).Body);
             string csp = page.Header("Content-Security-Policy");
             Assert.Contains("default-src 'self'", csp);
             Assert.Contains("frame-ancestors 'none'", csp);
@@ -195,6 +205,31 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task Files_held_over_the_main_window_are_told_to_the_page_until_they_leave_or_are_dropped()
+        {
+            using var tmp = new TempDirScope();
+            using var windows = new HostWindowManager(_host, new LocalConfigStore(tmp.Path), devTools: false);
+            using var form = new NativeBridgeControllerTests.DropForm(); // never shown
+            windows.SwitchPage(true);
+            windows.AcceptDrops(form);
+            Session s = await LoadPageAsync();
+            using var client = new TcpClient("127.0.0.1", _host.Port);
+            NetworkStream stream = client.GetStream();
+            byte[] req = Encoding.ASCII.GetBytes("GET " + LocalWebHost.LifecycleStreamPath + "?window=" + s.Window + "&document=" + s.Document +
+                " HTTP/1.1\r\nHost: " + HostHeader + "\r\n" + s.CookieHeader + "\r\nSec-Fetch-Site: same-origin\r\n\r\n");
+            await stream.WriteAsync(req, 0, req.Length);
+            await ReadUntilAsync(stream, "\"state\":\"open\"");
+
+            string[] files = { @"Z:\b.pdf" };
+            form.Hold(files);
+            Assert.Contains("event: local.tray_drag", await ReadUntilAsync(stream, "\"over\":true"));
+            form.EndHold();
+            await ReadUntilAsync(stream, "\"over\":false");
+            form.Drop(files);
+            Assert.Contains("\"over\":true", await ReadUntilAsync(stream, "\"over\":false"));
+        }
+
+        [Fact]
         public async Task Connections_beyond_the_cap_are_closed_at_once()
         {
             var idle = new List<TcpClient>();
@@ -232,6 +267,25 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task A_body_that_arrives_after_the_session_changed_never_reaches_the_bridge()
+        {
+            Session s = await LoadPageAsync();
+            using var client = new TcpClient("127.0.0.1", _host.Port);
+            NetworkStream stream = client.GetStream();
+            byte[] head = Encoding.ASCII.GetBytes("POST /local/api/orders/7/cancel HTTP/1.1\r\n" +
+                string.Join("\r\n", s.ApiHeaders(extra: "Origin: " + _host.Origin)) + "\r\nContent-Length: 7\r\n\r\n");
+            await stream.WriteAsync(head, 0, head.Length);
+            await Task.Delay(300); // the headers are accepted, the host waits for the body
+            _host.InvalidateAllDocuments(); // account A signs out, B signs in
+            await stream.WriteAsync(Encoding.ASCII.GetBytes("{\"a\":1}"), 0, 7);
+
+            string reply = await ReadUntilAsync(stream, "stale_window");
+            Assert.StartsWith("HTTP/1.1 409", reply);
+            Assert.Contains("stale_window", reply);
+            Assert.Empty(_apiCalls);
+        }
+
+        [Fact]
         public async Task Bodies_over_the_route_limit_are_refused_unread_and_small_json_reaches_the_bridge()
         {
             Session s = await LoadPageAsync();
@@ -248,6 +302,61 @@ namespace PrintWork.Core.Tests
             Assert.Equal(200, ok.Status);
             Assert.Equal("{\"a\":1}", Encoding.UTF8.GetString(_lastBody));
         }
+
+        [Fact]
+        public async Task Image_get_needs_same_origin_proof_and_a_live_document_instead_of_the_token()
+        {
+            Session s = await LoadPageAsync();
+            foreach (string path in new[] { "/local/api/orders/12/thumbnail", "/local/api/dropzone/files/thumbnail" })
+            {
+                string image = "GET " + path + "?v=k&window=" + s.Window + "&document=";
+                Assert.Equal(200, (await SendAsync(image + s.Document, "Host: " + HostHeader, s.CookieHeader, "Sec-Fetch-Site: same-origin")).Status);
+                Assert.Equal(200, (await SendAsync(image + s.Document, "Host: " + HostHeader, s.CookieHeader, "Referer: " + _host.Origin + "/ui/x/")).Status);
+                Assert.Equal(403, (await SendAsync(image + s.Document, "Host: " + HostHeader, s.CookieHeader)).Status);
+                Assert.Equal(403, (await SendAsync(image + s.Document, "Host: " + HostHeader, s.CookieHeader, "Sec-Fetch-Site: cross-site")).Status);
+                Assert.Equal(401, (await SendAsync(image + s.Document, "Host: " + HostHeader, "Sec-Fetch-Site: same-origin")).Status);
+                Assert.Equal(409, (await SendAsync(image + new string('a', 32), "Host: " + HostHeader, s.CookieHeader, "Sec-Fetch-Site: same-origin")).Status);
+            }
+            // Only images drop the token: the order itself does not.
+            Assert.Equal(403, (await SendAsync("GET /local/api/orders/12?window=" + s.Window + "&document=" + s.Document,
+                "Host: " + HostHeader, s.CookieHeader, "Sec-Fetch-Site: same-origin")).Status);
+        }
+
+        [Fact]
+        public async Task Patch_and_delete_carry_the_same_write_checks()
+        {
+            Session s = await LoadPageAsync();
+            string origin = "Origin: " + _host.Origin;
+            foreach (string method in new[] { "PATCH", "DELETE" })
+            {
+                string line = method + " /local/api/orders/12";
+                Assert.Equal(200, (await SendAsync(line, s.ApiHeaders(extra: origin))).Status);
+                Assert.Equal(403, (await SendAsync(line, s.ApiHeaders())).Status);
+                Assert.Equal(403, (await SendAsync(line, s.ApiHeaders(token: null, extra: origin))).Status);
+                Assert.Equal(409, (await SendAsync(line, s.ApiHeaders(document: new string('a', 32), extra: origin))).Status);
+            }
+        }
+
+        [Theory]
+        [InlineData("POST", "/local/api/exports/xlsx", 256 * 1024)]
+        [InlineData("POST", "/local/api/dropzone/files", 128 * 1024)]
+        [InlineData("POST", "/local/api/orders/batch-draft", 128 * 1024)]
+        [InlineData("POST", "/local/api/orders/batch/duplicate", 128 * 1024)]
+        [InlineData("POST", "/local/api/orders/batch/complete", 64 * 1024)]
+        [InlineData("GET", "/local/api/exports/xlsx", 0)]
+        [InlineData("POST", "/local/api/reports/monthly/live/export", 256 * 1024)]
+        [InlineData("PUT", "/local/api/admin/role-mapping", 1024 * 1024)]
+        [InlineData("PUT", "/local/api/catalogs/printers/1/materials", 64 * 1024)]
+        [InlineData("POST", "/local/api/reports/monthly/2026-12/finalize", 1024)]
+        [InlineData("POST", "/local/api/reports/monthly/3/xlsx", 1024)]
+        [InlineData("POST", "/local/api/admin/sessions/3/revoke", 1024)]
+        [InlineData("POST", "/local/api/admin/sessions/revoke-all", 1024)]
+        [InlineData("POST", "/local/api/admin/sessions/batch-revoke", 64 * 1024)]
+        [InlineData("POST", "/local/api/workshop/outbox/3/dismiss", 1024)]
+        [InlineData("DELETE", "/local/api/catalogs/printers/1", 1024)]
+        [InlineData("POST", "/local/api/archives/mock", 1024)]
+        public void Each_route_has_its_own_body_limit(string method, string path, int limit) =>
+            Assert.Equal(limit, LocalWebHost.BodyLimitFor(method, path));
 
         [Theory]
         [InlineData("cross-site")]
@@ -310,6 +419,25 @@ namespace PrintWork.Core.Tests
                 stop.Cancel();
                 await broadcaster;
             }
+        }
+
+        [Fact]
+        public async Task A_page_counts_as_open_while_its_stream_is_connected()
+        {
+            Session s = await LoadPageAsync();
+            Assert.False(_host.HasOpenPage);
+            using var client = new TcpClient("127.0.0.1", _host.Port);
+            NetworkStream stream = client.GetStream();
+            byte[] req = Encoding.ASCII.GetBytes("GET " + LocalWebHost.LifecycleStreamPath + "?window=" + s.Window + "&document=" + s.Document +
+                " HTTP/1.1\r\nHost: " + HostHeader + "\r\n" + s.CookieHeader + "\r\nSec-Fetch-Site: same-origin\r\n\r\n");
+            await stream.WriteAsync(req, 0, req.Length);
+            for (int i = 0; i < 100 && !_host.HasOpenPage; i++)
+            {
+                await Task.Delay(20);
+            }
+            Assert.True(_host.HasOpenPage);
+            _host.InvalidateAllDocuments();
+            Assert.False(_host.HasOpenPage);
         }
 
         [Fact]

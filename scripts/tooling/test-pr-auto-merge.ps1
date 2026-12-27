@@ -56,28 +56,39 @@ try {
     $null = & pwsh -NoProfile -File $gateFile
     if ($LASTEXITCODE -ne $gateCase[8]) { throw "CI Gate case $($gateCase[0..7] -join ','): expected exit $($gateCase[8]), got $LASTEXITCODE" }
   }
-  # webui_stage, webui_required, RUN_CLIENT -> expected exit code and message; the gate works out the requirement itself.
+  # webui_stage, webui_required, RUN_CLIENT, webui_passed -> expected exit code and message; the gate works out the requirement itself.
   foreach ($webCase in @(
-      @('', 'false', 'true', 1, 'Invalid or missing webui_stage'),
-      @('0', 'false', 'true', 0, 'CI Gate passed'),
-      @('1', 'false', 'true', 0, 'CI Gate passed'),
-      @('2', 'true', 'true', 1, 'requires interactive WebUI test receipt'),
-      @('2', 'false', 'true', 1, 'does not match webui_stage'),
-      @('3b', '', 'true', 1, 'does not match webui_stage'),
-      @('1', 'true', 'true', 1, 'does not match webui_stage'),
-      @('2', 'false', 'false', 0, 'CI Gate passed'))) {
+      @('', 'false', 'true', 'true', 1, 'Invalid or missing webui_stage'),
+      @('0', 'false', 'true', '', 0, 'CI Gate passed'),
+      @('1', 'false', 'true', '', 0, 'CI Gate passed'),
+      @('2', 'true', 'true', 'true', 0, 'CI Gate passed'),
+      @('3a', 'true', 'true', 'true', 0, 'CI Gate passed'),
+      @('2', 'true', 'true', '', 1, 'requires the WebUI test receipt'),
+      @('2', 'true', 'true', 'false', 1, 'requires the WebUI test receipt'),
+      @('3b', 'true', 'true', 'True ', 1, 'requires the WebUI test receipt'),
+      @('2', 'false', 'true', 'true', 1, 'does not match webui_stage'),
+      @('3b', '', 'true', 'true', 1, 'does not match webui_stage'),
+      @('1', 'true', 'true', 'true', 1, 'does not match webui_stage'),
+      @('2', 'false', 'false', '', 0, 'CI Gate passed'))) {
     $env:RUN_SERVER, $env:RUN_DOCKER, $env:RUN_CLIENT = 'false', 'false', $webCase[2]
     $env:RES_REPO, $env:RES_SERVER_WIN, $env:RES_SERVER_LINUX, $env:RES_DOCKER, $env:RES_CLIENT = 'success', 'skipped', 'skipped', 'skipped', 'success'
-    $env:WEBUI_STAGE, $env:WEBUI_REQUIRED = $webCase[0], $webCase[1]
+    $env:WEBUI_STAGE, $env:WEBUI_REQUIRED, $env:WEBUI_PASSED = $webCase[0], $webCase[1], $webCase[3]
     $env:GITHUB_STEP_SUMMARY = $gateSummary
     $webOut = (& pwsh -NoProfile -File $gateFile) -join ' '
-    if ($LASTEXITCODE -ne $webCase[3] -or $webOut -notlike "*$($webCase[4])*") {
-      throw "CI Gate webui case $($webCase[0..2] -join ','): expected exit $($webCase[3]) with '$($webCase[4])', got $LASTEXITCODE with '$webOut'"
+    if ($LASTEXITCODE -ne $webCase[4] -or $webOut -notlike "*$($webCase[5])*") {
+      throw "CI Gate webui case $($webCase[0..3] -join ','): expected exit $($webCase[4]) with '$($webCase[5])', got $LASTEXITCODE with '$webOut'"
     }
+  }
+  # The receipt must reach the gate: verify step -> client-windows output -> gate variable, and only the verify script may write it.
+  $verify = Get-Content (Join-Path $PSScriptRoot 'verify.ps1') -Raw
+  if ($ci -notmatch '(?ms)^  client-windows:.*?webui_passed: \$\{\{ steps\.verify\.outputs\.webui_passed \}\}.*?id: verify\r?\n.*?verify\.ps1 -Scope Client' -or
+      $ci -notmatch 'WEBUI_PASSED: \$\{\{ needs\.client-windows\.outputs\.webui_passed \}\}' -or $ci -match 'webui_passed=' -or
+      $verify -notmatch "(?s)webui-receipt\.mjs.*?were skipped, empty or partial.*?'webui_passed=true'") {
+    throw 'Expected webui_passed to come only from verify.ps1, after webui-receipt.mjs accepted the browser test run'
   }
 } finally {
   Remove-Item -LiteralPath $gateFile, $gateSummary -Force -ErrorAction SilentlyContinue
-  foreach ($key in 'RUN_SERVER', 'RUN_DOCKER', 'RUN_CLIENT', 'RES_REPO', 'RES_SERVER_WIN', 'RES_SERVER_LINUX', 'RES_DOCKER', 'RES_CLIENT', 'WEBUI_STAGE', 'WEBUI_REQUIRED', 'GITHUB_STEP_SUMMARY') {
+  foreach ($key in 'RUN_SERVER', 'RUN_DOCKER', 'RUN_CLIENT', 'RES_REPO', 'RES_SERVER_WIN', 'RES_SERVER_LINUX', 'RES_DOCKER', 'RES_CLIENT', 'WEBUI_STAGE', 'WEBUI_REQUIRED', 'WEBUI_PASSED', 'GITHUB_STEP_SUMMARY') {
     Remove-Item "Env:$key" -ErrorAction SilentlyContinue
   }
 }

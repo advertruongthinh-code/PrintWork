@@ -20,17 +20,23 @@ namespace PrintWork.Core.Services
 {
     public sealed class ApiException : Exception
     {
-        public ApiException(HttpStatusCode statusCode, string errorCode, string serverMessage)
+        /// <param name="statusCode">HTTP status of the reply.</param>
+        /// <param name="errorCode">Server code, internal_error when there is none.</param>
+        /// <param name="serverMessage">For the log only: it may be the raw page of a gateway.</param>
+        /// <param name="hasServerCode">False when the reply was not the server's error JSON, so somebody in between answered.</param>
+        public ApiException(HttpStatusCode statusCode, string errorCode, string serverMessage, bool hasServerCode = true)
             : base($"{(int)statusCode} {errorCode}: {serverMessage}")
         {
             StatusCode = statusCode;
             ErrorCode = string.IsNullOrWhiteSpace(errorCode) ? "internal_error" : errorCode;
             ServerMessage = serverMessage;
+            HasServerCode = hasServerCode;
         }
 
         public HttpStatusCode StatusCode { get; }
         public string ErrorCode { get; }
         public string ServerMessage { get; }
+        public bool HasServerCode { get; }
     }
 
     public sealed class ApiClient : IDisposable
@@ -50,7 +56,6 @@ namespace PrintWork.Core.Services
         private readonly ConcurrentDictionary<TrustedEndpoint, byte> _untrustedRoots = new();
         private readonly bool _fixtureTransport;
         private readonly HttpMessageHandler? _handler;
-        private TrustedEndpoint? _manifestEndpoint;
         private SessionContext? _session;
         private PinnedRoute? _pinnedRoute;
         private readonly object _recoveryLock = new();
@@ -195,7 +200,6 @@ namespace PrintWork.Core.Services
             _pendingLanCertificates.Clear();
             _untrustedRoots.Clear();
             Volatile.Write(ref _pinnedRoute, null);
-            Volatile.Write(ref _manifestEndpoint, null);
             Routes.ResetCatalogState();
             return true;
         }
@@ -444,19 +448,81 @@ namespace PrintWork.Core.Services
             return await SendJsonAsync<HealthResponse>(req, ct);
         }
 
-        public async Task<ReleaseManifestResponse> GetVersionAsync(CancellationToken ct = default)
+        /// <summary><paramref name="chosen"/>: ask this route and no other, and only when it is confirmed and answers as the confirmed deployment.</summary>
+        public Task<ReleaseManifestResponse> GetVersionAsync(CancellationToken ct = default, TrustedEndpoint? chosen = null)
+            => WithinAsync(VersionTimeLimit, ct, (limit, stalled) => UnlessAsync(stalled, ReadVersionAsync(chosen, limit.Token)));
+
+        private async Task<ReleaseManifestResponse> ReadVersionAsync(TrustedEndpoint? chosen, CancellationToken ct)
         {
             if (_fixtureTransport)
             {
                 return await SendAsync<ReleaseManifestResponse>(HttpMethod.Get, "/api/version", null, includeAuth: false, ct);
             }
 
-            TrustedEndpoint endpoint = Routes.State.ActiveUpdateEndpoint ??
-                (await RefreshRoutesAsync(ct)).ActiveUpdateEndpoint ?? throw RouteUnavailable();
+            if (chosen is not null && (chosen.ExpectedDeploymentId == Guid.Empty ||
+                !(await Routes.ProbeRecoveryRoutesAsync(new[] { chosen }, ct))[0].DeploymentMatches))
+            {
+                throw RouteUnavailable();
+            }
+            if (chosen is null && Routes.State.ActiveDataEndpoint is TrustedEndpoint active)
+            {
+                try
+                {
+                    // A third of the time, so that a silent route leaves enough to find and ask another one.
+                    return await WithinAsync(TimeSpan.FromTicks(VersionTimeLimit.Ticks / 3), ct,
+                        (limit, stalled) => UnlessAsync(stalled, ReadVersionFromAsync(active, limit.Token)));
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested && (ex is not ApiException api || (int)api.StatusCode >= 500))
+                {
+                    _configStore.LogWarning($"Version check left the active route: {ex.GetType().Name}");
+                }
+            }
+            // Look again instead of using the update route of an earlier look: it may be down or belong to another deployment.
+            return await ReadVersionFromAsync(chosen ?? (await RefreshRoutesAsync(ct)).ActiveUpdateEndpoint ?? throw RouteUnavailable(), ct);
+        }
+
+        private async Task<ReleaseManifestResponse> ReadVersionFromAsync(TrustedEndpoint endpoint, CancellationToken ct)
+        {
             using var req = BuildRequest(HttpMethod.Get, "/api/version", null, endpoint.Origin);
             ReleaseManifestResponse manifest = await SendJsonAsync<ReleaseManifestResponse>(req, ct);
-            Volatile.Write(ref _manifestEndpoint, endpoint);
+            manifest.Endpoint = endpoint;
             return manifest;
+        }
+
+        /// <summary>Test hooks. The second one is the longest pause without a byte: slow workshop PCs get all the time they need.</summary>
+        internal TimeSpan VersionTimeLimit { get; set; } = DefaultRequestTimeout;
+        internal TimeSpan DownloadStallLimit { get; set; } = TimeSpan.FromSeconds(60);
+
+        /// <summary>Ends in a TimeoutException when the limit passes; the work may move the limit on.</summary>
+        private static async Task<T> WithinAsync<T>(TimeSpan time, CancellationToken ct, Func<CancellationTokenSource, Task, Task<T>> work)
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            Task stalled = Task.Delay(Timeout.Infinite, limit.Token);
+            limit.CancelAfter(time);
+            try
+            {
+                return await work(limit, stalled);
+            }
+            catch (Exception ex) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                throw new TimeoutException("The server stopped answering.", ex);
+            }
+        }
+
+        /// <summary>net48 does not cancel a response body that is being read, so a stalled one is left behind, not waited for.</summary>
+        private static async Task UnlessAsync(Task stalled, Task work)
+        {
+            if (await Task.WhenAny(work, stalled) != work)
+            {
+                await stalled; // throws
+            }
+            await work;
+        }
+
+        private static async Task<T> UnlessAsync<T>(Task stalled, Task<T> work)
+        {
+            await UnlessAsync(stalled, (Task)work);
+            return await work;
         }
 
         private const long MaxUpdateDownloadBytes = 100L * 1024 * 1024;
@@ -465,7 +531,8 @@ namespace PrintWork.Core.Services
             string downloadUrl,
             string destinationPath,
             IProgress<double>? progress = null,
-            CancellationToken ct = default)
+            CancellationToken ct = default,
+            TrustedEndpoint? endpoint = null)
         {
             if (string.IsNullOrEmpty(downloadUrl) ||
                 !downloadUrl.StartsWith("/api/updates/", StringComparison.Ordinal) ||
@@ -487,16 +554,26 @@ namespace PrintWork.Core.Services
                 throw new InvalidDataException("Invalid update installer path.");
             }
 
-            TrustedEndpoint? endpoint = null;
-            if (!_fixtureTransport)
+            if (!_fixtureTransport && (endpoint is null || !Routes.Endpoints.Contains(endpoint)))
             {
-                endpoint = Volatile.Read(ref _manifestEndpoint) ?? throw RouteUnavailable();
+                throw RouteUnavailable();
             }
+            await WithinAsync(DownloadStallLimit, ct, async (limit, stalled) =>
+            {
+                await DownloadUpdateCoreAsync(downloadUrl, destinationPath, progress, endpoint, limit, stalled);
+                return true;
+            });
+        }
+
+        private async Task DownloadUpdateCoreAsync(string downloadUrl, string destinationPath, IProgress<double>? progress,
+            TrustedEndpoint? endpoint, CancellationTokenSource limit, Task stalled)
+        {
+            CancellationToken ct = limit.Token;
             using var req = BuildRequest(HttpMethod.Get, downloadUrl, null, endpoint?.Origin);
             using HttpResponseMessage resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!resp.IsSuccessStatusCode)
             {
-                await ThrowMappedExceptionAsync(req, resp, ct);
+                await UnlessAsync(stalled, ThrowMappedExceptionAsync(req, resp, ct));
             }
 
             long? totalBytes = resp.Content.Headers.ContentLength;
@@ -515,8 +592,9 @@ namespace PrintWork.Core.Services
             byte[] buffer = new byte[81920];
             long copied = 0;
             int read;
-            while ((read = await src.ReadAsync(buffer, 0, buffer.Length, ct)) > 0)
+            while ((read = await UnlessAsync(stalled, src.ReadAsync(buffer, 0, buffer.Length, ct))) > 0)
             {
+                limit.CancelAfter(DownloadStallLimit);
                 copied += read;
                 if (copied > MaxUpdateDownloadBytes)
                 {
@@ -713,6 +791,10 @@ namespace PrintWork.Core.Services
                 includeAuth: true,
                 ct);
 
+        /// <summary>Delivery milestones of this PC (ADR #211), 1 to 50 items; sending one again changes nothing.</summary>
+        public Task<DeliveryAckResponse> AckDeliveriesAsync(IReadOnlyList<DeliveryAckItem> items, CancellationToken ct = default)
+            => SendAsync<DeliveryAckResponse>(HttpMethod.Post, "/api/deliveries/ack", new DeliveryAckRequest { Items = items }, includeAuth: true, ct);
+
         public Task<OrderDetailResponse> CompleteOrderAsync(
             long orderId,
             long expectedRevision,
@@ -839,8 +921,9 @@ namespace PrintWork.Core.Services
                 $"{CatalogItemPath(kind, id)}?expected_token={Uri.EscapeDataString(expectedToken)}&expected_action={Uri.EscapeDataString(expectedAction)}",
                 null, includeAuth: true, ct);
 
-        public Task RestoreCatalogItemAsync(string kind, long id, CancellationToken ct = default)
-            => SendAsync<JsonElement>(PatchMethod, CatalogItemPath(kind, id), new UpdateCatalogPayload { Active = true }, includeAuth: true, ct);
+        public Task RestoreCatalogItemAsync(string kind, long id, string expectedToken, CancellationToken ct = default)
+            => SendAsync<JsonElement>(PatchMethod, CatalogItemPath(kind, id),
+                new UpdateCatalogPayload { ExpectedToken = expectedToken, Active = true }, includeAuth: true, ct);
 
         private static string CatalogItemPath(string kind, long id)
             => kind is "printers" or "materials" or "post-processes"
@@ -870,12 +953,11 @@ namespace PrintWork.Core.Services
             => SendAsync<AdminSettingsPayload>(HttpMethod.Get, "/api/admin/settings", null, includeAuth: true, ct);
 
         public Task<AdminSettingsPayload> PutAdminSettingsAsync(long fileRetentionDays, CancellationToken ct = default)
-            => SendAsync<AdminSettingsPayload>(
-                HttpMethod.Put,
-                "/api/admin/settings",
-                new AdminSettingsPayload { FileRetentionDays = fileRetentionDays },
-                includeAuth: true,
-                ct);
+            => PutAdminSettingsAsync(new AdminSettingsPayload { FileRetentionDays = fileRetentionDays }, ct);
+
+        /// <summary>The server changes only the fields that are not null.</summary>
+        public Task<AdminSettingsPayload> PutAdminSettingsAsync(AdminSettingsPayload changes, CancellationToken ct = default)
+            => SendAsync<AdminSettingsPayload>(HttpMethod.Put, "/api/admin/settings", changes, includeAuth: true, ct);
 
         public async Task<List<SessionRecord>> ListSessionsAsync(CancellationToken ct = default)
             => (await SendAsync<SessionsListResponse>(HttpMethod.Get, "/api/admin/sessions", null, includeAuth: true, ct)).Items;
@@ -888,6 +970,12 @@ namespace PrintWork.Core.Services
 
         public Task<AdminDiagnosticsResponse> GetAdminDiagnosticsAsync(CancellationToken ct = default)
             => SendAsync<AdminDiagnosticsResponse>(HttpMethod.Get, "/api/admin/diagnostics", null, includeAuth: true, ct);
+
+        public Task<RoleMappingResponse> GetRoleMappingAsync(CancellationToken ct = default)
+            => SendAsync<RoleMappingResponse>(HttpMethod.Get, "/api/admin/role-mapping", null, includeAuth: true, ct);
+
+        public Task<PutRoleMappingResponse> PutRoleMappingAsync(PutRoleMappingRequest request, CancellationToken ct = default)
+            => SendAsync<PutRoleMappingResponse>(HttpMethod.Put, "/api/admin/role-mapping", request, includeAuth: true, ct);
 
         public Task<BatchOrderResponse> BatchPublishOrdersAsync(BatchRevisionItemsRequest req, CancellationToken ct = default)
             => SendBatchAsync<BatchOrderResponse>("/api/orders/batch/publish", req, ct);
@@ -1312,6 +1400,7 @@ namespace PrintWork.Core.Services
             string raw = await resp.Content.ReadAsStringAsync();
             string code = (int)resp.StatusCode == 426 ? "client_upgrade_required" : "internal_error";
             string msg = raw;
+            bool hasServerCode = false;
 
             try
             {
@@ -1319,6 +1408,7 @@ namespace PrintWork.Core.Services
                 if (parsed is not null && !string.IsNullOrWhiteSpace(parsed.ErrorCode))
                 {
                     code = parsed.ErrorCode;
+                    hasServerCode = true;
                     msg = string.IsNullOrWhiteSpace(parsed.Message) ? code : parsed.Message;
                 }
             }
@@ -1376,7 +1466,7 @@ namespace PrintWork.Core.Services
                 NetworkZoneRejected?.Invoke(this, msg);
             }
 
-            throw new ApiException(resp.StatusCode, code, msg);
+            throw new ApiException(resp.StatusCode, code, msg, hasServerCode);
         }
 
         private static string BuildOrderQueryString(OrderListQuery q)

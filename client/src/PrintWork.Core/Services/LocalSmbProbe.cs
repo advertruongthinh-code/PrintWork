@@ -82,6 +82,14 @@ namespace PrintWork.Core.Services
     {
         private static readonly SemaphoreSlim ProbeSemaphore = new(2, 2);
         private static readonly TimeSpan ProbeBudget = TimeSpan.FromMilliseconds(1200);
+        private static readonly HashSet<string> IgnoredSystemSegments = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "#recycle",
+            "@eaDir",
+            "$RECYCLE.BIN",
+            "Thumbs.db",
+            "desktop.ini",
+        };
         private readonly LocalConfigStore _configStore;
         private readonly Func<TrustedEndpoint?>? _activeEndpoint;
         private readonly Func<string, bool> _startExplorer;
@@ -157,6 +165,58 @@ namespace PrintWork.Core.Services
             return root.StartsWith(@"\\", StringComparison.Ordinal)
                 ? CanonicalFileUnderRoot(root, relPath!.Trim().Normalize().Replace('/', '\\'))
                 : null;
+        }
+
+        /// <summary>Returns true for rsync temp files, Office lock files, or NAS system segments.</summary>
+        public static bool IsIgnoredRsyncTempName(string? pathOrName)
+        {
+            if (string.IsNullOrWhiteSpace(pathOrName))
+            {
+                return true;
+            }
+
+            string[] segments = pathOrName!.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 0)
+            {
+                return true;
+            }
+
+            foreach (string rawSegment in segments)
+            {
+                string seg = rawSegment.Trim();
+                if (seg.Length == 0 ||
+                    seg.StartsWith(".", StringComparison.Ordinal) ||
+                    seg.StartsWith("~$", StringComparison.Ordinal) ||
+                    seg.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
+                    seg.EndsWith(".part", StringComparison.OrdinalIgnoreCase) ||
+                    seg.EndsWith(".rsync-tmp", StringComparison.OrdinalIgnoreCase) ||
+                    IgnoredSystemSegments.Contains(seg))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>Checks whether <paramref name="relPath"/> exists under <paramref name="rootUnc"/> within the probe budget.</summary>
+        public async Task<LocalSmbCheckResult> ProbeFileUnderRootAsync(
+            string? rootUnc, string? relPath, TimeSpan? timeout = null, CancellationToken ct = default)
+        {
+            if (BuildUncPathUnderRoot(rootUnc, relPath) is not string fullPath)
+            {
+                return LocalSmbCheckResult.InvalidPath;
+            }
+
+            TimeSpan effectiveBudget = timeout.HasValue && timeout.Value < ProbeBudget ? timeout.Value : ProbeBudget;
+            bool? exists = await ProbeWithinBudgetAsync(_ => Task.FromResult(File.Exists(fullPath)), effectiveBudget, ct)
+                .ConfigureAwait(false);
+            if (!exists.HasValue)
+            {
+                return LocalSmbCheckResult.TimedOut;
+            }
+
+            return exists.Value ? LocalSmbCheckResult.Exists : LocalSmbCheckResult.Missing;
         }
 
         /// <summary>root\relative after Path.GetFullPath when the relative part passes the file rules and stays canonical under root; else null.</summary>
@@ -295,18 +355,7 @@ namespace PrintWork.Core.Services
                 return LocalSmbCheckResult.Unverified;
             }
 
-            if (BuildUncPathUnderRoot(unc, relPath) is not string path)
-            {
-                return LocalSmbCheckResult.InvalidPath;
-            }
-            TimeSpan effectiveBudget = timeout.HasValue && timeout.Value < ProbeBudget ? timeout.Value : ProbeBudget;
-            bool? exists = await ProbeWithinBudgetAsync(_ => Task.FromResult(File.Exists(path)), effectiveBudget, ct);
-            if (!exists.HasValue)
-            {
-                return LocalSmbCheckResult.TimedOut;
-            }
-
-            return exists.Value ? LocalSmbCheckResult.Exists : LocalSmbCheckResult.Missing;
+            return await ProbeFileUnderRootAsync(unc, relPath, timeout, ct).ConfigureAwait(false);
         }
 
         private static async Task<bool?> ProbeWithinBudgetAsync(

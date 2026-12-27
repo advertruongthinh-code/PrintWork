@@ -80,20 +80,22 @@ const clipped = (tag, className, text) => {
 
 const ui = {
   loginView: $("loginView"), settingsView: $("settingsView"), updateView: $("updateView"),
-  settingsBtn: $("settingsBtn"), updatePill: $("updatePill"),
+  setUpdBtn: $("setUpdBtn"), setUpdText: $("setUpdText"), settingsBtn: $("settingsBtn"), updatePill: $("updatePill"),
   form: $("loginForm"), username: $("usernameInput"), password: $("passwordInput"), pwToggle: $("pwToggle"),
   remember: $("rememberChk"), probeBtn: $("probeBtn"), routeShell: $("routeListShell"), routeList: $("routeList"),
   routeThumb: $("routeScrollThumb"), formMsg: $("formMsg"), submit: $("submitBtn"),
   settingsBody: $("settingsBody"), settingsThumb: $("settingsScrollThumb"), epList: $("epList"), addEpBtn: $("addEpBtn"), epForm: $("epForm"),
   epName: $("epNameInput"), epUrl: $("epUrlInput"), epErr: $("epFormErr"), epCancel: $("epFormCancel"), epSave: $("epFormSave"),
   settingsMsg: $("settingsMsg"), saveSettings: $("saveSettingsBtn"), modal: $("pwModal"), modalCard: $("pwModalCard"),
+  uncToggle: $("uncToggle"), uncFields: $("uncFields"),
   unc: { workshop_unc_root: $("uncWorkshopInput"), office_dropzone_unc_root: $("uncDropzoneInput"), office_sanxuat_unc_root: $("uncSanXuatInput") }
 };
 
 const state = {
   view: "login", theme: "auto", routes: [], revision: null, selectedId: null, probing: false, busy: false,
   authenticated: false, draft: [], draftRevision: null, editingIndex: -1, settings: null,
-  update: null, updateRequired: false, userStartedUpdate: false, currentVersion: null, softVersion: null
+  update: null, updateRequired: false, userStartedUpdate: false, currentVersion: null, softVersion: null,
+  checkShown: false, updateFound: false, viewBeforeUpdate: "login"
 };
 
 // ---------- i18n, icons, theme ----------
@@ -242,6 +244,22 @@ function bindOverlay(scroller, host, sync) {
   });
 }
 
+// Why the last session of this tab ended (core/store.js endSession); shown until the user types.
+const END_TEXT = {
+  role_mapping_changed: () => t("Tray_RoleMappingReauth"),
+  role_mapping_not_saved: () => t("Tray_RoleMappingNotSaved"),
+  role_mapping_unknown: () => t("Tray_RoleMappingUnknown")
+};
+let endText = "";
+function takeEndReason() {
+  try {
+    const reason = sessionStorage.getItem("pw-end-reason");
+    sessionStorage.removeItem("pw-end-reason");
+    if (Object.prototype.hasOwnProperty.call(END_TEXT, reason)) endText = END_TEXT[reason]();
+  } catch (e) { /* storage is off: nothing to show */ }
+}
+const clearMsg = () => { endText = ""; setMsg("", ""); };
+
 const BLOCKING = ["probing", "offline", "deployment_mismatch"];
 function syncControls() {
   const r = selectedRoute();
@@ -261,7 +279,7 @@ function syncSubmitState() {
   else if (status === "lan_cert_mismatch") setMsg("error", t("Login_CertMismatchHint"));
   else if (status === "deployment_mismatch") setMsg("error", t("Login_DeploymentMismatch"));
   else if (status === "offline") setMsg("error", t("Login_RouteUnreachable"));
-  else setMsg("", "");
+  else setMsg(endText ? "warn" : "", endText);
 }
 
 async function loadRoutes() {
@@ -570,6 +588,43 @@ function fillUncInputs() {
   });
 }
 
+function showUncFields(open) {
+  ui.uncToggle.setAttribute("aria-expanded", String(open));
+  ui.uncFields.classList.toggle("hidden", !open);
+  if (open) ui.uncFields.scrollIntoView({ block: "nearest" }); // they open below the server list, out of sight
+  syncSettingsScrollbar();
+}
+
+// A problem in the folded section is never hidden: open it at the field.
+function showUncProblem(input, text) {
+  markUnc(input, true);
+  setSettingsMsg("error", text);
+  showUncFields(true);
+  input.focus();
+}
+
+// Client-side hint only; Core checks the UNC form again on PUT /local/api/settings.
+const UNC_ROOT = /^\\\\[^\\/:*?"<>|\s]+\\[^\\/:*?"<>|]+(\\[^\\/:*?"<>|]+)*\\?$/;
+
+function checkUnc() {
+  const bad = Object.values(ui.unc).filter((input) => {
+    const value = input.value.trim();
+    const invalid = !UNC_ROOT.test(value) || value.indexOf("..") >= 0;
+    markUnc(input, invalid);
+    return invalid;
+  });
+  if (bad.length) showUncProblem(bad[0], t("Settings_UncInvalid"));
+  return !bad.length;
+}
+
+// Core refuses all three roots with one code. It always takes the hosts already stored, so a new host is the likely cause.
+function refusedUnc() {
+  const stored = Object.keys(ui.unc).map((k) => (state.settings || {})[k] || "");
+  const host = (root) => root.trim().toLowerCase().split("\\")[2];
+  const changed = Object.keys(ui.unc).filter((k, i) => ui.unc[k].value.trim() !== stored[i]).map((k) => ui.unc[k]);
+  return changed.find((input) => !stored.some((root) => host(root) === host(input.value))) || changed[0];
+}
+
 function openSettings() {
   state.draft = state.routes.map((r) => ({ endpoint_id: r.endpoint_id, label: r.label, origin: r.origin, locked: !!r.locked }));
   state.draftRevision = state.revision; // a list that arrives later must make the save stale, not pass for this draft
@@ -577,9 +632,13 @@ function openSettings() {
   state.editingIndex = -1;
   clearEpError();
   setSettingsMsg("", "");
+  state.checkShown = false;
+  showCheck({});
   ui.epForm.classList.add("hidden");
   showView("settings");
   renderSettingsList();
+  showUncFields(false);
+  checkUnc();
 }
 
 function closeSettings() {
@@ -732,20 +791,10 @@ function saveEpForm() {
   closeEpForm();
 }
 
-// Client-side hint only; Core checks the UNC form again on PUT /local/api/settings.
-const UNC_ROOT = /^\\\\[^\\/:*?"<>|\s]+\\[^\\/:*?"<>|]+(\\[^\\/:*?"<>|]+)*\\?$/;
-
 async function saveSettings() {
-  if (!state.draft.length) return;
+  if (!state.draft.length || !checkUnc()) return;
   const unc = {};
-  let bad = null;
-  Object.keys(ui.unc).forEach((k) => {
-    unc[k] = ui.unc[k].value.trim();
-    const invalid = !UNC_ROOT.test(unc[k]) || unc[k].indexOf("..") >= 0;
-    markUnc(ui.unc[k], invalid);
-    if (invalid && !bad) bad = ui.unc[k];
-  });
-  if (bad) { setSettingsMsg("error", t("Settings_UncInvalid")); bad.focus(); return; }
+  Object.keys(ui.unc).forEach((k) => { unc[k] = ui.unc[k].value.trim(); });
   ui.saveSettings.disabled = true;
   const res = await call("PUT", API.routes, {
     expected_revision: state.draftRevision,
@@ -760,7 +809,13 @@ async function saveSettings() {
     await loadRoutes();
     return;
   }
-  if (saved && !saved.ok) { await loadRoutes(); setSettingsMsg("error", errorText(saved)); return; }
+  if (saved && !saved.ok) {
+    await loadRoutes();
+    const refused = saved.status === 400 && refusedUnc();
+    if (refused) showUncProblem(refused, errorText(saved));
+    else setSettingsMsg("error", errorText(saved));
+    return;
+  }
   if (res.data.error_code === "stale_routes" && await loadRoutes()) {
     openSettings();
     setSettingsMsg("warn", t("Settings_StaleRoutes"));
@@ -774,7 +829,8 @@ let updateView = null;
 const IN_FLIGHT = ["preparing", "ready_to_handoff", "handing_off"];
 
 function syncUpdatePill() {
-  ui.updatePill.classList.toggle("hidden", !state.softVersion || state.updateRequired || state.view === "update");
+  const told = state.view === "settings" && state.updateFound; // the footer says it already
+  ui.updatePill.classList.toggle("hidden", !state.softVersion || state.updateRequired || state.view === "update" || told);
 }
 
 function applyUpdateStatus(s) {
@@ -786,15 +842,50 @@ function applyUpdateStatus(s) {
   if (s.state === "up_to_date") state.softVersion = null;
   const gate = state.updateRequired || IN_FLIGHT.includes(s.state) || (state.userStartedUpdate && s.state === "checking");
   if (gate) {
-    if (state.view !== "update") { showView("update"); updateView.render(s, state.updateRequired); updateView.focus(); }
+    if (state.view !== "update") { state.viewBeforeUpdate = state.view; showView("update"); updateView.render(s, state.updateRequired); updateView.focus(); }
     else updateView.render(s, state.updateRequired);
     return;
   }
-  if (state.view === "update") { showView("login"); syncSubmitState(); ui.username.focus(); }
-  if (state.userStartedUpdate && s.state === "failed") setMsg("error", t(s.error_key || "Update_Failed"));
+  const back = state.view === "update";
+  if (back) showView(state.viewBeforeUpdate);
+  const inSettings = state.view === "settings"; // its unsaved changes are still there
+  if (back && !inSettings) { syncSubmitState(); ui.username.focus(); }
+  const inFooter = inSettings && state.checkShown && s.state === "manifest_error"; // showCheck says it
+  if (state.userStartedUpdate && !inFooter && (s.state === "failed" || s.state === "manifest_error")) (inSettings ? setSettingsMsg : setMsg)("error", t(s.error_key || "Update_Failed"));
+  if (state.checkShown) showCheck(s);
+  if (back && inSettings) ui.setUpdBtn.focus();
   state.userStartedUpdate = false;
   syncUpdatePill();
 }
+
+// The line beside the button in Settings: the running version until a check is asked for, then its result.
+function showCheck(s) {
+  const found = state.checkShown && s.state === "optional_available";
+  const checking = state.checkShown && s.state === "checking";
+  const [key, tone, version] = !state.checkShown ? ["Settings_CurrentVersion", "", state.currentVersion]
+    : checking ? ["Settings_CheckingVersion", ""]
+    : found ? ["Settings_NewVersion", "", s.latest_version]
+    : s.state === "up_to_date" ? ["Settings_LatestVersion", "ok", s.current_version] : ["Settings_CheckFailed", "err"];
+  state.updateFound = found;
+  ui.setUpdBtn.textContent = t(found ? "Login_UpdateNow" : "Btn_CheckUpdate");
+  ui.setUpdBtn.disabled = checking;
+  ui.setUpdText.className = "set-upd-text" + (tone ? " " + tone : "");
+  ui.setUpdText.textContent = ui.setUpdText.title = t(key, version || "");
+  syncUpdatePill();
+}
+
+async function checkFromSettings() {
+  if (state.updateFound) { updateAction(API.updateStart); return; }
+  state.checkShown = true;
+  setSettingsMsg("", ""); // it stands where the result goes
+  showCheck({ state: "checking" });
+  const res = await call("POST", API.updateCheck, chosenRoute());
+  if (res.ok) applyUpdateStatus(res.data); else showCheck({ state: "manifest_error" });
+  if (document.activeElement === document.body) ui.setUpdBtn.focus(); // it was disabled meanwhile
+}
+
+// Core asks the server chosen in this window and no other; a required update may come from any confirmed one.
+const chosenRoute = () => (state.selectedId && !state.updateRequired ? { endpoint_id: state.selectedId } : undefined);
 
 async function refreshUpdateStatus() {
   const res = await call("GET", API.updateStatus);
@@ -804,7 +895,7 @@ async function refreshUpdateStatus() {
 
 async function updateAction(path) {
   if (path === API.updateStart) state.userStartedUpdate = true;
-  const res = await call("POST", path);
+  const res = await call("POST", path, path === API.updateExit ? undefined : chosenRoute());
   if (res.ok && res.data && typeof res.data.state === "string") { applyUpdateStatus(res.data); return; }
   if (res.ok) { await refreshUpdateStatus(); return; }
   if (state.view === "update" && state.update) {
@@ -834,6 +925,8 @@ function parseJson(text) {
 function openLifecycle() {
   const q = "?window=" + encodeURIComponent(WINDOW_ID) + "&document=" + encodeURIComponent(DOCUMENT_ID);
   const es = new EventSource(API.lifecycleStream + q);
+  // App mode (Win7) cannot be steered by the host: it asks the page to load what belongs here now.
+  es.addEventListener("local.window", (e) => { if ((parseJson(e.data) || {}).state === "reload") location.replace(location.pathname); });
   es.addEventListener("local.update_status", (e) => applyUpdateStatus(parseJson(e.data)));
   es.addEventListener("server.hello", (e) => {
     const v = softUpdateFromHello(state.currentVersion, parseJson(e.data));
@@ -860,8 +953,8 @@ function bind() {
   });
   ui.form.addEventListener("submit", onSubmit);
   ui.probeBtn.addEventListener("click", probeAgain);
-  ui.username.addEventListener("input", () => setMsg("", ""));
-  ui.password.addEventListener("input", () => setMsg("", ""));
+  ui.username.addEventListener("input", clearMsg);
+  ui.password.addEventListener("input", clearMsg);
   ui.pwToggle.addEventListener("click", () => {
     const show = ui.password.type === "password";
     ui.password.type = show ? "text" : "password";
@@ -883,6 +976,7 @@ function bind() {
     ui.settingsBody.scrollTop = 0;
     ui.epName.focus();
   });
+  ui.uncToggle.addEventListener("click", () => showUncFields(ui.uncToggle.getAttribute("aria-expanded") !== "true"));
   ui.epCancel.addEventListener("click", closeEpForm);
   ui.epSave.addEventListener("click", saveEpForm);
   ui.epName.addEventListener("input", clearEpError);
@@ -894,6 +988,7 @@ function bind() {
   ui.epUrl.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); saveEpForm(); }
   });
+  ui.setUpdBtn.addEventListener("click", checkFromSettings);
   ui.saveSettings.addEventListener("click", saveSettings);
   ui.updatePill.addEventListener("click", offerSoftUpdate);
   updateView = createUpdateView(ui.updateView, {
@@ -904,10 +999,18 @@ function bind() {
   });
 }
 
+// The window has a fixed size and Chrome --app= has no switch against zoom: a zoomed page would be cut off.
+window.addEventListener("wheel", (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+window.addEventListener("keydown", (e) => { if (e.ctrlKey && "+=-_0".includes(e.key)) e.preventDefault(); });
+
+// In Chrome --app= a file dropped on the page would open in place of the app.
+["dragover", "drop"].forEach((n) => window.addEventListener(n, (e) => e.preventDefault()));
+
 async function init() {
   applyStaticText();
-  setTheme("auto");
+  setTheme(document.documentElement.dataset.theme || "auto"); // the host sent the saved one
   bind();
+  takeEndReason();
   syncSubmitState();
   openLifecycle();
   await refreshUpdateStatus();

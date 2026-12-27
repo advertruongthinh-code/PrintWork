@@ -192,6 +192,31 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task A_completion_the_queue_did_not_take_is_never_reported_as_queued()
+        {
+            using var temp = new TempDirScope();
+            var store = new LocalConfigStore(temp.Path);
+            using var handler = new StubHttpHandler((_, _) => throw new HttpRequestException("away"));
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("t", DeploymentId, 1);
+            var vm = new WorkshopShellViewModel(api, store, new StubSmbProbe(), new TestLocalizationProvider(), deploymentId: DeploymentId);
+            await vm.InitializeAsync(new ActorInfo { Username = "in01", RoleCode = "operator" });
+            var newOwner = new OfflineOutboxService(store, DeploymentId, "in01");
+
+            BatchActionReport report = await vm.BatchCompleteStagedOrdersAsync(new[] { new StagedOrderSnapshot { OrderId = 7, CheckedRevision = 1, CheckedFileVersion = 1 } });
+            Assert.Equal(new long[] { 7 }, report.UnprocessedIds);
+            Assert.Equal("loc:Err_offline_outbox_locked", vm.StatusMessage);
+
+            vm.Detail.LoadDetail(new OrderDetailResponse
+            {
+                Order = new OrderRecord { Id = 8, Code = "PW-8", Status = "pending", PublishedAt = 1, FileVersion = 1, Revision = 1, PathSourceType = "dropzone" },
+            });
+            Assert.False(await vm.CompleteSelectedOrderOneClickAsync());
+            Assert.Equal("loc:Err_offline_outbox_locked", vm.StatusMessage);
+            Assert.Empty(newOwner.Snapshot());
+        }
+
+        [Fact]
         public async Task DeploymentMismatchStopsAfterFirstOutboxRequestAndPreservesUnscopedAndOtherDeploymentFiles()
         {
             using var temp = new TempDirScope();

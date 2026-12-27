@@ -205,6 +205,10 @@ test('operator errors, date overflow, ranges, and glob/AND/OR round-trips', () =
   assert.equal(engine.compile('ngay_nhan:@today+99999999999', opts).code, 'invalid_date');
   assert.equal(engine.compile('dien_tich:1..5', opts).ok, true);
   assert.equal(engine.compile('so_luong:2..5', opts).ok, true);
+  // An open end is a plain comparison; both ends open, and an open end on a date, stay errors.
+  const qty = (q) => idsOf(q, opts);
+  assert.deepEqual([qty('so_luong:*..2'), qty('so_luong:2..*')], [qty('so_luong:<=2'), qty('so_luong:>=2')]);
+  assert.deepEqual([engine.compile('so_luong:*..*', opts).code, engine.compile('so_luong:*..x', opts).offset], ['invalid_number', 12]);
   assert.equal(engine.compile('giao_du_kien:@today..@today+7', opts).ok, true);
   assert.equal(engine.compile('ngay_nhan:>=@today-7', opts).ok, true);
 

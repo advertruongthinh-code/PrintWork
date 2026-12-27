@@ -58,6 +58,16 @@ namespace PrintWork.Core.Services
         }
     }
 
+    /// <summary>Main Web window as it was last left. The size is in px at 100 % scale, so it fits a monitor of another scale.</summary>
+    public sealed class SavedWindowPlacement
+    {
+        public int X { get; set; }
+        public int Y { get; set; }
+        public int Width { get; set; }
+        public int Height { get; set; }
+        public bool Maximized { get; set; }
+    }
+
     public sealed class ClientConfig
     {
         public const string DefaultServerBaseUrl = "https://nas-hq.taila9d995.ts.net";
@@ -122,8 +132,13 @@ namespace PrintWork.Core.Services
         public const string DefaultAreaUnit = "m2";
         public const string DefaultKanbanGroupBy = "none";
         public const string DefaultKanbanSortBy = "updated_at";
+        public const string DefaultKanbanCardMode = "full";
         public const string SortAscending = "asc";
         public const string SortDescending = "desc";
+
+        /// <summary>Whose per-account file this is (<see cref="LocalConfigStore.ComputeScopeHash"/>); null in the shared file and in files of early test builds.</summary>
+        [JsonPropertyName("scope")]
+        public string? Scope { get; set; }
 
         [JsonPropertyName("inspector_dock_mode")]
         public string InspectorDockMode { get; set; } = DockModeDocked;
@@ -154,6 +169,147 @@ namespace PrintWork.Core.Services
 
         [JsonPropertyName("kanban_sort_direction")]
         public string KanbanSortDirection { get; set; } = SortDescending;
+
+        /// <summary>Kind of every card on the Web board; full when missing, as in a file written before this field.</summary>
+        [JsonPropertyName("kanban_card_mode")]
+        public string KanbanCardMode { get; set; } = DefaultKanbanCardMode;
+
+        /// <summary>Cards with a kind of their own, the one changed last at the end.</summary>
+        [JsonPropertyName("kanban_card_modes")]
+        public List<CardModeEntry> KanbanCardModes { get; set; } = new();
+
+        /// <summary>Column layout of the Web UI tables by table_id; the WPF grids keep using <see cref="ColumnLayouts"/>.</summary>
+        [JsonPropertyName("tables")]
+        public Dictionary<string, TableLayout> Tables { get; set; } = new();
+
+        // Shell of the Office Web page. Ranges are the drag limits of WebUI/js/views/shell.js.
+        public const string DefaultSidebarMode = "open";
+        public const double DefaultSidebarWidth = 248.0;
+        public const double DefaultInspectorWidth = 364.0;
+        public const double DefaultDropzoneHeight = 164.0;
+
+        [JsonPropertyName("sidebar_mode")]
+        public string SidebarMode { get; set; } = DefaultSidebarMode;
+
+        [JsonPropertyName("sidebar_width")]
+        public double SidebarWidth { get; set; } = DefaultSidebarWidth;
+
+        [JsonPropertyName("inspector_pinned")]
+        public bool InspectorPinned { get; set; } = true;
+
+        [JsonPropertyName("inspector_width")]
+        public double InspectorWidth { get; set; } = DefaultInspectorWidth;
+
+        [JsonPropertyName("dropzone_pinned")]
+        public bool DropzonePinned { get; set; }
+
+        [JsonPropertyName("dropzone_height")]
+        public double DropzoneHeight { get; set; } = DefaultDropzoneHeight;
+
+        [JsonPropertyName("sidebar_closed_groups")]
+        public List<string> SidebarClosedGroups { get; set; } = new();
+
+        [JsonPropertyName("calendar_layout")]
+        public CalendarPaneLayout CalendarLayout { get; set; } = CalendarPaneLayout.Default;
+
+        [JsonPropertyName("reports_layout")]
+        public ReportsPaneLayout ReportsLayout { get; set; } = ReportsPaneLayout.Default;
+
+        [JsonPropertyName("catalog_layout")]
+        public CatalogPaneLayout CatalogLayout { get; set; } = CatalogPaneLayout.Default;
+
+        public static bool IsCardMode(string? value) => value is "full" or "compact" or "header";
+        public static bool IsSidebarMode(string? value) => value is "open" or "slim" or "shut";
+        public static bool IsSidebarWidth(double value) => value is >= 232.0 and <= 360.0;
+        public static bool IsInspectorWidth(double value) => value is >= 300.0 and <= 540.0;
+        public static bool IsDropzoneHeight(double value) => PaneLayouts.IsSize(value) && value >= 136.0;
+        public static bool IsSidebarGroups(List<string>? value) => value is not null && value.Count <= 2 && value.All(g => g is "reports" or "catalog");
+    }
+
+    /// <summary>The kind the operator gave one card of the Web board.</summary>
+    public sealed class CardModeEntry
+    {
+        public const int MaxEntries = 200;
+
+        [JsonPropertyName("order_id")]
+        public long OrderId { get; set; }
+
+        [JsonPropertyName("mode")]
+        public string? Mode { get; set; }
+
+        [JsonIgnore]
+        public bool IsValid => OrderId > 0 && UiPreferences.IsCardMode(Mode);
+    }
+
+    /// <summary>Shared checks of the Web split panes. A side is where the first pane stands; the page fits a size to its window when it opens.</summary>
+    public static class PaneLayouts
+    {
+        public static bool IsSide(string? value) => value is "top" or "bottom" or "left" or "right";
+        public static bool IsHidden(string? value) => value is "none" or "first" or "second";
+        public static bool IsSize(double? value) => value is >= 120.0 and <= 4000.0;
+    }
+
+    /// <summary>Month pane and agenda of the Web calendar tab; the fields are sent together. Range as calendar-view.js reads it.</summary>
+    public sealed class CalendarPaneLayout
+    {
+        [JsonPropertyName("mode")]
+        public string? Mode { get; set; }
+
+        [JsonPropertyName("split_dir")]
+        public string? SplitDir { get; set; }
+
+        /// <summary>Height or width of the month pane, by <see cref="SplitDir"/>; null fits it to its content.</summary>
+        [JsonPropertyName("left_size")]
+        public double? LeftSize { get; set; }
+
+        [JsonPropertyName("hidden")]
+        public string? Hidden { get; set; }
+
+        [JsonIgnore]
+        public bool IsValid => Mode is "month" or "week" && PaneLayouts.IsSide(SplitDir) && PaneLayouts.IsHidden(Hidden) &&
+            (LeftSize is null || PaneLayouts.IsSize(LeftSize));
+
+        public static CalendarPaneLayout Default => new() { Mode = "month", SplitDir = "top", Hidden = "none" };
+    }
+
+    /// <summary>Closed-versions pane and charts of the Web reports tab; the fields are sent together. Range as reports-view.js reads it.</summary>
+    public sealed class ReportsPaneLayout
+    {
+        [JsonPropertyName("snap_open")]
+        public bool? SnapOpen { get; set; }
+
+        [JsonPropertyName("split_dir")]
+        public string? SplitDir { get; set; }
+
+        [JsonPropertyName("snap_size")]
+        public double? SnapSize { get; set; }
+
+        /// <summary>Folded when missing, as in a file written before this field.</summary>
+        [JsonPropertyName("charts_open")]
+        public bool ChartsOpen { get; set; }
+
+        [JsonIgnore]
+        public bool IsValid => SnapOpen is not null && PaneLayouts.IsSide(SplitDir) && PaneLayouts.IsSize(SnapSize);
+
+        public static ReportsPaneLayout Default => new() { SnapOpen = true, SplitDir = "bottom", SnapSize = 192.0 };
+    }
+
+    /// <summary>Printers pane and finishes pane of the Web catalog tab, the first one in percent. Range as catalog-admin-view.js reads it.</summary>
+    public sealed class CatalogPaneLayout
+    {
+        [JsonPropertyName("split_dir")]
+        public string? SplitDir { get; set; }
+
+        [JsonPropertyName("top_size")]
+        public double? TopSize { get; set; }
+
+        [JsonPropertyName("hidden")]
+        public string? Hidden { get; set; }
+
+        [JsonIgnore]
+        public bool IsValid => PaneLayouts.IsSide(SplitDir) && PaneLayouts.IsHidden(Hidden) && TopSize is >= 5.0 and <= 95.0;
+
+        public static CatalogPaneLayout Default => new() { SplitDir = "top", TopSize = 58.0, Hidden = "none" };
     }
 
     /// <summary>
@@ -187,7 +343,7 @@ namespace PrintWork.Core.Services
         public int ResetCount => Volatile.Read(ref _resetCount);
         public bool IsCurrent => Volatile.Read(ref _closed) == 0 && _store.UiLayoutSessionGeneration == SessionGeneration;
 
-        public UiPreferences Load() => _store.LoadScopedUiPreferences(PrefsPath);
+        public UiPreferences Load() => _store.LoadScopedUiPreferences(this);
 
         public bool TrySave(UiPreferences prefs) => TrySave(prefs, ResetCount);
 
@@ -287,6 +443,30 @@ namespace PrintWork.Core.Services
         public Dictionary<string, TofuPinEntry> Pins { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
+    public sealed class TableLayout
+    {
+        public const int MaxColumns = 64;
+
+        [JsonPropertyName("columns")]
+        public List<TableLayoutColumn> Columns { get; set; } = new();
+    }
+
+    /// <summary>One column, in display order.</summary>
+    public sealed class TableLayoutColumn
+    {
+        [JsonPropertyName("key")]
+        public string Key { get; set; } = string.Empty;
+
+        [JsonPropertyName("width")]
+        public double Width { get; set; }
+
+        [JsonPropertyName("visible")]
+        public bool Visible { get; set; }
+
+        [JsonPropertyName("frozen")]
+        public bool Frozen { get; set; }
+    }
+
     public sealed class ColumnLayoutEntry
     {
         public double Width { get; set; }
@@ -308,9 +488,18 @@ namespace PrintWork.Core.Services
 
     public enum DurableLoadStatus { Loaded, Missing, RecoveredFromBackup, Unreadable }
 
+    /// <summary>The file of pending duplicate batches exists but cannot be read; nothing may be sent or saved over it.</summary>
+    public sealed class DuplicatePendingUnreadableException : IOException
+    {
+        public DuplicatePendingUnreadableException()
+            : base("Pending duplicate batches are unreadable.")
+        {
+        }
+    }
+
     public sealed class LocalConfigStore
     {
-        private static readonly JsonSerializerOptions JsonOptions = new()
+        internal static readonly JsonSerializerOptions JsonOptions = new()
         {
             WriteIndented = true,
             PropertyNameCaseInsensitive = true,
@@ -318,6 +507,7 @@ namespace PrintWork.Core.Services
 
         private readonly object _logLock = new();
         private readonly object _fileLock = new();
+        private readonly HashSet<string> _lostDuplicatePending = new(StringComparer.OrdinalIgnoreCase);
         private readonly Version _osVersion;
         private ClientConfig? _cachedConfig;
 
@@ -331,6 +521,7 @@ namespace PrintWork.Core.Services
             LogsDirectory = Path.Combine(BaseDirectory, "logs");
             ConfigPath = Path.Combine(BaseDirectory, "config.json");
             UiPrefsPath = Path.Combine(BaseDirectory, "ui_prefs.json");
+            WindowPlacementPath = Path.Combine(BaseDirectory, "window.json");
             LastOperatorSessionPath = Path.Combine(BaseDirectory, "last_operator_session.txt");
             CatalogsCachePath = Path.Combine(BaseDirectory, "catalogs_cache.json");
             PostProcessIndexPath = Path.Combine(BaseDirectory, "post_process_index.json");
@@ -394,6 +585,7 @@ namespace PrintWork.Core.Services
         public string LogsDirectory { get; }
         public string ConfigPath { get; }
         public string UiPrefsPath { get; }
+        public string WindowPlacementPath { get; }
         public string LastOperatorSessionPath { get; }
         public string CatalogsCachePath { get; }
         public string PostProcessIndexPath { get; }
@@ -519,6 +711,26 @@ namespace PrintWork.Core.Services
             WriteJson(UiPrefsPath, prefs);
         }
 
+        /// <summary>Per Windows user, whoever signs in; null before the first run or when the file is unusable.</summary>
+        public SavedWindowPlacement? LoadWindowPlacement()
+        {
+            SavedWindowPlacement saved = LoadJsonOrDefault<SavedWindowPlacement>(WindowPlacementPath);
+            return saved.Width > 0 && saved.Height > 0 ? saved : null;
+        }
+
+        /// <summary>Runs while a window closes, so a full or locked disk costs only the memory of its place.</summary>
+        public void SaveWindowPlacement(SavedWindowPlacement placement)
+        {
+            try
+            {
+                WriteJson(WindowPlacementPath, placement);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                LogWarning("Could not save the window placement: " + ex.GetType().Name);
+            }
+        }
+
         private long _uiLayoutSessionGeneration;
 
         /// <summary>Called by the host on every login, logout or account switch; older layout scopes stop writing.</summary>
@@ -531,7 +743,7 @@ namespace PrintWork.Core.Services
 
         /// <summary>
         /// Layout store bound to one deployment, canonical account, session generation and window turn.
-        /// The first scope for an account imports the legacy shared <c>ui_prefs.json</c> once.
+        /// The first scope for an account takes theme and units from the shared <c>ui_prefs.json</c>, once: nobody knows whose layout that file holds.
         /// </summary>
         public UiLayoutScope CreateUiLayoutScope(Guid deploymentId, string username, long sessionGeneration, long windowTurn)
         {
@@ -542,15 +754,26 @@ namespace PrintWork.Core.Services
                 {
                     UiPreferences legacy = LoadJsonOrDefault<UiPreferences>(UiPrefsPath);
                     NormalizeUiPreferences(legacy);
-                    WriteJson(path, legacy);
+                    WriteJson(path, new UiPreferences
+                    {
+                        Scope = ComputeScopeHash(deploymentId, username),
+                        ThemeMode = legacy.ThemeMode,
+                        DisplayDimUnit = legacy.DisplayDimUnit,
+                        DisplayAreaUnit = legacy.DisplayAreaUnit,
+                    });
                 }
             }
             return new UiLayoutScope(this, deploymentId, username.Trim().ToLowerInvariant(), sessionGeneration, windowTurn, path);
         }
 
-        internal UiPreferences LoadScopedUiPreferences(string path)
+        internal UiPreferences LoadScopedUiPreferences(UiLayoutScope scope)
         {
-            UiPreferences prefs = LoadJsonOrDefault<UiPreferences>(path);
+            UiPreferences prefs = LoadJsonOrDefault<UiPreferences>(scope.PrefsPath);
+            if (prefs.Scope is not null && prefs.Scope != ComputeScopeHash(scope.DeploymentId, scope.CanonicalUsername))
+            {
+                LogWarning("The layout file belongs to another account, defaults are used.");
+                prefs = new UiPreferences();
+            }
             NormalizeUiPreferences(prefs);
             return prefs;
         }
@@ -558,6 +781,7 @@ namespace PrintWork.Core.Services
         internal bool TrySaveScopedUiPreferences(UiLayoutScope scope, UiPreferences prefs, Func<bool> stillOwned)
         {
             NormalizeUiPreferences(prefs);
+            prefs.Scope = ComputeScopeHash(scope.DeploymentId, scope.CanonicalUsername);
             lock (_fileLock)
             {
                 // Re-check control right before the replace; a stale window or account never overwrites.
@@ -595,18 +819,43 @@ namespace PrintWork.Core.Services
             prefs.ReportsSnapshotsRowHeight = ClampWidth(prefs.ReportsSnapshotsRowHeight, 60.0, 80.0, 420.0, 106.0);
             prefs.ColumnWidths ??= new Dictionary<string, double>();
             prefs.ColumnLayouts ??= new Dictionary<string, ColumnLayoutEntry>();
+            prefs.Tables ??= new Dictionary<string, TableLayout>();
+            foreach (string id in prefs.Tables.Where(t => t.Value?.Columns is null).Select(t => t.Key).ToList())
+            {
+                prefs.Tables.Remove(id);
+            }
+            foreach (TableLayout table in prefs.Tables.Values)
+            {
+                table.Columns = table.Columns.Where(c => c is not null && !string.IsNullOrEmpty(c.Key) && c.Key.Length <= 32)
+                    .GroupBy(c => c.Key, StringComparer.Ordinal).Select(g => g.First()).Take(TableLayout.MaxColumns).ToList();
+                table.Columns.ForEach(c => c.Width = ClampWidth(c.Width, 1.0, 48.0, 780.0, 120.0));
+            }
             prefs.RecentPerformers ??= new List<RecentPerformerEntry>();
             prefs.FrozenColumnCount = Math.Max(0, Math.Min(3, prefs.FrozenColumnCount));
             prefs.InspectorDockMode = NormalizeChoice(prefs.InspectorDockMode, UiPreferences.DockModeDocked, UiPreferences.DockModeDocked, UiPreferences.DockModeFloat);
             prefs.DropzoneDockMode = NormalizeChoice(prefs.DropzoneDockMode, UiPreferences.DockModeDocked, UiPreferences.DockModeDocked, UiPreferences.DockModeFloat);
             prefs.DisplayDimUnit = NormalizeChoice(prefs.DisplayDimUnit, UiPreferences.DefaultDimUnit, "mm", "cm", "m");
             prefs.DisplayAreaUnit = NormalizeChoice(prefs.DisplayAreaUnit, UiPreferences.DefaultAreaUnit, "m2", "cm2");
+            prefs.SidebarMode = UiPreferences.IsSidebarMode(prefs.SidebarMode) ? prefs.SidebarMode : UiPreferences.DefaultSidebarMode;
+            prefs.SidebarWidth = UiPreferences.IsSidebarWidth(prefs.SidebarWidth) ? prefs.SidebarWidth : UiPreferences.DefaultSidebarWidth;
+            prefs.InspectorWidth = UiPreferences.IsInspectorWidth(prefs.InspectorWidth) ? prefs.InspectorWidth : UiPreferences.DefaultInspectorWidth;
+            prefs.DropzoneHeight = UiPreferences.IsDropzoneHeight(prefs.DropzoneHeight) ? prefs.DropzoneHeight : UiPreferences.DefaultDropzoneHeight;
+            prefs.SidebarClosedGroups = UiPreferences.IsSidebarGroups(prefs.SidebarClosedGroups) ? prefs.SidebarClosedGroups : new List<string>();
+            prefs.CalendarLayout = prefs.CalendarLayout is { IsValid: true } calendar ? calendar : CalendarPaneLayout.Default;
+            prefs.ReportsLayout = prefs.ReportsLayout is { IsValid: true } reports ? reports : ReportsPaneLayout.Default;
+            prefs.CatalogLayout = prefs.CatalogLayout is { IsValid: true } catalog ? catalog : CatalogPaneLayout.Default;
             prefs.KanbanSortDirection = NormalizeChoice(prefs.KanbanSortDirection, UiPreferences.SortDescending, UiPreferences.SortAscending, UiPreferences.SortDescending);
             prefs.KanbanGroupBy = NormalizeToken(prefs.KanbanGroupBy, UiPreferences.DefaultKanbanGroupBy);
             prefs.KanbanSortBy = NormalizeToken(prefs.KanbanSortBy, UiPreferences.DefaultKanbanSortBy);
             prefs.KanbanPinnedOrderIds = NormalizeIdList(prefs.KanbanPinnedOrderIds, 200);
             prefs.KanbanCollapsedColumns = NormalizeIdList(prefs.KanbanCollapsedColumns, 50);
             prefs.KanbanCollapsedGroups = NormalizeIdList(prefs.KanbanCollapsedGroups, 200);
+            prefs.KanbanCardMode = UiPreferences.IsCardMode(prefs.KanbanCardMode) ? prefs.KanbanCardMode : UiPreferences.DefaultKanbanCardMode;
+            // The oldest go first; of two entries for one order the later one counts.
+            List<CardModeEntry> own = (prefs.KanbanCardModes ?? new List<CardModeEntry>()).Where(m => m is { IsValid: true })
+                .Reverse().GroupBy(m => m.OrderId).Select(g => g.First()).Take(CardModeEntry.MaxEntries).ToList();
+            own.Reverse();
+            prefs.KanbanCardModes = own;
         }
 
         private static string NormalizeChoice(string? value, string fallback, params string[] allowed)
@@ -1161,6 +1410,9 @@ namespace PrintWork.Core.Services
         public string GetOfflineOutboxPath(Guid deploymentId, string username)
             => Path.Combine(BaseDirectory, $"offline_outbox_{ComputeScopeHash(deploymentId, username)}.json");
 
+        public string GetSeenAckOutboxPath(Guid deploymentId, string username, string deviceId)
+            => Path.Combine(BaseDirectory, $"seen_ack_outbox_{ComputeScopeHash(deploymentId, username.Trim() + "\n" + deviceId)}.json");
+
         public string GetThumbsCacheDirectory(Guid deploymentId, string username)
             => Path.Combine(BaseDirectory, "thumbs", ComputeScopeHash(deploymentId, username));
 
@@ -1449,27 +1701,41 @@ namespace PrintWork.Core.Services
         public List<OfflineOutboxItem> LoadOfflineOutbox(Guid deploymentId, string username)
             => LoadJsonOrDefault<List<OfflineOutboxItem>>(GetOfflineOutboxPath(deploymentId, username));
 
+        /// <summary>
+        /// Throws <see cref="DuplicatePendingUnreadableException"/> instead of answering "none": the caller would send the same rows again.
+        /// A damaged file is moved aside and its backup tried; without a good backup the scope stays closed until the next start.
+        /// </summary>
         public List<DuplicatePendingBatch> LoadPendingDuplicateBatches(Guid deploymentId, string username)
         {
             string path = GetDuplicatePendingPath(deploymentId, username);
+            List<DuplicatePendingBatch>? loaded = null;
             lock (_fileLock)
             {
-                if (!File.Exists(path))
+                if (!_lostDuplicatePending.Contains(path))
                 {
-                    return new List<DuplicatePendingBatch>();
-                }
-                try
-                {
-                    byte[] protectedBytes = File.ReadAllBytes(path);
-                    byte[] plain = ProtectedData.Unprotect(protectedBytes, DuplicatePendingEntropy, DataProtectionScope.CurrentUser);
-                    string json = Encoding.UTF8.GetString(plain);
-                    return JsonSerializer.Deserialize<List<DuplicatePendingBatch>>(json, JsonOptions) ?? new List<DuplicatePendingBatch>();
-                }
-                catch
-                {
-                    return new List<DuplicatePendingBatch>();
+                    DurableLoadStatus status = ReadBytesDurable(path, raw => (loaded = JsonSerializer.Deserialize<List<DuplicatePendingBatch>>(
+                        ProtectedData.Unprotect(raw, DuplicatePendingEntropy, DataProtectionScope.CurrentUser), JsonOptions)) is not null);
+                    if (status == DurableLoadStatus.RecoveredFromBackup && loaded is not null)
+                    {
+                        // The backup is one save older: a batch it calls pending may since have been stopped or settled, so the user decides.
+                        foreach (DuplicatePendingBatch batch in loaded)
+                        {
+                            batch.Status = DuplicatePendingBatch.StatusUncertain;
+                            batch.LastError = "duplicate_pending_unreadable";
+                        }
+                        SavePendingDuplicateBatches(deploymentId, username, loaded);
+                    }
+                    if (status != DurableLoadStatus.Unreadable)
+                    {
+                        return loaded ?? new List<DuplicatePendingBatch>();
+                    }
+                    if (!File.Exists(path))
+                    {
+                        _lostDuplicatePending.Add(path);
+                    }
                 }
             }
+            throw new DuplicatePendingUnreadableException();
         }
 
         public void SavePendingDuplicateBatches(Guid deploymentId, string username, List<DuplicatePendingBatch> items)
@@ -1479,6 +1745,8 @@ namespace PrintWork.Core.Services
             {
                 if (items == null || items.Count == 0)
                 {
+                    // Backup first: left behind alone it would bring settled batches back.
+                    TryDeleteFileNoLock(path + ".bak");
                     TryDeleteFileNoLock(path);
                     return;
                 }
