@@ -460,7 +460,8 @@ store.on("session-end", () => {
 async function loadIdentity() {
   const me = await call("GET", API.me);
   if (!me.ok || !me.data.user) {
-    showToast(t("Err_internal_error"));
+    // Start-up ends here: without a line that stays, the window would be empty without a word.
+    setNotice("identity", { danger: true, text: t("Shell_ViewLoadFailed"), detail: errorText(me), actions: [[t("Office_Reload"), () => window.location.reload()]] });
     return false;
   }
   store.user = me.data.user;
