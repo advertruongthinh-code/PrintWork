@@ -27,6 +27,10 @@ services:
       - ${PRINTWORK_HOME:-/volume1/Setup/PrintWork}/config/krb5.conf:/etc/krb5.conf:ro
       - thumbs_ipc:/thumbs/ipc
       - ${PRINTWORK_HOME:-/volume1/Setup/PrintWork}/thumbs_cache:/thumbs/cache
+    tmpfs:
+      # The whole volume is mounted for FICLONE. This empty folder hides PRINTWORK_HOME (deploy-state, .env) from the server;
+      # what it needs from there has its own mount above.
+      - ${PRINTWORK_HOME_IN_CONTAINER:?PRINTWORK_HOME_IN_CONTAINER must be set}:ro,size=4k,mode=0000
 
   printwork-thumbs:
     container_name: printwork-thumbs

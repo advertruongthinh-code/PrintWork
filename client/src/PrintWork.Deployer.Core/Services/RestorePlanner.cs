@@ -119,16 +119,20 @@ namespace PrintWork.Deployer.Core.Services
         /// <summary>First schema version that has the admin_audit_log table (server migration 0005).</summary>
         public const int AuditLogSchemaVersion = 5;
 
+        /// <summary>First schema version that has sessions.ad_sids_json (server migration 0008).</summary>
+        public const int AdSidsSchemaVersion = 8;
+
         /// <summary>
-        /// SQL that revokes every live session and writes one audit row with the count (zero revoked writes no row).
-        /// The audit row is only written when the restored schema has admin_audit_log. Run it with sqlite3 -bail so
-        /// an error stops it; both statements sit in one transaction. Executing it on a real SQLite file is tested in Lat 3.
+        /// SQL that revokes every live session (clearing ad_sids_json on schema &gt;= 8) and writes one audit row with the count
+        /// (zero revoked writes no row). The audit row is only written when the restored schema has admin_audit_log. Run it with
+        /// sqlite3 -bail so an error stops it; both statements sit in one transaction.
         /// </summary>
         public static string BuildRevokeAllSessionsSql(long nowMs, int restoredSchemaVersion)
         {
             string now = nowMs.ToString(CultureInfo.InvariantCulture);
+            string clearSids = restoredSchemaVersion >= AdSidsSchemaVersion ? ", ad_sids_json = NULL" : string.Empty;
             string sql = "BEGIN IMMEDIATE;\n"
-                + "UPDATE sessions SET revoked_at = " + now + ", revoked_by = '" + RestoreActor + "' WHERE revoked_at IS NULL;\n";
+                + "UPDATE sessions SET revoked_at = " + now + ", revoked_by = '" + RestoreActor + "'" + clearSids + " WHERE revoked_at IS NULL;\n";
             if (restoredSchemaVersion >= AuditLogSchemaVersion)
             {
                 sql += "INSERT INTO admin_audit_log (created_at, actor_username, action_type, target_type, target_id, network_zone, affected_count)\n"
