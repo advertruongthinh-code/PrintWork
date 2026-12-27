@@ -23,6 +23,9 @@ namespace PrintWork.Deployer.Remote.Tests
                 list.Add((install.Args[7], install.Args[3], install.Args[4], install.Args[5], upload.Stdin ?? string.Empty));
             }
 
+            // deploy-state is written by root in one command.
+            list.AddRange(ssh.Commands.Where(c => c.Program == "sh" && c.Args[1] == NasShell.WriteStateScript)
+                .Select(c => (c.Args[3], "0600", c.Args[5], c.Args[6], c.Stdin ?? string.Empty)));
             return list;
         }
     }
@@ -53,7 +56,7 @@ namespace PrintWork.Deployer.Remote.Tests
             await Service(ssh).AppendLogAsync(Result("password=hunter2 for host nas.example"), CancellationToken.None);
             var file = WrittenFiles.Of(ssh).Single();
             Assert.Equal(Home + "/deploy-state/deploy.log", file.Target);
-            Assert.Equal("0600", file.Mode);
+            Assert.Equal(("0600", "0", "0"), (file.Mode, file.Uid, file.Gid));
             Assert.Equal("2026-11-29T13:00:00Z outcome=Succeeded phase=None code=- backup=printwork-db-1.0.0-s6-20261129T130000Z.sqlite min_supported_version=1.1.0\n", file.Content);
             Assert.DoesNotContain("hunter2", file.Content, StringComparison.Ordinal);
         }

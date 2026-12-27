@@ -20,7 +20,26 @@ namespace PrintWork.Deployer.Core.Services
         public const string InvalidCredentialsCode = "ad_invalid_credentials";
         public const string AccountLockedCode = "ad_account_locked";
 
+        /// <summary>Highest SQLite schema this Deployer can install. Raise it only together with tests for every path to the new schema.</summary>
+        public const int MaxSupportedSchema = 9;
+
+        // The server must have GET /api/admin/role-mapping (schema 8), or P7 could only fail after the start.
+        private const int MinPackageSchema = 8;
+        private const int MinSourceSchema = 7;
+
+        /// <summary>
+        /// Upgrade paths from the database schema to the max_schema_version of the server package: 7 or later, up to the package's own.
+        /// One start may run several migrations. A package older than the database is never allowed.
+        /// </summary>
+        public static bool IsSupportedSchemaTransition(int sourceSchemaVersion, int targetMaxSchemaVersion) =>
+            IsSupportedPackageSchema(targetMaxSchemaVersion) && sourceSchemaVersion >= MinSourceSchema && sourceSchemaVersion <= targetMaxSchemaVersion;
+
+        private static bool IsSupportedPackageSchema(int maxSchemaVersion) => maxSchemaVersion >= MinPackageSchema && maxSchemaVersion <= MaxSupportedSchema;
+
         private static readonly Regex ServerCodeRegex = new Regex(@"\A[a-z_]{1,40}\z", RegexOptions.CultureInvariant);
+
+        /// <summary>The error code a server answered with, or "unknown" when the text is none: what is logged or stored is never its free text.</summary>
+        public static string ServerCode(string? code) => code is not null && ServerCodeRegex.IsMatch(code) ? code : "unknown";
 
         private readonly IDeployOperations _ops;
         private readonly IServerProbe _probe;
@@ -81,7 +100,21 @@ namespace PrintWork.Deployer.Core.Services
             // Recovery never uses the caller's token (a cancelled run must still clean up) but is bounded so a hung command cannot block it forever.
             using var recoveryCts = new CancellationTokenSource(_recoveryTimeout);
             CancellationToken rt = recoveryCts.Token;
-            DeployOutcome outcome = failure is null ? DeployOutcome.Succeeded : await RecoverAsync(run, request, failure, rt).ConfigureAwait(false);
+            DeployOutcome outcome = DeployOutcome.Succeeded;
+            if (failure is not null)
+            {
+                try
+                {
+                    outcome = await RecoverAsync(run, request, failure, rt).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // Only a renewal throws out of RecoverAsync: without a proven lock nothing more is touched. The journal stays unfinished.
+                    run.Warnings.Add("the run had already failed: " + failure.Message);
+                    return Build(run, request, DeployOutcome.LockLost,
+                        new Failure(DeployerErrorCode.DeployLockLost, "the deploy lock could not be renewed for the recovery", lockLost: true, attention: false));
+                }
+            }
 
             if (run.Lock is null)
             {
@@ -134,7 +167,7 @@ namespace PrintWork.Deployer.Core.Services
                 throw new DeployerException(DeployerErrorCode.PreflightFailed, "preflight failed: " + Join(pre.Errors), DeployPhase.P1);
             }
 
-            // P2: the lock.
+            // P2: the lock and durable run journal.
             s.EnterPhase(DeployPhase.P2);
             s.Lock = await _locks.AcquireAsync(ct).ConfigureAwait(false);
             if (_validateTarget is not null)
@@ -142,8 +175,11 @@ namespace PrintWork.Deployer.Core.Services
                 await _validateTarget(ct).ConfigureAwait(false);
             }
 
+            await _ops.BeginRunAsync(r, ct).ConfigureAwait(false);
+
             // P3: backup (Upgrade, or Bootstrap that keeps a database) or Bootstrap preparation.
             await BeginPhaseAsync(s, DeployPhase.P3, ct).ConfigureAwait(false);
+            await _ops.RecordPhaseAsync(DeployPhase.P3, false, r, s.Snapshot, ct).ConfigureAwait(false);
             if (r.Mode == DeployMode.Upgrade || r.Decision.IdSource == DeploymentIdSource.ReadFromDatabase)
             {
                 s.Snapshot = await _ops.BackUpAsync(r, ct).ConfigureAwait(false);
@@ -161,11 +197,14 @@ namespace PrintWork.Deployer.Core.Services
             }
             else
             {
-                s.DeploymentId = r.DeploymentId;
+                s.DeploymentId = s.Snapshot?.DeploymentId ?? r.DeploymentId;
             }
+
+            await CompletePhaseAsync(s, DeployPhase.P3, r, ct).ConfigureAwait(false);
 
             // P4: packages, docker load, permission probe.
             await BeginPhaseAsync(s, DeployPhase.P4, ct).ConfigureAwait(false);
+            await _ops.RecordPhaseAsync(DeployPhase.P4, false, r, s.Snapshot, ct).ConfigureAwait(false);
             Func<CancellationToken, Task> keepAlive = token => s.Lock!.RenewIfDueAsync(token);
             await _ops.DownloadAndVerifyPackagesAsync(r, keepAlive, ct).ConfigureAwait(false);
             ImageLoadResult load = await _ops.LoadImageAsync(r, keepAlive, ct).ConfigureAwait(false);
@@ -177,19 +216,28 @@ namespace PrintWork.Deployer.Core.Services
                 throw new DeployerException(DeployerErrorCode.PermissionProbeFailed, "permission probe failed: " + Join(probe.Errors), DeployPhase.P4);
             }
 
+            await CompletePhaseAsync(s, DeployPhase.P4, r, ct).ConfigureAwait(false);
+
             // P5: configuration.
             await BeginPhaseAsync(s, DeployPhase.P5, ct).ConfigureAwait(false);
+            await _ops.RecordPhaseAsync(DeployPhase.P5, false, r, s.Snapshot, ct).ConfigureAwait(false);
             s.ConfigWriteStarted = true;
             await _ops.WriteConfigAsync(r, s.Snapshot, ct).ConfigureAwait(false);
+            await CompletePhaseAsync(s, DeployPhase.P5, r, ct).ConfigureAwait(false);
 
-            // P6: new version.
+            // P6: new version. Record start_requested durably before starting the container; from here on auto-rollback is forbidden.
             await BeginPhaseAsync(s, DeployPhase.P6, ct).ConfigureAwait(false);
+            await _ops.RecordPhaseAsync(DeployPhase.P6, false, r, s.Snapshot, ct).ConfigureAwait(false);
             await _ops.StartNewVersionAsync(r, ct).ConfigureAwait(false);
+            await CompletePhaseAsync(s, DeployPhase.P6, r, ct).ConfigureAwait(false);
 
-            // P7: health and canary.
+            // P7: health, post-start DB/file re-verification, canary and admin GET role-mapping check.
             await BeginPhaseAsync(s, DeployPhase.P7, ct).ConfigureAwait(false);
+            await _ops.RecordPhaseAsync(DeployPhase.P7, false, r, s.Snapshot, ct).ConfigureAwait(false);
             await CheckHealthAsync(s, r, requireManifest: r.Mode == DeployMode.Upgrade, ct).ConfigureAwait(false);
+            await _ops.VerifyPostStartAsync(r, s.Snapshot, ct).ConfigureAwait(false);
             await RunCanaryAsync(s, r, canaryCredentials, ct).ConfigureAwait(false);
+            await CompletePhaseAsync(s, DeployPhase.P7, r, ct).ConfigureAwait(false);
 
             // P8: client package and release manifest with the old threshold.
             await BeginPhaseAsync(s, DeployPhase.P8, ct).ConfigureAwait(false);
@@ -250,14 +298,26 @@ namespace PrintWork.Deployer.Core.Services
                 throw new DeployerException(DeployerErrorCode.VersionInvalid, "a bootstrap has no old threshold to keep", DeployPhase.P1);
             }
 
-            if (r.Verified.Manifest.FindPackage(r.ServerPackageName) is null || r.Verified.Manifest.FindPackage(r.ClientPackageName) is null)
+            DeployManifestPackage? server = r.Verified.Manifest.FindPackage(r.ServerPackageName);
+            if (server is null || r.Verified.Manifest.FindPackage(r.ClientPackageName) is null)
             {
                 throw new DeployerException(DeployerErrorCode.ManifestPackageMismatch, "the manifest does not list both the server and the client package", DeployPhase.P1);
             }
 
-            if (r.ExpectedCanaryRole != "manager" && r.ExpectedCanaryRole != "coordinator")
+            if (server.MaxSchemaVersion is not int packageSchema)
             {
-                throw new DeployerException(DeployerErrorCode.PreflightFailed, "the canary role must be manager or coordinator (operator is blocked at office_lan)", DeployPhase.P1);
+                throw new DeployerException(DeployerErrorCode.ManifestInvalid, "server package in manifest has no max_schema_version", DeployPhase.P1);
+            }
+
+            if (!IsSupportedPackageSchema(packageSchema))
+            {
+                throw new DeployerException(DeployerErrorCode.ManifestInvalid, "this Deployer has no tested upgrade path to the schema of the server package", DeployPhase.P1);
+            }
+
+            // P7 reads the admin role mapping with this account, and the server only lets a manager do that.
+            if (r.ExpectedCanaryRole != "manager" || r.CanarySids.Count == 0)
+            {
+                throw new DeployerException(DeployerErrorCode.PreflightFailed, "the canary must be a manager whose SIDs were read from AD", DeployPhase.P1);
             }
 
             if (r.ExpectedRoleMappingEntries < 1)
@@ -300,11 +360,28 @@ namespace PrintWork.Deployer.Core.Services
             s.EnterPhase(next);
         }
 
+        private async Task CompletePhaseAsync(Run s, DeployPhase phase, DeployRequest r, CancellationToken ct)
+        {
+            // Renew before writing phase completion so a stolen lock stops before touching the journal.
+            await s.Lock!.RenewAsync(ct).ConfigureAwait(false);
+            await _ops.RecordPhaseAsync(phase, true, r, s.Snapshot, ct).ConfigureAwait(false);
+        }
+
         private async Task CheckHealthAsync(Run s, DeployRequest r, bool requireManifest, CancellationToken ct)
         {
+            int expectedEntries = s.Snapshot?.RoleMappingEntries ?? r.ExpectedRoleMappingEntries;
+            string? expectedHashPrefix = s.Snapshot?.RoleMappingHashPrefix
+                ?? (r.ExpectedRoleMappingHash is not null && r.ExpectedRoleMappingHash.Length >= 8
+                    ? r.ExpectedRoleMappingHash.Substring(0, 8)
+                    : null);
+            if (r.Mode == DeployMode.Upgrade && string.IsNullOrWhiteSpace(expectedHashPrefix))
+            {
+                throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "health check failed: missing P3 role-mapping hash prefix", s.Phase);
+            }
+
             HealthSnapshot health = await _probe.GetHealthAsync(NetworkZone.OfficeLan, ct).ConfigureAwait(false);
             IReadOnlyList<string> failed = HealthEvaluator.Evaluate(
-                health, r.Mode, r.TargetVersion, r.ExpectedRoleMappingEntries, s.DeploymentId, requireManifest);
+                health, r.Mode, r.TargetVersion, expectedEntries, s.DeploymentId, requireManifest, expectedHashPrefix);
             if (failed.Count > 0)
             {
                 throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "health check failed: " + string.Join(", ", failed), s.Phase);
@@ -336,6 +413,22 @@ namespace PrintWork.Deployer.Core.Services
                         throw new DeployerException(DeployerErrorCode.CanaryFailed, "the canary account got an unexpected role", DeployPhase.P7);
                     }
 
+                    RoleMappingExpectation? expectation = BuildRoleMappingExpectation(s, r);
+                    if (r.Mode == DeployMode.Upgrade && expectation is null)
+                    {
+                        throw new DeployerException(DeployerErrorCode.CanaryFailed, "missing P3 role-mapping evidence for admin verification", DeployPhase.P7);
+                    }
+
+                    if (expectation is not null)
+                    {
+                        AdminRoleMappingProbeResult admin = await _probe.VerifyAdminRoleMappingAsync(account, expectation, ct).ConfigureAwait(false);
+                        if (!admin.Passed)
+                        {
+                            string reason = Clean(admin.FailureReason ?? admin.ErrorCode ?? "unknown");
+                            throw new DeployerException(DeployerErrorCode.CanaryFailed, "admin role-mapping check failed: " + reason, DeployPhase.P7);
+                        }
+                    }
+
                     return;
                 }
 
@@ -349,11 +442,25 @@ namespace PrintWork.Deployer.Core.Services
                     continue;
                 }
 
-                string code = result.ErrorCode is not null && ServerCodeRegex.IsMatch(result.ErrorCode) ? result.ErrorCode : "unknown";
-                throw new DeployerException(DeployerErrorCode.CanaryFailed, "the canary login failed: " + code, DeployPhase.P7);
+                throw new DeployerException(DeployerErrorCode.CanaryFailed, "the canary login failed: " + ServerCode(result.ErrorCode), DeployPhase.P7);
             }
 
             throw new CanaryAttentionException("the canary credentials were rejected " + MaxCanaryAttempts + " times");
+        }
+
+        private static RoleMappingExpectation? BuildRoleMappingExpectation(Run s, DeployRequest r)
+        {
+            if (s.Snapshot?.RoleMappingRevision is string snapRev && s.Snapshot.RoleMappingHash is string snapHash)
+            {
+                return new RoleMappingExpectation(snapRev, snapHash, s.Snapshot.RoleMappingEntries ?? r.ExpectedRoleMappingEntries);
+            }
+
+            if (!string.IsNullOrWhiteSpace(r.ExpectedRoleMappingRevision) && !string.IsNullOrWhiteSpace(r.ExpectedRoleMappingHash))
+            {
+                return new RoleMappingExpectation(r.ExpectedRoleMappingRevision!, r.ExpectedRoleMappingHash!, r.ExpectedRoleMappingEntries);
+            }
+
+            return null;
         }
 
         private async Task SoftHealthAsync(Run s, NetworkZone zone, string label, CancellationToken ct)
@@ -361,7 +468,7 @@ namespace PrintWork.Deployer.Core.Services
             try
             {
                 HealthSnapshot health = await _probe.GetHealthAsync(zone, ct).ConfigureAwait(false);
-                if (!health.DbOk || !health.ManifestOk)
+                if (!health.DbOk || !health.ManifestOk || health.RoleMappingLoaded is null)
                 {
                     s.Warnings.Add(label + " health is not fully ok");
                 }
@@ -379,6 +486,12 @@ namespace PrintWork.Deployer.Core.Services
 
         private async Task<DeployOutcome> RecoverAsync(Run s, DeployRequest r, Failure f, CancellationToken rt)
         {
+            if (s.Lock is not null)
+            {
+                // Before anything else: another Deployer may have taken the NAS while the failed step ran.
+                await s.Lock.RenewAsync(rt).ConfigureAwait(false);
+            }
+
             if (f.Attention)
             {
                 return DeployOutcome.CanaryNeedsAttention;
@@ -401,26 +514,32 @@ namespace PrintWork.Deployer.Core.Services
                         ok &= await TryAsync(s, "restore config", () => _ops.RestoreConfigAsync(r, snap, rt)).ConfigureAwait(false);
                     }
 
+                    // P3 stopped the server, so every failure before P6 has to bring it back, also when the config could not be put back: its
+                    // container keeps the configuration it was made with, and the run stays open for the owner.
+                    await s.Lock!.RenewAsync(rt).ConfigureAwait(false);
+                    bool sameRights = true;
+                    ok &= await TryAsync(s, "start the previous server", async () => sameRights = await _ops.ResumePreviousAsync(r, rt).ConfigureAwait(false)).ConfigureAwait(false);
+                    if (!sameRights)
+                    {
+                        // Owner decision 2026-12-25: the workshop works on with the current rights, and the run stays open until somebody looked.
+                        ok = false;
+                        s.Warnings.Add("the rights changed while the server was down; it runs with the current ones");
+                        await TryAsync(s, "compare the rights with P3", () => WarnAboutRightsAsync(s, rt)).ConfigureAwait(false);
+                    }
+
                     return ok ? DeployOutcome.Failed : DeployOutcome.RollbackFailed;
 
                 case DeployPhase.P6:
                 case DeployPhase.P7:
-                    if (r.Mode == DeployMode.Bootstrap)
+                    // Post-P6 stop rule: once start_requested has been durably recorded before P6,
+                    // automatic rollback of config, DB or role mapping is forbidden to avoid losing post-start writes.
+                    s.Warnings.Add("automatic rollback is forbidden after start_requested; preserve evidence and follow manual recovery");
+                    if (s.Phase == DeployPhase.P7)
                     {
-                        ok = await TryAsync(s, "remove new container", () => _ops.RemoveNewContainerAsync(r, rt)).ConfigureAwait(false);
-                        return ok ? DeployOutcome.Failed : DeployOutcome.RollbackFailed;
+                        await TryAsync(s, "compare the rights with P3", () => WarnAboutRightsAsync(s, rt)).ConfigureAwait(false);
                     }
 
-                    if (s.Snapshot is null)
-                    {
-                        s.Warnings.Add("recovery step failed: no snapshot to roll back to");
-                        return DeployOutcome.RollbackFailed;
-                    }
-
-                    DeploySnapshot back = s.Snapshot;
-                    ok = await TryAsync(s, "roll back to previous version", () => _ops.RollBackToPreviousAsync(r, back, rt)).ConfigureAwait(false);
-                    ok = ok && await TryAsync(s, "check the previous version runs", () => CheckPreviousRunsAsync(rt)).ConfigureAwait(false);
-                    return ok ? DeployOutcome.RolledBack : DeployOutcome.RollbackFailed;
+                    return DeployOutcome.Failed;
 
                 case DeployPhase.P8:
                 case DeployPhase.P9:
@@ -448,14 +567,33 @@ namespace PrintWork.Deployer.Core.Services
             }
         }
 
-        private async Task CheckPreviousRunsAsync(CancellationToken rt)
+        // Owner decision 2026-12-25: a rights mismatch never stops the server, so the warning has to say what differs and that it is still open.
+        private async Task WarnAboutRightsAsync(Run s, CancellationToken rt)
         {
-            HealthSnapshot health = await _probe.GetHealthAsync(NetworkZone.OfficeLan, rt).ConfigureAwait(false);
-            if (!health.DbOk)
+            RightsComparison? rights = await _ops.CompareRightsAsync(s.Snapshot, rt).ConfigureAwait(false);
+            if (rights is null)
             {
-                throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "the previous version is not healthy after the rollback");
+                return;
+            }
+
+            foreach (RoleMappingDifference d in rights.Differences)
+            {
+                s.Warnings.Add("rights differ for " + Clean(d.Name) + ": " + RoleText(d.Before) + " before, " + RoleText(d.Now) + " now");
+            }
+
+            if (rights.Differences.Count > 0)
+            {
+                s.Warnings.Add("the server is still running with the current rights; handle the difference after the shift, then close this run");
+            }
+
+            // The list describes the file. What counts is what the server loaded, and somebody may have changed the file since.
+            if ((await _probe.GetHealthAsync(NetworkZone.OfficeLan, rt).ConfigureAwait(false)).HasOtherRights(rights.CurrentHash))
+            {
+                s.Warnings.Add("the server has loaded other rights than role-mapping.json on the NAS holds");
             }
         }
+
+        private static string RoleText(PrintWorkRole? role) => role is PrintWorkRole known ? RoleMappingFile.RoleName(known) : "no role";
 
         private static async Task<bool> TryAsync(Run s, string name, Func<Task> action)
         {
