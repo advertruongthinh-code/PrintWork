@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace PrintWork.Core.Contracts
 {
-    // Row sent to the embedded Web UI: display values under the 20 column keys, plus *_sort when the sort/filter value differs.
+    // Row sent to the embedded Web UI: display values under the 21 column keys, plus *_sort when the sort/filter value differs.
     public sealed class WebOrderRow
     {
         [JsonPropertyName("id")]
