@@ -1,6 +1,6 @@
 // Batch actions on the right of the Orders bottom bar (mockup renderOrderBatchGroup): chunks of 50, a result per row.
 // Publish and Complete run at once (a coordinator still gives a reason to complete); the others ask first.
-// Only rows the server confirmed lose their selection; refused rows and rows without an answer stay selected.
+// The orders stay selected. When some failed, only those and the ones without an answer do; copied and deleted ones never.
 import { API, $, t, el, ico, clear, call, errorText, store, fmtDateTime } from "../core/store.js";
 import { missingToPublish } from "../core/order-fields.js";
 import { setNotice } from "../core/notice-bar.js";
@@ -23,10 +23,10 @@ const MAX_ITEMS = 50; // MAX_ORDER_BATCH_ITEMS of the server; Core splits only t
 // One shape for the three replies: Map(id -> {state: "ok" | "failed" | "pending", code}).
 function readOutcome(items, data) {
   const out = new Map(items.map((i) => [i.id, { state: "pending", code: data.last_error_code || null }]));
-  const set = (id, state, code) => { if (out.has(id)) out.set(id, { state, code: code || null }); };
-  (data.succeeded || []).forEach((x) => set(x.source_id || x.id, "ok"));
+  const set = (id, state, code, revision) => { if (out.has(id)) out.set(id, { state, code: code || null, revision }); };
+  (data.succeeded || []).forEach((x) => set(x.source_id || x.id, "ok", null, x.source_id ? undefined : x.revision));
   (data.failed || []).forEach((x) => set(x.id, "failed", x.error_code));
-  (data.results || []).forEach((x) => set(x.id, x.status === "completed" ? "ok" : x.status === "queued" ? "pending" : "failed", x.error_code));
+  (data.results || []).forEach((x) => set(x.id, x.status === "completed" ? "ok" : x.status === "queued" ? "pending" : "failed", x.error_code, x.current_revision));
   return out;
 }
 
@@ -61,6 +61,9 @@ export function createBatchBar(ctx) {
   const allRows = () => (ctx.rows ? ctx.rows() : store.rows);
   let busy = false;
   let rows = [];
+  // id -> revision after a batch. Until the table has read it, a second click would send the same request again.
+  const changed = new Map();
+  const behind = () => rows.some((r) => r.revision < changed.get(r.id));
 
   const published = (r) => r.version_sort > 0;
   const open = (r) => r.status === "sync" || r.status === "ready";
@@ -110,6 +113,7 @@ export function createBatchBar(ctx) {
       if (!reason) return;
     }
     busy = true;
+    const had = new Set(table.selected);
     render(table.selected);
     const items = list.map((r) => ({ id: r.id, expected_revision: r.revision }));
     items.forEach((i) => outcome.set(i.id, { state: "pending" }));
@@ -119,7 +123,7 @@ export function createBatchBar(ctx) {
       if (bar.firstChild) bar.firstChild.textContent = t("Office_BatchRunning", at, items.length);
       const part = items.slice(at, at + step);
       const res = await post(action, part, Object.assign({}, reason, o.fields, uncancelled ? { cancel_first: true } : null)); // only after the question said so
-      if (res.ok) readOutcome(part, res.data).forEach((v, id) => outcome.set(id, v));
+      if (res.ok) readOutcome(part, res.data).forEach((v, id) => { outcome.set(id, v); if (v.state === "ok" && v.revision) changed.set(id, v.revision); });
       else {
         stopText = errorText(res);
         // 4xx: refused as a whole. No answer or 5xx: unknown, so the rows stay pending and nothing more is sent.
@@ -128,7 +132,12 @@ export function createBatchBar(ctx) {
     }
     if (action === "duplicate") syncDuplicates();
     busy = false;
-    table.select(table.selected.filter((id) => !outcome.has(id) || outcome.get(id).state !== "ok")); // the user may have picked others meanwhile
+    const partly = Array.from(outcome.values()).some((x) => x.state !== "ok");
+    if (partly || ["duplicate", "delete-drafts", "soft-delete"].includes(action)) {
+      // The user may have picked others meanwhile: those stay.
+      table.select(table.selected.filter((id) => (outcome.has(id) ? outcome.get(id).state !== "ok" : !partly || !had.has(id))));
+    }
+    render(rows.map((r) => r.id));
     report(label, all, outcome, stopText, from, done);
     ctx.reload();
   }
@@ -177,7 +186,7 @@ export function createBatchBar(ctx) {
     rows = picked.size >= 2 ? allRows().filter((r) => picked.has(r.id)) : [];
     const show = rows.length >= 2;
     // A reload that changes nothing here must not replace a button under the pointer; run() looks the revisions up again.
-    const now = JSON.stringify([rows.map((r) => [r.id, r.status]), busy, ctx.locked()]);
+    const now = JSON.stringify([rows.map((r) => [r.id, r.status]), busy, behind(), ctx.locked()]);
     if (show && now === drawn) return;
     drawn = show ? now : "";
     bar.classList.toggle("hidden", !show);
@@ -203,7 +212,7 @@ export function createBatchBar(ctx) {
       icon.appendChild(ico(iconName, 14, 1.6));
       b.appendChild(icon);
       b.appendChild(el("span", "btn-txt", label));
-      b.disabled = busy || !list.length || ctx.locked();
+      b.disabled = busy || behind() || !list.length || ctx.locked();
       b.addEventListener("click", (e) => { e.stopPropagation(); act(b); });
       bar.appendChild(b);
     };
