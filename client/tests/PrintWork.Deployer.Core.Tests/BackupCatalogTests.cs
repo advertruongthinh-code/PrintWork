@@ -67,6 +67,14 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Fact]
+        public void A_backup_of_a_two_digit_schema_is_listed_and_verified()
+        {
+            BackupEntry entry = Assert.Single(BackupFactory.Entries((0, BackupReason.PreUpgrade, "ok", 10)));
+            Assert.Equal("printwork-db-1.1.0-s10-20261101T000000Z.sqlite", entry.Name);
+            Assert.Equal((BackupStatus.Verified, 10), (entry.Status, entry.Descriptor!.SchemaVersion));
+        }
+
+        [Fact]
         public void A_directory_with_a_backup_name_is_ignored()
         {
             var files = new List<RemoteFileInfo> { new RemoteFileInfo(BackupCatalog.BuildName("1.1.0", 6, T0), 0, T0, true) };

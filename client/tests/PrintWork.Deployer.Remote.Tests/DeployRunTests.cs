@@ -163,6 +163,10 @@ namespace PrintWork.Deployer.Remote.Tests
         [InlineData(7, 9)]
         [InlineData(8, 9)]
         [InlineData(9, 9)]
+        [InlineData(7, 10)]
+        [InlineData(8, 10)]
+        [InlineData(9, 10)]
+        [InlineData(10, 10)]
         public async Task An_upgrade_on_every_supported_schema_path_succeeds_and_keeps_rights_data_and_a_closed_root_only_journal(int oldSchema, int packageSchema)
         {
             World w = NewWorld(oldSchema, packageSchema);
@@ -184,6 +188,8 @@ namespace PrintWork.Deployer.Remote.Tests
         [Theory]
         [InlineData(9, 8)]
         [InlineData(10, 9)]
+        [InlineData(11, 10)]
+        [InlineData(6, 10)]
         [InlineData(6, 8)]
         [InlineData(6, 9)]
         [InlineData(4, 8)]
@@ -204,6 +210,10 @@ namespace PrintWork.Deployer.Remote.Tests
         [InlineData(7, 8, 7)]
         [InlineData(7, 9, 8)]
         [InlineData(8, 9, 8)]
+        [InlineData(7, 10, 8)]
+        [InlineData(7, 10, 9)]
+        [InlineData(8, 10, 9)]
+        [InlineData(9, 10, 9)]
         public async Task P7_does_not_pass_a_server_that_left_the_database_below_the_schema_of_its_package(int oldSchema, int packageSchema, int reached)
         {
             World w = NewWorld(oldSchema, packageSchema);
@@ -234,6 +244,8 @@ namespace PrintWork.Deployer.Remote.Tests
         [InlineData(true, 8)]
         [InlineData(false, 9)]
         [InlineData(true, 9)]
+        [InlineData(false, 10)]
+        [InlineData(true, 10)]
         public async Task A_crash_at_any_command_from_p2_to_p7_leaves_a_state_that_two_restarts_never_change_and_one_confirmation_closes(bool afterTheEffect, int packageSchema)
         {
             World clean = NewWorld(7, packageSchema);
@@ -857,6 +869,8 @@ namespace PrintWork.Deployer.Remote.Tests
         [InlineData(7, 8)]
         [InlineData(8, 9)]
         [InlineData(9, 9)]
+        [InlineData(8, 10)]
+        [InlineData(9, 10)]
         public async Task A_new_version_that_does_not_work_goes_back_with_its_backup_and_keeps_the_rights_of_today(int oldSchema, int packageSchema)
         {
             World w = BrokenWorld(oldSchema, packageSchema);

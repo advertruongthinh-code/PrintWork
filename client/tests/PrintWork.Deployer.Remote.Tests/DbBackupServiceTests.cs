@@ -114,6 +114,25 @@ namespace PrintWork.Deployer.Remote.Tests
             return new DbBackupService(ssh, new NasShell(ssh, layout, caps), new SshRemoteFileSystem(ssh), layout, new DockerCommands(caps), 1026, 100, () => Now, createdBy);
         }
 
+        [Theory]
+        [InlineData("10", true)]
+        [InlineData("9", false)]
+        [InlineData("11", false)]
+        public async Task A_staged_backup_must_hold_the_schema_it_was_recorded_with(string held, bool accepted)
+        {
+            var ssh = new FakeSshSession(new FakeNas { Schema = held }.Answer);
+            Task<string> Stage() => Service(ssh).StageBackupAsync("printwork-server:1.0.0", Name, Hash, Home + "/data/.restore-1.sqlite", Id, 10, CancellationToken.None);
+            if (accepted)
+            {
+                Assert.Equal(Hash, await Stage());
+                return;
+            }
+
+            DeployerException ex = await Assert.ThrowsAsync<DeployerException>(Stage);
+            Assert.Equal(DeployerErrorCode.BackupInvalid, ex.Code);
+            Assert.DoesNotContain(ssh.Commands, c => c.Args.Any(a => a.Contains("journal_mode")));
+        }
+
         [Fact]
         public async Task A_running_server_is_backed_up_inside_its_container_and_the_descriptor_comes_last()
         {
