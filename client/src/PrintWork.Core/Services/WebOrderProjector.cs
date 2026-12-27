@@ -27,6 +27,10 @@ namespace PrintWork.Core.Services
 
         public bool IncludeZone { get; }
 
+        /// <summary>The server has no state for a draft without a file; the name is the client's own.</summary>
+        public static string Ds923State(OrderRecord order, DualNasStatus nas) =>
+            order.PathSourceType is null && StatusGroup(order, nas.Ds918) == "draft" ? "awaiting_file" : nas.Ds923;
+
         public static string StatusGroup(OrderRecord order, string? ds918)
         {
             if (string.Equals(order.Status, "done", StringComparison.Ordinal))
@@ -94,8 +98,7 @@ namespace PrintWork.Core.Services
                         : $"#{id}")
                     .ToList(),
                 Assignee = Blank(src.AssigneeDisplayName) ?? Blank(src.AssigneeUsername),
-                // The server has no state for a draft without a file; the name is the client's own.
-                Ds923 = src.PathSourceType is null && status == "draft" ? "awaiting_file" : src.NasStatus.Ds923,
+                Ds923 = Ds923State(src, src.NasStatus),
                 // Never released, so never at the workshop: for a typed path the server says probe_unavailable, but nothing was lost.
                 Ds918 = src.PublishedAt is null ? "in_dropzone" : src.NasStatus.Ds918,
                 Note = Blank(src.Notes),

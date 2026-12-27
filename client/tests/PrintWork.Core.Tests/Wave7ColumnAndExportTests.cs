@@ -57,6 +57,20 @@ namespace PrintWork.Core.Tests
             Assert.EndsWith("DS918+: " + loc.Get(key), detail.NasStatusSummaryText);
         }
 
+        [Theory]
+        [InlineData(null, null, "Nas_awaiting_file")]
+        [InlineData(null, "dropzone", "Nas_in_dropzone")]
+        [InlineData(1700000000000L, null, "Nas_in_dropzone")]
+        public void Only_a_draft_without_a_file_waits_for_one_on_DS923(long? publishedAt, string? source, string key)
+        {
+            var loc = new TestLocalizationProvider();
+            var nas = new DualNasStatus { Ds923 = "in_dropzone", Ds918 = "in_dropzone" };
+            var row = new OrderRowItem(new OrderListItemResponse { Id = 1, Code = "DH-001", Status = "pending", PublishedAt = publishedAt, PathSourceType = source, NasStatus = nas }, loc, isAlertHighlighted: false);
+            var detail = new OrderDetailViewModel(loc);
+            detail.LoadDetail(new OrderDetailResponse { Order = new OrderRecord { Id = 1, Code = "DH-001", Status = "pending", PublishedAt = publishedAt, PathSourceType = source }, NasStatus = nas });
+            Assert.Equal(new[] { loc.Get(key), loc.Get(key) }, new[] { row.Ds923Text, detail.Ds923Text });
+        }
+
         [Fact]
         public async Task LocalXlsxExportIncludesNetworkZoneOnlyForManager()
         {

@@ -88,7 +88,7 @@ namespace PrintWork.Core.ViewModels
                 : (src.PublishedAt is null
                     ? loc.Get(LocalizationKeys.StatusDraft)
                     : loc.Get(LocalizationKeys.OrderStatusKey(src.Status)));
-            Ds923Text = loc.Get(LocalizationKeys.NasStateKey(src.NasStatus.Ds923));
+            Ds923Text = loc.Get(LocalizationKeys.NasStateKey(WebOrderProjector.Ds923State(src, src.NasStatus)));
             Ds918Text = loc.Get(src.PublishedAt is null ? LocalizationKeys.NasNotPublished : LocalizationKeys.NasStateKey(src.NasStatus.Ds918));
             Ds923Tone = MapNasTone(src.NasStatus.Ds923);
             Ds918Tone = MapNasTone(src.NasStatus.Ds918);

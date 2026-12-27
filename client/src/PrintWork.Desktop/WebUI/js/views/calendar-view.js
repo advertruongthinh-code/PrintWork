@@ -35,7 +35,14 @@ export function initCalendar(app) {
 
   let released = null; // while a mouse button is down on the calendar: the end of that press, after its click
   $("view-calendar").addEventListener("pointerdown", () => {
-    released = new Promise((r) => ["pointerup", "pointercancel"].forEach((n) => document.addEventListener(n, () => setTimeout(() => { released = null; r(); }), { once: true, capture: true })));
+    released = new Promise((r) => {
+      const ends = ["pointerup", "pointercancel"];
+      const end = () => {
+        ends.forEach((n) => document.removeEventListener(n, end, true));
+        setTimeout(() => { released = null; r(); });
+      };
+      ends.forEach((n) => document.addEventListener(n, end, true));
+    });
   }, true);
 
   async function load() {

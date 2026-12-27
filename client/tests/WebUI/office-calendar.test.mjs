@@ -176,6 +176,19 @@ test("orders completed in the agenda stay selected, with the actions of their ne
   assert.deepEqual(await app.eval("['complete', 'reopen'].map((a) => Boolean(document.querySelector('#sharedPopover [data-batch=' + a + ']')))"), [false, true]);
 });
 
+test("a press on the calendar leaves no listener behind", async () => {
+  await openMonth();
+  const count = async () => {
+    const { result } = await app.page.send("Runtime.evaluate", { expression: "document" });
+    const { listeners } = await app.page.send("DOMDebugger.getEventListeners", { objectId: result.objectId });
+    return listeners.filter((l) => l.type === "pointerup" || l.type === "pointercancel").length;
+  };
+  const before = await count();
+  const [first, second] = await days();
+  for (const iso of [first, second, first]) await app.click(day(iso));
+  assert.equal(await count(), before);
+});
+
 test("days are chosen by drag box, range and arrows, and the selection moves to their orders", async () => {
   await openMonth();
   const all = await days();

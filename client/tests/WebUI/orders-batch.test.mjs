@@ -260,6 +260,10 @@ test("completed orders stay selected, and nothing can be sent again before the t
   await state("complete");
   await app.until(async () => (await toast()) === "\u0110\u00e3 ho\u00e0n th\u00e0nh 2 l\u1ec7nh", "said");
   assert.deepEqual([await picked(), await barOff()], [two, [true, true, true, true]]);
+  const box = await app.eval("(() => { const r = document.getElementById('ordBatchStateBtn').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
+  await app.mouse("mouseMoved", { x: box.x, y: box.y - 200 });
+  await app.mouse("mouseMoved", box);
+  await app.until(async () => app.eval("(() => { const n = document.getElementById('pwTooltip'); return n.style.display === 'block' && n.textContent === " + JSON.stringify(await T("Office_Loading")) + "; })()"), "the greyed button says why");
   await app.eval("(window.release(), true)");
   await app.until(async () => (await barOff())[3] === false, "the new state");
   assert.deepEqual([await picked(), await barOff()], [two, [true, true, true, false]]); // a completed order is reopened first
@@ -268,6 +272,30 @@ test("completed orders stay selected, and nothing can be sent again before the t
   assert.equal(await app.eval("document.querySelectorAll('#sharedPopover .pop-item-count').length"), 0); // a count only where some orders are left out
   assert.equal(await app.eval("document.querySelectorAll('#rpContent .badge-done').length"), 2);
   assert.equal((await batches()).length, 1);
+});
+
+test("orders completed in one tab cannot be sent again from the other before it has their new state", async () => {
+  await app.open({ rows: 200, actor: "mgr-1" });
+  await app.click('[data-tab="calendar"]');
+  const due = await app.until(async () => { const n = await app.eval("Array.from(document.querySelectorAll('#calAgendaTbody tr[data-oid]'), (n) => Number(n.dataset.oid))"); return n.length > 1 && n; }, "agenda");
+  const two = (await rows()).filter((r) => ["ready", "sync"].includes(r.status) && due.includes(r.id)).slice(0, 2);
+  assert.equal(two.length, 2);
+  await app.click('[data-tab="orders"]');
+  await app.click("#ordersSearch");
+  await app.type("ma_lenh:" + two.map((r) => r.code).join());
+  await app.key("Enter");
+  await app.eval("(document.getElementById('ordersTableWrap').focus(), true)");
+  await app.key("ArrowDown");
+  await app.key("a", { ctrl: true });
+  await app.until(async () => (await selected()) === 2, "both selected");
+  await app.eval("(() => { const run = window.fetch; const gate = new Promise((r) => { window.release = r; }); window.fetch = async (url, o) => { if (/api\\/(orders|order-statistics)(\\?|$)/.test(String(url))) await gate; return run(url, o); }; return true; })()");
+  await state("complete");
+  await app.until(async () => (await toast()) === "\u0110\u00e3 ho\u00e0n th\u00e0nh 2 l\u1ec7nh", "said");
+  await app.click('[data-tab="calendar"]');
+  const off = () => app.eval("(() => { const b = document.querySelector('#calBatchActions #ordBatchStateBtn'); return b && String(b.disabled); })()");
+  assert.equal(await app.until(off, "bar of the agenda"), "true");
+  await app.eval("(window.release(), true)");
+  await app.until(async () => (await off()) === "false", "the new state");
 });
 
 test("when some orders fail only those stay selected", async () => {

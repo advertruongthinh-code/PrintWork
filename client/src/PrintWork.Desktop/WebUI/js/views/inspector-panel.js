@@ -1,7 +1,7 @@
 // "Chi tiet lenh": preview + SMB open on top, Info / History tabs below, editable fields, footer actions and Save.
 // Each selection loads GET /local/api/orders/{id}; a response is applied only while id, session and request generation still
 // match. Edits live in a draft over the loaded revision: a newer server revision is compared with it, never overwritten.
-import { API, $, t, el, ico, clear, call, isStale, errorText, store, badge, fmtDate, fmtDateTime, fmtShort, fmtAreaUnit, units, dimFromMm, dimToMm, orderImageUrl, time12, isoFromMs, addDays, loadCatalogs, isOverdue, nasLabel, zoneLabel } from "../core/store.js";
+import { API, $, t, el, ico, clear, call, isStale, errorText, store, badge, fmtDate, fmtDateTime, fmtShort, fmtAreaUnit, units, dimFromMm, dimToMm, orderImageUrl, time12, isoFromMs, addDays, loadCatalogs, removeRows, isOverdue, nasLabel, zoneLabel } from "../core/store.js";
 import { requestConfirm, askText, showToast, openPopover, closePopover, popItem, popTitle, popSep, REASON_LABEL } from "../core/confirm-modal.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import * as fields from "../core/order-fields.js";
@@ -864,8 +864,9 @@ export function initInspector(app) {
         return;
       }
       showToast(DONE_TEXT[action](now.code));
-      if (!detail || detail.order.id !== now.id) return;
-      if (action === "delete" || action === "soft-delete") gone(); else refresh();
+      const deleted = action === "delete" || action === "soft-delete";
+      if (detail && detail.order.id === now.id) { if (deleted) gone(); else refresh(); }
+      if (deleted) removeRows([now.id]); // while Core only polls, no event says so
     };
     if (p.publish) mk("btn-primary", "send-16", "Btn_Publish", "publish", { tip: "Office_TipPublish" });
     if (role() === "operator") {

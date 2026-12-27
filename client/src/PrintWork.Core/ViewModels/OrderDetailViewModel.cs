@@ -196,7 +196,7 @@ namespace PrintWork.Core.ViewModels
 
         public string Ds923Text => _detail is null
             ? "-"
-            : _loc.Get(LocalizationKeys.NasStateKey(_detail.NasStatus.Ds923));
+            : _loc.Get(LocalizationKeys.NasStateKey(WebOrderProjector.Ds923State(_detail.Order, _detail.NasStatus)));
 
         public string Ds918Text => _detail is null
             ? "-"

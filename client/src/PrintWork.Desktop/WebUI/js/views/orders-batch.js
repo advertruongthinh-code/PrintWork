@@ -1,7 +1,7 @@
 // Batch actions on the right of the Orders bottom bar (mockup renderOrderBatchGroup): chunks of 50, a result per row.
 // Publish and Complete run at once (a coordinator still gives a reason to complete); the others ask first.
 // The orders stay selected. When some failed, only those and the ones without an answer do; copied and deleted ones never.
-import { API, $, t, el, ico, clear, call, errorText, store, fmtDateTime } from "../core/store.js";
+import { API, $, t, el, ico, clear, call, errorText, store, removeRows, fmtDateTime } from "../core/store.js";
 import { missingToPublish } from "../core/order-fields.js";
 import { setNotice } from "../core/notice-bar.js";
 import { closePopover, showToast, requestConfirm, askText, popItem, popTitle, popSep } from "../core/confirm-modal.js";
@@ -19,6 +19,10 @@ const DONE_TEXT = {
   "change-printer": () => t("Office_BatchDonePrinter")
 };
 const MAX_ITEMS = 50; // MAX_ORDER_BATCH_ITEMS of the server; Core splits only the duplicate route itself
+
+// id -> revision after a batch, for every bar: until its table has read it, a second click would send the same request again.
+const changed = new Map();
+store.on("session-end", () => changed.clear());
 
 // One shape for the three replies: Map(id -> {state: "ok" | "failed" | "pending", code}).
 function readOutcome(items, data) {
@@ -61,8 +65,6 @@ export function createBatchBar(ctx) {
   const allRows = () => (ctx.rows ? ctx.rows() : store.rows);
   let busy = false;
   let rows = [];
-  // id -> revision after a batch. Until the table has read it, a second click would send the same request again.
-  const changed = new Map();
   const behind = () => rows.some((r) => r.revision < changed.get(r.id));
 
   const published = (r) => r.version_sort > 0;
@@ -137,6 +139,7 @@ export function createBatchBar(ctx) {
       // The user may have picked others meanwhile: those stay.
       table.select(table.selected.filter((id) => (outcome.has(id) ? outcome.get(id).state !== "ok" : !partly || !had.has(id))));
     }
+    if (action === "delete-drafts" || action === "soft-delete") removeRows(all.map((r) => r.id).filter((id) => outcome.get(id).state === "ok"));
     render(rows.map((r) => r.id));
     report(label, all, outcome, stopText, from, done);
     ctx.reload();
@@ -202,7 +205,7 @@ export function createBatchBar(ctx) {
       const b = el("button", "btn adaptive-btn" + cls);
       b.type = "button";
       b.id = id;
-      b.dataset.tip = tip;
+      b.dataset.tip = !busy && behind() ? t("Office_Loading") : tip;
       b.setAttribute("aria-label", label);
       if (popup) {
         b.dataset.popTrigger = "1";

@@ -125,7 +125,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 - Có hai chế độ xem: lịch sử gồm mọi version của lệnh kèm lý do và người sửa; hiện tại chỉ dữ liệu mới nhất.
 - Xuất số liệu thủ công chọn khoảng ngày A đến B, không đổi trạng thái, cũng có hai chế độ xem.
 - Định dạng CSV UTF-8 có BOM và XLSX, mở được bằng LibreOffice.
-- Bảng hiện hành của tháng hiện phiên bản tệp (`file_version`) và thời điểm giao dự kiến (`expected_delivery_at`) lấy từ lệnh hiện tại; các bản đã chốt giữ nguyên dữ liệu lúc chốt và không lưu hai giá trị này. Tệp Excel của bản đã chốt lấy hai cột này từ lệnh hiện tại.
+- Bảng hiện hành của tháng hiện phiên bản tệp (`file_version`) và thời điểm giao dự kiến (`expected_delivery_at`) lấy từ lệnh hiện tại; các bản đã chốt giữ nguyên dữ liệu lúc chốt và không lưu hai giá trị này. Tệp Excel của bản đã chốt lấy hai cột này, ngày nhận và ghi chú từ lệnh tại lúc xuất.
 - Mỗi dòng báo cáo đã chốt đóng băng thêm `post_process_names`: tên các gia công của lệnh tại thời điểm chốt, sắp theo tên và nối bằng `, ` (rỗng nếu không có). Migration `0007` điền ngược giá trị này cho các dòng cũ từ tên danh mục hiện có.
 - Kiểm tra lệch sau chốt so sánh theo định danh bất biến (máy in, vật liệu, tập gia công, kích thước, số lượng, diện tích), không so tên hiển thị, nên đổi tên danh mục không gây báo lệch giả.
 - PrintWork xuất số liệu, không tính lương. Lương do quản lý tính dựa trên nhiều nguồn.
