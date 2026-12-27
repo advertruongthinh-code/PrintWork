@@ -79,7 +79,9 @@ async fn change(pc: &Pc<'_>, id: i64, action: &str, extra: Value) {
     if action.starts_with("batch/") {
         item["id"] = json!(id);
         let uri = format!("/api/orders/{action}");
-        let answer = pc.ok("POST", &uri, Some(json!({ "items": [item] }))).await;
+        // `cancel_first` belongs to the request, not to its items.
+        let body = json!({ "cancel_first": item["cancel_first"] == true, "items": [item] });
+        let answer = pc.ok("POST", &uri, Some(body)).await;
         assert_eq!(answer["succeeded"][0]["id"], id, "{action}: {answer}");
     } else {
         let (method, uri) = match action {
@@ -108,6 +110,13 @@ async fn every_way_an_order_changes_after_a_closing_is_counted() {
         ("cancel", json!({}), inside, feb),
         ("batch/reopen", json!({}), inside, feb),
         ("batch/cancel", json!({}), inside, feb),
+        ("soft-delete", json!({ "cancel_first": true }), inside, feb),
+        (
+            "batch/soft-delete",
+            json!({ "cancel_first": true }),
+            inside,
+            feb,
+        ),
         // Completion time moved within, out of and into the closed month.
         (
             "done-at",
@@ -206,13 +215,19 @@ async fn cancelling_a_reopened_order_leaves_versions_that_never_held_it_alone() 
     h.seed_catalogs();
     let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
     let month = vn_year_month_from_ms(now_ms());
-    for cancel in ["cancel", "batch/cancel"] {
+    let direct = json!({ "cancel_first": true });
+    for (cancel, extra) in [
+        ("cancel", json!({})),
+        ("batch/cancel", json!({})),
+        ("soft-delete", direct.clone()),
+        ("batch/soft-delete", direct),
+    ] {
         // Reopened before the closing: the order keeps its completion time, but the version does not hold it.
         let id = seed_order(&h, None);
         change(&boss, id, "complete", json!({})).await;
         change(&boss, id, "reopen", json!({})).await;
         let rev = close(&boss, &month).await["revision_no"].clone();
-        change(&boss, id, cancel, json!({})).await;
+        change(&boss, id, cancel, extra.clone()).await;
         let newest = closings(&boss, &month).await[0].clone();
         assert_eq!(newest, json!([rev, "manual", false, 0]), "{cancel}");
 
@@ -222,12 +237,42 @@ async fn cancelling_a_reopened_order_leaves_versions_that_never_held_it_alone() 
         close(&boss, &month).await;
         change(&boss, id, "reopen", json!({})).await;
         close(&boss, &month).await;
-        change(&boss, id, cancel, json!({})).await;
+        change(&boss, id, cancel, extra.clone()).await;
         let versions = closings(&boss, &month).await;
         assert_eq!(versions[0][2], false, "{cancel}");
         assert_eq!(versions[0][3], 0, "{cancel}");
         assert_eq!(versions[1][3], 1, "{cancel}");
     }
+}
+
+#[tokio::test]
+async fn changing_printer_and_material_of_a_closed_order_needs_a_reopen_which_already_counts_it() {
+    let h = TestHarness::new(0);
+    let (p1, p2, m1, m2) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let month = vn_year_month_from_ms(now_ms());
+    let id = boss.publish("in01", 1, p1, m1).await[0];
+    change(&boss, id, "complete", json!({})).await;
+    close(&boss, &month).await;
+
+    let both = json!({ "printer_id": p2, "material_id": m2 });
+    let mut on_done = both.clone();
+    on_done["expected_revision"] = boss.detail(id).await["order"]["revision"].clone();
+    let uri = format!("/api/orders/{id}/change-printer");
+    let (status, answer) = boss.send("POST", &uri, Some(on_done)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(answer["error_code"], "order_immutable_in_status");
+    assert_eq!(
+        closings(&boss, &month).await,
+        json!([[1, "manual", false, 0]])
+    );
+
+    change(&boss, id, "reopen", json!({})).await;
+    close(&boss, &month).await;
+    change(&boss, id, "change-printer", both).await;
+    // Counted once where the order is held; the version closed after the reopen never held it.
+    let expected = json!([[2, "manual", false, 0], [1, "manual", true, 1]]);
+    assert_eq!(closings(&boss, &month).await, expected);
 }
 
 #[tokio::test]
