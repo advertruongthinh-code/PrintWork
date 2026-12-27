@@ -168,7 +168,7 @@ test("the saved row shows at once, from the answer of the save", async () => {
   await app.until(async () => (await writes()).length === 1, "saved");
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(await app.eval("document.querySelector('" + cell(row.id, "customer") + "').textContent"), "Hien ngay");
-  assert.equal(await app.eval("document.getElementById('exportOrdersBtn').disabled"), true); // until Core announces the new snapshot
+  assert.equal(await app.exportLocked(), true); // until Core announces the new snapshot
 });
 
 const CATALOGS = {

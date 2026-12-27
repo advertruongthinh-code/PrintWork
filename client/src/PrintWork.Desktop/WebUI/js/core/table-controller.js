@@ -737,9 +737,10 @@ export function createTable(o) {
       else sorts[at].dir = dir;
       resort();
     },
-    clearSorts() {
+    clearSorts: () => api.setSorts([]),
+    setSorts(list) {
       o.onBeforeChange();
-      sorts = [];
+      sorts = list.map((s) => ({ key: s.key, dir: s.dir }));
       resort();
     },
     setGroup(key) {

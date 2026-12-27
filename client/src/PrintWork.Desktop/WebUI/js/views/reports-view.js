@@ -4,13 +4,15 @@ import { $, t, el, ico, clear, call, errorText, store, fmtDateTime, fmtShort, ti
 import { createTable } from "../core/table-controller.js";
 import { createSimpleTable } from "../core/simple-table.js";
 import { glyph } from "../core/popover-menu.js";
-import { openPopover, closePopover, popoverOpen, popItem, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
+import { showToast, requestConfirm } from "../core/confirm-modal.js";
 import { setNotice } from "../core/notice-bar.js";
 import { bindSplitter, bindPaneDrag, syncSplit, sideBySide } from "../core/pane-splitter.js";
 import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import { createFilterBar, filterBarNode } from "./filter-bar.js";
 import { openColumnMenu, openGroupMenu, openColumnPicker } from "./orders-menus.js";
+import { openExport, refreshExport } from "./export-dialog.js";
+import { REPORT_COLUMNS } from "./export-templates.js";
 
 const EP = {
   monthly: (ym) => "/local/api/reports/monthly?year_month=" + encodeURIComponent(ym),
@@ -40,7 +42,8 @@ const REPORT_COLS = [
 const RECHECK_MS = 5000;
 const AUTO_CLOSE_MS = 45000; // the server looks for a month to close every 30 s
 const READ_ONLY = new Set(REPORT_COLS.map((c) => c[0]));
-const LABEL_KEY = Object.fromEntries(REPORT_COLS.map((c) => [c[0], c[1]]));
+// The last three are columns of a closed month only.
+const LABEL_KEY = Object.assign(Object.fromEntries(REPORT_COLS.map((c) => [c[0], c[1]])), { finishes: "Col_PostProcesses", received: "Col_ReceivedDate", note: "Detail_Notes" });
 const colLabel = (key) => t(LABEL_KEY[key] || key);
 const headLabel = (c) => (c.key === "area" ? t("Office_AreaColUnit", colLabel("area"), areaUnitText()) : colLabel(c.key));
 
@@ -285,7 +288,6 @@ function ensureDom() {
     const expBtn = el("button", "btn adaptive-btn btn-tb-neutral tone-excel btn-tb-rep-excel");
     expBtn.type = "button";
     expBtn.id = "repExportBtn";
-    expBtn.dataset.popTrigger = "1";
     expBtn.dataset.tip = t("Rep_ExportBtn");
     const expIcoWrap = el("span", "btn-ico ico-badge-wrap");
     expIcoWrap.id = "repExportIcoWrap";
@@ -668,7 +670,7 @@ export function initReports(app) {
     const exp = el("button", "btn pw-btn-26", t("Rep_ExportSnapXlsx", snap.revision_no));
     exp.type = "button";
     exp.id = "repExportSelectedSnapBtn";
-    exp.addEventListener("click", () => exportSnapshot(snap));
+    exp.addEventListener("click", () => openExport(exportView, exp, snap, true));
     sb.appendChild(exp);
   }
 
@@ -727,75 +729,39 @@ export function initReports(app) {
 
   // ---------- Actions: Finalize & Export ----------
   const thisMonth = () => store.todayIso.slice(0, 7);
-  const pickedIds = () => {
-    const picked = new Set(selectedIds);
-    return table.view.map((r) => r.id).filter((id) => picked.has(id));
-  };
   function syncActionButtons() {
     const expBadge = $("repExportBadge");
     if (expBadge) {
       expBadge.textContent = String(selectedIds.length);
-      expBadge.classList.toggle("hidden", selectedIds.length <= 0);
+      expBadge.classList.toggle("hidden", selectedIds.length < 2); // one row is only the one whose details are open
     }
-    const canLive = Boolean(loadId) && !loading && table.view.length > 0 && !filter.notApplied;
-    const snapTarget = selectedSnapshot() || (reports.length ? reports[0] : null);
-    if ($("repExportBtn")) $("repExportBtn").disabled = !canLive && !snapTarget;
+    if ($("repExportBtn")) $("repExportBtn").disabled = !rows.length && !reports.length;
     if ($("repFinalizeBtn")) $("repFinalizeBtn").classList.toggle("hidden", shownMonth > thisMonth());
     if ($("repFinalizeBtn")) $("repFinalizeBtn").disabled = loading || !loadId || finalizing.has(shownMonth) || unsure.has(shownMonth);
+    refreshExport(exportView);
   }
 
-  async function exportLive(format) {
-    if (!loadId || !table.view.length || filter.notApplied) {
-      showToast(t(filter.notApplied ? "Office_ExportFilterError" : "Office_ExportEmpty"));
-      return;
-    }
-    const orderIds = table.view.map((r) => r.id);
-    const selInOrder = pickedIds();
-    const scope = selInOrder.length ? "selection" : "filtered";
-    const res = await call("POST", EP.liveExport, {
-      format,
-      load_id: loadId,
-      scope,
-      order_ids: orderIds,
-      selected_ids: selInOrder
-    });
-    if (!res.ok) {
-      showToast(errorText(res));
-      if (res.status === 409) reload();
-      return;
-    }
-    if (res.data && res.data.saved) showToast(t(format === "csv" ? "Rep_ExportCsvSaved" : "Office_ExportSaved"));
-  }
-
-  async function exportSnapshot(snap) {
-    if (!snap) return;
-    const res = await call("POST", EP.snapshotXlsx(snap.id));
-    if (!res.ok) {
-      showToast(errorText(res));
-      if (res.status === 404 || res.status === 409) reload();
-      return;
-    }
-    if (res.data && res.data.saved) showToast(t("Office_ExportSaved"));
-  }
-
+  // The report files hold m2 and mm whatever the display units are, so the dialog shows those.
+  const exportView = {
+    screen: "reports", table, filter, csv: true,
+    known: REPORT_COLUMNS.live.concat(REPORT_COLUMNS.snap).filter((key, i, all) => all.indexOf(key) === i && (key !== "zone" || isManager())),
+    columns: () => REPORT_COLUMNS.live.filter((key) => key !== "zone" || isManager()),
+    shown: () => cols.filter((c) => c.visible && c.key !== "status").map((c) => c.key),
+    label: (key) => (key === "area" ? t("Office_AreaColUnit", colLabel(key), "m\u00b2") : colLabel(key)),
+    text: (r, key) => (key === "area" ? fmtArea(r.area_sort) : key === "dims" && dimsMm(r) ? dimsMm(r).join("\u00d7") + " mm" : cellText(r, key)),
+    title: () => t("Export_TitleReport", fmtMonth(shownMonth)),
+    when: () => t("Export_WhenMonth", fmtMonth(shownMonth)),
+    knows: () => true,
+    select: (ids) => table.select(ids, ids.length ? ids[0] : null, app.views.inspector.dirty()),
+    status: () => ({ loading, failed: "", locked: filter.notApplied ? t("Office_ExportFilterError") : loadId ? "" : t("Office_ExportUnsynced") }),
+    reload,
+    send: ({ format, ids, columns }) => call("POST", EP.liveExport, { format, load_id: loadId, scope: ids.length ? "selection" : "filtered", order_ids: table.view.map((r) => r.id), selected_ids: ids, columns }),
+    sendSnap: (snap, body) => call("POST", EP.snapshotXlsx(snap.id), body)
+  };
   if ($("repExportBtn")) {
     $("repExportBtn").addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (popoverOpen() && e.currentTarget.classList.contains("is-open")) { closePopover(); return; }
-      const canLive = Boolean(loadId) && !loading && table.view.length > 0 && !filter.notApplied;
-      const snap = selectedSnapshot() || (reports.length ? reports[0] : null);
-      const picked = pickedIds().length;
-      const xlsxItem = popItem(t(picked ? "Rep_ExportPickedXlsx" : "Rep_ExportLiveXlsx", picked), { onClick: () => { closePopover(); exportLive("xlsx"); } });
-      const csvItem = popItem(t(picked ? "Rep_ExportPickedCsv" : "Rep_ExportLiveCsv", picked), { onClick: () => { closePopover(); exportLive("csv"); } });
-      xlsxItem.disabled = !canLive;
-      csvItem.disabled = !canLive;
-      const items = [xlsxItem, csvItem];
-      if (snap) {
-        items.push(popSep(), popItem(t("Rep_ExportSnapXlsx", snap.revision_no), {
-          onClick: () => { closePopover(); exportSnapshot(snap); }
-        }));
-      }
-      openPopover(e.currentTarget, items, { minWidth: 248, focus: true });
+      const snap = selectedSnapshot();
+      openExport(exportView, e.currentTarget, snap || reports[0], Boolean(snap));
     });
   }
 

@@ -124,21 +124,21 @@ test("reports: live export stays locked while a query is not applied, also while
   await VIEWS[1].open();
   const live = async () => {
     await app.click("#repExportBtn");
-    const on = await app.eval("Array.from(document.querySelectorAll('#sharedPopover .pop-item')).slice(0, 2).map((n) => !n.disabled)");
+    const on = await app.eval("!document.getElementById('xlGoBtn').disabled");
     await app.key("Escape");
     return on;
   };
-  assert.deepEqual(await live(), [true, true]);
+  assert.deepEqual(await live(), true);
   await type(VIEWS[1], "dien_tich:abc");
   await app.key("Enter");
   await app.type("d");
-  assert.deepEqual(await live(), [false, false]);
+  assert.deepEqual(await live(), false);
 });
 
 test("a menu shut before it took the focus does not take it from the filter field afterwards", async () => {
   await VIEWS[1].open();
   // In one task, so the focus timer of the menu is always still waiting when the field opens its suggestions.
-  const now = await app.eval("(() => { const b = document.getElementById('repExportBtn'); b.click(); b.click(); document.getElementById('repItemsSearch').focus(); return new Promise((r) => setTimeout(() => r([document.activeElement.id, document.getElementById('repItemsSearch').getAttribute('aria-expanded')]), 0)); })()");
+  const now = await app.eval("(() => { const b = document.getElementById('repItemsColsBtn'); b.click(); b.click(); document.getElementById('repItemsSearch').focus(); return new Promise((r) => setTimeout(() => r([document.activeElement.id, document.getElementById('repItemsSearch').getAttribute('aria-expanded')]), 0)); })()");
   assert.deepEqual(now, ["repItemsSearch", "true"]);
 });
 
@@ -300,5 +300,5 @@ test("orders: a refused chip formula replaced by the form of the column does not
   await app.eval("import('/js/core/store.js').then((m) => { m.store.emit('today'); return true; })");
   await app.until(() => app.eval("!document.querySelector('.gh-fchip-inline-edit')"), "chips");
   await app.until(() => app.eval("Boolean(document.getElementById('ordersTableWrap').dataset.loadedScope)"), "loaded");
-  assert.deepEqual([await refused(v), await app.eval("document.getElementById('ordersFilterBox').classList.contains('is-error')"), await app.eval("document.getElementById('exportOrdersBtn').disabled")], [false, false, false]);
+  assert.deepEqual([await refused(v), await app.eval("document.getElementById('ordersFilterBox').classList.contains('is-error')"), await app.exportLocked()], [false, false, false]);
 });

@@ -92,6 +92,8 @@ export async function openOffice() {
     async scrollTo(y) {
       await app.eval("(document.getElementById('ordersTableWrap').scrollTop = " + y + ", new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))");
     },
+    // The export button always opens its dialog; its tip names what locks the rows of the table.
+    exportLocked: () => app.eval("import('/js/core/store.js').then((m) => document.getElementById('exportOrdersBtn').dataset.tip !== m.t('Office_ExportTip'))"),
     control: async (body) => (await fetch(base + "/qa/control", { method: "POST", body: JSON.stringify(body) })).json(),
     board: async () => (await fetch(base + "/local/api/workshop/board", { headers: { "X-PrintWork-Local-Token": "qa-csrf" } })).json(),
     orders: async () => (await fetch(base + "/local/api/orders", { headers: { "X-PrintWork-Local-Token": "qa-csrf" } })).json(),
