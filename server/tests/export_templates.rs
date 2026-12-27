@@ -319,6 +319,7 @@ async fn every_limit_accepts_its_last_value_and_refuses_the_next() {
             json!([{ "key": "b", "dir": "desc" }]),
             json!([{ "key": "a b", "dir": "asc" }]),
         ),
+        ("sort", json!([]), json!([["due", "asc"]])),
         ("columns", json!(keys(32)), json!(keys(33))),
         ("columns", json!(["code"]), json!([])),
         ("columns", json!(["b", "a"]), json!(["a", "b", "a"])),
@@ -361,8 +362,22 @@ async fn every_limit_accepts_its_last_value_and_refuses_the_next() {
     assert_eq!(status, StatusCode::OK, "{saved}");
     let expected = with(largest.clone(), "id", json!(id.to_string()));
     assert_eq!(saved, json!({ "templates": [expected] }));
-    let huge = with(largest, "future", json!("x".repeat(40_000)));
-    refused(&boss, id, huge, "a body over the limit").await;
+    let padded = template("T").to_string() + &" ".repeat(40_000);
+    let (status, error) = put_text(&boss, id, padded).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a body over 32 KiB");
+    assert_eq!(error["error_code"], "validation_failed");
+
+    // What is stored may take 16 KiB, however few bytes the request needed.
+    let empty = with(template("T"), "future", json!(""));
+    let stored = with(empty, "id", json!(id.to_string()));
+    let room = 16 * 1024 - stored.to_string().len();
+    let filled = |n: usize| with(template("T"), "future", json!("x".repeat(n)));
+    pc_put(&boss, id, filled(room)).await;
+    refused(&boss, id, filled(room + 1), "one byte over 16 KiB").await;
+    let numbers = format!("{{\"future\":[{}1],", "1e15,".repeat(3_000));
+    let numbers = template("T").to_string().replacen('{', &numbers, 1);
+    let (status, _) = put_text(&boss, id, numbers).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "15 KB that grow to 57 KB");
 
     for n in 1..50 {
         pc_put(&boss, Uuid::new_v4(), template(&format!("T{n}"))).await;
@@ -428,19 +443,36 @@ async fn fields_this_server_does_not_know_are_kept() {
     assert_eq!(left, json!({ "templates": [newer] }));
     assert_eq!(count_rows(&h, retention), days);
 
-    // Accepted alone, but too deep for the parser once it is inside the saved list.
+    // The template itself is the first of 16 levels.
     let deep = |levels: usize| {
         let nested = format!("{}{}", "[".repeat(levels), "]".repeat(levels));
         template("Deep")
             .to_string()
             .replacen('{', &format!("{{\"future\":{nested},"), 1)
     };
-    for levels in 120..=130 {
+    let (status, reply) = put_text(&boss, id, deep(15)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    for levels in (16..=20).chain(120..=130) {
         let (status, reply) = put_text(&boss, id, deep(levels)).await;
-        let expected = [StatusCode::OK, StatusCode::BAD_REQUEST];
-        assert!(expected.contains(&status), "{levels}: {status} {reply}");
-        boss.ok("GET", TEMPLATES, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{levels}: {reply}");
+        // `names` fails on a body that does not parse.
+        let saved = boss.ok("GET", TEMPLATES, None).await;
+        assert_eq!(names(&saved), ["Newer", "Deep"], "{levels}");
     }
+
+    // The limits are for new content: a list from a later version can still be changed and emptied.
+    let mut big = with(newer, "layout", json!("x".repeat(20_000)));
+    for _ in 0..20 {
+        big = with(big.clone(), "deep", json!([big["deep"]]));
+    }
+    set_row(&h, "boss", json!([big]).to_string());
+    let saved = pc_put(&boss, id, template("Small")).await;
+    assert_eq!(names(&saved), ["Newer", "Small"]);
+    let left = boss.ok("DELETE", &uri(id), None).await;
+    assert_eq!(left, json!({ "templates": [big] }));
+    let big = must_some(big["id"].as_str(), "id");
+    let left = boss.ok("DELETE", &format!("{TEMPLATES}/{big}"), None).await;
+    assert_eq!(left, json!({ "templates": [] }));
 }
 
 #[tokio::test]

@@ -21,6 +21,10 @@ const MAX_NAME_CHARS: usize = 60;
 const MAX_FILTER_CHARS: usize = 2_000;
 const MAX_KEY_LEN: usize = 32;
 const MAX_KEYS: usize = 32;
+/// Every save rewrites the whole list under the database lock. The largest template of known fields takes 11.3 KB.
+const MAX_STORED_BYTES: usize = 16 * 1024;
+/// The .NET client reads at most 64 levels, and the list around a template adds two.
+const MAX_DEPTH: usize = 16;
 
 /// The fields the server checks. Whether a column or scope exists is the client's business.
 #[derive(Deserialize)]
@@ -50,6 +54,15 @@ fn are_distinct_keys<'a>(mut keys: impl Iterator<Item = &'a str>) -> bool {
     keys.all(|key| is_key(key) && seen.insert(key))
 }
 
+/// Levels of nested arrays and objects.
+fn depth(value: &Value) -> usize {
+    match value {
+        Value::Array(items) => 1 + items.iter().map(depth).max().unwrap_or(0),
+        Value::Object(fields) => 1 + fields.values().map(depth).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
 /// Checks a template from a request and gives it the id of its path.
 fn checked(id: Uuid, mut template: ExportTemplate) -> Result<ExportTemplate, AppError> {
     let fields = KnownFields::deserialize(&template).map_err(|_| {
@@ -72,7 +85,10 @@ fn checked(id: Uuid, mut template: ExportTemplate) -> Result<ExportTemplate, App
             "filter must be at most 2000 characters without control characters",
         ));
     }
+    // Serde also reads a struct from an array.
+    let sort = template.get("sort").and_then(Value::as_array);
     if fields.sort.len() > MAX_KEYS
+        || !sort.is_some_and(|levels| levels.iter().all(Value::is_object))
         || !fields.sort.iter().all(|s| matches!(s.dir, "asc" | "desc"))
         || !are_distinct_keys(fields.sort.iter().map(|s| s.key))
     {
@@ -91,6 +107,13 @@ fn checked(id: Uuid, mut template: ExportTemplate) -> Result<ExportTemplate, App
     template.insert("id".to_string(), Value::String(id.to_string()));
     // The .NET client leaves null fields out.
     template.entry("scope").or_insert(Value::Null);
+    if template.values().any(|v| depth(v) >= MAX_DEPTH)
+        || json!(template).to_string().len() > MAX_STORED_BYTES
+    {
+        return Err(AppError::validation(
+            "a template can take at most 16 KiB and 16 nested levels",
+        ));
+    }
     Ok(template)
 }
 
@@ -188,10 +211,6 @@ impl Db {
         let mut templates = read(&tx, username)?;
         change(&mut templates)?;
         let json = json!(templates).to_string();
-        // Unknown fields can nest deeper than the parser reads back; such a row would lock the account out.
-        if parse(json.as_bytes()).is_none() {
-            return Err(AppError::validation("the template is nested too deeply"));
-        }
         tx.execute(
             "INSERT INTO app_settings (key, value, updated_at, updated_by_username, network_zone)
              VALUES (?1, ?2, ?3, ?4, ?5)
