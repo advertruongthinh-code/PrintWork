@@ -2,7 +2,9 @@
 status: approved
 source:
   - server/src/role_mapping.rs
+  - server/src/db/export_templates.rs
   - server/src/routes/catalogs.rs
+  - server/src/routes/export_templates.rs
   - server/src/routes/system.rs
   - server/migrations/0008_sessions_ad_sids.sql
   - client/src/PrintWork.Desktop/WebUI/**
@@ -141,7 +143,7 @@ Giải pháp được chọn là tổ chức `PrintWork.Desktop` thành 2 lớp 
     *   GET ảnh và EventSource không có header tùy chỉnh. Ngoài cookie, yêu cầu `Sec-Fetch-Site: same-origin`. Khi trình duyệt không gửi trường này, chỉ chấp nhận nếu Origin hoặc Referer xác minh được cùng nguồn. Từ chối nếu không có bằng chứng. Kiểm lại khi kết nối lại và đóng luồng khi phiên mất hiệu lực.
     *   Mọi POST, PUT, PATCH, DELETE, kể cả mở tệp và đóng UI, phải có Origin chính xác cùng mã chống CSRF đúng trong header. Không chấp nhận mã trong URL. Không cho phép GET thực hiện các tác vụ này.
     *   Tách riêng đổi mã một lần ở `/boot`, trang HTML có phiên và tài nguyên tĩnh nhúng trong danh sách cho phép. Chặn bộ nhớ đệm và rò rỉ Referer ở bước đổi mã. Không trả mã phiên hoặc dữ liệu nghiệp vụ qua tài nguyên công khai. Giới hạn này bảo vệ trước trang khác nguồn trong trình duyệt. Tiến trình độc hại cùng tài khoản Windows nằm ngoài giả định này.
-    *   **CSP và quy tắc DOM an toàn:** Gắn header `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`. Trong JS không dùng `innerHTML` ghép chuỗi từ dữ liệu đơn hàng, tên tệp `XuatFile`, tên khách hàng hoặc `display_name_snapshot` AD; bắt buộc tạo node qua `document.createElement` và gán `.textContent`, còn các vị trí/kích thước động dùng `element.style.setProperty` thay cho `<style>` nội tuyến.
+    *   **CSP và quy tắc DOM an toàn:** Gắn header `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`. Trong JS không dùng `innerHTML` ghép chuỗi từ dữ liệu đơn hàng, tên tệp `XuatFile`, tên khách hàng, `display_name_snapshot` AD, hoặc tên, bộ lọc và trường lạ của mẫu xuất Excel; bắt buộc tạo node qua `document.createElement` và gán `.textContent`, còn các vị trí/kích thước động dùng `element.style.setProperty` thay cho `<style>` nội tuyến.
 *   **Chế độ `--qa`:** Cờ `--qa` khởi chạy `LocalWebHost` (mở cửa sổ kiểm thử hoặc chạy ẩn nếu thêm `--headless`, dùng dữ liệu giả lập khi có `--mock`). Đường dẫn chứa `bootCode` chỉ in ra `stdout` khi chạy đồng thời `--qa --mock` (không bao giờ in token của phiên kết nối NAS thật).
 
 ### 2. Vòng đời cửa sổ, khay hệ thống và cập nhật HTTP `426` (`concepts_brief.md` §3.2)

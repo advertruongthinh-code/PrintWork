@@ -2,6 +2,7 @@
 
 pub mod catalogs;
 pub mod deliveries;
+pub mod export_templates;
 pub mod orders;
 pub mod system;
 
@@ -11,12 +12,12 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{ConnectInfo, FromRequestParts, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Request, header};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use uuid::Uuid;
 
 use crate::auth::{AdAuthenticator, LoginRateLimiter, extract_device_id, sha256_hex};
@@ -364,6 +365,16 @@ pub fn build_router(
             post(orders::export_monthly_xlsx),
         )
         .route("/api/exports/xlsx", post(orders::export_filtered_xlsx))
+        .route(
+            "/api/export-templates",
+            get(export_templates::list_export_templates),
+        )
+        .route(
+            "/api/export-templates/{id}",
+            put(export_templates::put_export_template)
+                .delete(export_templates::delete_export_template)
+                .layer(DefaultBodyLimit::max(export_templates::MAX_BODY_BYTES)),
+        )
         .route(
             "/api/catalogs/printers/{id}/materials",
             get(catalogs::get_printer_materials).put(catalogs::put_printer_materials),

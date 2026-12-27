@@ -9,12 +9,12 @@ const DAY: i64 = 24 * 60 * MINUTE;
 const DUE: i64 = DAY - MINUTE;
 
 /// `offset` milliseconds after 00:00 on day 1 of the month (UTC+7).
-fn at(month: &str, offset: i64) -> i64 {
+pub(super) fn at(month: &str, offset: i64) -> i64 {
     must(vn_month_bounds_ms(month), month).0 + offset
 }
 
 /// A published order of in01, completed at `done_at` or still waiting.
-fn seed_order(h: &TestHarness, done_at: Option<i64>) -> i64 {
+pub(super) fn seed_order(h: &TestHarness, done_at: Option<i64>) -> i64 {
     let conn = raw_db(h);
     must(
         conn.execute(
@@ -33,7 +33,7 @@ fn seed_order(h: &TestHarness, done_at: Option<i64>) -> i64 {
     conn.last_insert_rowid()
 }
 
-fn sql(h: &TestHarness, statements: &str) {
+pub(super) fn sql(h: &TestHarness, statements: &str) {
     must(raw_db(h).execute_batch(statements), statements);
 }
 
@@ -58,7 +58,7 @@ async fn closings(pc: &Pc<'_>, month: &str) -> Value {
         .collect()
 }
 
-async fn close(pc: &Pc<'_>, month: &str) -> Value {
+pub(super) async fn close(pc: &Pc<'_>, month: &str) -> Value {
     let uri = format!("/api/reports/monthly/{month}/finalize");
     pc.ok("POST", &uri, None).await["report"].clone()
 }

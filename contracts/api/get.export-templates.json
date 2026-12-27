@@ -1,0 +1,23 @@
+{
+  "endpoint": "GET /api/export-templates",
+  "response": {
+    "templates": [
+      {
+        "columns": [
+          "string"
+        ],
+        "filter": "string",
+        "id": "string",
+        "name": "string",
+        "scope|null": "string",
+        "screen": "string",
+        "sort": [
+          {
+            "dir": "string",
+            "key": "string"
+          }
+        ]
+      }
+    ]
+  }
+}

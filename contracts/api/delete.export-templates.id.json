@@ -1,0 +1,23 @@
+{
+  "endpoint": "DELETE /api/export-templates/{id}",
+  "response": {
+    "templates": [
+      {
+        "columns": [
+          "string"
+        ],
+        "filter": "string",
+        "id": "string",
+        "name": "string",
+        "scope|null": "string",
+        "screen": "string",
+        "sort": [
+          {
+            "dir": "string",
+            "key": "string"
+          }
+        ]
+      }
+    ]
+  }
+}
