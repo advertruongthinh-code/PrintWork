@@ -369,12 +369,12 @@ fn cut_utf16(raw: &str, max: usize) -> &str {
 
 fn sanitize_sheet_name(raw: &str, fallback: &str) -> String {
     let stripped: String = raw
-        .trim()
         .chars()
         .filter(|c| !matches!(c, ':' | '\\' | '/' | '?' | '*' | '[' | ']') && !c.is_control())
         .collect();
-    let trimmed = stripped.trim_matches('\'').trim();
-    let clean = cut_utf16(trimmed, 31).trim_matches('\'').trim();
+    // Quotes and spaces go together: a name that still ends in a quote fails the export.
+    let edge = |c: char| c == '\'' || c.is_whitespace();
+    let clean = cut_utf16(stripped.trim_matches(edge), 31).trim_matches(edge);
     if clean.is_empty() || clean.eq_ignore_ascii_case("History") {
         fallback.to_string()
     } else {
@@ -425,8 +425,14 @@ pub fn generate_xlsx_to_temp_file(
 
     let summary_name = sanitize_sheet_name(&labels.sheet_summary, "Summary");
     let mut details_name = sanitize_sheet_name(&labels.sheet_details, "OrderDetails");
-    if details_name == summary_name {
-        details_name = "OrderDetails".to_string();
+    // Excel and the library compare sheet names without case.
+    let summary_key = summary_name.to_lowercase();
+    if details_name.to_lowercase() == summary_key {
+        details_name = if summary_key == "orderdetails" {
+            "OrderDetails2".to_string()
+        } else {
+            "OrderDetails".to_string()
+        };
     }
 
     let ws_summary = workbook.add_worksheet();
@@ -636,6 +642,61 @@ mod tests {
             sanitize_excel_text("Normal Customer").as_ref(),
             "Normal Customer"
         );
+    }
+
+    #[test]
+    fn any_sheet_labels_give_two_valid_different_names() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir failed");
+        };
+        let x = "x".repeat(29);
+        let cut = format!("{x}' yy");
+        for (summary, details, expected) in [
+            ("A", "a", ["A", "OrderDetails"]),
+            ("\u{110}ON", "\u{111}on", ["\u{110}ON", "OrderDetails"]),
+            (
+                "OrderDetails",
+                "OrderDetails",
+                ["OrderDetails", "OrderDetails2"],
+            ),
+            ("orderdetails", "", ["orderdetails", "OrderDetails2"]),
+            (&cut, "' 'b' '", [&x, "b"]),
+        ] {
+            let labels = ExportLabels {
+                sheet_summary: summary.to_string(),
+                sheet_details: details.to_string(),
+                ..ExportLabels::default()
+            };
+            let file = match generate_xlsx_to_temp_file(
+                dir.path(),
+                &[],
+                &labels,
+                &ExportLayout::default(),
+                ExportMode::FilteredOrders,
+                false,
+            ) {
+                Ok(file) => file,
+                Err(e) => panic!("{summary:?}/{details:?}: {e:?}"),
+            };
+            let mut workbook = String::new();
+            let read = file
+                .path()
+                .and_then(|p| std::fs::File::open(p).ok())
+                .and_then(|f| zip::ZipArchive::new(f).ok())
+                .and_then(|mut zip| {
+                    zip.by_name("xl/workbook.xml")
+                        .ok()?
+                        .read_to_string(&mut workbook)
+                        .ok()
+                });
+            assert!(read.is_some(), "{summary:?}/{details:?}");
+            let names: Vec<&str> = workbook
+                .split("<sheet name=\"")
+                .skip(1)
+                .filter_map(|rest| rest.split('"').next())
+                .collect();
+            assert_eq!(names, expected, "{summary:?}/{details:?}");
+        }
     }
 
     #[test]

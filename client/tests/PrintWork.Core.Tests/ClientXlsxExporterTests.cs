@@ -196,6 +196,24 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public void SanitizeExcelText_Cuts_At_The_Cell_Limit_Like_The_Server()
+        {
+            const int max = 32_767;
+            string full = new('n', max);
+            Assert.Equal(full, ClientXlsxExporter.SanitizeExcelText(full));
+            Assert.Equal(full, ClientXlsxExporter.SanitizeExcelText(full + "n"));
+
+            // The added quote counts, whether an operator or a control character asks for it.
+            Assert.Equal("'=" + new string('a', max - 2), ClientXlsxExporter.SanitizeExcelText("=" + new string('a', max)));
+            Assert.Equal("'\t" + new string('a', max - 2), ClientXlsxExporter.SanitizeExcelText("\t" + new string('a', max)));
+
+            // An emoji takes two units: it stays when both fit and goes whole when only one does.
+            string fits = new string('n', max - 2) + "\U0001F600";
+            Assert.Equal(fits, ClientXlsxExporter.SanitizeExcelText(fits + "n"));
+            Assert.Equal(new string('n', max - 1), ClientXlsxExporter.SanitizeExcelText(new string('n', max - 1) + "\U0001F600"));
+        }
+
+        [Fact]
         public void Export_WhenDestinationIsLocked_PreservesExistingFileAndCleansUpTempFile()
         {
             using var tmp = new TempDirScope();
