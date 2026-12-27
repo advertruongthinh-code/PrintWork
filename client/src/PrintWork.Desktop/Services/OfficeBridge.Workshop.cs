@@ -40,6 +40,8 @@ namespace PrintWork.Desktop.Services
         private volatile bool _offline;
         private volatile bool _waitingRoute;
         private volatile WorkshopWatcherState _watcher;
+        private string? _shareRoot;
+        private volatile bool _shareServed;
 
         /// <summary>Orders to print that joined the board after its first load of the session, not the ones already there.</summary>
         public event Action<IReadOnlyList<OrderListItemResponse>>? NewOrders;
@@ -95,7 +97,10 @@ namespace PrintWork.Desktop.Services
             OrdersCacheSnapshot saved = _store.LoadOrdersCache(deployment, actor.Username);
             lock (_scopeLock)
             {
-                _workshop.AttachScope(deployment, sessionId, actor.Username, _native.WatchedRoot(_store.LoadConfig().WorkshopUncRoot));
+                _shareRoot = _native.WatchedRoot(_store.LoadConfig().WorkshopUncRoot);
+                _shareServed = false;
+                _workshop.AttachScope(deployment, sessionId, actor.Username);
+                _workshop.ConfigureWorkshopRoot(null); // keeps the orders to watch until WatchShare
                 lock (_lock)
                 {
                     if (_session.Length != 0 && _session == session)
@@ -144,10 +149,40 @@ namespace PrintWork.Desktop.Services
         /// <summary>The workshop folder was changed in the settings.</summary>
         public void WorkshopRootChanged()
         {
-            if (OwnsWorkshop)
+            lock (_scopeLock)
             {
-                _workshop!.ConfigureWorkshopRoot(_native.WatchedRoot(_store.LoadConfig().WorkshopUncRoot));
+                if (OwnsWorkshop)
+                {
+                    _shareRoot = _native.WatchedRoot(_store.LoadConfig().WorkshopUncRoot);
+                    if (_shareServed)
+                    {
+                        _workshop!.ConfigureWorkshopRoot(_shareRoot);
+                    }
+                }
             }
+        }
+
+        /// <summary>
+        /// The folder is touched only while the server accepts this network: elsewhere its address may be a stranger's, who is offered the
+        /// Windows login. The watched orders stay; all their files are checked when it starts again.
+        /// </summary>
+        private void WatchShare(bool served)
+        {
+            lock (_scopeLock)
+            {
+                if (!OwnsWorkshop || _shareServed == served)
+                {
+                    return;
+                }
+                _shareServed = served;
+                _workshop!.ConfigureWorkshopRoot(served ? _shareRoot : null);
+                if (served)
+                {
+                    return;
+                }
+                _watcher = WorkshopWatcherState.Idle;
+            }
+            AnnounceNasStatus();
         }
 
         // ---- board and calendar --------------------------------------------------------------------------------------
@@ -217,9 +252,9 @@ namespace PrintWork.Desktop.Services
             }
             try
             {
-                if (_waitingRoute)
+                if (_waitingRoute && await _api.RecoverFromNetworkZoneForbiddenAsync(null, ct).ConfigureAwait(false) is not null)
                 {
-                    await _api.RecoverFromNetworkZoneForbiddenAsync(null, ct).ConfigureAwait(false);
+                    WatchShare(true);
                 }
                 OrderSnapshot snap = await LoadTableAsync(table, scope, ct).ConfigureAwait(false);
                 _offline = _waitingRoute = false;
@@ -247,9 +282,10 @@ namespace PrintWork.Desktop.Services
             RefreshSoon(_board.Id);
         }
 
-        /// <summary>The event connection was refused for its network zone.</summary>
+        /// <summary>The event connection or any request was refused for its network zone.</summary>
         public void OnNetworkZoneRejected()
         {
+            WatchShare(false);
             if (OwnsWorkshop && !_waitingRoute)
             {
                 _waitingRoute = true;
@@ -295,6 +331,7 @@ namespace PrintWork.Desktop.Services
             _workshop!.UpdateObservedOrders(snap.Items
                 .Where(o => o.Status == "pending" && o.PublishedAt is not null && !string.IsNullOrWhiteSpace(o.FileRelPath))
                 .Select(o => new ObservedWorkshopOrder(o.Id, o.FileRelPath!, o.FileVersion, o.FileGeneration, o.PrinterId)).ToList());
+            WatchShare(true);
             _boardAck = AckRowsAsync(snap.Items);
             if (arrived.Count != 0)
             {
@@ -379,7 +416,7 @@ namespace PrintWork.Desktop.Services
 
         private void OnWatcherState(object? sender, WorkshopWatcherStateChangedEventArgs e)
         {
-            if (!OwnsWorkshop)
+            if (!OwnsWorkshop || !_shareServed)
             {
                 return;
             }
@@ -559,6 +596,7 @@ namespace PrintWork.Desktop.Services
                 return false;
             }
             _waitingRoute = false;
+            WatchShare(true);
             _workshop!.OnWorkshopRouteRecovered();
             return true;
         }

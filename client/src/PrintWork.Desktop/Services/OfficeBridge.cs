@@ -170,6 +170,7 @@ namespace PrintWork.Desktop.Services
             {
                 workshop.FileReadinessChanged += OnFileReadiness;
                 workshop.WatcherStateChanged += OnWatcherState;
+                _api.NetworkZoneRejected += (_, _) => OnNetworkZoneRejected();
             }
         }
 

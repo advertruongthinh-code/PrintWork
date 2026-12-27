@@ -341,6 +341,7 @@ namespace PrintWork.Core.Tests
             using var tmp = new TempDirScope();
             using var handler = new ParallelHealthHandler();
             using var api = new ApiClient(new LocalConfigStore(tmp.Path), "1.0.0", handler, CreateParallelCatalog());
+            Assert.Equal(1200, api.Routes.ProbeTimeLimit.TotalMilliseconds);
 
             Task<ActiveEndpointState> refresh = api.RefreshRoutesAsync();
             Assert.Same(refresh, await Task.WhenAny(refresh, Task.Delay(TimeSpan.FromSeconds(30))));

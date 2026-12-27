@@ -267,6 +267,25 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task A_body_that_arrives_after_the_session_changed_never_reaches_the_bridge()
+        {
+            Session s = await LoadPageAsync();
+            using var client = new TcpClient("127.0.0.1", _host.Port);
+            NetworkStream stream = client.GetStream();
+            byte[] head = Encoding.ASCII.GetBytes("POST /local/api/orders/7/cancel HTTP/1.1\r\n" +
+                string.Join("\r\n", s.ApiHeaders(extra: "Origin: " + _host.Origin)) + "\r\nContent-Length: 7\r\n\r\n");
+            await stream.WriteAsync(head, 0, head.Length);
+            await Task.Delay(300); // the headers are accepted, the host waits for the body
+            _host.InvalidateAllDocuments(); // account A signs out, B signs in
+            await stream.WriteAsync(Encoding.ASCII.GetBytes("{\"a\":1}"), 0, 7);
+
+            string reply = await ReadUntilAsync(stream, "stale_window");
+            Assert.StartsWith("HTTP/1.1 409", reply);
+            Assert.Contains("stale_window", reply);
+            Assert.Empty(_apiCalls);
+        }
+
+        [Fact]
         public async Task Bodies_over_the_route_limit_are_refused_unread_and_small_json_reaches_the_bridge()
         {
             Session s = await LoadPageAsync();

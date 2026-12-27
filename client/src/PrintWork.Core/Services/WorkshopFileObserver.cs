@@ -145,7 +145,7 @@ namespace PrintWork.Core.Services
             (IWorkshopDirectoryWatcher? Watcher, CancellationTokenSource? Session, CancellationTokenSource? Debounce, CancellationTokenSource? Fallback) old;
             CancellationToken sessionToken;
             long generation;
-            List<ProbeSnapshot>? existingOrders = null;
+            bool hasOrders;
 
             lock (_lock)
             {
@@ -161,13 +161,17 @@ namespace PrintWork.Core.Services
                 _sessionCts = new CancellationTokenSource();
                 sessionToken = _sessionCts.Token;
                 generation = ++_generation;
-                if (normalizedRoot is not null && _orders.Count > 0) existingOrders = CollectSnapshotsLocked(null);
+                hasOrders = _orders.Count > 0;
             }
 
             Cleanup(old);
             if (normalizedRoot is null) return;
-            RunBackground(() => { RegisterWatcher(generation, normalizedRoot, sessionToken, forceReplace: false); return Task.CompletedTask; });
-            if (existingOrders is { Count: > 0 }) RunBackground(() => ProbeSnapshotsAsync(existingOrders, sessionToken, CancellationToken.None));
+            RunBackground(() =>
+            {
+                RegisterWatcher(generation, normalizedRoot, sessionToken, forceReplace: false);
+                // After the watcher runs: a file that lands between the two would be missed.
+                return hasOrders ? ProbeNowAsync() : Task.CompletedTask;
+            });
         }
 
         public void SetTrackedOrders(IEnumerable<ObservedWorkshopOrder> orders, bool probeImmediately = true)

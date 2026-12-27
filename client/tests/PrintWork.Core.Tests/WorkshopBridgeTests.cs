@@ -269,6 +269,87 @@ namespace PrintWork.Core.Tests
             Assert.Empty(f.Workshop.Outbox!.Snapshot());
         }
 
+        private static HttpResponseMessage WrongNetwork() =>
+            StubHttpHandler.JsonResponse(HttpStatusCode.Forbidden, "{\"error_code\":\"network_zone_forbidden\",\"message\":\"x\"}");
+
+        private static string Ds918(BridgeFixture f) => f.Pushed("local.nas_status").Select(s => Text(s, "ds918")).LastOrDefault() ?? "unknown";
+
+        /// <summary>A file lands on the share, and longer than the watcher gathers events has passed.</summary>
+        private static async Task DropFileAsync(BridgeFixture f)
+        {
+            File.WriteAllText(Path.Combine(f.Folder.Path, Guid.NewGuid().ToString("N") + ".tif"), "x");
+            await Task.Delay(1000);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task The_share_is_left_alone_from_a_refused_network_until_the_server_accepts_it_again(bool byRequest)
+        {
+            using var f = new BridgeFixture();
+            var asked = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var arrived = false;
+            f.Probe.Result = path =>
+            {
+                asked.Enqueue(path);
+                return path.Contains("PW-003") && !Volatile.Read(ref arrived) ? LocalSmbCheckResult.Missing : LocalSmbCheckResult.Exists;
+            };
+            f.SignIn("op-1");
+            JsonElement board = await SettledBoardAsync(f);
+            await BridgeFixture.WaitAsync(() => Ds918(f) == "online", "folder watched");
+            await DropFileAsync(f);
+            string[] watched = asked.Distinct().OrderBy(p => p).ToArray();
+            Assert.Contains(watched, p => p.Contains("PW-003"));
+
+            if (byRequest)
+            {
+                f.Reply = _ => WrongNetwork();
+                await f.SendAsync("POST", $"orders/{Id(Pending(board)[0])}/complete", new { expected_revision = Revision(Pending(board)[0]) }, 200);
+            }
+            else
+            {
+                f.Bridge.OnNetworkZoneRejected();
+            }
+            while (asked.TryDequeue(out _))
+            {
+            }
+            Volatile.Write(ref arrived, true);
+            await DropFileAsync(f);
+            Assert.Empty(asked);
+            Assert.Equal("unknown", Ds918(f));
+
+            f.Reply = null;
+            f.Now += TimeSpan.FromSeconds(30);
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready" });
+
+            await BridgeFixture.WaitAsync(() => Ds918(f) == "online" && watched.All(asked.Contains), "the same files checked again");
+            Assert.All(Pending(await SettledBoardAsync(f)), r => Assert.Equal("exists", Text(r, "file_state")));
+            int before = asked.Count;
+            await DropFileAsync(f);
+            Assert.True(asked.Count > before);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task A_session_does_not_touch_the_share_before_the_server_accepted_its_network(bool refused)
+        {
+            using var f = new BridgeFixture();
+            f.Away = !refused;
+            f.Reply = _ => WrongNetwork();
+            f.SignIn("op-1");
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready" });
+            f.Bridge.WorkshopRootChanged();
+            await DropFileAsync(f);
+            Assert.DoesNotContain(f.Pushed("local.nas_status"), s => Text(s, "ds918") != "unknown");
+
+            f.Away = false;
+            f.Reply = null;
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready" });
+            await BridgeFixture.WaitAsync(() => Ds918(f) == "online", "folder watched");
+            Assert.All(Pending(await SettledBoardAsync(f)), r => Assert.Equal("exists", Text(r, "file_state")));
+        }
+
         [Theory]
         [InlineData("<html>nginx 10.1.2.3</html>", "server_unreachable")]
         [InlineData("{\"error_code\":\"internal_error\",\"message\":\"SQL secret\"}", "internal_error")]
