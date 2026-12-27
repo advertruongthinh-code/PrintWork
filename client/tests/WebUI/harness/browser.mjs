@@ -5,28 +5,16 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve as fullPath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect, resolveChrome } from "../cdp-client.mjs";
+import { startHarness, waitLine } from "./start.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const KEYS = { Escape: 27, Enter: 13, Tab: 9, " ": 32, ArrowDown: 40, a: 65, F1: 112 };
 const EXE = "client/src/PrintWork.Desktop/bin/Release/net48/PrintWork.Desktop.exe";
 
-// Resolves with the first capture group once a line of the stream matches.
-function waitLine(child, stream, pattern) {
-  return new Promise((resolve, reject) => {
-    let seen = "";
-    child.once("exit", (code) => reject(new Error("exited with " + code + ": " + seen)));
-    stream.on("data", (chunk) => {
-      seen += chunk;
-      const m = pattern.exec(seen);
-      if (m) resolve(m[1]);
-    });
-  });
-}
-
 // The Node harness: serves the page files of the repository with sample data.
-async function startHarness() {
-  const server = spawn(process.execPath, [join(here, "serve.mjs"), "0"], { stdio: ["ignore", "pipe", "inherit"] });
-  return { origin: await waitLine(server, server.stdout, /(http:\/\/127\.0\.0\.1:\d+)/), stop: () => server.kill() };
+async function harnessHost() {
+  const { base, stop } = await startHarness();
+  return { origin: base, stop };
 }
 
 // The built Desktop on its own mock data, without a window. bootUrl works once. PW_QA_PORTABLE_DIR tests an unpacked package instead.
@@ -45,21 +33,25 @@ export async function startDesktop(actor) {
   return { origin: new URL(bootUrl).origin, bootUrl, temp, stop };
 }
 
-export async function launch(start = startHarness) {
+export async function launch(start = harnessHost) {
   const exe = resolveChrome();
   const profile = mkdtempSync(join(tmpdir(), "pw-webui-"));
   const chrome = spawn(exe, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run",
     "--no-default-browser-check", "--force-color-profile=srgb", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  const starting = start();
   let host;
-  let wsUrl;
+  let link;
   try {
-    [host, wsUrl] = await Promise.all([start(), waitLine(chrome, chrome.stderr, /listening on (ws:\S+)/)]);
+    let wsUrl;
+    [host, wsUrl] = await Promise.all([starting, waitLine(chrome, chrome.stderr, /listening on (ws:\S+)/)]);
+    const { port, pathname } = new URL(wsUrl);
+    link = await connect(Number(port), pathname);
   } catch (e) {
     chrome.kill();
+    starting.then((h) => h.stop(), () => {}); // the one that did start, or the test file would not end
     throw e;
   }
-  const { port, pathname } = new URL(wsUrl);
-  const { send, on, close: disconnect } = await connect(Number(port), pathname);
+  const { send, on, close: disconnect } = link;
   const seen = new Map(); // sessionId -> {errors, requests} of a page on the built Desktop
   const record = (method, fn) => on(method, (params, sessionId) => { if (seen.has(sessionId)) fn(seen.get(sessionId), params); });
   record("Network.requestWillBeSent", (log, p) => log.requests.push(p.request.url));

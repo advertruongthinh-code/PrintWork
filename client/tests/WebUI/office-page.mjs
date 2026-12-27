@@ -1,20 +1,13 @@
 // One headless Chrome on the QA harness, with the pointer and keyboard helpers the Orders table suites share.
-import { spawn } from "node:child_process";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { launchChrome } from "./cdp-client.mjs";
+import { startHarness } from "./harness/start.mjs";
 
-const here = dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CODES = { Enter: 13, Escape: 27, Tab: 9, " ": 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34, F1: 112, F2: 113, Delete: 46 };
 
 export async function openOffice() {
-  const harness = spawn(process.execPath, [join(here, "harness", "serve.mjs"), "0"], { stdio: ["ignore", "pipe", "inherit"] });
-  const base = await new Promise((resolve, reject) => {
-    harness.on("exit", (code) => reject(new Error("harness exited " + code)));
-    harness.stdout.on("data", (b) => { const m = /http:\/\/127\.0\.0\.1:\d+/.exec(String(b)); if (m) resolve(m[0]); });
-  });
-  const chrome = await launchChrome(1440, 900).catch((e) => { harness.kill(); throw e; });
+  const { base, stop } = await startHarness();
+  const chrome = await launchChrome(1440, 900).catch((e) => { stop(); throw e; });
   const page = await chrome.newPage();
   // A click aims at where its target is now: no transition may be moving it (harness/browser.mjs does the same).
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
@@ -106,7 +99,7 @@ export async function openOffice() {
     base,
     async close() {
       await chrome.close();
-      harness.kill();
+      stop();
     }
   };
   return app;
