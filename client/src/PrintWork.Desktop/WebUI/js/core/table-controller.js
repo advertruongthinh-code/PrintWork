@@ -629,6 +629,23 @@ export function createTable(o) {
   document.addEventListener("keydown", () => { byMouse = false; }, true);
   o.wrap.addEventListener("focus", () => ring.toggle("kbd-focus", !byMouse && o.wrap.matches(":focus-visible")));
   o.wrap.addEventListener("blur", () => ring.remove("kbd-focus"));
+  // The keyboard comes back from the filter field: the current cell shows it, not a frame around the table. An empty table has only the frame.
+  function focusCell() {
+    if (cursorIndex() < 0) {
+      const row = items.find((it) => isRow(it) && sel.has(o.rowId(it))) || items.find(isRow);
+      cursor.id = row ? o.rowId(row) : null;
+    }
+    if (!cols.some((c) => c.key === cursor.col)) cursor.col = cols.length ? cols[0].key : null;
+    const shown = cursor.id !== null && cursor.col !== null;
+    if (shown) {
+      reveal(cursorIndex());
+      renderBody(true);
+      paintCursor();
+    }
+    o.wrap.classList.toggle("kbd-nav", shown);
+    o.wrap.focus({ preventScroll: true });
+    if (shown) ring.remove("kbd-focus");
+  }
 
   o.thead.addEventListener("click", (e) => {
     const b = e.target.closest("button");
@@ -789,6 +806,7 @@ export function createTable(o) {
     select,
     selectAll,
     clearCols,
+    focusCell,
     scrollToId(id) {
       const i = indexOfId(id);
       if (i >= 0) setScroll(Math.max(0, top(i) - size.h / 2));

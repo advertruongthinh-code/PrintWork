@@ -77,8 +77,9 @@ namespace PrintWork.Core.Tests
             string[] stored = store.LoadUserEndpoints().Select(e => e.Label).ToArray();
 
             RoutesView shown = await backend.GetRoutesAsync(CancellationToken.None);
-            string office = PrintWork.Desktop.Resources.DesktopLocalizationProvider.Instance.Get(LocalizationKeys.SettingsEndpointOffice) + " (10.0.0.10)";
+            string office = PrintWork.Desktop.Resources.DesktopLocalizationProvider.Instance.Get(LocalizationKeys.SettingsEndpointOffice);
             Assert.Equal(office, shown.Routes.Single(r => r.EndpointId == "lan-office").Label);
+            Assert.DoesNotContain(shown.Routes, r => r.Label.Contains(new Uri(r.Origin).Host)); // the page shows the address next to it
             Assert.DoesNotContain(shown.Routes, r => stored.Contains(r.Label));
 
             List<RouteEdit> edits = shown.Routes.Select(r => new RouteEdit { EndpointId = r.EndpointId, Label = r.Label, Origin = r.Origin }).ToList();
@@ -569,15 +570,23 @@ namespace PrintWork.Core.Tests
             Assert.Equal(main ? files : new string[0], dropped);
         }
 
-        private sealed class DropForm : System.Windows.Forms.Form
+        internal sealed class DropForm : System.Windows.Forms.Form
         {
             public System.Windows.Forms.DragDropEffects Drop(string[] files)
+            {
+                System.Windows.Forms.DragEventArgs e = Hold(files);
+                OnDragDrop(e);
+                return e.Effect;
+            }
+
+            public void EndHold() => OnDragLeave(EventArgs.Empty);
+
+            public System.Windows.Forms.DragEventArgs Hold(string[] files)
             {
                 var e = new System.Windows.Forms.DragEventArgs(new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, files),
                     0, 0, 0, System.Windows.Forms.DragDropEffects.Copy, System.Windows.Forms.DragDropEffects.None);
                 OnDragEnter(e);
-                OnDragDrop(e);
-                return e.Effect;
+                return e;
             }
         }
 

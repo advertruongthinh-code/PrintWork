@@ -431,6 +431,8 @@ namespace PrintWork.Core.Tests
             JsonElement drafts = await SendAsync("POST", "orders/batch-draft",
                 new { dropzone_rel_paths = new[] { "QA/poster-01.tif", "QA/poster-02.tif" }, common = new { customer_name = "X" } }, 201);
             Assert.Equal(2, drafts.GetProperty("items").GetArrayLength());
+            Assert.All(drafts.GetProperty("items").EnumerateArray(), // the table shows a draft from this answer, before Core has read it
+                d => Assert.Equal(Id(d.GetProperty("order")), Id(d.GetProperty("row"))));
             await SendAsync("POST", "orders/batch-draft", new { rel_paths = new[] { "QA/poster-01.tif" } }, 400);
 
             JsonElement draft = await FirstRowAsync("draft");

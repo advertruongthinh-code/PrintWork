@@ -1,5 +1,5 @@
 // "Lenh san xuat" view: 21-column windowed table, GitHub-style filter bar (gh-filter-engine.js), scope, columns, batch bar, export.
-import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, loadOrders, scopeBounds, dueIso, isoFromMs, time12, fmtDate, fmtShort, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, STATUS_META, nasLabel, zoneLabel } from "../core/store.js";
+import { API, $, t, el, ico, clear, call, errorText, store, addRows, badge, isOverdue, loadOrders, scopeBounds, dueIso, isoFromMs, time12, fmtDate, fmtShort, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, STATUS_META, nasLabel, zoneLabel } from "../core/store.js";
 import { createTable } from "../core/table-controller.js";
 import { openPopover, closePopover, popoverOpen, popItem, popSep, showToast } from "../core/confirm-modal.js";
 import { setNotice, partialNotice } from "../core/notice-bar.js";
@@ -93,7 +93,7 @@ export function initOrders(app) {
     onSaved: (id) => app.views.inspector.touched([id]), // the row itself came with the answer
     onStale: (id) => { reload(); app.views.inspector.touched([id]); }
   });
-  const batch = createBatchBar({ bar: $("ordersBatchActions"), left: $("ordersLeftActions"), table, wrap, reload, isManager, locked: () => filter.notApplied });
+  const batch = createBatchBar({ bar: $("ordersBatchActions"), left: $("ordersLeftActions"), table, wrap, reload, showNew, isManager, locked: () => filter.notApplied });
   const syncBatch = () => batch.render(app.layout.tab === "orders" ? selected : []);
   new ResizeObserver(syncBatch).observe($("view-orders")); // leaving the tab empties the bar: Calendar has the same button ids
   const menus = {
@@ -365,30 +365,23 @@ export function initOrders(app) {
     };
     requestIdleCallback(slice);
   }
-  // The first list opens with its first order in the detail panel. A new draft opens there too, even when the filter, the period
-  // or a row still being edited keeps it out of the table. The panel is shared: another tab keeps its own order in it.
+  // The first list opens with its first order in the detail panel. The panel is shared: another tab keeps its own order in it.
   let opened = false;
-  let fresh = null;
-  let awaited = null; // drafts in the panel whose rows Core has not loaded yet: picked on arrival if the user did not move on
   function afterLoad(ok) {
     const first = ok && !opened;
-    const panel = app.views.inspector;
-    const late = awaited && !selected.length && !panel.dirty() && String(panel.currentIds()) === String(awaited[0]) ? awaited : null;
-    const drafts = fresh || late;
-    const show = Boolean(fresh);
     opened = opened || ok;
-    fresh = awaited = null;
+    if (first && app.layout.tab === "orders" && table.view.length && !selected.length) table.select([table.view[0].id], table.view[0].id);
+  }
+  // A new draft is selected from the reply that made it. It opens in the panel even when the filter, the period or a row still
+  // being edited keeps it out of the table.
+  function showNew(rows) {
+    opened = true;
+    addRows(rows);
     if (app.layout.tab !== "orders") return;
-    const ids = table.view.map((r) => r.id);
-    const shownDrafts = drafts ? ids.filter((id) => drafts.includes(id)) : [];
-    if (shownDrafts.length) table.select(shownDrafts, shownDrafts[0]);
-    else if (drafts) {
-      if (show) {
-        table.select([], null, true); // as in a drag: only the next line asks about unsaved input
-        panel.showFor([drafts[0]]);
-      }
-      if (!store.rows.some((r) => drafts.includes(r.id))) awaited = drafts;
-    } else if (first && ids.length && !selected.length) table.select([ids[0]], ids[0]);
+    const shownDrafts = table.view.map((r) => r.id).filter((id) => rows.some((r) => r.id === id));
+    if (shownDrafts.length) { table.select(shownDrafts, shownDrafts[0]); return; }
+    table.select([], null, true); // as in a drag: only the next line asks about unsaved input
+    app.views.inspector.showFor([rows[0].id]);
   }
   // Ctrl+A and Esc work from anywhere on the tab (mockup), except where they already mean something: text fields, menus, dialogs.
   document.addEventListener("keydown", (e) => {
@@ -429,7 +422,7 @@ export function initOrders(app) {
     unsaved: editor.unsaved,
     duplicateOne: batch.duplicateOne,
     duplicatesReplayed: batch.replayed,
-    showNew: (ids) => { fresh = ids; reload(); },
+    showNew,
     selectedIds: () => selected.slice(),
     table
   };

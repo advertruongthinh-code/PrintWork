@@ -221,7 +221,7 @@ export function createFilterBar(o) {
         chip.dataset.tip = t("Office_ChipTextTip");
         chip.appendChild(el("span", null, "\"" + tk.value + "\""));
       } else {
-        if (tk.mod) chip.appendChild(el("span", "gh-fchip-mod mod-" + tk.mod, t(tk.mod === "neg" ? "Office_Exclude" : tk.mod === "no" ? "Office_NoData" : "Office_HasData")));
+        if (tk.mod) chip.appendChild(el("span", "gh-fchip-mod mod-" + tk.mod, t(tk.mod === "neg" ? "Office_Exclude" : tk.mod === "no" ? "Office_None" : "Office_HasData")));
         const colEl = el("span", "gh-fchip-col");
         colEl.appendChild(ico("f-" + tk.colKey, 11));
         colEl.appendChild(el("span", null, o.label(tk.colKey)));
@@ -508,7 +508,7 @@ export function createFilterBar(o) {
       setNotApplied(false);
       closePopover();
       part("SearchClear").classList.toggle("hidden", !tokens.length);
-      wrap.focus({ preventScroll: true });
+      table.focusCell();
     } else if (e.key === "Backspace" && !input.value && tokens.length) {
       e.preventDefault();
       removeToken(tokens.length - 1);

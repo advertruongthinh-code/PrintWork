@@ -305,7 +305,7 @@ async function officeApi(req, res, path, url) {
     if (office.faults.draft) await new Promise((r) => setTimeout(r, office.faults.draft.delay_ms));
     const o = newDraft({ received_date: body.received_date || null, path_source_type: null });
     announce([o.id], "draft", true);
-    return send(res, 201, detailFor(o));
+    return send(res, 201, reply(o));
   }
   if (path === "/local/api/orders/batch-draft") {
     const body = await readBody(req);
@@ -315,7 +315,7 @@ async function officeApi(req, res, path, url) {
     const items = body.dropzone_rel_paths.map((rel) => {
       const o = newDraft({ received_date: body.common.received_date || null, dropzone_rel_path: rel });
       Object.assign(office.dropzone.find((f) => f.rel_path === rel) || {}, { state: "attached", attached_order_code: o.order_code });
-      return detailFor(o);
+      return reply(o);
     });
     announce(items.map((d) => d.order.id), "draft", true);
     return send(res, 201, { items });

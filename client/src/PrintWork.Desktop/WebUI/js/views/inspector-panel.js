@@ -336,8 +336,8 @@ export function initInspector(app) {
     if (canOpen()) box.addEventListener("click", smbOpen); // mouse shortcut of #rpOpenFileBtn
     return box;
   }
-  const dimsText = () => (draft.width && draft.height ? dimFromMm(draft.width) + " \u00d7 " + dimFromMm(draft.height) + " " + units.dim : "\u2014") + (draft.qty ? " \u00b7 " + t("Col_Quantity") + " " + draft.qty : "");
-  const areaText = () => (positive(draft.width) && positive(draft.height) && positive(draft.qty) ? fmtAreaUnit(draft.width * draft.height * draft.qty) : "");
+  const dimsText = () => [draft.width && draft.height && dimFromMm(draft.width) + " \u00d7 " + dimFromMm(draft.height) + " " + units.dim, draft.qty && t("Col_Quantity") + " " + draft.qty].filter(Boolean).join(" \u00b7 ");
+  const areaText = () => fmtAreaUnit(positive(draft.width) && positive(draft.height) && positive(draft.qty) ? draft.width * draft.height * draft.qty : 0);
 
   // The server no longer knows an archived order, so its file cannot be opened from here.
   const canOpen = () => detail.order.file_version >= 1 && !source.load;
@@ -429,7 +429,7 @@ export function initInspector(app) {
     b.id = id;
     b.dataset.popTrigger = "1";
     b.setAttribute("aria-haspopup", "true");
-    b.appendChild(el("span", "pw-ellipsis", value || "\u2014"));
+    b.appendChild(el("span", "pw-ellipsis", value));
     const ch = el("span", "pw-ink-muted");
     ch.appendChild(ico("chevron-down", 12));
     b.appendChild(ch);

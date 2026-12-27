@@ -34,6 +34,21 @@ const refused = (v) => app.eval("Boolean(document.querySelector('[data-notice=\"
 const type = async (v, text) => { await app.click("#" + v.id + "Search"); await app.type(text); };
 
 for (const v of VIEWS) {
+  test(v.name + ": Esc in the field gives the keyboard to the current cell, with no frame around the table", async () => {
+    await v.open();
+    await type(v, "khach");
+    await app.key("Escape");
+    const look = () => app.eval("(() => { const w = document.activeElement; const c = w.querySelector('.cell-cursor'); const s = (n) => getComputedStyle(n).boxShadow; const r = c && c.getBoundingClientRect(); const b = w.getBoundingClientRect(); return [w.id, s(w), w.parentNode.classList.contains('kbd-focus'), Boolean(c) && s(c) !== 'none' && r.top >= b.top && r.bottom <= b.bottom && r.left >= b.left - 1]; })()");
+    assert.deepEqual(await look(), [v.wrap, "none", false, true]);
+    // No row to stand on: only then the frame says where the keyboard is.
+    await type(v, "khach_hang:zzz");
+    await app.key("Enter");
+    await app.type("x");
+    await app.key("Escape");
+    const [id, shadow, framed] = await look();
+    assert.deepEqual([await count(v), id, shadow !== "none" || framed], ["0", v.wrap, true]);
+    await app.click("#" + v.id + "SearchClear");
+  });
   test(v.name + ": suggestions are a combobox run from the keyboard, a picked name filters whole", async () => {
     await v.open();
     const all = await count(v);
@@ -193,6 +208,14 @@ test("suggestions open under the word being typed, with the numbers in words and
   await app.click("#sharedPopover .ce-op-pill");
   assert.equal(await app.eval("document.getElementById('sharedPopover').getAttribute('role')"), "dialog");
   assert.equal(await value(v), "");
+});
+
+test("the chip of no: says it in the two words of the mockup", async () => {
+  await VIEWS[0].open();
+  await type(VIEWS[0], "no:may_in");
+  await app.key("Enter");
+  assert.equal(await app.eval("document.querySelector('#ordersFilterChips .mod-no').textContent"), "Kh\u00f4ng c\u00f3");
+  await app.click("#ordersSearchClear");
 });
 
 test("the form of a condition stays open after Apply, and the next Apply changes the same condition", async () => {

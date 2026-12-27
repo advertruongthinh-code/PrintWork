@@ -771,8 +771,7 @@ namespace PrintWork.Desktop.Services
         private async Task<LocalResponse> DetailAsync(int status, OrderDetailResponse detail, CancellationToken ct)
         {
             bool catalogs = await TryCatalogsAsync(ct).ConfigureAwait(false);
-            JsonObject json = JsonSerializer.SerializeToNode(detail, LocalResponse.JsonOptions)!.AsObject();
-            json["row"] = JsonSerializer.SerializeToNode(ProjectRow(Projector(), OrderSnapshotStore.ToListItem(detail)), LocalResponse.JsonOptions);
+            JsonObject json = WithRow(detail);
             if (!catalogs)
             {
                 json["catalogs_unavailable"] = true;
@@ -780,12 +779,20 @@ namespace PrintWork.Desktop.Services
             return LocalResponse.Json(status, json);
         }
 
+        private JsonObject WithRow(OrderDetailResponse detail)
+        {
+            JsonObject json = JsonSerializer.SerializeToNode(detail, LocalResponse.JsonOptions)!.AsObject();
+            json["row"] = JsonSerializer.SerializeToNode(ProjectRow(Projector(), OrderSnapshotStore.ToListItem(detail)), LocalResponse.JsonOptions);
+            return json;
+        }
+
         private async Task<LocalResponse> CreateDraftsAsync(Call c)
         {
             BatchDraftResponse created = await _api.CreateBatchDraftAsync(
                 Read<BatchDraftRequest>(c.Request, "dropzone_rel_paths", "common"), c.Ct).ConfigureAwait(false);
             AfterWrite(created.Items.Select(i => i.Order.Id), dropzone: true);
-            return LocalResponse.Json(201, created);
+            await TryCatalogsAsync(c.Ct).ConfigureAwait(false);
+            return LocalResponse.Json(201, new { items = created.Items.Select(WithRow).ToList() });
         }
 
         private Task<LocalResponse> EditDoneAtAsync(Call c)

@@ -22,7 +22,7 @@
 
 .report-kpi-strip {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr) minmax(max-content, 1fr); /* the reconciliation is a sentence and is never cut */
   gap: 8px;
   padding: 8px;
   border-bottom: 1px solid var(--border-hairline);
