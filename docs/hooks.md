@@ -241,15 +241,19 @@ Job `nightly-stale-docs` ghi bảng spec trễ từ 5 commit nguồn vào tóm t
 
 Checkpoint gắn số card (card #175): `handoff.ps1 Save` nhận `card` (`#<n>` hoặc `<n>`); thiếu thì lấy từ `task_source` dạng `gh:<n>:...` vừa gửi, rồi tới card đã lưu trước đó; `card` khác số issue của `task_source` dạng `gh:<n>:...` thì `Save` từ chối. Checkpoint hết hạn khi nhánh của nó đã bị xóa, khi upstream của nhánh là `[gone]` (nhánh trên GitHub đã bị xóa, thường là sau khi PR merge; thấy sau `git fetch --prune`), hoặc khi card không còn mở (chỉ xét khi danh sách issue mở đọc được đủ, dưới 100 issue). `Overview` (lời nhắc đầu phiên) ẩn checkpoint hết hạn trừ checkpoint `working`, ghi số card cạnh tên việc và dòng `Hidden: <n> expired checkpoint(s)`; `Digest` đánh dấu `expired` (chỉ xét nhánh) và không gợi ý `Resume` cho checkpoint đó. Checkpoint `working` vẫn giữ khóa đường dẫn khi `Save` dù nhánh đã xóa hoặc đổi tên; chỉ nhả khi worktree của nó đã bị gỡ. Thư mục checkpoint cũ không tự xóa.
 
+Giới hạn thời gian (card #235): tệp nối hook đặt 10 giây (Codex `Interrupt` 3 giây); hook còn tự kết thúc tiến trình sau 30 giây (`-DeadlineSeconds`), phòng khi app chỉ dừng lớp shell bên ngoài. Hook không tự chạy `Digest`, chỉ nhắc agent chạy. `Digest` và hook `Stop` đọc tối đa 16 MB cuối của nhật ký phiên, bỏ dòng đầu bị cắt; phần đọc được không có tin nào của người dùng thì hook `Stop` không coi lượt đó là chỉ đọc.
+
 Các sự kiện khác của hook này chỉ ghi nhận phiên. Không còn hook Stop chặn câu trả lời (ADR #162): không emoji, không đổ log quá 45 dòng và báo lỗi QA kèm số issue là rule văn bản trong `AGENTS.md`; bằng chứng UI smoke (ảnh PNG) nằm trong thân PR.
 
 ## pre-push (`.githooks/pre-push`)
 
 Dùng lại `.dev/runs/latest/verify-stamp.json` nếu còn mới (`-ReuseFreshStamp`); nếu thiếu hoặc cũ thì chạy `verify.ps1 -Scope Repo` trước mỗi lần push. Sau đó `test-push-scope.ps1` chỉ đọc dấu verify: nhánh đổi tệp mà CI sẽ chạy job server hoặc client (mẫu đường dẫn đọc từ `ci.yml`) thì dấu phải còn mới và có phạm vi `Server`, `Client` tương ứng.
 
+Owner chốt 2026-12-27 (ADR #234): `verify.ps1` đủ phạm vi chạy trên GitHub CI, không chạy trên máy của owner. Trên máy chỉ biên dịch, chạy bài kiểm đúng chỗ sửa, UI smoke và phạm vi `Repo` lúc push. Nhánh chạm server hoặc client đi theo dòng `Test chưa chạy:` ở bảng dưới và mở PR dạng nháp; chỉ `gh pr ready` khi CI xanh và review độc lập xong (tự giữ, không có hook kiểm).
+
 | Đoạn chặn | Chặn gì | Làm đúng |
 | --- | --- | --- |
-| `Blocked pre-push: this branch changes` | Nhánh đổi tệp server hoặc client mà chưa có `verify.ps1` đạt cho khu vực đó trên đúng các tệp đang push, hoặc còn tệp khu vực đó chưa commit | Commit, chạy `verify.ps1 -Scope` như lời chặn ghi, rồi push. Máy không chạy được: thêm dòng `Test chưa chạy: <lý do>` vào message của commit cuối, chỉ có hiệu lực khi đó còn là commit cuối; CI vẫn chạy |
+| `Blocked pre-push: this branch changes` | Nhánh đổi tệp server hoặc client mà chưa có `verify.ps1` đạt cho khu vực đó trên đúng các tệp đang push, hoặc còn tệp khu vực đó chưa commit | Commit, thêm dòng `Test chưa chạy: chạy đầy đủ trên GitHub CI` vào message của commit cuối (chỉ có hiệu lực khi đó còn là commit cuối), push rồi mở PR dạng nháp: CI chạy đủ, `pr-auto-merge.yml` bỏ qua PR nháp (ADR #234). Không chạy `verify.ps1` đủ phạm vi trên máy của owner |
 
 Giới hạn: dấu verify không theo dõi tệp ngoài danh sách thư mục và đuôi trong `compute-fingerprints.ps1`; `verify.ps1` trên Windows không bắt được lỗi chỉ có trên Linux; docker smoke chỉ chạy ở CI.
 
