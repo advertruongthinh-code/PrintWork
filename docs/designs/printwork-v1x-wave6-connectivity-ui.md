@@ -64,6 +64,7 @@ Wave 6 nâng cấp khả năng kết nối từ xa, quản trị danh sách máy
 2. **Bảo toàn ràng buộc an toàn đăng nhập (`deployment_id`):**
    - Khác với suy diễn bỏ qua tiền kiểm, Wave 6 **giữ nguyên bắt buộc** kiểm tra `deployment_id` trả về từ `GET /api/health` trước khi gửi mật khẩu AD.
    - Địa chỉ có sẵn trong danh mục không hỏi xác nhận. Với endpoint do người dùng tự thêm không trùng `expected_deployment_id` mặc định, `LoginWindow` hiển thị hộp thoại xác nhận tường minh (nêu rõ `deployment_id` và địa chỉ đích) trước khi cho phép đăng nhập.
+   - Tuyến đang chọn không trả lời mà một địa chỉ có sẵn trả lời đúng mã thì `LoginWindow` tự chuyển sang địa chỉ có sẵn đó. Người dùng chọn một tuyến chưa đo thì `LoginWindow` dò ngay và giữ nguyên lựa chọn, không cần bấm `Dò lại` (#242).
 3. **Tách `tofu-pins.json` & mở khóa Split TLS cho domain Cloudflare:**
    - Pin chứng chỉ tự ký LAN được lưu riêng tại `%LOCALAPPDATA%\PrintWork\tofu-pins.json`, độc lập với `endpoints.json`.
    - Với `pw.truongthinhads.vn` (tuyến public), bỏ khóa cứng Let's Encrypt `ISRG Root X1/X2`, dùng xác thực chuỗi Root CA của hệ điều hành.
@@ -126,7 +127,7 @@ flowchart LR
   - **Tie-breaker:** Khi nhiều tuyến LAN cùng đạt, ưu tiên tuyến có `RoundtripMs` nhỏ nhất, sau đó theo thứ tự cấu hình trong `endpoints.json`.
   - **Telemetry tuyến:** Bổ sung thuộc tính `ActiveTransportKind` (`LAN` | `Tunnel` | `Offline`) và sự kiện thay đổi tuyến để hiển thị badge trạng thái trên Shell và `LoginWindow`.
 - **Phân tách TLS (Split TLS) & Root CA Windows 7 (`CertificatePinValidator.cs`):**
-  - **Nhánh LAN:** Đọc/ghi dấu vân tay vào `%LOCALAPPDATA%\PrintWork\tofu-pins.json`.
+  - **Nhánh LAN:** Địa chỉ tự thêm đọc/ghi dấu vân tay vào `%LOCALAPPDATA%\PrintWork\tofu-pins.json`. Địa chỉ có sẵn trong danh mục không dùng tệp này, chỉ xét tên và chuỗi chứng chỉ (#242).
   - **Nhánh Public (domain public như `pw.truongthinhads.vn`):** Dùng `X509Chain` theo chuỗi Root CA hệ điều hành (`RevocationMode.Online` trên mạng khả dụng, fallback `NoCheck` không làm gãy mạng nội bộ bị chặn CRL), bỏ khóa cứng `ISRG Root X1/X2`.
   - **Windows 7 Root CA:** Vì bộ cài Inno Setup chạy với `PrivilegesRequired=lowest`, việc nạp bộ Root CA Cloudflare Universal SSL (`ISRG Root X1`, `ISRG Root X2`, `GTS Root R1`, `GTS Root R4`) vào `LocalMachine\Root` được thực hiện qua script chuẩn bị máy trạm quyền Admin (tách khỏi bộ cài thường). Nếu máy Win 7 cập nhật auto-update chưa nạp CA bị lỗi `UntrustedRoot`, client hiển thị cảnh báo rõ nguyên nhân cho IT.
 - **Tin cậy `CF-Connecting-IP` phía Server (`server/src/auth.rs`):**
