@@ -1919,6 +1919,166 @@ async fn cuj3_guards_manual_preservation_and_vn_recycle() {
 }
 
 #[tokio::test]
+async fn live_report_rows_carry_file_version_and_expected_delivery() {
+    let h = TestHarness::new(0);
+    let (p1, _p2, m1, _m2) = h.seed_catalogs();
+    let coord = h.login("coord1").await;
+    let conn = must(
+        rusqlite::Connection::open(h._root.path().join("printwork.db")),
+        "open printwork.db",
+    );
+    let frozen_rows = || -> Vec<Vec<rusqlite::types::Value>> {
+        let mut stmt = must(
+            conn.prepare("SELECT * FROM monthly_report_items ORDER BY report_id, order_id"),
+            "prepare snapshot rows",
+        );
+        let width = stmt.column_count();
+        let rows = must(
+            stmt.query_map([], |row| (0..width).map(|i| row.get(i)).collect()),
+            "query snapshot rows",
+        );
+        must(rows.collect(), "read snapshot rows")
+    };
+
+    for name in ["r1.tif", "r2.tif", "r1_v2.tif", "r1_v3.tif"] {
+        must(std::fs::write(h.dropzone_dir.join(name), name), "w");
+    }
+    let mut orders = Vec::new();
+    // Unix seconds, as in the orders payload.
+    for (file, delivery) in [("r1.tif", json!(1_795_300_000)), ("r2.tif", Value::Null)] {
+        let (_, batch) = h
+            .call_json(
+                "POST",
+                "/api/orders/batch-draft",
+                Some(&coord),
+                Some(json!({
+                    "dropzone_rel_paths": [file],
+                    "common": {
+                        "customer_name": "Live Columns",
+                        "performer_username": "in01",
+                        "received_date": "2026-11-22",
+                        "expected_delivery_at": delivery,
+                        "printer_id": p1,
+                        "material_id": m1,
+                        "width_mm": 2000,
+                        "height_mm": 3000,
+                        "quantity": 1
+                    }
+                })),
+            )
+            .await;
+        orders.push(batch["items"][0].clone());
+    }
+    let (o1, o2) = (
+        orders[0]["order"]["id"].clone(),
+        orders[1]["order"]["id"].clone(),
+    );
+    let mut done = Vec::new();
+    for (order, actions) in orders.iter().zip([
+        &["publish", "replace-file", "complete"][..],
+        &["publish", "complete"][..],
+    ]) {
+        let mut current = order.clone();
+        for action in actions {
+            current = report_order_action(&h, &coord, &current, action, "r1_v2.tif").await;
+        }
+        done.push(current);
+    }
+    let ym = vn_year_month_from_ms(must_some(done[0]["order"]["done_at"].as_i64(), "done_at"));
+    let report_uri = format!("/api/reports/monthly?year_month={ym}");
+    let live_row = |view: &Value, id: &Value| -> Value {
+        let rows = must_some(view["live_items"].as_array(), "live_items");
+        must_some(rows.iter().find(|r| r["order_id"] == *id), "live row").clone()
+    };
+
+    let (_, view) = h.call_json("GET", &report_uri, Some(&coord), None).await;
+    let operator = h.login("in01").await;
+    let (status, _) = h.call_json("GET", &report_uri, Some(&operator), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let row1 = live_row(&view, &o1);
+    assert_eq!(row1["file_version"], 2);
+    assert_eq!(row1["expected_delivery_at"], 1_795_300_000);
+    let row2 = live_row(&view, &o2);
+    assert_eq!(row2["file_version"], 1);
+    // Present and null, as in the orders payload, not absent.
+    assert_eq!(row2.get("expected_delivery_at"), Some(&Value::Null));
+    assert_eq!(
+        done[1]["order"].get("expected_delivery_at"),
+        Some(&Value::Null)
+    );
+
+    // A closed version stores neither value, so its rows do not carry the fields.
+    let (status, closed) = h
+        .call_json(
+            "POST",
+            &format!("/api/reports/monthly/{ym}/finalize"),
+            Some(&coord),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let closed_items = must_some(closed["items"].as_array(), "items");
+    assert_eq!(closed_items.len(), 2);
+    for item in closed_items {
+        assert_eq!(item.get("file_version"), None);
+        assert_eq!(item.get("expected_delivery_at"), None);
+    }
+
+    // The live row follows the order; the closed rows and totals stay as they were.
+    let frozen = frozen_rows();
+    assert_eq!(frozen.len(), 2);
+    let mut current = done[0].clone();
+    for action in ["reopen", "replace-file"] {
+        current = report_order_action(&h, &coord, &current, action, "r1_v3.tif").await;
+    }
+    let (status, current) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{o1}"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": current["order"]["revision"],
+                "expected_delivery_at": 1_795_400_000,
+                "reason_code": "data_entry_correction"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{current}");
+    report_order_action(&h, &coord, &current, "complete", "").await;
+    let (_, view) = h.call_json("GET", &report_uri, Some(&coord), None).await;
+    let row1 = live_row(&view, &o1);
+    assert_eq!(row1["file_version"], 3);
+    assert_eq!(row1["expected_delivery_at"], 1_795_400_000);
+    assert_eq!(frozen_rows(), frozen);
+    for total in ["total_orders", "total_area_mm2"] {
+        assert_eq!(view["reports"][0][total], closed["report"][total]);
+    }
+}
+
+async fn report_order_action(
+    h: &TestHarness,
+    who: &str,
+    current: &Value,
+    action: &str,
+    new_file: &str,
+) -> Value {
+    let mut body = json!({ "expected_revision": current["order"]["revision"] });
+    match action {
+        "replace-file" => {
+            body["dropzone_rel_path"] = json!(new_file);
+            body["reason_code"] = json!("customer_file_updated");
+        }
+        "complete" => body["reason_code"] = json!("late_completion_cover"),
+        "reopen" => body["reason_code"] = json!("data_entry_correction"),
+        _ => {}
+    }
+    let uri = format!("/api/orders/{}/{action}", current["order"]["id"]);
+    let (status, res) = h.call_json("POST", &uri, Some(who), Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{action}: {res}");
+    res
+}
+
+#[tokio::test]
 async fn cuj4_reports_post_finalize_flags_and_xlsx_formula_protection() {
     let h = TestHarness::new(0);
     let (p1, _p2, m1, _m2) = h.seed_catalogs();
@@ -8733,5 +8893,656 @@ async fn adr211_orders_from_before_the_upgrade_keep_their_seen_mark() {
         assert_eq!(order["delivery_summary"]["seen_device_count"], 0);
         assert_eq!(order["deliveries"][0]["state"], "received");
         assert_eq!(order["order"]["seen_at"], 150);
+    }
+}
+
+/// One order on the single or the batch soft-delete route, with `cancel_first`: the status it got and the reply about it.
+async fn soft_delete(
+    pc: &Pc<'_>,
+    batch: bool,
+    id: i64,
+    revision: &Value,
+    reason: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut body =
+        json!({ "expected_revision": revision, "reason_code": reason, "cancel_first": true });
+    if !batch {
+        let uri = format!("/api/orders/{id}/soft-delete");
+        return pc.send("POST", &uri, Some(body)).await;
+    }
+    body["items"] = json!([{ "id": id, "expected_revision": revision }]);
+    let uri = "/api/orders/batch/soft-delete";
+    let (status, reply) = pc.send("POST", uri, Some(body)).await;
+    match reply["failed"].get(0) {
+        Some(failed) => (
+            must(
+                StatusCode::from_u16(failed["status_code"].as_u64().unwrap_or(0) as u16),
+                "item status",
+            ),
+            failed.clone(),
+        ),
+        None => (status, reply),
+    }
+}
+
+/// `(id, reason_code)` of the order's events of one type, oldest first.
+fn events_of(h: &TestHarness, id: i64, event_type: &str) -> Vec<(i64, Option<String>)> {
+    let conn = raw_db(h);
+    let mut stmt = must(
+        conn.prepare(
+            "SELECT id, reason_code FROM order_events WHERE order_id = ?1 AND event_type = ?2 ORDER BY id",
+        ),
+        "prepare events",
+    );
+    let rows = must(
+        stmt.query_map(rusqlite::params![id, event_type], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        }),
+        "query events",
+    );
+    rows.map(|r| must(r, "event row")).collect()
+}
+
+/// `(status, deleted, revision)` as stored, deleted orders included.
+fn stored_order(h: &TestHarness, id: i64) -> (String, bool, i64) {
+    must(
+        raw_db(h).query_row(
+            "SELECT status, deleted_at IS NOT NULL, revision FROM orders WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ),
+        "stored order",
+    )
+}
+
+fn sanxuat_file(h: &TestHarness, detail: &Value) -> PathBuf {
+    h.sanxuat_dir
+        .join(must_some(detail["order"]["file_rel_path"].as_str(), "file"))
+}
+
+#[tokio::test]
+async fn direct_delete_cancels_and_deletes_every_published_status_for_both_office_roles() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let coord = Pc::login(&h, "coord1", "PC-OFFICE").await;
+    let printer = Pc::login(&h, "in01", "PC-01").await;
+    for (who, reason, stored_reason) in [
+        (&boss, None, "manager_override"),
+        (&coord, Some("duplicate_order"), "duplicate_order"),
+    ] {
+        for batch in [false, true] {
+            for status in ["pending", "done", "cancelled"] {
+                let step = format!("{status}, batch {batch}, {stored_reason}");
+                let id = boss.publish("in01", 1, p1, m1).await[0];
+                let file = sanxuat_file(&h, &boss.detail(id).await);
+                assert!(file.is_file(), "{step}");
+                if status != "pending" {
+                    let action = if status == "done" {
+                        "complete"
+                    } else {
+                        "cancel"
+                    };
+                    let rev = boss.detail(id).await["order"]["revision"].clone();
+                    let uri = format!("/api/orders/{id}/{action}");
+                    boss.ok("POST", &uri, Some(json!({ "expected_revision": rev })))
+                        .await;
+                }
+                let before = stored_order(&h, id);
+                assert_eq!(before.0, status, "{step}");
+                let rev = json!(before.2);
+                let mut rx = h.events.subscribe();
+
+                // Refused calls: a printer, a coordinator without a valid reason, an old revision.
+                let (code, _) = soft_delete(&printer, batch, id, &rev, reason).await;
+                assert_eq!(code, StatusCode::FORBIDDEN, "{step}");
+                for bad in [None, Some("late_completion_cover")] {
+                    let (code, _) = soft_delete(&coord, batch, id, &rev, bad).await;
+                    assert_eq!(code, StatusCode::BAD_REQUEST, "{step}");
+                }
+                let (code, err) = soft_delete(who, batch, id, &json!(before.2 - 1), reason).await;
+                assert_eq!(code, StatusCode::CONFLICT, "{step}");
+                assert_eq!(err["error_code"], "revision_conflict", "{step}");
+                assert_eq!(stored_order(&h, id), before, "{step}");
+                assert!(events_of(&h, id, "soft_deleted").is_empty(), "{step}");
+                assert!(drain(&mut rx).is_empty(), "{step}");
+
+                let (code, reply) = soft_delete(who, batch, id, &rev, reason).await;
+                assert_eq!(code, StatusCode::OK, "{step}: {reply}");
+                let steps = if status == "cancelled" { 1 } else { 2 };
+                let after = stored_order(&h, id);
+                assert_eq!(
+                    after,
+                    ("cancelled".to_string(), true, before.2 + steps),
+                    "{step}"
+                );
+                if batch {
+                    assert_eq!(reply["succeeded"][0]["revision"], after.2, "{step}");
+                    assert_eq!(reply["succeeded"][0]["status"], "cancelled", "{step}");
+                }
+                let cancelled = events_of(&h, id, "cancelled");
+                let deleted = events_of(&h, id, "soft_deleted");
+                assert_eq!((cancelled.len(), deleted.len()), (1, 1), "{step}");
+                assert!(cancelled[0].0 < deleted[0].0, "{step}");
+                assert_eq!(deleted[0].1.as_deref(), Some(stored_reason), "{step}");
+                if status != "cancelled" {
+                    assert_eq!(cancelled[0].1.as_deref(), Some(stored_reason), "{step}");
+                }
+                assert!(!file.exists(), "{step}");
+                let waves = format!(
+                    "SELECT COUNT(*) FROM order_deliveries WHERE order_id = {id} AND superseded_at IS NOT NULL
+                     AND superseded_reason = 'soft_deleted'"
+                );
+                assert_eq!(count_rows(&h, &waves), 1, "{step}");
+
+                // The alert of a cancel comes first and only when this call cancelled the order.
+                let mut events = drain(&mut rx);
+                if status != "cancelled" {
+                    let alert = events.remove(0);
+                    assert_eq!(alert.event_type, ServerEventType::OrderUrgentAlert);
+                    assert_eq!(alert.alert_kind, Some(AlertKind::OrderCancelled));
+                    assert_eq!(alert.order_id, Some(id), "{step}");
+                    assert_eq!(alert.event_id, Some(cancelled[0].0), "{step}");
+                    assert_eq!(alert.file_version, Some(1), "{step}");
+                    for (scope, delivered) in [
+                        (ActorScope::Coordinator("coord1".to_string()), true),
+                        (ActorScope::Operator("in01".to_string()), true),
+                        (ActorScope::Operator("in02".to_string()), false),
+                    ] {
+                        assert_eq!(should_deliver(&alert, 1, &scope), delivered, "{scope:?}");
+                    }
+                }
+                let kinds: Vec<_> = events.iter().map(|e| e.event_type).collect();
+                let changed = ServerEventType::OrdersChanged;
+                if batch {
+                    assert_eq!(kinds, [ServerEventType::OrderDeleted, changed, changed]);
+                } else {
+                    assert_eq!(kinds, [changed], "{step}");
+                }
+                for (user, told) in [("in01", 1), ("in02", 0)] {
+                    let scope = ActorScope::Operator(user.to_string());
+                    let heard = events.iter().filter(|e| should_deliver(e, 1, &scope));
+                    assert_eq!(heard.count(), told, "{step}: {user}");
+                }
+
+                // Gone for everybody, and a second delete adds nothing.
+                let (code, err) = soft_delete(who, batch, id, &json!(after.2), reason).await;
+                assert_eq!(code, StatusCode::NOT_FOUND, "{step}");
+                assert_eq!(err["error_code"], "order_not_found", "{step}");
+                assert_eq!(stored_order(&h, id), after, "{step}");
+                assert_eq!(events_of(&h, id, "cancelled"), cancelled, "{step}");
+                assert_eq!(events_of(&h, id, "soft_deleted"), deleted, "{step}");
+                assert!(drain(&mut rx).is_empty(), "{step}");
+            }
+        }
+    }
+}
+
+/// The office client 0.8.0 sends every staged row, whatever its status, and relies on the refusal.
+#[tokio::test]
+async fn delete_without_cancel_first_takes_cancelled_orders_only() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    for flag in [None, Some(false)] {
+        let ids = boss.publish("in01", 4, p1, m1).await;
+        let mut items = Vec::new();
+        let mut files = Vec::new();
+        for (id, action) in ids.iter().zip(["cancel", "", "complete", "cancel"]) {
+            let mut order = boss.detail(*id).await;
+            files.push(sanxuat_file(&h, &order));
+            if !action.is_empty() {
+                let body = json!({ "expected_revision": order["order"]["revision"] });
+                let uri = format!("/api/orders/{id}/{action}");
+                order = boss.ok("POST", &uri, Some(body)).await;
+            }
+            items.push(json!({ "id": id, "expected_revision": order["order"]["revision"] }));
+        }
+        let before: Vec<_> = ids.iter().map(|id| stored_order(&h, *id)).collect();
+        let mut rx = h.events.subscribe();
+        let refused = "only cancelled orders can be soft-deleted";
+
+        let mut body = json!({ "items": items });
+        if let Some(flag) = flag {
+            body["cancel_first"] = json!(flag);
+        }
+        let uri = "/api/orders/batch/soft-delete";
+        let reply = boss.ok("POST", uri, Some(body)).await;
+        let gone: Vec<_> = must_some(reply["succeeded"].as_array(), "succeeded")
+            .iter()
+            .map(|s| s["id"].as_i64())
+            .collect();
+        assert_eq!(gone, [Some(ids[0]), Some(ids[3])], "{reply}");
+        for (n, status) in [(0, "pending"), (1, "done")] {
+            let failed = &reply["failed"][n];
+            assert_eq!(failed["id"], ids[n + 1]);
+            assert_eq!(failed["status_code"], 422);
+            assert_eq!(failed["error_code"], "order_immutable_in_status");
+            assert_eq!(failed["message"], refused);
+            assert_eq!(failed["conflict"]["current_status"], status);
+        }
+        for n in [1, 2] {
+            let mut body = items[n].clone();
+            if let Some(flag) = flag {
+                body["cancel_first"] = json!(flag);
+            }
+            let uri = format!("/api/orders/{}/soft-delete", ids[n]);
+            let (code, err) = boss.send("POST", &uri, Some(body)).await;
+            assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(
+                err,
+                json!({ "error_code": "order_immutable_in_status", "message": refused })
+            );
+            assert_eq!(stored_order(&h, ids[n]), before[n]);
+            assert!(files[n].is_file());
+            assert!(events_of(&h, ids[n], "cancelled").is_empty());
+            boss.list_item("/api/orders", ids[n]).await;
+        }
+        assert!(drain(&mut rx).iter().all(|e| e.alert_kind.is_none()));
+    }
+}
+
+#[tokio::test]
+async fn direct_delete_refuses_drafts_and_alerts_once_per_order_of_a_batch() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let ids = boss.publish("in01", 2, p1, m1).await;
+    let uri = format!("/api/orders/{}/duplicate", ids[0]);
+    let draft = boss.ok("POST", &uri, None).await["order"].clone();
+    let draft_id = must_some(draft["id"].as_i64(), "draft id");
+    let before = stored_order(&h, draft_id);
+    for batch in [false, true] {
+        let (code, err) = soft_delete(&boss, batch, draft_id, &draft["revision"], None).await;
+        assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(err["error_code"], "order_immutable_in_status");
+        assert_eq!(stored_order(&h, draft_id), before);
+    }
+
+    // The refused draft does not hold back the published orders of the same batch.
+    let mut items = vec![json!({ "id": draft_id, "expected_revision": draft["revision"] })];
+    for id in &ids {
+        let rev = boss.detail(*id).await["order"]["revision"].clone();
+        items.push(json!({ "id": id, "expected_revision": rev }));
+    }
+    let mut rx = h.events.subscribe();
+    let uri = "/api/orders/batch/soft-delete";
+    let body = json!({ "items": items, "cancel_first": true });
+    let reply = boss.ok("POST", uri, Some(body)).await;
+    assert_eq!(reply["succeeded"].as_array().map(Vec::len), Some(2));
+    assert_eq!(reply["failed"][0]["id"], draft_id);
+    let alerted: Vec<_> = drain(&mut rx)
+        .iter()
+        .filter(|e| e.alert_kind == Some(AlertKind::OrderCancelled))
+        .map(|e| e.order_id)
+        .collect();
+    assert_eq!(alerted, [Some(ids[0]), Some(ids[1])]);
+
+    // A cancelled draft stays deletable, and the workshop never hears of it.
+    let uri = format!("/api/orders/{draft_id}/cancel");
+    let body = json!({ "expected_revision": draft["revision"] });
+    let rev = boss.ok("POST", &uri, Some(body)).await["order"]["revision"].clone();
+    drain(&mut rx);
+    let (code, _) = soft_delete(&boss, false, draft_id, &rev, None).await;
+    assert_eq!(code, StatusCode::OK);
+    let performer = ActorScope::Operator("in01".to_string());
+    assert!(
+        drain(&mut rx)
+            .iter()
+            .all(|e| e.alert_kind.is_none() && !should_deliver(e, 1, &performer))
+    );
+}
+
+#[tokio::test]
+async fn direct_delete_recycles_own_files_and_keeps_files_another_order_uses() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    for batch in [false, true] {
+        let ids = boss.publish("in01", 2, p1, m1).await;
+        let (deleted, user) = (ids[0], ids[1]);
+        let file = sanxuat_file(&h, &boss.detail(deleted).await);
+        must(
+            raw_db(&h).execute(
+                "INSERT INTO order_file_versions (order_id, version_no, path_source_type, file_name, file_rel_path,
+                                                  published_at, published_by_display_name, source_identity, network_zone)
+                 SELECT ?1, 2, path_source_type, file_name, file_rel_path, published_at, published_by_display_name,
+                        source_identity, network_zone FROM order_file_versions WHERE order_id = ?2",
+                [user, deleted],
+            ),
+            "share the file",
+        );
+        let own = sanxuat_file(&h, &boss.detail(user).await);
+        for (id, shared_left) in [(deleted, true), (user, false)] {
+            let rev = boss.detail(id).await["order"]["revision"].clone();
+            let (code, reply) = soft_delete(&boss, batch, id, &rev, None).await;
+            assert_eq!(code, StatusCode::OK, "{reply}");
+            assert_eq!(file.exists(), shared_left, "batch {batch}");
+            assert_eq!(own.exists(), shared_left, "batch {batch}");
+        }
+        assert!(must(h.db.list_pending_recycle_paths(), "pending").is_empty());
+    }
+}
+
+#[tokio::test]
+async fn direct_delete_alert_reaches_a_pc_that_reconnects_later() {
+    let h = TestHarness::new(0);
+    let (p1, p2, _, m2) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let coord = Pc::login(&h, "coord1", "PC-OFFICE").await;
+    let pc1 = Pc::login(&h, "in01", "PC-01").await;
+    let pc2 = Pc::login(&h, "in02", "PC-02").await;
+    let ids = boss.publish("in01", 3, p1, m2).await;
+    let since = must(h.db.latest_order_event_id(), "since");
+
+    // Older alerts of an order that is deleted later must stay silent.
+    let mut expected = Vec::new();
+    for (id, batch) in [(ids[0], false), (ids[1], true)] {
+        let rev = boss.detail(id).await["order"]["revision"].clone();
+        let uri = format!("/api/orders/{id}/change-printer");
+        let body = json!({ "expected_revision": rev, "printer_id": p2 });
+        let rev = boss.ok("POST", &uri, Some(body)).await["order"]["revision"].clone();
+        let (code, reply) = soft_delete(&boss, batch, id, &rev, None).await;
+        assert_eq!(code, StatusCode::OK, "{reply}");
+        expected.push((events_of(&h, id, "cancelled")[0].0, id));
+    }
+    // A draft that was cancelled and deleted concerns nobody.
+    let uri = format!("/api/orders/{}/duplicate", ids[2]);
+    let draft = boss.ok("POST", &uri, None).await["order"].clone();
+    let draft_id = must_some(draft["id"].as_i64(), "draft id");
+    let uri = format!("/api/orders/{draft_id}/cancel");
+    let body = json!({ "expected_revision": draft["revision"] });
+    let rev = boss.ok("POST", &uri, Some(body)).await["order"]["revision"].clone();
+    soft_delete(&boss, false, draft_id, &rev, None).await;
+
+    let through = must(h.db.latest_order_event_id(), "through");
+    let uri = format!("/api/orders?alert_after_event_id={since}&alert_through_event_id={through}");
+    for (pc, sees) in [(&pc1, true), (&boss, true), (&coord, true), (&pc2, false)] {
+        let page = pc.ok("GET", &uri, None).await;
+        let alerts: Vec<(i64, i64)> = must_some(page["alert_events"].as_array(), "alerts")
+            .iter()
+            .map(|a| {
+                assert_eq!(a["alert_kind"], "order_cancelled", "{a}");
+                (
+                    a["event_id"].as_i64().unwrap_or(0),
+                    a["order_id"].as_i64().unwrap_or(0),
+                )
+            })
+            .collect();
+        assert_eq!(alerts, if sees { expected.clone() } else { Vec::new() });
+        assert_eq!(page["alert_cursor"], through);
+        let items = must_some(page["items"].as_array(), "items");
+        assert!(items.iter().all(|o| o["id"] != ids[0] && o["id"] != ids[1]));
+    }
+}
+
+#[tokio::test]
+async fn direct_delete_turns_a_queued_offline_completion_into_a_lasting_conflict() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let pc1 = Pc::login(&h, "in01", "PC-01").await;
+    let ids = boss.publish("in01", 3, p1, m1).await;
+    let queued = |id: i64, rev: &Value| {
+        json!({ "id": id, "expected_revision": rev, "expected_file_version": 1,
+            "client_op_id": format!("op-gone-{id}"), "client_completed_at_ms": now_ms() })
+    };
+    let mut outbox = Vec::new();
+    for id in &ids {
+        let rev = pc1.detail(*id).await["order"]["revision"].clone();
+        outbox.push(queued(*id, &rev));
+    }
+    for (id, item) in [(ids[0], &outbox[0]), (ids[1], &outbox[1])] {
+        let (code, reply) = soft_delete(&boss, false, id, &item["expected_revision"], None).await;
+        assert_eq!(code, StatusCode::OK, "{reply}");
+    }
+
+    // The outbox of the installed client: the deleted order conflicts, the other one completes.
+    let uri = "/api/orders/batch/complete";
+    let body = json!({ "items": [outbox[0], outbox[2]] });
+    for _ in 0..2 {
+        let reply = pc1.ok("POST", uri, Some(body.clone())).await;
+        assert_eq!(reply["succeeded"][0]["id"], ids[2], "{reply}");
+        assert_eq!(reply["failed"][0]["id"], ids[0]);
+        assert_eq!(reply["failed"][0]["status_code"], 409);
+        assert_eq!(
+            reply["failed"][0]["error_code"],
+            "offline_complete_conflict"
+        );
+        assert_eq!(events_of(&h, ids[0], "offline_complete_conflict").len(), 1);
+    }
+
+    // The single route answers the same.
+    let uri = format!("/api/orders/{}/complete", ids[1]);
+    for _ in 0..2 {
+        let (code, err) = pc1.send("POST", &uri, Some(outbox[1].clone())).await;
+        assert_eq!(code, StatusCode::CONFLICT);
+        assert_eq!(err["error_code"], "offline_complete_conflict");
+        assert_eq!(events_of(&h, ids[1], "offline_complete_conflict").len(), 1);
+    }
+    for id in [ids[0], ids[1]] {
+        assert_eq!(stored_order(&h, id).0, "cancelled");
+        assert!(events_of(&h, id, "completed").is_empty());
+    }
+}
+
+#[tokio::test]
+async fn direct_delete_conflict_reaches_an_office_that_reconnects_later() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let coord = Pc::login(&h, "coord1", "PC-OFFICE").await;
+    let pc1 = Pc::login(&h, "in01", "PC-01").await;
+    let id = boss.publish("in01", 1, p1, m1).await[0];
+    let rev = boss.detail(id).await["order"]["revision"].clone();
+    let (code, reply) = soft_delete(&boss, false, id, &rev, None).await;
+    assert_eq!(code, StatusCode::OK, "{reply}");
+    let since = must(h.db.latest_order_event_id(), "since");
+    let body =
+        json!({ "expected_revision": rev, "expected_file_version": 1, "client_op_id": "op-late" });
+    let uri = format!("/api/orders/{id}/complete");
+    let (code, _) = pc1.send("POST", &uri, Some(body)).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+
+    let through = must(h.db.latest_order_event_id(), "through");
+    let uri = format!("/api/orders?alert_after_event_id={since}&alert_through_event_id={through}");
+    for (pc, sees) in [(&boss, 1), (&coord, 1), (&pc1, 0)] {
+        let page = pc.ok("GET", &uri, None).await;
+        let alerts = must_some(page["alert_events"].as_array(), "alerts");
+        assert_eq!(alerts.len(), sees, "{page}");
+        for alert in alerts {
+            assert_eq!(alert["alert_kind"], "offline_conflict");
+            assert_eq!(alert["order_id"], id);
+        }
+    }
+}
+
+/// The caller gives up while the recycle pass waits for a running file transfer.
+#[tokio::test]
+async fn cancel_and_delete_events_survive_a_caller_that_hangs_up() {
+    use tokio::io::AsyncWriteExt;
+
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let listener = must(
+        tokio::net::TcpListener::bind("127.0.0.1:0").await,
+        "bind tcp",
+    );
+    let addr = must(listener.local_addr(), "local_addr");
+    let service = h
+        .router
+        .clone()
+        .into_make_service_with_connect_info::<SocketAddr>();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, service).await;
+    });
+    let (alert, deleted, changed) = (
+        ServerEventType::OrderUrgentAlert,
+        ServerEventType::OrderDeleted,
+        ServerEventType::OrdersChanged,
+    );
+    let mut lost = Vec::new();
+    for (batch, action, expected) in [
+        (false, "soft-delete", vec![alert, changed]),
+        (true, "soft-delete", vec![alert, deleted, changed, changed]),
+        (false, "cancel", vec![alert]),
+        (true, "cancel", vec![alert]),
+    ] {
+        let step = format!("{action}, batch {batch}");
+        let id = boss.publish("in01", 1, p1, m1).await[0];
+        let file = sanxuat_file(&h, &boss.detail(id).await);
+        let rev = boss.detail(id).await["order"]["revision"].clone();
+        let (uri, body) = if batch {
+            (
+                format!("/api/orders/batch/{action}"),
+                json!({ "items": [{ "id": id, "expected_revision": rev }], "cancel_first": true }),
+            )
+        } else {
+            (
+                format!("/api/orders/{id}/{action}"),
+                json!({ "expected_revision": rev, "cancel_first": true }),
+            )
+        };
+        let body = body.to_string();
+        let request = format!(
+            "POST {uri} HTTP/1.1\r\nHost: {addr}\r\nX-PrintWork-Client-Version: 1.0.0\r\nX-PrintWork-Device-Id: {}\r\nX-PrintWork-Deployment-Id: {}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            boss.device,
+            h.deployment_id,
+            boss.token,
+            body.len()
+        );
+        let mut rx = h.events.subscribe();
+        let transfer = h.files.transfer_lock.lock().await;
+        let mut stream = must(tokio::net::TcpStream::connect(addr).await, "connect");
+        must(stream.write_all(request.as_bytes()).await, "send");
+        let mut tries = 0;
+        while stored_order(&h, id).0 != "cancelled" {
+            tries += 1;
+            assert!(tries < 200, "{step}: never committed");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        drop(stream);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        drop(transfer);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let kinds: Vec<_> = drain(&mut rx).iter().map(|e| e.event_type).collect();
+        if kinds != expected {
+            lost.push(format!("{step}: {kinds:?}"));
+        }
+
+        // The pass that was dropped with the caller is made up for from the database.
+        must(
+            run_pending_recycle_pass(&h.db, &h.files, &h.sanxuat_dir).await,
+            "next pass",
+        );
+        assert!(!file.exists(), "{step}");
+    }
+    server.abort();
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn direct_delete_by_two_office_users_at_once_happens_once() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let coord = Pc::login(&h, "coord1", "PC-OFFICE").await;
+    for id in boss.publish("in01", 10, p1, m1).await {
+        let rev = boss.detail(id).await["order"]["revision"].clone();
+        let uri = format!("/api/orders/{id}/soft-delete");
+        let mut rx = h.events.subscribe();
+        let calls = [&boss, &coord].map(|pc| {
+            let body = json!({ "expected_revision": rev, "reason_code": "duplicate_order", "cancel_first": true });
+            let request = pc.request("POST", &uri, Some(body));
+            tokio::spawn(h.router.clone().oneshot(request))
+        });
+        let mut codes = Vec::new();
+        for call in calls {
+            codes.push(must(must(call.await, "task"), "oneshot").status());
+        }
+        codes.sort();
+        assert_eq!(codes, [StatusCode::OK, StatusCode::NOT_FOUND]);
+        assert_eq!(events_of(&h, id, "cancelled").len(), 1);
+        assert_eq!(events_of(&h, id, "soft_deleted").len(), 1);
+        let alerts = drain(&mut rx);
+        let alerts = alerts.iter().filter(|e| e.alert_kind.is_some());
+        assert_eq!(alerts.count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn direct_delete_never_touches_a_manual_file() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let file = h.sanxuat_dir.join("Khach/manual.tif");
+    must(std::fs::create_dir_all(h.sanxuat_dir.join("Khach")), "dir");
+    must(std::fs::write(&file, b"manual"), "manual file");
+    for batch in [false, true] {
+        let body = json!({
+            "file_rel_path": "Khach/manual.tif", "customer_name": "ACME", "performer_username": "in01",
+            "received_date": "2026-12-01", "printer_id": p1, "material_id": m1,
+            "width_mm": 100, "height_mm": 100, "quantity": 1
+        });
+        let draft = boss.ok("POST", "/api/orders", Some(body)).await["order"].clone();
+        let id = must_some(draft["id"].as_i64(), "id");
+        let uri = format!("/api/orders/{id}/publish");
+        let body = json!({ "expected_revision": draft["revision"] });
+        let rev = boss.ok("POST", &uri, Some(body)).await["order"]["revision"].clone();
+        let (code, reply) = soft_delete(&boss, batch, id, &rev, None).await;
+        assert_eq!(code, StatusCode::OK, "{reply}");
+        assert!(stored_order(&h, id).1);
+        assert!(file.is_file(), "batch {batch}");
+        assert!(must(h.db.list_pending_recycle_paths(), "pending").is_empty());
+    }
+}
+
+#[tokio::test]
+async fn direct_delete_flags_finalised_reports_and_leaves_the_open_month() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let ids = boss.publish("in01", 3, p1, m1).await;
+    let mut done_at = 0;
+    for id in &ids {
+        let rev = boss.detail(*id).await["order"]["revision"].clone();
+        let uri = format!("/api/orders/{id}/complete");
+        let done = boss
+            .ok("POST", &uri, Some(json!({ "expected_revision": rev })))
+            .await;
+        done_at = must_some(done["order"]["done_at"].as_i64(), "done_at");
+    }
+    let ym = vn_year_month_from_ms(done_at);
+    let month = format!("/api/reports/monthly?year_month={ym}");
+    let delete = async |batch: bool, id: i64| {
+        let rev = boss.detail(id).await["order"]["revision"].clone();
+        let (code, reply) = soft_delete(&boss, batch, id, &rev, None).await;
+        assert_eq!(code, StatusCode::OK, "{reply}");
+    };
+
+    // Open month: the order just leaves the figures.
+    delete(false, ids[0]).await;
+    let view = boss.ok("GET", &month, None).await;
+    assert_eq!(view["live_total_orders"], 2);
+    assert_eq!(view["reports"], json!([]));
+
+    // Finalised month: the snapshot stays and is marked.
+    let uri = format!("/api/reports/monthly/{ym}/finalize");
+    for (batch, id, left) in [(false, ids[1], 1), (true, ids[2], 0)] {
+        let report = boss.ok("POST", &uri, None).await["report"].clone();
+        assert_eq!(report["total_orders"], left + 1);
+        assert_eq!(report["has_post_finalize_changes"], false);
+        delete(batch, id).await;
+        let view = boss.ok("GET", &month, None).await;
+        assert_eq!(view["live_total_orders"], left);
+        assert_eq!(view["reports"][0]["id"], report["id"]);
+        assert_eq!(view["reports"][0]["total_orders"], left + 1);
+        assert_eq!(view["reports"][0]["has_post_finalize_changes"], true);
+        let kept = format!(
+            "SELECT COUNT(*) FROM monthly_report_items WHERE order_id = {id} AND report_id = {}",
+            report["id"]
+        );
+        assert_eq!(count_rows(&h, &kept), 1);
     }
 }
