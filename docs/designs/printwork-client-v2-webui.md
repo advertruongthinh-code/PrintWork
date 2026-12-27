@@ -2,7 +2,9 @@
 status: approved
 source:
   - server/src/role_mapping.rs
+  - server/src/db/export_templates.rs
   - server/src/routes/catalogs.rs
+  - server/src/routes/export_templates.rs
   - server/src/routes/system.rs
   - server/migrations/0008_sessions_ad_sids.sql
   - client/src/PrintWork.Desktop/WebUI/**
