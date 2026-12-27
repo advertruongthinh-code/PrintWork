@@ -83,12 +83,11 @@ namespace PrintWork.Core.Tests
                 ShowWindow(chrome.Window, 6);
                 Look(windows, store, 1);
                 windows.SwitchPage(main: false);
-                Look(windows, store, 8);
+                LookUntilSignInSize(windows, store, chrome);
 
                 double scale = HostWindowNative.DpiOf(chrome.Window) / 96.0;
                 var first = new Size((int)Math.Round(456 * scale), (int)Math.Round(493 * scale));
                 Assert.Equal(HostWindowManager.Place(null, first, Screen.FromHandle(chrome.Window).WorkingArea, scale).Location, chrome.Bounds.Location);
-                Assert.Equal(SignInPage(scale), chrome.Page);
                 Assert.True(store.LoadWindowPlacement()!.Maximized);
             });
         }
@@ -100,9 +99,7 @@ namespace PrintWork.Core.Tests
             {
                 using var chrome = new FakeChrome(store.BaseDirectory);
                 windows.WatchBrowser(store.BaseDirectory, new HashSet<IntPtr>());
-                Look(windows, store, 5);
-                Size page = SignInPage(HostWindowNative.DpiOf(chrome.Window) / 96.0);
-                Assert.Equal(page, chrome.Page);
+                LookUntilSignInSize(windows, store, chrome);
 
                 SetWindowPos(chrome.Window, IntPtr.Zero, 0, 0, 900, 700, 0x16);
                 chrome.Hang();
@@ -117,8 +114,7 @@ namespace PrintWork.Core.Tests
 
                 windows.SwitchPage(main: false);
                 chrome.Answer();
-                Look(windows, store, 8);
-                Assert.Equal(page, chrome.Page);
+                LookUntilSignInSize(windows, store, chrome);
             });
         }
 
@@ -155,8 +151,7 @@ namespace PrintWork.Core.Tests
                 Assert.Equal(0, closed);
                 using (var next = new FakeChrome(store.BaseDirectory))
                 {
-                    Look(windows, store, 5);
-                    Assert.Equal(SignInPage(HostWindowNative.DpiOf(next.Window) / 96.0), next.Page);
+                    LookUntilSignInSize(windows, store, next);
                     Assert.Equal(0, closed);
                 }
                 Look(windows, store, 6); // the watch ends with it
@@ -230,6 +225,17 @@ namespace PrintWork.Core.Tests
             }
         }
 
+        /// <summary>The host does not wait for the thread of the window, so that thread may still have the last size to come.</summary>
+        private static void LookUntilSignInSize(HostWindowManager windows, LocalConfigStore store, FakeChrome chrome)
+        {
+            Size page = SignInPage(HostWindowNative.DpiOf(chrome.Window) / 96.0);
+            for (Stopwatch watch = Stopwatch.StartNew(); chrome.Page != page && watch.Elapsed < TimeSpan.FromSeconds(20);)
+            {
+                Look(windows, store, 1);
+            }
+            Assert.Equal(page, chrome.Page);
+        }
+
         private static void OnHiddenDesktop(Action<HostWindowManager, LocalConfigStore, LocalWebHost> test)
         {
             IntPtr desktop = CreateDesktop("pw-test-" + Guid.NewGuid().ToString("N"), null, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero);
@@ -291,6 +297,7 @@ namespace PrintWork.Core.Tests
                     {
                         DispatchMessage(ref message);
                     }
+                    DestroyWindow(Window); // Windows would do it too, but a moment after Join
                 });
                 _thread.Start();
                 ready.Wait();
@@ -349,6 +356,9 @@ namespace PrintWork.Core.Tests
             public string? Menu;
             public string Name;
         }
+
+        [DllImport("user32.dll")]
+        private static extern bool DestroyWindow(IntPtr hwnd);
 
         [DllImport("user32.dll", EntryPoint = "CreateDesktopW", CharSet = CharSet.Unicode)]
         private static extern IntPtr CreateDesktop(string name, string? device, IntPtr mode, int flags, uint access, IntPtr security);
