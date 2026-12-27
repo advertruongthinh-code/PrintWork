@@ -321,7 +321,7 @@ const verdict = (page) => page.run(async () => {
   const { I18N } = await import("/local/i18n.js");
   const [msg, view, toggle, details] = ["formMsg", "loginView", "adminToggle", "adminDetails"].map((id) => document.getElementById(id));
   return {
-    says: Object.keys(I18N).find((k) => k.startsWith("Login_") && I18N[k] === msg.textContent) || msg.textContent,
+    says: Object.keys(I18N).find((k) => /^(Login|Err_network)_/.test(k) && I18N[k] === msg.textContent) || msg.textContent,
     cut: msg.scrollWidth > msg.clientWidth, blocked: document.getElementById("submitBtn").disabled, scrolls: view.scrollHeight > view.clientHeight,
     offered: !!toggle.getClientRects().length, open: toggle.getAttribute("aria-expanded") === "true", details: details.getClientRects().length ? details.textContent : ""
   };
@@ -375,6 +375,20 @@ test("what comes back about one server is not written under another one picked m
     await qa(page, "/qa/release");
     await page.until("!document.getElementById('submitBtn').disabled");
     assert.deepEqual(await verdict(page), { says: "", cut: false, blocked: false, scrolls: false, offered: false, open: false, details: "" }, scenario);
+    await page.close();
+  }
+});
+
+test("a print operator outside the workshop network is told which server to choose", async () => {
+  for (const size of [undefined, { width: 220, height: 227 }]) {
+    const page = await browser.open("lan-ok", size);
+    await page.run(() => { document.getElementById("usernameInput").value = "qa.workshop"; document.getElementById("passwordInput").value = "qa"; });
+    await click(page, "#submitBtn");
+    await page.until("document.getElementById('formMsg').textContent && !document.getElementById('submitBtn').disabled");
+    const said = await verdict(page);
+    assert.equal(said.says, "Err_network_zone_forbidden_login");
+    assert.equal(said.cut, false);
+    if (!size) assert.equal(said.scrolls, false);
     await page.close();
   }
 });

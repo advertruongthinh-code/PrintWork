@@ -1157,7 +1157,7 @@ namespace PrintWork.Core.Services
             _catalog is not ConfiguredEndpointCatalog || IsBuiltIn(route) ||
             string.Equals(session.ConfirmedCustomOrigin, route.Origin.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
 
-        private static IEnumerable<TrustedEndpoint> BestMatches(IEnumerable<EndpointProbeResult> probes) => probes
+        internal static IEnumerable<TrustedEndpoint> BestMatches(IEnumerable<EndpointProbeResult> probes) => probes
             .Where(probe => probe.DeploymentMatches)
             .OrderByDescending(probe => probe.Endpoint.IsLanRoute)
             .ThenBy(probe => probe.RoundtripMs ?? long.MaxValue)

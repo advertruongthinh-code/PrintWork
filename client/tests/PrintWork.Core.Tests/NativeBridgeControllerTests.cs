@@ -118,7 +118,7 @@ namespace PrintWork.Core.Tests
         private const string WrongDeployment = "fb96629e-184d-49ab-ac56-52d26d921e54";
 
         /// <summary>The real backend on the catalog the client ships; <paramref name="health"/> gives the id a host answers, null for no answer.</summary>
-        private async Task WithShippedCatalogAsync(Func<string, string?> health, Func<ApiClient, NativeBridgeController, Task> act, string? extraServer = null)
+        private async Task WithShippedCatalogAsync(Func<string, string?> health, Func<ApiClient, NativeBridgeController, Task> act, string? extraServer = null, bool lastOnTunnel = false)
         {
             using var tmp = new TempDirScope();
             var store = new LocalConfigStore(tmp.Path);
@@ -128,6 +128,11 @@ namespace PrintWork.Core.Tests
                 store.SaveUserEndpoints(store.LoadUserEndpoints().Append(new UserEndpointEntry { Id = "custom", Label = "By hand", BaseUrl = extraServer }));
                 catalog.Reload();
             }
+            if (lastOnTunnel)
+            {
+                store.SaveConfig(new ClientConfig { SelectedEndpointId = "public-tunnel" });
+            }
+            string quick = lastOnTunnel ? "pw.truongthinhads.vn" : "10.0.0.10";
             var asked = new HashSet<string>();
             using var api = new ApiClient(store, "1.0.0", new UpdateRouteTests.RouteHandler(r =>
             {
@@ -146,8 +151,8 @@ namespace PrintWork.Core.Tests
                 {
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
                 }
-                // The others are still on their way when the office server has answered.
-                return first && host != "10.0.0.10" ? new TaskCompletionSource<HttpResponseMessage>().Task
+                // The others are still on their way when this one has answered.
+                return first && host != quick ? new TaskCompletionSource<HttpResponseMessage>().Task
                     : Task.FromResult(StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + id + "\"}"));
             }), catalog);
             var backend = new CoreBridgeBackend(api, store, new UpdateService(api, store), () => null, () => { }, () => new string[0]);
@@ -191,6 +196,15 @@ namespace PrintWork.Core.Tests
                 Assert.Equal("online", (await RouteAsync(bridge, "public-tunnel")).GetProperty("status").GetString());
                 Assert.Equal("ready", (await SendAsync(bridge, "POST", "/local/api/auth/login", new { step = "probe", endpoint_id = "public-tunnel" })).GetProperty("status").GetString());
             });
+
+        [Fact]
+        public Task The_workshop_server_is_back_in_the_list_of_a_pc_that_moved_to_the_remote_one() =>
+            WithShippedCatalogAsync(host => host == "10.0.0.10" ? null : ShippedDeployment, async (_, bridge) =>
+            {
+                JsonElement workshop = await RouteAsync(bridge, "lan-workshop");
+                Assert.Equal("pending_deployment_confirm", workshop.GetProperty("status").GetString()); // not in the shipped catalog yet
+                Assert.False(workshop.GetProperty("hidden").GetBoolean());
+            }, lastOnTunnel: true);
 
         [Fact]
         public Task A_server_added_by_hand_still_asks_while_the_built_in_ones_answer() =>

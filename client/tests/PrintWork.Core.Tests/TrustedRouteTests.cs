@@ -638,22 +638,29 @@ namespace PrintWork.Core.Tests
                     await vm.DiscoverRoutesAsync();
 
                     Assert.Equal("public-tunnel", vm.SelectedEndpointId); // never "echo", which only repeats the id
+                    Assert.Contains(vm.EndpointChoices, choice => choice.Id == "lan-workshop"); // on or off, a person can go back to it
                     Assert.Equal("public-tunnel", store.LoadConfig().SelectedEndpointId);
                     Assert.True(vm.CanSubmit);
                     Assert.Equal(string.Empty, vm.ConnectionStatus);
                 });
 
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task The_old_sign_in_never_leaves_a_built_in_server_for_one_added_by_hand(bool confirmed)
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task The_old_sign_in_never_leaves_a_built_in_server_for_one_added_by_hand(bool confirmed, bool remoteAnswers)
         {
             var asked = new List<string>();
-            await WithOldSignInAsync("lan-office", new[] { "echo.example.test" }, (host, _) =>
+            await WithOldSignInAsync("lan-office", new[] { "echo.example.test" }, (host, count) =>
             {
                 lock (asked)
                 {
                     asked.Add(host);
+                }
+                if (remoteAnswers && host == "pw.truongthinhads.vn" && count > 1)
+                {
+                    // Still on its way when the one added by hand has answered.
+                    return count == 2 ? new TaskCompletionSource<string?>().Task : Task.FromResult<string?>(ShippedDeployment);
                 }
                 return Task.FromResult(host == "echo.example.test" ? ShippedDeployment : null);
             }, async (vm, api, _) =>
@@ -665,7 +672,9 @@ namespace PrintWork.Core.Tests
 
                 await vm.DiscoverRoutesAsync();
 
-                Assert.Equal("lan-office", vm.SelectedEndpointId);
+                Assert.Equal(remoteAnswers ? "public-tunnel" : "lan-office", vm.SelectedEndpointId);
+                Assert.Equal(remoteAnswers ? string.Empty : new TestLocalizationProvider().Get(LocalizationKeys.LoginNoVerifiedRoute), vm.ConnectionStatus);
+                Assert.Equal(remoteAnswers, vm.CanSubmit);
                 asked.Clear();
                 Assert.Null(await vm.LoginAsync("fixture", confirm: _ => true));
                 Assert.DoesNotContain("echo.example.test", asked);

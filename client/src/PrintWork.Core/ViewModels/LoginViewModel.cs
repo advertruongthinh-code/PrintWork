@@ -378,11 +378,25 @@ namespace PrintWork.Core.ViewModels
                 {
                     return;
                 }
+                if (!picked && result.ActiveDataEndpoint is { } byHand && !MayMoveTo(byHand))
+                {
+                    // It answered first and ended the look early: the built-in servers get their full time, and it is never used in their place.
+                    EndpointProbeResult[] own = await _apiClient.Routes.ProbeRecoveryRoutesAsync(_apiClient.Routes.Endpoints.Where(_apiClient.IsBuiltIn), ct);
+                    if (look != _routeLook)
+                    {
+                        return;
+                    }
+                    TrustedEndpoint? best = ApiClient.BestMatches(own).FirstOrDefault();
+                    _apiClient.Routes.InvalidateDataEndpoint(byHand.Origin);
+                    if (best is not null)
+                    {
+                        _apiClient.Routes.PinDataEndpoint(best);
+                    }
+                    result = new ActiveEndpointState(best, result.ActiveUpdateEndpoint, own.Concat(result.Probes).ToArray());
+                }
                 bool wrongServer = result.ActiveDataEndpoint is null && IsWrongServer(result, SelectedRoute);
                 if (!picked && !wrongServer && result.ActiveDataEndpoint is null && !NeedsRouteConfirmation(SelectedEndpointId) &&
-                    result.Probes.Where(probe => probe.DeploymentMatches && _apiClient.IsBuiltIn(probe.Endpoint))
-                        .OrderByDescending(probe => probe.Endpoint.IsLanRoute).ThenBy(probe => probe.RoundtripMs)
-                        .FirstOrDefault()?.Endpoint is { } builtIn)
+                    ApiClient.BestMatches(result.Probes.Where(probe => _apiClient.IsBuiltIn(probe.Endpoint))).FirstOrDefault() is { } builtIn)
                 {
                     // The selected server is off and has no known deployment, so the look above could not use the built-in one that answers.
                     _selectedEndpointId = builtIn.Id;

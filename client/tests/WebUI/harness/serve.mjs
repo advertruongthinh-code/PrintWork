@@ -564,6 +564,7 @@ async function api(req, res, path, url) {
     }
     if (body.step === "credentials") {
       if (body.password === "wrong") return send(res, 401, { error_code: "ad_invalid_credentials", message: "Err_ad_invalid_credentials" });
+      if (body.username === "qa.workshop" && route.endpoint_id !== "lan-workshop") return send(res, 403, { error_code: "network_zone_forbidden", message: "Err_network_zone_forbidden" });
       return send(res, 200, { status: "authenticated", user: { username: body.username, display_name: body.username, role: "coordinator" }, deployment_id: "0b1e7f7a-6a3d-4c55-9a51-2f8f0c3d9e11" });
     }
     return send(res, 400, { error_code: "validation_failed", message: "" });

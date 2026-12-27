@@ -461,8 +461,9 @@ async function onAuthenticated() {
 async function onLoginError(res, say) {
   const code = res.data.error_code;
   if (res.status === 426 || code === "client_upgrade_required") { await refreshUpdateStatus(); return; }
-  if (["stale_offer", "network_zone_forbidden", "deployment_mismatch"].includes(code)) await loadRoutes();
-  say(code === "stale_offer" ? "warn" : "error", code === "stale_offer" ? t("Login_StaleOffer") : code === "deployment_mismatch" ? t("Login_WrongServer") : errorText(res));
+  const key = { stale_offer: "Login_StaleOffer", deployment_mismatch: "Login_WrongServer", network_zone_forbidden: "Err_network_zone_forbidden_login" }[code];
+  if (key) await loadRoutes();
+  say(code === "stale_offer" ? "warn" : "error", key ? t(key) : errorText(res));
 }
 
 async function runLogin(endpointId, username, password, remember) {
