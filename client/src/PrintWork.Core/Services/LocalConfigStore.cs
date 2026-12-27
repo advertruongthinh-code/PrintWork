@@ -499,7 +499,7 @@ namespace PrintWork.Core.Services
 
     public sealed class LocalConfigStore
     {
-        private static readonly JsonSerializerOptions JsonOptions = new()
+        internal static readonly JsonSerializerOptions JsonOptions = new()
         {
             WriteIndented = true,
             PropertyNameCaseInsensitive = true,
@@ -1409,6 +1409,9 @@ namespace PrintWork.Core.Services
 
         public string GetOfflineOutboxPath(Guid deploymentId, string username)
             => Path.Combine(BaseDirectory, $"offline_outbox_{ComputeScopeHash(deploymentId, username)}.json");
+
+        public string GetSeenAckOutboxPath(Guid deploymentId, string username, string deviceId)
+            => Path.Combine(BaseDirectory, $"seen_ack_outbox_{ComputeScopeHash(deploymentId, username.Trim() + "\n" + deviceId)}.json");
 
         public string GetThumbsCacheDirectory(Guid deploymentId, string username)
             => Path.Combine(BaseDirectory, "thumbs", ComputeScopeHash(deploymentId, username));

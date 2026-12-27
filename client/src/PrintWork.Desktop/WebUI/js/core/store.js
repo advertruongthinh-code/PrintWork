@@ -174,6 +174,8 @@ export function time12(ms) {
 export const fmtDate = (iso) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : "");
 export const fmtShort = (iso) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) : "");
 export const fmtDateTime = (ms) => (ms === null || ms === undefined ? "" : fmtDate(isoFromMs(ms)) + " " + time12(ms));
+// Core sends "#id" for a finish whose name it does not know.
+export const finishText = (f) => (/^#\d+$/.test(f) ? t("Office_FinishUnnamed") : f);
 export const orderName = (row) => [row.code, row.customer].filter(Boolean).join(" \u2014 ");
 export const normalizeSearch = (s) => String(s || "").normalize("NFD").replace(/\p{Mn}/gu, "").replace(/\u0111/g, "d").replace(/\u0110/g, "D").toLowerCase();
 // Display units of the signed-in user (units popover). They change text only: sort, filter and export keep mm and mm2.

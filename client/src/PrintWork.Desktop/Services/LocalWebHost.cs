@@ -93,7 +93,7 @@ namespace PrintWork.Desktop.Services
         public const int MaxJsonBodyBytes = 64 * 1024;
         /// <summary>100 dropzone paths of about 250 UTF-16 units at 3 UTF-8 bytes each, or 2,000 rows to duplicate at about 45 bytes.</summary>
         public const int MaxPathListBodyBytes = 128 * 1024;
-        /// <summary>Excel export: 2,000 {id, revision} pairs of about 40 bytes, 2,000 selected IDs and the 20 column keys.</summary>
+        /// <summary>Excel export: 2,000 {id, revision} pairs of about 40 bytes, 2,000 selected IDs and the 21 column keys.</summary>
         public const int MaxExportBodyBytes = 256 * 1024;
         /// <summary>The server's own cap of role-mapping.json (up to 4,096 entries).</summary>
         public const int MaxRoleMappingBodyBytes = 1024 * 1024;

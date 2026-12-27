@@ -245,6 +245,56 @@ test("opening a card marks it seen; pointing, picking a day, a hidden panel and 
   await gone("alerts"); // opened, so nothing is left to say
 });
 
+test("a workshop PC marks an order it has not shown yet, also when another one has, and never twice", async () => {
+  await app.openBoard({ rows: 400 });
+  const [here, other] = await board("ready");
+  const mine = (seen_at) => ({ delivery_id: "d", delivery_seq: 1, file_version: 1, state: seen_at ? "seen" : "received", sent_at: 1, received_at: 1, seen_at, seen_queued_offline: false });
+  await app.control({ order: { id: here.id, seen_at: null, my_delivery: mine(5) } });
+  await app.control({ order: { id: other.id, seen_at: 5, my_delivery: mine(null) }, workshop: true });
+  await tap(card(here.id) + " .k-card-material");
+  await app.until(() => app.eval("document.getElementById('rpHeaderTitle').textContent.includes(" + JSON.stringify(here.code) + ")"), "first detail");
+  await tap(card(other.id) + " .k-card-material");
+  await app.until(async () => (await writes("/seen")).length > 0, "seen");
+  assert.deepEqual((await writes("/seen")).map((w) => Number(w.path.split("/")[4])), [other.id]);
+});
+
+test("a mark names the delivery on screen: a newer one is read first and marked when the card is opened again", async () => {
+  await app.openBoard({ rows: 400 });
+  const { id } = (await board("ready"))[0];
+  const wave = (delivery_id) => ({ delivery_id, delivery_seq: 1, file_version: 1, state: "received", sent_at: 1, received_at: 1, seen_at: null, seen_queued_offline: false });
+  const marked = async () => (await writes("/seen")).map((w) => w.body.delivery_id);
+  await app.key(".", { ctrl: true }); // panel away: the detail is read but not opened yet
+  await app.control({ order: { id, my_delivery: wave("d1") } });
+  await tap(card(id) + " .k-card-material");
+  await app.until(async () => (await app.eval("document.getElementById('rpHeaderTitle').textContent")).length > 0, "detail");
+  await app.control({ order: { id, my_delivery: wave("d2"), note: "second delivery" } }); // no event reaches this page
+  await app.key(".", { ctrl: true });
+  await app.until(async () => (await marked()).length === 1, "first mark");
+  assert.deepEqual(await marked(), ["d1"]);
+  await app.until(async () => /second delivery/.test(await app.eval("Array.from(document.querySelectorAll('#rpContent textarea, #rpContent input')).map((n) => n.value).join('|') + document.getElementById('rpContent').textContent")), "the newer detail");
+  await tap(card(id) + " .k-card-material");
+  await app.until(async () => (await marked()).length === 2, "second mark");
+  assert.deepEqual(await marked(), ["d1", "d2"]);
+});
+
+test("a newer delivery that could not be read at once is asked for again by the next press on the same card", async () => {
+  await app.openBoard({ rows: 400 });
+  const r = (await board("ready"))[0];
+  const wave = (delivery_id) => ({ delivery_id, delivery_seq: 1, file_version: 1, state: "received", sent_at: 1, received_at: 1, seen_at: null, seen_queued_offline: false });
+  const marked = async () => (await writes("/seen")).map((w) => w.body.delivery_id);
+  await app.key(".", { ctrl: true });
+  await app.control({ order: { id: r.id, my_delivery: wave("d1") } });
+  await openCard(r.id, r.code);
+  await app.control({ order: { id: r.id, my_delivery: wave("d2") }, faults: { [r.id]: { status: 503, error_code: "server_unavailable" } } });
+  await app.key(".", { ctrl: true });
+  await app.until(async () => (await marked()).length === 1, "first mark");
+  await new Promise((done) => setTimeout(done, 200)); // the re-read has failed
+  await app.control({ faults: {} });
+  await tap(card(r.id) + " .k-card-material");
+  await app.until(async () => (await marked()).length === 2, "asked again");
+  assert.deepEqual(await marked(), ["d1", "d1"]);
+});
+
 test("opening a finished order tells Core only while its alert is up", async () => {
   await app.openBoard({ rows: 60 });
   const [raised, quiet] = (await board("done")).map((r) => r.id);
@@ -1140,4 +1190,155 @@ test("the toolbar fits the smallest window beside the widest sidebar with every 
   } finally {
     await app.page.send("Emulation.clearDeviceMetricsOverride");
   }
+});
+
+// ---------- Names in the read-only panel ----------
+// The values of the panel by their label; the finishes as a list.
+const valuesOf = async () => {
+  const keys = ["Col_Printer", "Office_Material", "Col_PostProcesses"];
+  const labels = await Promise.all(keys.map((k) => tr(k)));
+  return app.eval("(" + ((names) => {
+    const rows = Array.from(document.querySelectorAll("#rpTabPanel .prop-row"));
+    const of = (label) => rows.find((r) => r.firstChild.textContent === label);
+    return { printer: of(names[0]).lastChild.textContent, material: of(names[1]).lastChild.textContent, finishes: Array.from(of(names[2]).lastChild.children).map((n) => n.textContent) };
+  }) + ")(" + JSON.stringify(labels) + ")");
+};
+const openCard = async (id, code) => {
+  await tap(card(id) + " .k-card-lead");
+  await app.until(() => app.eval("Boolean(document.getElementById('rpTabPanel')) && document.getElementById('rpHeaderTitle').textContent.includes(" + JSON.stringify(code) + ")"), "detail");
+};
+const catalogsHere = () => app.eval("import('/js/core/store.js').then((m) => Boolean(m.store.catalogs))");
+const withFinishes = async () => (await board("ready")).find((r) => r.finishes.length > 0 && r.printer && r.material);
+const ownNames = (r) => ({ printer: r.printer, material: r.material, finishes: r.finishes });
+const sorted = (v) => Object.assign(v, { finishes: v.finishes.slice().sort() });
+
+test("an operator reads printer, material and finishes from the order while the catalogs are late", async () => {
+  await app.page.navigate((await app.eval("location.origin")) + "/office/office2000-op-1/?rows=60&theme=light&catalogsDelay=2500");
+  await app.until(() => app.eval("Boolean(document.querySelector('.k-card'))"), "cards");
+  const r = await withFinishes();
+  await openCard(r.id, r.code);
+  assert.equal(await catalogsHere(), false, "the catalogs came too early for this test");
+  assert.deepEqual(sorted(await valuesOf()), sorted(ownNames(r)));
+  await app.until(catalogsHere, "catalogs");
+  assert.deepEqual(sorted(await valuesOf()), sorted(ownNames(r)));
+  assert.deepEqual(app.errors, []);
+});
+
+test("a retired material, printer or finish that this page does not know keeps its name; a nameless finish is never none", async () => {
+  await app.openBoard({ rows: 60 });
+  const r = await withFinishes();
+  await app.eval("import('/js/core/store.js').then(({ store }) => { ['printers', 'materials', 'post_processes'].forEach((k) => { store.catalogs[k] = []; }); return true; })");
+  await openCard(r.id, r.code);
+  assert.deepEqual(sorted(await valuesOf()), sorted(ownNames(r)));
+  const unknown = await tr("Office_FinishUnnamed");
+  await app.control({ order: { id: r.id, post_process_ids: [98, 99], post_process_names: ["Can mo", "#99"] }, event: "orders_changed", data: { order_ids: [r.id] } });
+  await app.until(async () => (await valuesOf()).finishes.includes("Can mo"), "new finishes");
+  assert.deepEqual((await valuesOf()).finishes, ["Can mo", unknown]);
+  await app.control({ order: { id: r.id, post_process_ids: [99], post_process_names: ["#99"] }, event: "orders_changed", data: { order_ids: [r.id] } });
+  await app.until(async () => (await valuesOf()).finishes.length === 1, "one finish");
+  assert.deepEqual((await valuesOf()).finishes, [unknown]);
+  await app.control({ order: { id: r.id, post_process_ids: [], post_process_names: [] }, event: "orders_changed", data: { order_ids: [r.id] } });
+  const none = await tr("Office_None");
+  await app.until(async () => (await valuesOf()).finishes[0] === none, "really none");
+});
+
+// Without the event stream Core only says that there are new rows.
+test("while Core only polls, an open panel follows every change of the order and none counts as seen", async () => {
+  await app.openBoard({ rows: 60 });
+  const r = await withFinishes();
+  await app.control({ order: { id: r.id, seen_at: null } });
+  await openCard(r.id, r.code);
+  await app.until(async () => (await writes("/seen")).length === 1, "seen");
+  const panel = () => app.eval("Array.from(document.querySelectorAll('#rpTabPanel input, #rpTabPanel textarea')).map((n) => n.value).join('|') + document.getElementById('rpTabPanel').textContent");
+  const wave = { delivery_id: "d9", delivery_seq: 9, file_version: r.file_version, state: "received", sent_at: 1, received_at: 1, seen_at: null, seen_queued_offline: false };
+  for (const [change, shown] of [[{ printer_name: "May khac" }, "May khac"], [{ material_name: "Vat lieu khac" }, "Vat lieu khac"], [{ quantity: 7531 }, "7531"],
+    [{ post_process_ids: [98], post_process_names: ["Can mo"] }, "Can mo"], [{ my_delivery: wave, note: "dot giao moi" }, "dot giao moi"]]) {
+    await app.control({ order: Object.assign({ id: r.id }, change), workshop: true });
+    await app.until(async () => (await panel()).includes(shown), shown);
+  }
+  await app.click('[data-tab="calendar"]'); // another view is not another opening, the card is
+  await app.until(() => app.eval("Boolean(document.querySelector('.cal-day.today'))"), "calendar");
+  await app.click('[data-tab="kanban"]');
+  assert.equal((await writes("/seen")).length, 1);
+  await tap(card(r.id) + " .k-card-lead");
+  await app.until(async () => (await writes("/seen")).length === 2, "opened again");
+  assert.equal((await writes("/seen"))[1].body.delivery_id, "d9");
+  // The calendar reads rows of its own.
+  await app.click('[data-tab="calendar"]');
+  await app.until(() => app.eval("Boolean(document.querySelector('.cal-day.today'))"), "calendar");
+  const open = await app.eval("import('/js/core/store.js').then(async ({ call, API }) => { const rows = (await call('GET', API.orders)).data.rows; return rows.find((x) => document.getElementById('rpHeaderTitle').textContent.includes(x.code)).id; })");
+  await app.eval("import('/js/core/store.js').then(({ store }) => { store.rows = []; return true; })"); // an order the board does not hold
+  const before = (await writes("/seen")).length;
+  await app.control({ order: { id: open, note: "tu lich" }, event: "local.refresh", data: { scope: "orders", generation: 987654 } });
+  await app.until(async () => (await panel()).includes("tu lich"), "calendar follows");
+  assert.equal((await writes("/seen")).length, before);
+});
+
+const reads = (id) => app.eval("performance.getEntriesByType('resource').filter((e) => e.name.endsWith('/local/api/orders/" + id + "')).length");
+
+test("while Core only polls, an order given to somebody else leaves the panel, also when the first look failed", async () => {
+  await app.openBoard({ rows: 60 });
+  const r = (await board("ready"))[0];
+  await openCard(r.id, r.code);
+  const before = await reads(r.id);
+  await app.control({ order: { id: r.id, performer_username: "khac" }, faults: { [r.id]: { status: 503, error_code: "server_unavailable" } }, workshop: true });
+  await app.until(async () => (await reads(r.id)) > before, "first look");
+  assert.equal(await app.eval("Boolean(document.getElementById('rpTabPanel'))"), true);
+  await app.control({ faults: { [r.id]: { status: 403, error_code: "forbidden_role" } }, workshop: true });
+  await app.until(() => app.eval("!document.getElementById('rpTabPanel')"), "panel lets go");
+});
+
+test("an open order that the board never had is not read again with every load of the board", async () => {
+  await app.openBoard({ rows: 60 });
+  const all = (await board("ready")).map((r) => r.id);
+  await app.openBoard({ rows: 60, cards: 5 });
+  const held = (await app.board()).rows.map((r) => r.id);
+  const id = all.find((x) => !held.includes(x));
+  const today = await app.eval("import('/js/core/store.js').then(({ store }) => Date.parse(store.todayIso + 'T15:00:00+07:00') / 1000)");
+  await app.control({ order: { id, performer_username: (await app.board()).rows[0].performer_username, expected_delivery_at: today, seen_at: null } }); // the board does not hear of it, the calendar reads later
+  await app.click('[data-tab="calendar"]');
+  await app.click('#calAgendaTbody [data-oid="' + id + '"]');
+  await app.until(() => app.eval("Boolean(document.getElementById('rpTabPanel'))"), "detail");
+  await app.until(async () => (await writes("/seen")).length === 1, "seen");
+  await new Promise((r) => setTimeout(r, 200)); // the panel reads once more after its mark
+  await app.control({ order: { id, performer_username: "khac" } });
+  const before = await reads(id);
+  const loads = async () => (await app.control({})).loads.filter((l) => l.endsWith("/workshop/board")).length;
+  for (const generation of [987654, 987655]) {
+    const was = await loads();
+    await app.control({ event: "local.refresh", data: { scope: "workshop", generation } });
+    await app.until(async () => (await loads()) > was, "board");
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  assert.equal(await reads(id), before);
+});
+
+test("a finish without a name is said in words on its card, as in the panel", async () => {
+  await app.openBoard({ rows: 60 });
+  const r = await withFinishes();
+  const at = (await app.eval("import('/js/core/store.js').then(({ store }) => Date.parse(store.todayIso + 'T15:00:00+07:00') / 1000)"));
+  await app.control({ order: { id: r.id, post_process_ids: [98, 99], post_process_names: ["Can mo", "#99"], expected_delivery_at: at }, workshop: true });
+  const names = ["Can mo", await tr("Office_FinishUnnamed")];
+  const badges = (sel) => app.eval("Array.from(document.querySelectorAll(" + JSON.stringify(sel + " .k-finish-badge") + ")).map((n) => n.textContent)");
+  await app.until(async () => (await badges(card(r.id))).includes("Can mo"), "card");
+  assert.deepEqual(await badges(card(r.id)), names);
+});
+
+test("the catalogs are read again after a reconnect, and the open panel shows what they brought", async () => {
+  await app.openBoard({ rows: 60 });
+  const r = await withFinishes();
+  await app.control({ order: { id: r.id, post_process_ids: [1], post_process_names: ["#1"] }, workshop: true });
+  const name = await app.eval("import('/js/core/store.js').then(({ store }) => { const n = store.catalogs.post_processes.find((x) => x.id === 1).name; store.catalogs.post_processes = []; return n; })");
+  await openCard(r.id, r.code);
+  assert.deepEqual((await valuesOf()).finishes, [await tr("Office_FinishUnnamed")]);
+  await app.control({ drop_streams: true });
+  await app.until(async () => (await valuesOf()).finishes[0] === name, "name after the reconnect");
+});
+
+test("an operator gets none of the checks of the office", async () => {
+  await app.openBoard({ rows: 60 });
+  const r = await withFinishes();
+  await app.control({ order: { id: r.id, width_mm: 9000, height_mm: 9000, length_mm: 9000, received_date: "2026-12-16", expected_delivery_at: Date.parse("2026-12-10T10:00:00+07:00") / 1000 }, workshop: true });
+  await openCard(r.id, r.code);
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#rpContent .pw-err, #rpContent [id$=Err]')).filter((n) => n.textContent).map((n) => n.id)"), []);
 });

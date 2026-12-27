@@ -67,7 +67,11 @@
         "ds923": "in_dropzone",
         "ds918": "in_dropzone",
         "ds918_checked_at": null
-      }
+      },
+      "delivery_seq": 0,
+      "last_dispatched_at": null,
+      "delivery_summary": null,
+      "my_delivery": null
     },
     {
       "id": 2,
@@ -115,7 +119,22 @@
         "ds923": "ready",
         "ds918": "syncing",
         "ds918_checked_at": 1797386400000
-      }
+      },
+      "delivery_seq": 1,
+      "last_dispatched_at": 1797213600000,
+      "delivery_summary": {
+        "delivery_seq": 1,
+        "sent_at": 1797213600000,
+        "target_device_count": 0,
+        "received_device_count": 0,
+        "seen_device_count": 0,
+        "first_received_at": null,
+        "first_seen_at": null,
+        "seen_queued_offline": false,
+        "aggregate_state": "waiting_device",
+        "wave_reason": null
+      },
+      "my_delivery": null
     },
     {
       "id": 3,
@@ -160,7 +179,22 @@
         "ds923": "ready",
         "ds918": "ready",
         "ds918_checked_at": 1797386400000
-      }
+      },
+      "delivery_seq": 1,
+      "last_dispatched_at": 1797296400000,
+      "delivery_summary": {
+        "delivery_seq": 1,
+        "sent_at": 1797296400000,
+        "target_device_count": 0,
+        "received_device_count": 0,
+        "seen_device_count": 0,
+        "first_received_at": null,
+        "first_seen_at": null,
+        "seen_queued_offline": false,
+        "aggregate_state": "seen",
+        "wave_reason": null
+      },
+      "my_delivery": null
     },
     {
       "id": 4,
@@ -208,7 +242,22 @@
         "ds923": "ready",
         "ds918": "ready",
         "ds918_checked_at": 1797386400000
-      }
+      },
+      "delivery_seq": 1,
+      "last_dispatched_at": 1797127200000,
+      "delivery_summary": {
+        "delivery_seq": 1,
+        "sent_at": 1797127200000,
+        "target_device_count": 0,
+        "received_device_count": 0,
+        "seen_device_count": 0,
+        "first_received_at": null,
+        "first_seen_at": null,
+        "seen_queued_offline": false,
+        "aggregate_state": "seen",
+        "wave_reason": null
+      },
+      "my_delivery": null
     },
     {
       "id": 5,
@@ -255,7 +304,22 @@
         "ds923": "cleaned_or_missing",
         "ds918": "cleaned_or_missing",
         "ds918_checked_at": 1797386400000
-      }
+      },
+      "delivery_seq": 1,
+      "last_dispatched_at": 1796868000000,
+      "delivery_summary": {
+        "delivery_seq": 1,
+        "sent_at": 1796868000000,
+        "target_device_count": 0,
+        "received_device_count": 0,
+        "seen_device_count": 0,
+        "first_received_at": null,
+        "first_seen_at": null,
+        "seen_queued_offline": false,
+        "aggregate_state": "seen",
+        "wave_reason": null
+      },
+      "my_delivery": null
     },
     {
       "id": 6,
@@ -300,7 +364,11 @@
         "ds923": "in_dropzone",
         "ds918": "in_dropzone",
         "ds918_checked_at": null
-      }
+      },
+      "delivery_seq": 0,
+      "last_dispatched_at": null,
+      "delivery_summary": null,
+      "my_delivery": null
     },
     {
       "id": 7,
@@ -347,7 +415,22 @@
         "ds923": "ready",
         "ds918": "ready",
         "ds918_checked_at": 1797386400000
-      }
+      },
+      "delivery_seq": 1,
+      "last_dispatched_at": 1797559200000,
+      "delivery_summary": {
+        "delivery_seq": 1,
+        "sent_at": 1797559200000,
+        "target_device_count": 0,
+        "received_device_count": 0,
+        "seen_device_count": 0,
+        "first_received_at": null,
+        "first_seen_at": null,
+        "seen_queued_offline": false,
+        "aggregate_state": "waiting_device",
+        "wave_reason": null
+      },
+      "my_delivery": null
     },
     {
       "id": 8,
@@ -394,7 +477,22 @@
         "ds923": "ready",
         "ds918": "ready",
         "ds918_checked_at": 1797386400000
-      }
+      },
+      "delivery_seq": 1,
+      "last_dispatched_at": 1797040800000,
+      "delivery_summary": {
+        "delivery_seq": 1,
+        "sent_at": 1797040800000,
+        "target_device_count": 0,
+        "received_device_count": 0,
+        "seen_device_count": 0,
+        "first_received_at": null,
+        "first_seen_at": null,
+        "seen_queued_offline": false,
+        "aggregate_state": "waiting_device",
+        "wave_reason": null
+      },
+      "my_delivery": null
     },
     {
       "id": 9,
@@ -442,7 +540,22 @@
         "ds923": "ready",
         "ds918": "ready",
         "ds918_checked_at": 1797386400000
-      }
+      },
+      "delivery_seq": 1,
+      "last_dispatched_at": 1796090400000,
+      "delivery_summary": {
+        "delivery_seq": 1,
+        "sent_at": 1796090400000,
+        "target_device_count": 0,
+        "received_device_count": 0,
+        "seen_device_count": 0,
+        "first_received_at": null,
+        "first_seen_at": null,
+        "seen_queued_offline": false,
+        "aggregate_state": "seen",
+        "wave_reason": null
+      },
+      "my_delivery": null
     },
     {
       "id": 10,
@@ -489,7 +602,11 @@
         "ds923": "ready",
         "ds918": "probe_unavailable",
         "ds918_checked_at": null
-      }
+      },
+      "delivery_seq": 0,
+      "last_dispatched_at": null,
+      "delivery_summary": null,
+      "my_delivery": null
     },
     {
       "id": 11,
@@ -536,7 +653,22 @@
         "ds923": "ready",
         "ds918": "syncing",
         "ds918_checked_at": 1797386400000
-      }
+      },
+      "delivery_seq": 1,
+      "last_dispatched_at": 1797381000000,
+      "delivery_summary": {
+        "delivery_seq": 1,
+        "sent_at": 1797381000000,
+        "target_device_count": 0,
+        "received_device_count": 0,
+        "seen_device_count": 0,
+        "first_received_at": null,
+        "first_seen_at": null,
+        "seen_queued_offline": false,
+        "aggregate_state": "waiting_device",
+        "wave_reason": null
+      },
+      "my_delivery": null
     },
     {
       "id": 12,
@@ -584,7 +716,11 @@
         "ds923": "cleaned_or_missing",
         "ds918": "cleaned_or_missing",
         "ds918_checked_at": 1797386400000
-      }
+      },
+      "delivery_seq": 1,
+      "last_dispatched_at": 1797303600000,
+      "delivery_summary": null,
+      "my_delivery": null
     },
     {
       "id": 13,
@@ -631,7 +767,22 @@
         "ds923": "ready",
         "ds918": "ready",
         "ds918_checked_at": 1797386400000
-      }
+      },
+      "delivery_seq": 1,
+      "last_dispatched_at": 1797382800000,
+      "delivery_summary": {
+        "delivery_seq": 1,
+        "sent_at": 1797382800000,
+        "target_device_count": 0,
+        "received_device_count": 0,
+        "seen_device_count": 0,
+        "first_received_at": null,
+        "first_seen_at": null,
+        "seen_queued_offline": false,
+        "aggregate_state": "seen",
+        "wave_reason": null
+      },
+      "my_delivery": null
     },
     {
       "id": 14,
@@ -678,7 +829,22 @@
         "ds923": "ready",
         "ds918": "ready",
         "ds918_checked_at": 1797386400000
-      }
+      },
+      "delivery_seq": 1,
+      "last_dispatched_at": 1797235200000,
+      "delivery_summary": {
+        "delivery_seq": 1,
+        "sent_at": 1797235200000,
+        "target_device_count": 0,
+        "received_device_count": 0,
+        "seen_device_count": 0,
+        "first_received_at": null,
+        "first_seen_at": null,
+        "seen_queued_offline": false,
+        "aggregate_state": "waiting_device",
+        "wave_reason": null
+      },
+      "my_delivery": null
     },
     {
       "id": 15,
@@ -726,7 +892,22 @@
         "ds923": "ready",
         "ds918": "ready",
         "ds918_checked_at": 1797386400000
-      }
+      },
+      "delivery_seq": 1,
+      "last_dispatched_at": 1796691600000,
+      "delivery_summary": {
+        "delivery_seq": 1,
+        "sent_at": 1796691600000,
+        "target_device_count": 0,
+        "received_device_count": 0,
+        "seen_device_count": 0,
+        "first_received_at": null,
+        "first_seen_at": null,
+        "seen_queued_offline": false,
+        "aggregate_state": "seen",
+        "wave_reason": null
+      },
+      "my_delivery": null
     },
     {
       "id": 16,
@@ -773,7 +954,11 @@
         "ds923": "in_dropzone",
         "ds918": "in_dropzone",
         "ds918_checked_at": null
-      }
+      },
+      "delivery_seq": 0,
+      "last_dispatched_at": null,
+      "delivery_summary": null,
+      "my_delivery": null
     }
   ],
   "catalogs": {
@@ -1202,7 +1387,22 @@
             "ds923": "ready",
             "ds918": "ready",
             "ds918_checked_at": 1797386400000
-          }
+          },
+          "delivery_seq": 1,
+          "last_dispatched_at": 1796090400000,
+          "delivery_summary": {
+            "delivery_seq": 1,
+            "sent_at": 1796090400000,
+            "target_device_count": 0,
+            "received_device_count": 0,
+            "seen_device_count": 0,
+            "first_received_at": null,
+            "first_seen_at": null,
+            "seen_queued_offline": false,
+            "aggregate_state": "seen",
+            "wave_reason": null
+          },
+          "my_delivery": null
         },
         {
           "id": 102,
@@ -1250,7 +1450,22 @@
             "ds923": "ready",
             "ds918": "ready",
             "ds918_checked_at": 1797386400000
-          }
+          },
+          "delivery_seq": 1,
+          "last_dispatched_at": 1796691600000,
+          "delivery_summary": {
+            "delivery_seq": 1,
+            "sent_at": 1796691600000,
+            "target_device_count": 0,
+            "received_device_count": 0,
+            "seen_device_count": 0,
+            "first_received_at": null,
+            "first_seen_at": null,
+            "seen_queued_offline": false,
+            "aggregate_state": "seen",
+            "wave_reason": null
+          },
+          "my_delivery": null
         }
       ],
       "details": {
@@ -1443,7 +1658,22 @@
             "ds923": "ready",
             "ds918": "ready",
             "ds918_checked_at": 1797386400000
-          }
+          },
+          "delivery_seq": 1,
+          "last_dispatched_at": 1796090400000,
+          "delivery_summary": {
+            "delivery_seq": 1,
+            "sent_at": 1796090400000,
+            "target_device_count": 0,
+            "received_device_count": 0,
+            "seen_device_count": 0,
+            "first_received_at": null,
+            "first_seen_at": null,
+            "seen_queued_offline": false,
+            "aggregate_state": "seen",
+            "wave_reason": null
+          },
+          "my_delivery": null
         }
       ],
       "details": {

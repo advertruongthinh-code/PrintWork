@@ -1362,6 +1362,16 @@ html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); c
   padding: 7px 10px; border-radius: 8px;
   background: var(--bg-subtle); border: 1px solid var(--border-hairline);
 }
+/* Delivery to the workshop (ADR #211): layout only; pills, property rows and the list are the ones above. */
+.rp-delivery { display: flex; flex-direction: column; gap: 2px; }
+.rp-delivery .rp-hist-list { margin-top: 4px; }
+.dv-pills { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+td > .dv-pills { vertical-align: 1.5px; } /* level with the bare status pill: table cells center by line height */
+.dv-note { font-size: 12px; line-height: 1.45; color: var(--ink-secondary); padding-bottom: 4px; }
+.dv-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dv-line .dv-pills { flex-shrink: 0; }
+.dv-pc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.dv-sub { margin-top: 3px; color: var(--ink-secondary); }
 .rp-hist-empty { font-size: 12px; color: var(--ink-secondary); padding: 6px 2px; }
 
 .rp-footer { border-top: 1px solid var(--border-hairline); background: var(--bg-sidebar); padding: 8px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }

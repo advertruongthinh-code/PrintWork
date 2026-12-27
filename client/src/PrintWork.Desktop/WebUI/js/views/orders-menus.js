@@ -3,7 +3,7 @@ import { $, t, el, ico, clear, store, units, areaUnitText } from "../core/store.
 import { closePopover, popoverOpen, popItem, popTitle, popSep, showToast } from "../core/confirm-modal.js";
 import { openMenu, menuItem, glyph } from "../core/popover-menu.js";
 import { animateFlip } from "../core/flip.js";
-import { normalizeVietnamese } from "../gh-filter-engine.js";
+import { ORDER_FILTER_FIELDS, normalizeVietnamese } from "../gh-filter-engine.js";
 
 const GROUPABLE = new Set(["status", "version", "printer", "material", "performer", "assignee", "zone", "customer", "ds923", "ds918", "received"]);
 export const norm = (s) => normalizeVietnamese(String(s || ""));
@@ -19,9 +19,9 @@ export function openColumnMenu(ctx, col, btn) {
   const items = [
     menuItem("arrow-up", dir === "asc" ? t("Office_SortedAsc", at + 1) : t("Office_SortAsc"), { active: dir === "asc", clearable: true, onClick: run(() => table.setSort(col.key, "asc")) }),
     menuItem("arrow-down", dir === "desc" ? t("Office_SortedDesc", at + 1) : t("Office_SortDesc"), { active: dir === "desc", clearable: true, onClick: run(() => table.setSort(col.key, "desc")) }),
-    popSep(),
-    menuItem("funnel", t("Office_FilterByValue"), { onClick: run(() => ctx.openFilter(col, btn)) })
+    popSep()
   ];
+  if (ORDER_FILTER_FIELDS.some((f) => f.colKey === col.key)) items.push(menuItem("funnel", t("Office_FilterByValue"), { onClick: run(() => ctx.openFilter(col, btn)) }));
   if (GROUPABLE.has(col.key)) items.push(menuItem("rows-2", t(grouped ? "Office_GroupedByValue" : "Office_GroupByValue"), { active: grouped, clearable: true, onClick: run(() => table.setGroup(grouped ? null : col.key)) }));
   items.push(popSep(),
     menuItem("pin", t(col.frozen ? "Office_Unfreeze" : "Office_Freeze"), {

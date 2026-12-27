@@ -44,6 +44,25 @@ namespace PrintWork.Core.Tests
             return board;
         }
 
+        [Theory]
+        [InlineData("op-1", "workshop/board")]
+        [InlineData("coord-1", "orders")]
+        public async Task A_new_connection_reads_the_catalogs_again_and_tells_the_page(string actor, string rows)
+        {
+            using var f = new BridgeFixture();
+            f.SignIn(actor);
+            await f.SendAsync("GET", rows, null, 200);
+            f.ClearPushed();
+            int before = f.Http.Paths("GET /api/catalogs/post-processes").Count();
+
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready" });
+
+            // catalog.updated may have been missed while the connection was away.
+            Assert.Single(f.Pushed("catalog.updated"));
+            await f.SendAsync("GET", rows, null, 200);
+            Assert.True(f.Http.Paths("GET /api/catalogs/post-processes").Count() > before);
+        }
+
         // ---- board ---------------------------------------------------------------------------------------------------
 
         [Fact]

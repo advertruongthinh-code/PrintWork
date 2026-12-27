@@ -58,6 +58,14 @@ namespace PrintWork.Core.Services
         private readonly SemaphoreSlim _flushGate = new(1, 1);
         private readonly object _stateLock = new();
         private readonly HashSet<long> _urgentAlertOrderIds = new();
+        private readonly SemaphoreSlim _ackGate = new(1, 1);
+        /// <summary>Deliveries whose "received" the server answered over this connection: the rows on screen still say "sent".</summary>
+        private readonly HashSet<string> _receivedAnswered = new(StringComparer.Ordinal);
+        /// <summary>Marks made with the server in reach and not sent yet: only their first send says so.</summary>
+        private readonly HashSet<string> _freshSeen = new(StringComparer.Ordinal);
+        private SeenAckOutboxService? _seenAcks;
+        private bool _acksPaused;
+        private bool _receivedUnanswered;
 
         private Guid? _deploymentId;
         private long? _sessionId;
@@ -134,6 +142,7 @@ namespace PrintWork.Core.Services
 
             string trimmedUsername = username.Trim();
             var outbox = new OfflineOutboxService(_configStore, deploymentId, trimmedUsername);
+            string deviceId = _configStore.LoadConfig().DeviceId;
 
             lock (_stateLock)
             {
@@ -145,6 +154,10 @@ namespace PrintWork.Core.Services
                 _hasDeploymentMismatch = false;
                 _isWaitingWorkshopRoute = false;
                 _urgentAlertOrderIds.Clear();
+                _receivedAnswered.Clear();
+                _freshSeen.Clear();
+                _seenAcks = new SeenAckOutboxService(_configStore, deploymentId, trimmedUsername, deviceId);
+                _acksPaused = _receivedUnanswered = false;
             }
 
             if (!string.IsNullOrWhiteSpace(workshopUncRoot))
@@ -181,7 +194,18 @@ namespace PrintWork.Core.Services
         /// <summary>A route that serves the workshop was found again, before the next stream_ready says so.</summary>
         public void OnWorkshopRouteRecovered()
         {
-            lock (_stateLock) { _isWaitingWorkshopRoute = false; }
+            lock (_stateLock) { _isWaitingWorkshopRoute = _acksPaused = false; }
+        }
+
+        /// <summary>The session and the network zone were accepted again.</summary>
+        public void ResumeAcks()
+        {
+            lock (_stateLock) { _acksPaused = false; }
+        }
+
+        public bool HasWaitingAcks
+        {
+            get { lock (_stateLock) { return _acksPaused || _receivedUnanswered || _seenAcks?.Items.Count > 0; } }
         }
 
         public void UpdateObservedOrders(IEnumerable<ObservedWorkshopOrder> orders, bool probeImmediately = true)
@@ -203,6 +227,9 @@ namespace PrintWork.Core.Services
                 _hasDeploymentMismatch = false;
                 _isWaitingWorkshopRoute = false;
                 _urgentAlertOrderIds.Clear();
+                _receivedAnswered.Clear();
+                _seenAcks = null;
+                _acksPaused = _receivedUnanswered = false;
             }
 
             outbox?.Suspend();
@@ -230,9 +257,11 @@ namespace PrintWork.Core.Services
             }
         }
 
+        /// <summary><paramref name="ackBoard"/> loads and keeps the pending orders, then acks them: "received" means that this PC has them.</summary>
         public async Task<WorkshopStreamReadyResult> OnStreamReadyAsync(
             string username,
             long? alertThroughEventId,
+            Func<Task>? ackBoard = null,
             CancellationToken ct = default)
         {
             var result = new WorkshopStreamReadyResult();
@@ -266,12 +295,27 @@ namespace PrintWork.Core.Services
 
                 _hasDeploymentMismatch = false;
                 _isWaitingWorkshopRoute = false;
+                _acksPaused = false;
+                _receivedAnswered.Clear();
                 outbox = _outbox;
             }
 
             if (outbox is { IsSuspended: true })
             {
                 outbox.Resume(apiDeploymentId, me.Username);
+            }
+
+            if (outbox is not null)
+            {
+                await FlushSeenAcksAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    await (ackBoard?.Invoke() ?? Task.CompletedTask).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+                {
+                    _configStore.LogWarning($"Pending orders could not be read for the delivery ack: {LogText(ex)}");
+                }
             }
 
             // Flush valid queued completions before advancing the alert mark; non-auth/non-mismatch errors do not block alerts.
@@ -555,10 +599,15 @@ namespace PrintWork.Core.Services
             return true;
         }
 
+        /// <summary>
+        /// Null when nothing may be marked. A mark that waits for the server comes back without a time, as does a refused one.
+        /// An order without <c>my_delivery</c> takes the call every server knows; <paramref name="offline"/> says the detail is a saved one.
+        /// </summary>
         public async Task<SeenResult?> MarkSeenAsync(
             OrderDetailResponse? verifiedDetail,
             string currentUsername,
             int expectedFileVersion,
+            bool offline = false,
             CancellationToken ct = default)
         {
             if (verifiedDetail?.Order is null || string.IsNullOrWhiteSpace(currentUsername))
@@ -588,14 +637,18 @@ namespace PrintWork.Core.Services
                 !order.PublishedAt.HasValue ||
                 order.FileVersion < 1 ||
                 order.FileVersion != expectedFileVersion ||
-                order.SeenAt.HasValue ||
+                (verifiedDetail.MyDelivery is MyDelivery to
+                    ? to.SeenAt.HasValue || to.FileVersion != expectedFileVersion || to.State == "superseded"
+                    : order.SeenAt.HasValue) ||
                 !string.Equals(order.PerformerUsername?.Trim(), trimmedUser, StringComparison.OrdinalIgnoreCase))
             {
                 return null;
             }
 
-            SeenResult seen = await _api.MarkSeenAsync(order.Id, expectedFileVersion, ct).ConfigureAwait(false);
-            if (!seen.IgnoredStale)
+            SeenResult seen = verifiedDetail.MyDelivery is MyDelivery mine
+                ? await AckSeenAsync(order, mine, sessionId, offline, ct).ConfigureAwait(false)
+                : await _api.MarkSeenAsync(order.Id, expectedFileVersion, ct).ConfigureAwait(false);
+            if (!offline && !seen.IgnoredStale) // a saved copy may be older than what the alert is about
             {
                 lock (_stateLock)
                 {
@@ -606,6 +659,151 @@ namespace PrintWork.Core.Services
                 }
             }
             return seen;
+        }
+
+        // ---- delivery milestones (ADR #211) ----------------------------------------------------------------------------
+
+        private async Task<SeenResult> AckSeenAsync(OrderRecord order, MyDelivery mine, long? sessionId, bool offline, CancellationToken ct)
+        {
+            lock (_stateLock)
+            {
+                // On disk before the first send: a lost answer never loses the mark.
+                if (_sessionId == sessionId && _seenAcks?.Add(AckItem(order.Id, mine, DeliveryAckItem.Seen)) == true && !offline)
+                {
+                    _freshSeen.Add(mine.DeliveryId);
+                }
+            }
+            DeliveryAckResult? answer = offline
+                ? null
+                : (await FlushSeenAcksAsync(ct).ConfigureAwait(false)).FirstOrDefault(r => r.DeliveryId == mine.DeliveryId);
+            return new SeenResult
+            {
+                OrderId = order.Id,
+                FileVersion = answer?.CurrentFileVersion ?? order.FileVersion,
+                // The answer carries no time; the server's own one comes with the next read of the order.
+                SeenAt = answer?.Status is "applied" or "already_applied" ? _clock().ToUnixTimeMilliseconds() : null,
+                Revision = answer?.Revision ?? order.Revision,
+                IgnoredStale = answer?.Status == "ignored_stale",
+            };
+        }
+
+        /// <summary>Sends the waiting "seen" marks. Every answered one leaves the queue, whatever the answer; the rest waits for the next try.</summary>
+        public async Task<IReadOnlyList<DeliveryAckResult>> FlushSeenAcksAsync(CancellationToken ct = default)
+        {
+            var answers = new List<DeliveryAckResult>();
+            await _ackGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                SeenAckOutboxService? queue;
+                long? sessionId;
+                List<DeliveryAckItem> waiting;
+                lock (_stateLock)
+                {
+                    queue = _seenAcks;
+                    sessionId = _sessionId;
+                    waiting = queue?.Items.ToList() ?? new List<DeliveryAckItem>();
+                }
+                for (int offset = 0; offset < waiting.Count; offset += OfflineOutboxService.BatchSize)
+                {
+                    List<DeliveryAckItem> chunk = waiting.GetRange(offset, Math.Min(OfflineOutboxService.BatchSize, waiting.Count - offset));
+                    lock (_stateLock) { chunk.ForEach(i => i.QueuedOffline = !_freshSeen.Remove(i.DeliveryId)); }
+                    if (await SendAcksAsync(sessionId, chunk, ct).ConfigureAwait(false) is not List<DeliveryAckResult> results)
+                    {
+                        break;
+                    }
+                    answers.AddRange(results);
+                    lock (_stateLock)
+                    {
+                        if (ReferenceEquals(_seenAcks, queue))
+                        {
+                            queue!.Remove(results.Select(r => r.DeliveryId));
+                        }
+                    }
+                }
+                return answers;
+            }
+            finally
+            {
+                _ackGate.Release();
+            }
+        }
+
+        /// <summary>
+        /// Tells the server that this PC holds these orders. Not kept on disk: the server says "sent" again until it was told.
+        /// Like every ack a failure is only logged, so completions and alerts go on.
+        /// </summary>
+        public async Task AckReceivedAsync(IEnumerable<OrderListItemResponse> rows, CancellationToken ct = default)
+        {
+            List<DeliveryAckItem> sent = rows.Where(o => o.Status == "pending" && o.MyDelivery is { State: "sent" })
+                .Select(o => AckItem(o.Id, o.MyDelivery!, DeliveryAckItem.Received)).ToList();
+            long? sessionId;
+            lock (_stateLock) { sessionId = _sessionId; }
+            await _ackGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                lock (_stateLock) { sent.RemoveAll(i => _receivedAnswered.Contains(i.DeliveryId)); }
+                for (int offset = 0; offset < sent.Count; offset += OfflineOutboxService.BatchSize)
+                {
+                    List<DeliveryAckItem> chunk = sent.GetRange(offset, Math.Min(OfflineOutboxService.BatchSize, sent.Count - offset));
+                    if (await SendAcksAsync(sessionId, chunk, ct).ConfigureAwait(false) is not List<DeliveryAckResult> results)
+                    {
+                        return;
+                    }
+                    lock (_stateLock) { _receivedAnswered.UnionWith(results.Select(r => r.DeliveryId)); }
+                }
+            }
+            finally
+            {
+                lock (_stateLock)
+                {
+                    if (_sessionId == sessionId)
+                    {
+                        _receivedUnanswered = sent.Any(i => !_receivedAnswered.Contains(i.DeliveryId));
+                    }
+                }
+                _ackGate.Release();
+            }
+        }
+
+        private static DeliveryAckItem AckItem(long orderId, MyDelivery delivery, string milestone) => new()
+        {
+            DeliveryId = delivery.DeliveryId,
+            OrderId = orderId,
+            DeliverySeq = delivery.DeliverySeq,
+            FileVersion = delivery.FileVersion,
+            Milestone = milestone,
+        };
+
+        /// <summary>Null when nothing was answered: the items stay for a later try. A refused session, network or version pauses every ack.</summary>
+        private async Task<List<DeliveryAckResult>?> SendAcksAsync(long? sessionId, IReadOnlyList<DeliveryAckItem> items, CancellationToken ct)
+        {
+            lock (_stateLock)
+            {
+                if (_disposed || _acksPaused || _sessionId != sessionId || !HasCurrentScope(_deploymentId, _sessionId, _username))
+                {
+                    return null;
+                }
+            }
+            List<DeliveryAckResult> results;
+            try
+            {
+                results = ((await _api.AckDeliveriesAsync(items, ct).ConfigureAwait(false)).Results ?? new()).Where(r => r is not null).ToList();
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+            {
+                if (ApiClient.IsNetworkZoneForbidden(ex) ||
+                    ex is ApiException api && ((int)api.StatusCode is 401 or 426 || api.ErrorCode == "deployment_mismatch"))
+                {
+                    lock (_stateLock) { _acksPaused |= _sessionId == sessionId; }
+                }
+                _configStore.LogWarning($"Delivery ack failed: {LogText(ex)}");
+                return null;
+            }
+            foreach (DeliveryAckResult refused in results.Where(r => r.Status == "rejected"))
+            {
+                _configStore.LogWarning($"Delivery ack rejected: {refused.Milestone} {refused.StatusCode} {refused.ErrorCode}");
+            }
+            return results;
         }
 
         private async Task SendChunksAsync(

@@ -60,6 +60,9 @@ export function projectOrder(o, includeZone) {
     ds923: o.status === "pending" && !o.published_at && o.path_source_type === null ? "awaiting_file" : o.ds923_status || "",
     ds918: o.ds918_status || "",
     note: blank(o.note),
+    delivery: o.delivery_summary ? o.delivery_summary.aggregate_state : null,
+    delivery_summary: o.delivery_summary || null,
+    delivery_seq: o.delivery_seq === undefined ? null : o.delivery_seq,
     performer_username: o.performer_username || null,
     assignee_username: o.assignee_username || ""
   };
@@ -162,7 +165,7 @@ export function generateOffice2000(seed = 20261225, anchorIso = "2026-12-16", co
 // Order detail for GET /local/api/orders/{id} (OrderDetailResponse shape, ApiModels.cs).
 const idOf = (list, name) => list.indexOf(name) + 1 || null;
 export function detailFor(o) {
-  const postIds = (o.post_process_names || []).map((name) => idOf(OFFICE_POST, name)).filter(Boolean);
+  const postIds = o.post_process_ids || (o.post_process_names || []).map((name) => idOf(OFFICE_POST, name)).filter(Boolean);
   const versions = [];
   for (let v = 1; v <= (o.file_version || 0); v++) {
     versions.push({
@@ -190,12 +193,16 @@ export function detailFor(o) {
       file_rel_path: versions.length ? versions[versions.length - 1].file_rel_path : o.file_rel_path || null,
       dropzone_rel_path: versions.length || o.file_rel_path || o.path_source_type === null ? null : o.dropzone_rel_path || "2026-12/" + (o.order_code || o.code) + ".tif",
       path_source_type: o.path_source_type === undefined ? "dropzone" : o.path_source_type, thumb_key: o.thumb_key || null, published_at: o.published_at || null,
+      delivery_seq: o.delivery_seq === undefined ? null : o.delivery_seq, last_dispatched_at: o.last_dispatched_at || null,
       done_at: o.done_at || null, seen_at: o.seen_at || null, last_network_zone: o.last_network_zone || null,
       post_process_ids: postIds
     },
     post_process_ids: postIds,
     file_versions: versions,
     events,
-    nas_status: { ds923: o.ds923_status || "", ds918: o.ds918_status || "" }
+    nas_status: { ds923: o.ds923_status || "", ds918: o.ds918_status || "" },
+    delivery_summary: o.delivery_summary || null,
+    my_delivery: o.my_delivery || null,
+    deliveries: o.deliveries || []
   };
 }
