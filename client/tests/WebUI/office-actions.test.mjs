@@ -290,7 +290,7 @@ test("batch operator and printer changes are confirmed for every role, with the 
       await app.click("#pwConfirmCard .btn-primary");
       await app.until(async () => (await writes()).some((w) => w.path.endsWith(route)), route);
       // Taimes T5 cannot take two of the materials, so the server refuses those rows and they are listed.
-      await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result]').length > 0 || document.getElementById('exportOrdersBadge').textContent === '0'"), "result");
+      await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result]').length > 0 || !document.getElementById('" + button + "').disabled"), "result");
       await app.key("Escape");
       await selectAll();
     }

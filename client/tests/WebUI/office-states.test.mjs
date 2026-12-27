@@ -416,7 +416,7 @@ test("missing catalogs are told once with a retry, and no number stands in for a
   await app.control({ catalogs_down: false });
   await click("catalogs", 1);
   await gone("catalogs");
-  await app.until(() => app.eval("document.querySelector('#ordersTbody tr[data-row-idx=\"0\"] td[data-col-key=\"printer\"]').textContent !== '\\u2014'"), "names back in the table");
+  await app.until(() => app.eval("document.querySelector('#ordersTbody tr[data-row-idx=\"0\"] td[data-col-key=\"printer\"]').textContent !== ''"), "names back in the table");
   await app.until(() => app.eval("/Taimes|Mimaki|Roland|HP/.test(document.getElementById('rpTabPanel').textContent)"), "names back in the detail");
 });
 

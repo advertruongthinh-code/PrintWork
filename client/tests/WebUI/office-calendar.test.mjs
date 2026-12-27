@@ -162,6 +162,20 @@ test("the bar of the agenda deletes published orders that are not cancelled, an 
   assert.equal(await app.eval("document.querySelectorAll('#ordBatchStateBtn').length"), 0);
 });
 
+test("orders completed in the agenda stay selected, with the actions of their new state", async () => {
+  await openMonth({ actor: "mgr-1" });
+  const all = (await app.orders()).rows;
+  const ids = (await oids()).filter((id) => ["ready", "sync"].includes(all.find((r) => String(r.id) === id).status)).slice(0, 2);
+  await app.click('#calAgendaTbody [data-oid="' + ids[0] + '"]');
+  await app.click('#calAgendaTbody [data-oid="' + ids[1] + '"]', { ctrl: true });
+  await app.click("#calBatchActions #ordBatchStateBtn");
+  await app.click('#sharedPopover [data-batch="complete"]');
+  await app.until(() => app.eval("Boolean(document.querySelector('#calBatchActions #ordBatchPrinterBtn')) && document.getElementById('ordBatchPrinterBtn').disabled && !document.getElementById('ordBatchStateBtn').disabled"), "bar of completed orders");
+  assert.deepEqual((await oids(".selected")).sort(), ids.slice().sort());
+  await app.click("#calBatchActions #ordBatchStateBtn");
+  assert.deepEqual(await app.eval("['complete', 'reopen'].map((a) => Boolean(document.querySelector('#sharedPopover [data-batch=' + a + ']')))"), [false, true]);
+});
+
 test("days are chosen by drag box, range and arrows, and the selection moves to their orders", async () => {
   await openMonth();
   const all = await days();

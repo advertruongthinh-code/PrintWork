@@ -1,4 +1,4 @@
-// Batch bar on the QA harness: what is sent, a result per row, and only confirmed rows lose their selection.
+// Batch bar on the QA harness: what is sent, a result per row, and which orders stay selected.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { openOffice } from "./office-page.mjs";
@@ -243,6 +243,43 @@ test("a selection made while a batch runs is kept, only the confirmed orders lea
   await app.eval("(window.release(), true)");
   await app.until(async () => (await rows()).length === 63, "duplicated");
   await app.until(async () => (await ids()).join() === String(other), "the new choice stays, without the confirmed order");
+});
+
+const picked = () => app.eval("Array.from(document.querySelectorAll('#ordersTbody tr.selected'), (n) => Number(n.dataset.id)).sort((a, b) => a - b)");
+const pickIds = async (ids) => { for (let i = 0; i < ids.length; i++) await app.click('#ordersTbody tr[data-id="' + ids[i] + '"] td[data-col-key="customer"]', { ctrl: i > 0 }); };
+const barOff = () => app.eval("['Publish', 'Performer', 'Printer', 'State'].map((k) => document.getElementById('ordBatch' + k + 'Btn').disabled)");
+
+test("completed orders stay selected, and nothing can be sent again before the table has their new state", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  const shown = await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]'), (n) => Number(n.dataset.id)).slice(0, 12)");
+  const two = (await rows()).filter((r) => r.status === "ready" && shown.includes(r.id)).slice(0, 2).map((r) => r.id).sort((a, b) => a - b);
+  assert.equal(two.length, 2);
+  await pickIds(two);
+  // Every read of the orders waits, so the table still shows the old state.
+  await app.eval("(() => { const run = window.fetch; const gate = new Promise((r) => { window.release = r; }); window.fetch = async (url, o) => { if (/api\\/(orders|order-statistics)(\\?|$)/.test(String(url))) await gate; return run(url, o); }; return true; })()");
+  await state("complete");
+  await app.until(async () => (await toast()) === "\u0110\u00e3 ho\u00e0n th\u00e0nh 2 l\u1ec7nh", "said");
+  assert.deepEqual([await picked(), await barOff()], [two, [true, true, true, true]]);
+  await app.eval("(window.release(), true)");
+  await app.until(async () => (await barOff())[3] === false, "the new state");
+  assert.deepEqual([await picked(), await barOff()], [two, [true, true, true, false]]); // a completed order is reopened first
+  await app.click("#ordBatchStateBtn");
+  assert.deepEqual(await app.eval("['complete', 'reopen'].map((a) => Boolean(document.querySelector('#sharedPopover [data-batch=' + a + ']')))"), [false, true]);
+  assert.equal(await app.eval("document.querySelectorAll('#sharedPopover .pop-item-count').length"), 0); // a count only where some orders are left out
+  assert.equal(await app.eval("document.querySelectorAll('#rpContent .badge-done').length"), 2);
+  assert.equal((await batches()).length, 1);
+});
+
+test("when some orders fail only those stay selected", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  const shown = await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]'), (n) => Number(n.dataset.id)).slice(0, 12)");
+  const of = async (status) => (await rows()).filter((r) => r.status === status && shown.includes(r.id)).map((r) => r.id);
+  const ready = (await of("ready")).slice(0, 2);
+  await pickIds([...ready, (await of("draft"))[0]]); // the draft takes no part in it
+  await app.control({ order: { id: ready[1], note: "changed elsewhere" } });
+  await state("complete");
+  await app.until(async () => (await failedLines()).length === 1, "one refused");
+  await app.until(async () => (await picked()).join() === String(ready[1]), "the failed one alone");
 });
 
 const dup = (n) => "document.querySelectorAll('[data-notice^=dup-op]').length === " + n;
