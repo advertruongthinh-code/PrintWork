@@ -316,7 +316,7 @@ namespace PrintWork.Core.Services
             char rawFirst = clean[0];
             if (rawFirst == '\t' || rawFirst == '\r' || rawFirst == '\n')
             {
-                return "'" + clean;
+                return CutToCell("'" + clean);
             }
 
             string trimmedStart = clean.TrimStart();
@@ -325,11 +325,20 @@ namespace PrintWork.Core.Services
                 char firstNonWs = trimmedStart[0];
                 if (firstNonWs == '=' || firstNonWs == '+' || firstNonWs == '-' || firstNonWs == '@')
                 {
-                    return "'" + clean;
+                    return CutToCell("'" + clean);
                 }
             }
 
-            return clean;
+            return CutToCell(clean);
+        }
+
+        /// <summary>Cuts at Excel's cell limit without splitting a surrogate pair, as the server does.</summary>
+        private static string CutToCell(string text)
+        {
+            const int maxCellUtf16 = 32_767;
+            return text.Length <= maxCellUtf16
+                ? text
+                : text.Substring(0, char.IsHighSurrogate(text[maxCellUtf16 - 1]) ? maxCellUtf16 - 1 : maxCellUtf16);
         }
 
         private static void WriteEntry(ZipArchive zip, string entryName, Action<XmlWriter> writerAction)
