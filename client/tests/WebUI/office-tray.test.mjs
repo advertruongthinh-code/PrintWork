@@ -504,4 +504,27 @@ test("an empty draft has empty fields and no area yet", async () => {
   assert.deepEqual(await app.eval("[...['rpPrinterBtn', 'rpMaterialBtn', 'rpPerformerBtn', 'rpAreaReadout'].map((id) => document.getElementById(id).textContent), document.querySelector('#rpPreviewBox svg').textContent.includes('\u2014')]"), ["", "", "", "0.00 m\u00b2", false]);
   // Told by name: an empty button is still named by its label.
   assert.match(await app.eval("document.getElementById('rpPrinterBtn').getAttribute('aria-labelledby')"), /rpPrinterBtnLbl/);
+  assert.deepEqual(await app.eval("['printer', 'material'].map((k) => document.querySelector('#ordersTbody tr.selected td[data-col-key=' + k + ']').textContent)"), ["", ""]);
+});
+
+const openTrayDraft = async () => {
+  await app.open({ rows: 60 });
+  const draft = (await app.orders()).rows.find((r) => r.status === "draft");
+  await app.click('#ordersTbody tr[data-id="' + draft.id + '"] td[data-col-key="customer"]');
+  await app.until(async () => (await title()).includes(draft.code) && app.eval("Boolean(document.getElementById('rpOpenFileBtn'))"), "its details");
+  return draft;
+};
+
+test("the DS918+ badge of a draft is amber", async () => {
+  await openTrayDraft();
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('.rp-sync-row .badge'), (n) => n.className)"), ["badge badge-draft", "badge badge-sync"]);
+});
+
+test("a draft with its file in the tray opens it", async () => {
+  const draft = await openTrayDraft();
+  assert.equal(await app.eval("document.getElementById('rpOpenFileBtn').disabled"), false);
+  await app.click("#rpOpenFileBtn");
+  await app.click("#rpPreviewBox");
+  await app.until(async () => (await sent("/smb/open")).length === 2, "both ask for the file");
+  assert.deepEqual((await sent("/smb/open")).map((w) => w.body), Array(2).fill({ order_id: draft.id, file_version: 0 }));
 });

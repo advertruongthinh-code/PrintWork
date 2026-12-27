@@ -917,6 +917,9 @@ namespace PrintWork.Core.Tests
             Assert.StartsWith("Reveal ", opened[1]);
             await SendAsync("POST", "smb/open", new { rel_path = "QA/poster-01.tif" }, 204);
             Assert.Equal(@"Open \\10.0.0.10\XuatFile\QA\poster-01.tif", opened[2]);
+            JsonElement draft = await FirstRowAsync("draft");
+            await SendAsync("POST", "smb/open", new { order_id = Id(draft), file_version = 0 }, 204);
+            Assert.StartsWith(@"Open \\10.0.0.10\XuatFile\", opened[3]);
 
             result = SmbOpenResult.FileMissing;
             Assert.Equal("file_missing", (await SendAsync("POST", "smb/open", body, 404)).GetProperty("error_code").GetString());

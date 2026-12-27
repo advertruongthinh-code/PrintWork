@@ -340,7 +340,8 @@ export function initInspector(app) {
   const areaText = () => fmtAreaUnit(positive(draft.width) && positive(draft.height) && positive(draft.qty) ? draft.width * draft.height * draft.qty : 0);
 
   // The server no longer knows an archived order, so its file cannot be opened from here.
-  const canOpen = () => detail.order.file_version >= 1 && !source.load;
+  // A draft has no version yet, but its file in the tray opens; the bridge checks the path.
+  const canOpen = () => Boolean(detail.order.file_rel_path || detail.order.dropzone_rel_path) && !source.load;
   function fileBlock(ro) {
     const ord = detail.order;
     const nas = detail.nas_status || {};
@@ -350,7 +351,7 @@ export function initInspector(app) {
     const atWorkshop = role() === "operator" && (draft.status === "ready" || draft.status === "sync"); // the board's own check
     const ds918 = atWorkshop ? (draft.status === "ready" ? "ready" : "syncing") : ord.published_at ? nas.ds918 : "in_dropzone";
     [["DS923+", "ds923", !ord.path_source_type && draft.status === "draft" ? "awaiting_file" : nas.ds923, t("Kanban_Ds923Ready")], ["DS918+", "ds918", ds918, t("Kanban_Ds918Ready")]].forEach(([name, key, v, there]) => {
-      const b = el("span", "badge " + (v === "ready" ? "badge-done" : v === "syncing" ? "badge-sync" : "badge-draft"));
+      const b = el("span", "badge " + (v === "ready" ? "badge-done" : v === "syncing" || (key === "ds918" && v === "in_dropzone") ? "badge-sync" : "badge-draft"));
       b.appendChild(el("span", "badge-dot"));
       b.appendChild(el("span", null, v === "ready" ? there : name + ": " + nasLabel(key, v)));
       sync.appendChild(b);
