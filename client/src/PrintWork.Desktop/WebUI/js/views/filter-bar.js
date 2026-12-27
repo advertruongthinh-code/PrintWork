@@ -9,7 +9,7 @@ import { openFilterEditor } from "./orders-filter-editor.js";
 import { norm } from "./orders-menus.js";
 
 const ERR_KEYS = ["bad_escape", "bad_operator", "invalid_date", "invalid_number", "invalid_range", "invalid_value", "missing_value", "unclosed_quote", "unknown_field", "unquoted_paren"];
-const valueLabel = (colKey, v) => (colKey === "status" && STATUS_META[v] ? t(STATUS_META[v].key) : colKey === "zone" ? zoneLabel(v) : colKey === "ds923" || colKey === "ds918" ? nasLabel(v) : colKey === "version" && /^\d+$/.test(v) ? "v" + v : v);
+const valueLabel = (colKey, v) => (colKey === "status" && STATUS_META[v] ? t(STATUS_META[v].key) : colKey === "zone" ? zoneLabel(v) : colKey === "ds923" || colKey === "ds918" ? nasLabel(colKey, v) : colKey === "version" && /^\d+$/.test(v) ? "v" + v : v);
 
 const NUMBER_PRESETS = [[">10", () => t("Office_Num_gt10")], [">=15", () => t("Office_Num_ge15")], ["<10", () => t("Office_Num_lt10")], ["<=20", () => t("Office_Num_le20")],
   ["=2", () => t("Office_Num_eq2")], ["10..30", () => t("Office_Num_10to30")], ["*..15", () => t("Office_Num_to15")], ["20..*", () => t("Office_Num_from20")]];
@@ -78,8 +78,8 @@ export function createFilterBar(o) {
   const labels = {
     status: Object.fromEntries(Object.keys(STATUS_META).map((k) => [k, t(STATUS_META[k].key)])),
     zone: Object.fromEntries(Object.keys(ZONE_KEYS).map((k) => [k, zoneLabel(k)])),
-    ds923: Object.fromEntries(Object.keys(NAS_KEYS).map((k) => [k, nasLabel(k)])),
-    ds918: Object.fromEntries(Object.keys(NAS_KEYS).map((k) => [k, nasLabel(k)]))
+    ds923: Object.fromEntries(Object.keys(NAS_KEYS).map((k) => [k, nasLabel("ds923", k)])),
+    ds918: Object.fromEntries(Object.keys(NAS_KEYS).map((k) => [k, nasLabel("ds918", k)]))
   };
   // Every column of the table can be asked for; free text searches the visible ones only.
   const compileOpts = () => ({ todayIso: store.todayIso, actor: store.user, labels, allowedFields: cols.map((c) => c.key), visibleFields: cols.filter((c) => c.visible).map((c) => c.key) });
@@ -221,7 +221,7 @@ export function createFilterBar(o) {
         chip.dataset.tip = t("Office_ChipTextTip");
         chip.appendChild(el("span", null, "\"" + tk.value + "\""));
       } else {
-        if (tk.mod) chip.appendChild(el("span", "gh-fchip-mod mod-" + tk.mod, t(tk.mod === "neg" ? "Office_Exclude" : tk.mod === "no" ? "Office_NoData" : "Office_HasData")));
+        if (tk.mod) chip.appendChild(el("span", "gh-fchip-mod mod-" + tk.mod, t(tk.mod === "neg" ? "Office_Exclude" : tk.mod === "no" ? "Office_None" : "Office_HasData")));
         const colEl = el("span", "gh-fchip-col");
         colEl.appendChild(ico("f-" + tk.colKey, 11));
         colEl.appendChild(el("span", null, o.label(tk.colKey)));
@@ -508,7 +508,7 @@ export function createFilterBar(o) {
       setNotApplied(false);
       closePopover();
       part("SearchClear").classList.toggle("hidden", !tokens.length);
-      wrap.focus({ preventScroll: true });
+      table.focusCell();
     } else if (e.key === "Backspace" && !input.value && tokens.length) {
       e.preventDefault();
       removeToken(tokens.length - 1);

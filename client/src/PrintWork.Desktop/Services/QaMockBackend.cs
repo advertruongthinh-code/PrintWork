@@ -6,7 +6,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
-using PrintWork.Core.ViewModels;
 using PrintWork.Desktop.Resources;
 
 namespace PrintWork.Desktop.Services
@@ -203,7 +202,7 @@ namespace PrintWork.Desktop.Services
                     view.Routes.Add(new RouteView
                     {
                         EndpointId = r.EndpointId,
-                        Label = LoginViewModel.LocalizeEndpointLabel(r.EndpointId, r.Label, DesktopLocalizationProvider.Instance),
+                        Label = CoreBridgeBackend.RouteName(r.EndpointId, r.Label, new Uri(r.Origin)),
                         Origin = r.Origin,
                         Hidden = r.Hidden,
                         Status = status,

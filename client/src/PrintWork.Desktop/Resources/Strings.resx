@@ -42,7 +42,8 @@
   <data name="Role_operator" xml:space="preserve"><value>Nhân viên in</value></data>
 
   <data name="Nas_awaiting_file" xml:space="preserve"><value>Chờ tệp</value></data>
-  <data name="Nas_in_dropzone" xml:space="preserve"><value>Còn ở Dropzone</value></data>
+  <data name="Nas_in_dropzone" xml:space="preserve"><value>Trong khay nhập</value></data>
+  <data name="Nas_not_published" xml:space="preserve"><value>Chưa phát hành</value></data>
   <data name="Nas_syncing" xml:space="preserve"><value>Chờ đồng bộ</value></data>
   <data name="Nas_ready" xml:space="preserve"><value>Sẵn sàng</value></data>
   <data name="Nas_cleaned_or_missing" xml:space="preserve"><value>Đã dọn / Không thấy</value></data>
@@ -1156,6 +1157,12 @@
   <data name="Office_BatchChangePrinterConfirm" xml:space="preserve"><value>Đổi máy in sang "{0}" cho {1} lệnh đã chọn?</value></data>
   <data name="Office_BatchClearTip" xml:space="preserve"><value>Bỏ chọn ({0} lệnh)</value></data>
   <data name="Office_BatchDeleteDrafts" xml:space="preserve"><value>Xóa nháp</value></data>
+  <data name="Office_BatchDoneCancel" xml:space="preserve"><value>Đã hủy {0} lệnh</value></data>
+  <data name="Office_BatchDoneDeleteDrafts" xml:space="preserve"><value>Đã xóa {0} lệnh nháp</value></data>
+  <data name="Office_BatchDonePerformer" xml:space="preserve"><value>Đã giao cho {0}</value></data>
+  <data name="Office_BatchDonePrinter" xml:space="preserve"><value>Đã đổi máy in hàng loạt</value></data>
+  <data name="Office_BatchDonePublish" xml:space="preserve"><value>Đã phát hành {0} lệnh</value></data>
+  <data name="Office_BatchDoneReopen" xml:space="preserve"><value>Đã mở lại {0} lệnh</value></data>
   <data name="Office_BatchPerformer" xml:space="preserve"><value>Giao thợ in</value></data>
   <data name="Office_BatchPerformerConfirm" xml:space="preserve"><value>Giao thợ in "{0}" cho {1} lệnh?</value></data>
   <data name="Office_BatchPerformerPublishedConfirm" xml:space="preserve"><value>Giao thợ in "{0}" cho {1} lệnh (gồm lệnh đã phát hành)?</value></data>
@@ -1307,6 +1314,7 @@
   <data name="Rep_SnapEmpty" xml:space="preserve">
     <value>Không có bản chốt phù hợp.</value>
   </data>
+  <data name="Rep_SnapNone" xml:space="preserve"><value>Chưa có bản chốt nào.</value></data>
   <data name="Rep_PrevMonth" xml:space="preserve">
     <value>Tháng trước</value>
   </data>
@@ -1314,7 +1322,7 @@
     <value>Tháng sau</value>
   </data>
   <data name="Rep_FinalizeDone" xml:space="preserve">
-    <value>Đã chốt báo cáo tháng {0} (Rev {1}).</value>
+    <value>Đã chốt báo cáo tháng {0} (Rev {1})</value>
   </data>
   <data name="Rep_FinalizeNotWritten" xml:space="preserve"><value>Tháng {0} chưa có bản chốt mới sau lần mất kết nối. Có thể chốt lại.</value></data>
   <data name="Rep_FilterNotApplied" xml:space="preserve"><value>Bộ lọc này chưa áp dụng, bảng vẫn theo điều kiện trước. Xuất số liệu hiện hành tạm khóa.</value></data>
@@ -1392,33 +1400,33 @@
     <value>+ Thêm gia công...</value>
   </data>
   <data name="Admin_PrinterRequired" xml:space="preserve">
-    <value>Nhập đầy đủ Mã máy và Tên máy in.</value>
+    <value>Nhập đầy đủ Mã máy và Tên máy in</value>
   </data>
   <data name="Admin_PrinterWidthInvalid" xml:space="preserve">
     <value>Khổ tối đa phải là số nguyên từ 100 đến 100000 mm.</value>
   </data>
   <data name="Admin_PrinterAdded" xml:space="preserve">
-    <value>Đã thêm máy in {0}.</value>
+    <value>Đã thêm máy in {0}</value>
   </data>
   <data name="Admin_PrinterUpdated" xml:space="preserve">
-    <value>Đã cập nhật máy in {0}.</value>
+    <value>Đã cập nhật máy in {0}</value>
   </data>
   <data name="Admin_PostProcessAdded" xml:space="preserve">
-    <value>Đã thêm gia công {0}.</value>
+    <value>Đã thêm gia công {0}</value>
   </data>
   <data name="Admin_PostProcessUpdated" xml:space="preserve">
-    <value>Đã cập nhật gia công {0}.</value>
+    <value>Đã cập nhật gia công {0}</value>
   </data>
   <data name="Admin_MaterialAdded" xml:space="preserve">
-    <value>Đã tạo vật liệu {0}.</value>
+    <value>Đã tạo vật liệu {0}</value>
   </data>
   <data name="Admin_MaterialUpdated" xml:space="preserve">
-    <value>Đã cập nhật vật liệu {0}.</value>
+    <value>Đã cập nhật vật liệu {0}</value>
   </data>
-  <data name="Admin_MaterialRestored" xml:space="preserve"><value>Đã khôi phục {0}.</value></data>
-  <data name="Admin_MaterialRetired" xml:space="preserve"><value>Đã ngừng dùng {0}.</value></data>
+  <data name="Admin_MaterialRestored" xml:space="preserve"><value>Đã khôi phục {0}</value></data>
+  <data name="Admin_MaterialRetired" xml:space="preserve"><value>Đã ngừng dùng {0}</value></data>
   <data name="Admin_MatrixSaved" xml:space="preserve">
-    <value>Đã lưu vật liệu tương thích cho {0}.</value>
+    <value>Đã lưu vật liệu tương thích cho {0}</value>
   </data>
   <data name="Admin_BatchDone" xml:space="preserve">
     <value>Đã xử lý {0} mục danh mục.</value>
@@ -1469,7 +1477,7 @@
     <value>Tài khoản</value>
   </data>
   <data name="Admin_SessionCannotRevokeSelf" xml:space="preserve">
-    <value>Không thể thu hồi phiên hiện tại.</value>
+    <value>Không thể thu hồi phiên hiện tại</value>
   </data>
   <data name="Admin_SessionRevokeConfirmOne" xml:space="preserve">
     <value>Thu hồi phiên đăng nhập của {0} ({1})? Máy này sẽ phải đăng nhập lại ngay.</value>
@@ -1481,9 +1489,9 @@
     <value>Thu hồi toàn bộ phiên đăng nhập đang hoạt động, gồm cả phiên của bạn? Mọi máy trạm và máy này sẽ phải đăng nhập lại ngay.</value>
   </data>
   <data name="Admin_SessionRevokedCount" xml:space="preserve">
-    <value>Đã thu hồi {0} phiên đăng nhập.</value>
+    <value>Đã thu hồi {0} phiên đăng nhập</value>
   </data>
-  <data name="Admin_SessionRevokedOne" xml:space="preserve"><value>Đã thu hồi phiên {0}.</value></data>
+  <data name="Admin_SessionRevokedOne" xml:space="preserve"><value>Đã thu hồi phiên {0}</value></data>
   <data name="Admin_SessionsByZone" xml:space="preserve">
     <value>Phiên hoạt động: Văn phòng {0} · Xưởng {1} · Internet {2}</value>
   </data>
@@ -1521,7 +1529,7 @@
   <data name="Admin_AdDiscard" xml:space="preserve">
     <value>Hoàn tác</value>
   </data>
-  <data name="Admin_AdDiscarded" xml:space="preserve"><value>Đã hoàn tác thay đổi ánh xạ AD.</value></data>
+  <data name="Admin_AdDiscarded" xml:space="preserve"><value>Đã hoàn tác thay đổi ánh xạ AD</value></data>
   <data name="Admin_AdSave" xml:space="preserve">
     <value>Lưu ánh xạ AD</value>
   </data>
@@ -1530,10 +1538,10 @@
     <value>Đã lưu tên hiển thị ánh xạ AD (không cần đăng nhập lại).</value>
   </data>
   <data name="Admin_AdNeedManager" xml:space="preserve">
-    <value>Phải giữ ít nhất 1 Quản lý sản xuất trong ánh xạ AD.</value>
+    <value>Phải giữ ít nhất 1 Quản lý sản xuất trong ánh xạ AD</value>
   </data>
   <data name="Admin_AdInvalidSid" xml:space="preserve">
-    <value>SID không đúng định dạng (ví dụ: S-1-5-21-...).</value>
+    <value>SID không đúng định dạng (ví dụ: S-1-5-21-...)</value>
   </data>
   <data name="Admin_AdDuplicateSid" xml:space="preserve">
     <value>SID này đã tồn tại trong bảng ánh xạ.</value>
@@ -1564,10 +1572,10 @@
     <value>Phiên đăng nhập hiện tại đã quá 15 phút; máy chủ có thể từ chối lưu ánh xạ và yêu cầu đăng nhập lại.</value>
   </data>
   <data name="Admin_AdRemovedRows" xml:space="preserve">
-    <value>Đã xóa {0} dòng ánh xạ (bấm Lưu ánh xạ AD để áp dụng).</value>
+    <value>Đã xóa {0} dòng ánh xạ (bấm Lưu ánh xạ AD để áp dụng)</value>
   </data>
   <data name="Admin_AdAddedRow" xml:space="preserve">
-    <value>Đã thêm ánh xạ {0} (bấm Lưu ánh xạ AD để áp dụng).</value>
+    <value>Đã thêm ánh xạ {0} (bấm Lưu ánh xạ AD để áp dụng)</value>
   </data>
   <data name="Admin_AdEmpty" xml:space="preserve">
     <value>Chưa có mục ánh xạ AD nào.</value>
@@ -1620,10 +1628,10 @@
   <data name="Arch_Apply" xml:space="preserve"><value>Áp dụng</value></data>
   <data name="Arch_FromMonth" xml:space="preserve"><value>Từ tháng</value></data>
   <data name="Arch_MonthsFormat" xml:space="preserve"><value>{0} tháng</value></data>
-  <data name="Arch_Overlap" xml:space="preserve"><value>Khoảng tháng bị chồng lấn với gói đã đóng ({0}).</value></data>
+  <data name="Arch_Overlap" xml:space="preserve"><value>Khoảng tháng bị chồng lấn với gói đã đóng ({0})</value></data>
   <data name="Arch_Pack" xml:space="preserve"><value>Đóng gói (ZIP)</value></data>
   <data name="Arch_PackConfirm" xml:space="preserve"><value>Đóng gói dữ liệu {0} thành ZIP (archive.sqlite + manifest.json + kiểm SHA-256) trước khi dọn khỏi DB chính?</value></data>
-  <data name="Arch_PackDone" xml:space="preserve"><value>Đã đóng gói và kiểm SHA-256 thành công.</value></data>
+  <data name="Arch_PackDone" xml:space="preserve"><value>Đã đóng gói và kiểm SHA-256 thành công</value></data>
   <data name="Arch_Packed" xml:space="preserve"><value>Đã đóng</value></data>
   <data name="Arch_QuarterFormat" xml:space="preserve"><value>Quý {0}/{1}</value></data>
   <data name="Arch_Range2Months" xml:space="preserve"><value>2 tháng gần nhất</value></data>

@@ -8,6 +8,16 @@ import { closePopover, showToast, requestConfirm, askText, popItem, popTitle, po
 import { openMenu, announce } from "../core/popover-menu.js";
 import { activePrinters, printerLabel, performerOptions, openPicker } from "./orders-menus.js";
 
+// What the toast says when nothing failed (mockup). The others keep their label and the counts.
+const DONE_TEXT = {
+  publish: (n) => t("Office_BatchDonePublish", n),
+  complete: (n) => t("Kanban_CompletedToast", n),
+  reopen: (n) => t("Office_BatchDoneReopen", n),
+  cancel: (n) => t("Office_BatchDoneCancel", n),
+  "delete-drafts": (n) => t("Office_BatchDoneDeleteDrafts", n),
+  "patch-fields": (_n, fields) => t("Office_BatchDonePerformer", fields.performer_display_name),
+  "change-printer": () => t("Office_BatchDonePrinter")
+};
 const MAX_ITEMS = 50; // MAX_ORDER_BATCH_ITEMS of the server; Core splits only the duplicate route itself
 
 // One shape for the three replies: Map(id -> {state: "ok" | "failed" | "pending", code}).
@@ -44,7 +54,7 @@ export function showOutcome(label, summary, lines, o) {
     { role: "dialog", label: title, alignRight: true, minWidth: 340, markAnchor: false, returnTo: o.returnTo, focus: moved ? false : undefined });
 }
 
-// ctx: {bar, table, wrap, reload(), isManager(), locked()}, and for a view with its own rows: rows() (default store.rows),
+// ctx: {bar, table, wrap, reload(), isManager(), locked()}, for duplicateOne() showNew(rows), and for a view with its own rows: rows() (default store.rows),
 // anchor (node the result list opens at, default the Orders bottom bar), left (node that turns compact beside the bar, default none)
 export function createBatchBar(ctx) {
   const { bar, table } = ctx;
@@ -72,6 +82,9 @@ export function createBatchBar(ctx) {
     if (!res.ok) { showToast(errorText(res)); return; }
     const { state, code } = readOutcome([order], res.data).get(order.id);
     showToast(state === "ok" ? t("Office_ActionDone", t("Batch_Duplicate"), order.code) : order.code + ": " + (state === "failed" ? codeText(code) : t("Office_DupWaiting")));
+    if (state !== "ok") return;
+    const copy = await call("GET", API.order(res.data.succeeded[0].id)); // the batch answers with ids only
+    if (copy.ok) ctx.showNew([copy.data.row]);
   }
 
   async function run(action, label, picked, o) {
@@ -87,7 +100,8 @@ export function createBatchBar(ctx) {
     if (action === "soft-delete") all.filter((r) => r.status === "draft").forEach((r) => outcome.set(r.id, { state: "failed", text: t("Office_DeleteDraftHeld") }));
     const skipped = outcome.size;
     const list = all.filter((r) => !outcome.has(r.id));
-    if (!list.length) { report(label, all, outcome, null, from); return; }
+    const done = DONE_TEXT[action] && DONE_TEXT[action](all.length, o.fields);
+    if (!list.length) { report(label, all, outcome, null, from, done); return; }
     const uncancelled = action === "soft-delete" ? list.filter((r) => r.status !== "cancelled").length : 0;
     const needsReason = Boolean(o.group) && !ctx.isManager() && (action === "soft-delete" || list.some(published));
     let reason = { reason_code: null, reason_text: null };
@@ -115,15 +129,15 @@ export function createBatchBar(ctx) {
     if (action === "duplicate") syncDuplicates();
     busy = false;
     table.select(table.selected.filter((id) => !outcome.has(id) || outcome.get(id).state !== "ok")); // the user may have picked others meanwhile
-    report(label, all, outcome, stopText, from);
+    report(label, all, outcome, stopText, from, done);
     ctx.reload();
   }
 
-  function report(label, list, outcome, stopText, from) {
+  function report(label, list, outcome, stopText, from, done) {
     const of = (state) => list.filter((r) => outcome.get(r.id).state === state);
     const [ok, failed, pending] = [of("ok"), of("failed"), of("pending")];
     const summary = t("Msg_BatchSummaryFormat", ok.length, failed.length);
-    if (!failed.length && !pending.length) { showToast(label + ". " + summary); return; }
+    if (!failed.length && !pending.length) { showToast(done || label + ". " + summary); return; }
     const lines = [];
     const line = (r, cls, text) => lines.push({ code: r.code, state: outcome.get(r.id).state, cls, text });
     failed.forEach((r) => { const x = outcome.get(r.id); line(r, "pw-danger", x.text || codeText(x.code)); });

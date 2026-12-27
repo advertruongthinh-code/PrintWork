@@ -200,14 +200,30 @@ namespace PrintWork.Desktop.Services
         internal void AcceptDrops(Form form)
         {
             form.AllowDrop = true;
-            form.DragEnter += (_, e) => e.Effect = _main && e.Data?.GetDataPresent(DataFormats.FileDrop) == true ? DragDropEffects.Copy : DragDropEffects.None;
+            form.DragEnter += (_, e) =>
+            {
+                bool files = _main && e.Data?.GetDataPresent(DataFormats.FileDrop) == true;
+                e.Effect = files ? DragDropEffects.Copy : DragDropEffects.None;
+                TellDrag(files);
+            };
+            form.DragLeave += (_, _) => TellDrag(false); // Esc too
             form.DragDrop += (_, e) =>
             {
+                TellDrag(false);
                 if (_main && e.Data?.GetData(DataFormats.FileDrop) is string[] files && files.Length != 0)
                 {
                     FilesDropped?.Invoke(files);
                 }
             };
+        }
+
+        /// <summary>The page marks the tray while files are held over the window.</summary>
+        private void TellDrag(bool over)
+        {
+            if (_main)
+            {
+                _host.Broadcast("local.tray_drag", new Dictionary<string, bool> { ["over"] = over });
+            }
         }
 
         private void ApplyLayout(Form form)

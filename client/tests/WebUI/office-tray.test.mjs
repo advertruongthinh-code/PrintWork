@@ -249,6 +249,17 @@ test("a file another account puts in the shared tray is drawn, not picked; a dro
   assert.equal(await toast(), await app.eval("import('/js/core/store.js').then((m) => m.t('Office_FilesReceived', 1))"));
 });
 
+test("the tray and its button turn blue while files are held over the window", async () => {
+  await openTray();
+  const blue = () => app.eval("['toggleDropzoneBtn', 'dropzoneDrawer'].map((id) => { const n = document.getElementById(id); return [n.classList.contains('dz-drop-hover'), getComputedStyle(n).boxShadow.includes('0.24')]; })");
+  const is = (on) => app.until(async () => (await blue()).flat().every((x) => x === on), on ? "blue" : "plain");
+  await is(false);
+  await app.control({ event: "local.tray_drag", data: { over: true } });
+  await is(true);
+  await app.control({ event: "local.tray_drag", data: { over: false } }); // left, dropped or Esc
+  await is(false);
+});
+
 test("a box drawn over the tray redraws it only when the pick changes", async () => {
   await openTray();
   await fill(6);
@@ -375,7 +386,10 @@ test("a draft without a file is duplicated and deleted like any other", async ()
   await app.click('#rpFooter [data-act="duplicate"]');
   await app.until(asked, "question");
   await app.click("#pwConfirmCard .btn-primary");
-  await app.until(async () => (await app.orders()).rows.length === 62, "copy");
+  const copy = await app.until(async () => { const r = (await app.orders()).rows; return r.length === 62 && r.reduce((a, b) => (a.id > b.id ? a : b)); }, "copy");
+  await app.until(async () => (await title()).includes(copy.code), "the copy is selected"); // like every new draft
+  await app.click('#ordersTbody tr[data-id="' + draft.id + '"]');
+  await app.until(() => app.eval("document.getElementById('rpHeaderTitle').textContent.includes('" + draft.code + "') && Boolean(document.querySelector('#rpFooter [data-act=\"delete\"]'))"), "the first one again");
   await app.click('#rpFooter [data-act="delete"]');
   await app.until(asked, "question");
   await app.click("#pwConfirmCard .btn-danger");
@@ -431,25 +445,63 @@ test("a draft without a file waits for one, in the table, the filter and the det
   assert.equal(await app.eval("document.getElementById('ordersFilterBox').dataset.resultCount"), "1");
 });
 
-test("a draft whose row comes with a later load is picked then, unless another order was opened meanwhile", async () => {
-  const late = async (between) => {
-    await emptyDraft();
-    await app.control({ faults: { silent: true, stale: 1 } });
-    await app.click("#newOrderBtn");
-    await app.until(async () => (await created()).length === 1, "created");
-    await app.until(async () => (await title()).includes("PW-2026-000061"), "its details");
-    if (between) await between();
-    const had = await app.eval("document.querySelectorAll('#ordersTbody tr.selected').length");
-    await app.control({ event: "local.refresh", data: { scope: "orders", generation: 900 } });
-    await app.until(() => app.eval("import('/js/core/store.js').then((m) => m.store.rows.length === 61)"), "its row");
-    await new Promise((r) => setTimeout(r, 200));
-    return [had, await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr.selected .cell-code'), (n) => n.textContent)")];
-  };
-  assert.deepEqual(await late(), [0, ["PW-2026-000061"]]);
-  let other;
-  const [had, picked] = await late(async () => {
-    await app.click("#ordersTbody tr[data-row-idx='3']");
-    other = await app.eval("document.querySelector('#ordersTbody tr.selected .cell-code').textContent");
-  });
-  assert.deepEqual([had, picked], [1, [other]]);
+const pickedCodes = () => app.eval("Array.from(document.querySelectorAll('#ordersTbody tr.selected .cell-code'), (n) => n.textContent)");
+const codesShown = () => app.eval("import('/js/core/store.js').then((m) => m.store.rows.map((r) => r.code))");
+// A load; stale: answered from before the newest order, as Core does right after a create.
+const load = async (stale) => {
+  const n = await app.eval("import('/js/core/store.js').then((m) => (window.seenLoad = m.store.lastLoad, m.store.generation))");
+  await app.control({ faults: { silent: true, stale: stale ? 1 : 0 }, event: "local.refresh", data: { scope: "orders", generation: 900 + n } });
+  await app.until(() => app.eval("import('/js/core/store.js').then((m) => m.store.lastLoad !== window.seenLoad)"), "loaded");
+};
+
+test("a new draft has its selected row at once, through a load from before it, and only once after", async () => {
+  await emptyDraft();
+  await app.control({ faults: { silent: true } }); // no event and so no load: the row comes from the answer alone
+  await app.click("#newOrderBtn");
+  await app.until(async () => (await pickedCodes()).join() === "PW-2026-000061", "its row");
+  await app.until(async () => (await title()).includes("PW-2026-000061"), "its details");
+  for (const stale of [true, false]) {
+    await load(stale);
+    assert.deepEqual([(await codesShown()).filter((c) => c === "PW-2026-000061").length, (await codesShown()).length, await pickedCodes()], [1, 61, ["PW-2026-000061"]]);
+  }
+  // Once Core knows the draft, a load without it means it is gone.
+  await load(true);
+  assert.equal((await codesShown()).length, 60);
+});
+
+test("drafts of files and the copy of an order have their rows at once too; another choice of the user stays", async () => {
+  await openTray();
+  await fill(2);
+  await all();
+  await app.control({ faults: { silent: true } });
+  await app.click("#newOrderBtn");
+  await app.until(async () => (await pickedCodes()).sort().join() === "PW-2026-000061,PW-2026-000062", "both rows");
+  await app.click("#ordersTbody tr[data-row-idx='4']");
+  const [other] = await pickedCodes();
+  await load(true);
+  assert.deepEqual([await pickedCodes(), (await codesShown()).length], [[other], 62]);
+  await app.until(async () => (await title()).includes(other), "the order to copy");
+  await app.click('#rpFooter [data-act="duplicate"]');
+  await app.until(asked, "question");
+  await app.click("#pwConfirmCard .btn-primary");
+  await app.until(async () => (await pickedCodes()).join() === "PW-2026-000063", "the copy");
+  await app.until(async () => (await title()).includes("PW-2026-000063"), "its details");
+});
+
+test("a new draft outside the period opens in the panel and stays out of the table", async () => {
+  await emptyDraft();
+  await app.control({ faults: { silent: true } });
+  await app.eval("import('/js/core/store.js').then((m) => m.loadOrders('custom', { from: '2026-01-01', through: '2026-01-02' })).then(() => true)");
+  await app.click("#newOrderBtn");
+  await app.until(async () => (await title()).includes("PW-2026-000061"), "its details");
+  assert.deepEqual([await codesShown(), await pickedCodes()], [[], []]);
+});
+
+test("an empty draft has empty fields and no area yet", async () => {
+  await emptyDraft();
+  await app.click("#newOrderBtn");
+  await app.until(async () => (await title()).includes("PW-2026-000061") && app.eval("Boolean(document.getElementById('rpPrinterBtn'))"), "its details");
+  assert.deepEqual(await app.eval("[...['rpPrinterBtn', 'rpMaterialBtn', 'rpPerformerBtn', 'rpAreaReadout'].map((id) => document.getElementById(id).textContent), document.querySelector('#rpPreviewBox svg').textContent.includes('\u2014')]"), ["", "", "", "0.00 m\u00b2", false]);
+  // Told by name: an empty button is still named by its label.
+  assert.match(await app.eval("document.getElementById('rpPrinterBtn').getAttribute('aria-labelledby')"), /rpPrinterBtnLbl/);
 });

@@ -31,7 +31,7 @@ export const API = {
   //   complete -> {results: [{id, status: queued|completed|conflict|rejected, error_code, current_revision}]}
   batch: (action) => "/local/api/orders/batch/" + action,
   orderCreate: "/local/api/orders", // POST {received_date, any other draft field, file_rel_path?} -> same as GET of one order; no path: a draft without a file
-  batchDraft: "/local/api/orders/batch-draft", // POST {dropzone_rel_paths, common} -> {items}, one draft per file
+  batchDraft: "/local/api/orders/batch-draft", // POST {dropzone_rel_paths, common} -> {items}, one draft per file, each with its row
   duplicatesPending: "/local/api/orders/batch/duplicate/pending", // GET -> {batches: [{batch_op_id, status: pending|uncertain, created_at_ms, source_order_ids, last_error}]}
   duplicatesAcknowledge: "/local/api/orders/batch/duplicate/acknowledge", // POST {batch_op_id} -> {batches}
   catalogs: "/local/api/catalogs", // GET -> {printers, materials, post_processes, printer_materials}
@@ -217,7 +217,8 @@ export const STATUS_META = {
 };
 export const ZONE_KEYS = { office_lan: "Zone_office_lan", workshop_lan: "Zone_workshop_lan", external_internet: "Zone_external_internet" };
 export const NAS_KEYS = { awaiting_file: "Nas_awaiting_file", in_dropzone: "Nas_in_dropzone", syncing: "Nas_syncing", ready: "Nas_ready", cleaned_or_missing: "Nas_cleaned_or_missing", probe_unavailable: "Nas_probe_unavailable" };
-export const nasLabel = (v) => (v && NAS_KEYS[v] ? t(NAS_KEYS[v]) : v || "\u2014");
+// On DS918+ in_dropzone stands for "never released", the state of every draft.
+export const nasLabel = (colKey, v) => (colKey === "ds918" && v === "in_dropzone" ? t("Nas_not_published") : v && NAS_KEYS[v] ? t(NAS_KEYS[v]) : v || "\u2014");
 export const zoneLabel = (v) => (v && ZONE_KEYS[v] ? t(ZONE_KEYS[v]) : v || "\u2014");
 export function badge(status) {
   const m = STATUS_META[status] || STATUS_META.draft;
@@ -306,7 +307,8 @@ async function loadRows(path) {
     return res;
   }
   const rows = Array.isArray(res.data.rows) ? res.data.rows : [];
-  store.rows = rows;
+  ahead = ahead.filter((r) => !rows.some((x) => x.id === r.id));
+  store.rows = ahead.filter(inScope).concat(rows);
   store.lastLoad = res.data;
   store.snapshotGeneration = typeof res.data.generation === "number" ? res.data.generation : null;
   store.loadId = res.data.load_id || null;
@@ -317,8 +319,21 @@ async function loadRows(path) {
   return res;
 }
 
-// Both leave the export locked until Core announces the snapshot that has the change.
+// Drafts this page just made: Core reads them a moment later, and a load answered before that must not take them away again.
+let ahead = [];
+store.on("reconnected", () => { ahead = []; }); // one deleted meanwhile was not told
+const inScope = (r) => { const b = scopeBounds(lastScope.scope, store.todayIso, lastScope.custom); return !b || (r.received_sort >= b[0] && r.received_sort <= b[1]); };
+// All three leave the export locked until Core announces the snapshot that has the change.
+export function addRows(rows) {
+  const made = rows.filter((r) => !store.rows.some((x) => x.id === r.id));
+  if (!made.length) return;
+  ahead = made.concat(ahead);
+  store.rows = made.filter(inScope).concat(store.rows);
+  store.loadId = null;
+  store.emit("rows");
+}
 export function removeRows(ids) {
+  ahead = ahead.filter((r) => ids.indexOf(r.id) < 0);
   const left = store.rows.filter((r) => ids.indexOf(r.id) < 0);
   if (left.length === store.rows.length) return;
   store.rows = left;
@@ -329,7 +344,9 @@ export function removeRows(ids) {
 function applyRow(row) {
   const old = store.rows.find((r) => r.id === row.id);
   if (!old || old.revision >= row.revision) return;
-  store.rows = store.rows.map((r) => (r === old ? row : r));
+  const swap = (r) => (r === old ? row : r);
+  store.rows = store.rows.map(swap);
+  ahead = ahead.map(swap);
   store.loadId = null;
   store.emit("rows");
 }

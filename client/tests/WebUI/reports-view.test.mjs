@@ -605,6 +605,66 @@ test("a layout reset puts the fitted widths back, also while another view is ope
   assert.deepEqual(await widths(), was);
 });
 
+const heading = () => app.eval("document.getElementById('rpHeaderTitle').textContent");
+const panelText = () => app.eval("document.getElementById('rpContent').textContent");
+const EMPTY = "Ch\u1ecdn m\u1ed9t l\u1ec7nh \u0111\u1ec3 xem chi ti\u1ebft.";
+test("the detail panel shows only orders picked in the report, and the other screens never those", async () => {
+  await app.open({ actor: "mgr-1", rows: 40 });
+  await app.click("#ordersTbody tr[data-row-idx='2'] td[data-col-key='customer']");
+  const order = await app.eval("document.querySelector('#ordersTbody tr.selected .cell-code').textContent");
+  await app.until(async () => (await heading()).includes(order), "an order");
+  await app.click('#mainNav .sb-sub-btn[data-tab="reports"]');
+  await app.until(() => app.eval("document.querySelectorAll('#repItemsTbody tr[data-row-idx]').length > 0"), "report");
+  assert.equal(await panelText(), EMPTY);
+  await app.click("#repItemsTbody tr[data-row-idx='0']");
+  const code = await app.eval("document.querySelector('#repItemsTbody tr.selected .cell-code').textContent");
+  await app.until(async () => (await heading()).includes(code), "the report row");
+  await app.click('#mainNav [data-tab="calendar"]');
+  await app.until(async () => !(await heading()).includes(code), "not in the calendar");
+  await app.click('#mainNav [data-tab="orders"]');
+  await app.until(async () => (await heading()).includes(order), "the order of the table");
+  await app.click('#mainNav .sb-sub-btn[data-tab="reports"]');
+  await app.until(async () => (await heading()).includes(code), "the report row again");
+  // Nothing selected in Orders: the report row does not follow there either.
+  await app.click('#mainNav [data-tab="orders"]');
+  await app.until(async () => (await heading()).includes(order), "back");
+  await app.key("Escape");
+  await app.click('#mainNav .sb-sub-btn[data-tab="reports"]');
+  await app.until(async () => (await heading()).includes(code), "the report row once more");
+  await app.click('#mainNav [data-tab="orders"]');
+  await app.until(async () => (await panelText()) === EMPTY, "empty in Orders");
+});
+
+test("Reports asks before it drops unsaved input of an order; refused, the input is still there", async () => {
+  const edited = "Kh\u00e1ch s\u1eeda d\u1edf";
+  await app.open({ actor: "mgr-1", rows: 40 });
+  await app.click("#ordersTbody tr[data-id='" + (await app.orders()).rows.find((r) => r.status === "draft").id + "'] td[data-col-key='customer']");
+  await app.until(() => app.eval("Boolean(document.getElementById('rpCustInput'))"), "editable");
+  await app.eval("(document.getElementById('rpCustInput').select(), true)");
+  await app.type(edited);
+  const question = () => app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "question");
+  await app.click('#mainNav .sb-sub-btn[data-tab="reports"]');
+  await question();
+  await app.key("Escape");
+  await app.click('#mainNav [data-tab="orders"]');
+  await app.until(() => app.eval("document.getElementById('rpCustInput') && document.getElementById('rpCustInput').value === '" + edited + "'"), "kept");
+  await app.click('#mainNav .sb-sub-btn[data-tab="reports"]');
+  await question();
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => (await panelText()) === EMPTY, "dropped");
+});
+
+test("the whole reconciliation fits its box at 1366 x 768, and a month never closed says so", async () => {
+  await openReports();
+  await app.page.send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
+  try {
+    for (let i = 0; i < 3; i++) await app.click("#repPrevBtn");
+    await app.until(async () => (await kpi("kpiReconcile")) === "Ch\u01b0a ch\u1ed1t \u00b7 ch\u01b0a \u0111\u1ed1i so\u00e1t", "not closed");
+    assert.equal(await app.eval("Array.from(document.querySelectorAll('#repKpiStrip .kpi-val')).every((n) => n.scrollWidth <= n.clientWidth)"), true);
+    assert.equal(await app.eval("document.querySelector('#repSnapTbody .pw-empty-cell').textContent"), "Ch\u01b0a c\u00f3 b\u1ea3n ch\u1ed1t n\u00e0o.");
+  } finally { await app.page.send("Emulation.clearDeviceMetricsOverride"); }
+});
+
 test("in a narrow window the detail button of Reports opens the panel over the table", async () => {
   await openReports();
   await app.page.send("Emulation.setDeviceMetricsOverride", { width: 860, height: 700, deviceScaleFactor: 1, mobile: false });

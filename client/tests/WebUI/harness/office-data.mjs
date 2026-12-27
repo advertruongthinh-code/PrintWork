@@ -58,7 +58,7 @@ export function projectOrder(o, includeZone) {
     finishes: Array.isArray(o.post_process_names) ? o.post_process_names.slice() : [],
     assignee: blank(o.assignee_display_name) || blank(o.assignee_username),
     ds923: o.status === "pending" && !o.published_at && o.path_source_type === null ? "awaiting_file" : o.ds923_status || "",
-    ds918: o.ds918_status || "",
+    ds918: o.published_at ? o.ds918_status || "" : "in_dropzone",
     note: blank(o.note),
     delivery: o.delivery_summary ? o.delivery_summary.aggregate_state : null,
     delivery_summary: o.delivery_summary || null,

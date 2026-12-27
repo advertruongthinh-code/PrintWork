@@ -109,6 +109,7 @@ const DAY = 86400000;
 function resetOffice(dataset, actorId, theme, url) {
   updating = {};
   const actor = fixture.actors.find((a) => a.id === actorId) || fixture.actors[1];
+  streams.clear(); // those of the page before
   office = {
     dataset,
     actor,
@@ -310,7 +311,7 @@ async function officeApi(req, res, path, url) {
     if (office.faults.draft) await new Promise((r) => setTimeout(r, office.faults.draft.delay_ms));
     const o = newDraft({ received_date: body.received_date || null, path_source_type: null });
     announce([o.id], "draft", true);
-    return send(res, 201, detailFor(o));
+    return send(res, 201, reply(o));
   }
   if (path === "/local/api/orders/batch-draft") {
     const body = await readBody(req);
@@ -320,7 +321,7 @@ async function officeApi(req, res, path, url) {
     const items = body.dropzone_rel_paths.map((rel) => {
       const o = newDraft({ received_date: body.common.received_date || null, dropzone_rel_path: rel });
       Object.assign(office.dropzone.find((f) => f.rel_path === rel) || {}, { state: "attached", attached_order_code: o.order_code });
-      return detailFor(o);
+      return reply(o);
     });
     announce(items.map((d) => d.order.id), "draft", true);
     return send(res, 201, { items });
@@ -563,7 +564,7 @@ const server = http.createServer(async (req, res) => {
     if (c.drop_streams) streams.forEach((s) => s.destroy());
     if (office.admin) office.admin.control(c);
     if (c.event) push(c.event, c.data);
-    return send(res, 200, { writes: office.writes, loads: office.loads });
+    return send(res, 200, { writes: office.writes, loads: office.loads, streams: streams.size });
   }
   // img requests: the identity is in the query. A 1x1 PNG stands for the server's image.
   const image = /^\/local\/api\/orders\/(\d+)\/thumbnail$/.exec(path);

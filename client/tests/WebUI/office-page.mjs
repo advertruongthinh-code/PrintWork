@@ -50,6 +50,7 @@ export async function openOffice() {
       errors.length = 0;
       await page.navigate(base + "/office/office2000-op-1/?" + new URLSearchParams(Object.assign({ theme: "light" }, q)));
       await app.until(() => app.eval("document.documentElement.dataset.pwBooted === '1' && Boolean(document.querySelector('.k-card'))"), "board");
+      await app.until(async () => (await app.control({})).streams, "event stream"); // an event pushed before it opens is lost
     },
     // The box of a selector, or of a JS expression when asExpression is set.
     center: (selector, asExpression) => app.until(() => page.eval("(() => { const n = " + (asExpression ? selector : "document.querySelector(" + JSON.stringify(selector) + ")") +

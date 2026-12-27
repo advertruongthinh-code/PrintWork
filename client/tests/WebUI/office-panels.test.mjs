@@ -115,7 +115,7 @@ test("A material the new printer cannot take is emptied and marked, and nothing 
   await pickOption("rpPrinterBtn", "Roland VG3");
   assert.deepEqual(await material(), ["Backlit", "false", ""]);
   await pickOption("rpPrinterBtn", "Taimes T5");
-  assert.deepEqual(await material(), ["\u2014", "true", UNFIT]);
+  assert.deepEqual(await material(), ["", "true", UNFIT]);
   await clickSelector(page, "#rpSaveBtn");
   assert.equal(await page.eval("document.activeElement.id"), "rpMaterialBtn");
   assert.equal((await writes()).length, 0);
@@ -132,11 +132,11 @@ test("A draft whose material was emptied is saved without it", async () => {
   await boot();
   await openRowWith("draft", { printer_name: "Mimaki JV100", material_name: "Backlit", received_date: "2026-12-16", expected_delivery_at: null });
   await pickOption("rpPrinterBtn", "Taimes T5");
-  assert.deepEqual(await material(), ["\u2014", "false", ""]); // no error: it can be saved
+  assert.deepEqual(await material(), ["", "false", ""]); // no error: it can be saved
   await clickSelector(page, "#rpSaveBtn");
   await saved();
   assert.deepEqual((await writes()).map((x) => [x.method, x.body.printer_id, x.body.material_id]), [["PATCH", 1, null]]);
-  assert.deepEqual(await material(), ["\u2014", "false", ""]);
+  assert.deepEqual(await material(), ["", "false", ""]);
 });
 
 test("On an older server a printer and its material are saved one after the other, with the other fields", async () => {
@@ -188,7 +188,7 @@ test("Publishing a draft whose material was emptied is refused until one is chos
   await openRowWith("draft", { printer_name: "Mimaki JV100", material_name: "Backlit", received_date: "2026-12-16", expected_delivery_at: null, performer_username: "qa.op1", performer_display_name: "Tho in 1" });
   await pickOption("rpPrinterBtn", "Taimes T5");
   await clickSelector(page, '#rpFooter [data-act="publish"]');
-  assert.deepEqual(await material(), ["\u2014", "true", "C\u1ea7n c\u00f3 V\u1eadt li\u1ec7u in tr\u01b0\u1edbc khi ph\u00e1t h\u00e0nh."]);
+  assert.deepEqual(await material(), ["", "true", "C\u1ea7n c\u00f3 V\u1eadt li\u1ec7u in tr\u01b0\u1edbc khi ph\u00e1t h\u00e0nh."]);
   assert.equal(await page.eval("document.activeElement.id"), "rpMaterialBtn");
   assert.equal((await writes()).length, 0);
   await pickOption("rpMaterialBtn", "Canvas");

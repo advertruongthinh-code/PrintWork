@@ -22,6 +22,14 @@ function files(dir) {
   });
 }
 
+test("short toasts end without a full stop, as in the mockup", () => {
+  const value = (key) => new RegExp('<data name="' + key + '"[^>]*>\\s*<value>([^<]*)</value>').exec(resx)[1];
+  const short = ["Admin_AdAddedRow", "Admin_AdDiscarded", "Admin_AdInvalidSid", "Admin_AdNeedManager", "Admin_AdRemovedRows", "Admin_MaterialAdded", "Admin_MaterialUpdated", "Admin_MaterialRestored", "Admin_MaterialRetired",
+    "Admin_MatrixSaved", "Admin_PostProcessAdded", "Admin_PostProcessUpdated", "Admin_PrinterAdded", "Admin_PrinterRequired", "Admin_PrinterUpdated", "Admin_SessionCannotRevokeSelf", "Admin_SessionRevokedCount",
+    "Admin_SessionRevokedOne", "Arch_Overlap", "Arch_PackDone", "Rep_FinalizeDone"];
+  assert.deepEqual(short.filter((key) => value(key).endsWith(".")), []);
+});
+
 test("every Strings.resx key the Web UI names exists", () => {
   const missing = [];
   for (const file of files(join(desktop, "WebUI"))) {

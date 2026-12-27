@@ -322,6 +322,11 @@ test("the month picker starts on the chosen month, has a way back to now and loc
   await app.key("Escape");
 });
 
+test("the arrow of the account button is muted, as in the mockup", async () => {
+  await app.open({ rows: 60 });
+  assert.equal(await app.eval("(() => { const n = document.querySelector('#roleBtn .sb-user-chev'); const muted = document.createElement('i'); muted.style.setProperty('color', 'var(--ink-muted)'); n.appendChild(muted); const same = getComputedStyle(n).color === getComputedStyle(muted).color; muted.remove(); return same; })()"), true);
+});
+
 test("a toast stays 3.2 seconds", async () => {
   await app.open({ rows: 60 });
   const ms = await app.eval("(async () => { const { showToast } = await import('/js/core/confirm-modal.js'); const box = document.getElementById('pwToast'); const from = performance.now(); showToast('x'); while (box.classList.contains('show')) await new Promise((r) => setTimeout(r, 20)); return performance.now() - from; })()");

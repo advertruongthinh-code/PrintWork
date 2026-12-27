@@ -92,7 +92,7 @@ namespace PrintWork.Desktop.Services
                 view.Routes.Add(new RouteView
                 {
                     EndpointId = endpoint.Id,
-                    Label = LoginViewModel.LocalizeEndpointLabel(endpoint.Id, endpoint.Label, DesktopLocalizationProvider.Instance),
+                    Label = RouteName(endpoint.Id, endpoint.Label, endpoint.Origin),
                     Origin = endpoint.Origin.GetLeftPart(UriPartial.Authority),
                     Locked = user.All(u => u.Id != endpoint.Id),
                     // Out of the office login list while nothing answers there. One still to be confirmed shows, or a new PC could never confirm it.
@@ -103,6 +103,14 @@ namespace PrintWork.Desktop.Services
                 });
             }
             return view;
+        }
+
+        /// <summary>The page shows the address next to the name, so a stored name that ends in "(address)" goes out without it.</summary>
+        internal static string RouteName(string id, string label, Uri origin)
+        {
+            string name = LoginViewModel.LocalizeEndpointLabel(id, label, DesktopLocalizationProvider.Instance);
+            string tail = " (" + origin.Host + ")";
+            return name.EndsWith(tail, StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - tail.Length) : name;
         }
 
         public Task<RoutesView> PutRoutesAsync(string expectedRevision, IReadOnlyList<RouteEdit> routes, CancellationToken ct)
@@ -135,7 +143,7 @@ namespace PrintWork.Desktop.Services
                         LocalConfigStore.TryNormalizeEndpointOrigin(old.BaseUrl, out string oldOrigin) &&
                         string.Equals(oldOrigin, origin, StringComparison.OrdinalIgnoreCase);
                     string label = edit.Label.Trim();
-                    if (old is not null && label == LoginViewModel.LocalizeEndpointLabel(old.Id, old.Label, DesktopLocalizationProvider.Instance))
+                    if (old is not null && label == RouteName(old.Id, old.Label, new Uri(old.BaseUrl)))
                     {
                         label = old.Label; // the page sent back the displayed name: not a rename
                     }
