@@ -79,6 +79,18 @@ test("Save sends only the changed fields with revision and reason", async () => 
   await waitFor("Array.from(document.querySelectorAll('#ordersTbody tr[data-id=\"" + id + "\"] td')).some((n) => n.textContent === 'Khach moi')", "table row refreshed");
 });
 
+test("Customer and note stop at the server's length limits, and a longer stored note is shown whole", async () => {
+  await boot();
+  const id = await page.eval("Number(document.querySelector('#ordersTbody .badge-draft').closest('tr').dataset.id)");
+  await control({ order: { id, note: "n".repeat(2100) } });
+  await openRow("draft");
+  assert.equal(await page.eval(q("#rpNoteInput") + ".value.length"), 2100);
+  await setInput("rpNoteInput", "n".repeat(2001));
+  assert.equal(await page.eval(q("#rpNoteInput") + ".value.length"), 2000);
+  await setInput("rpCustInput", "x".repeat(201));
+  assert.equal(await page.eval(q("#rpCustInput") + ".value.length"), 200);
+});
+
 test("A published order changes its printer on its own route, the rest follows on the new revision", async () => {
   await boot("mgr-1");
   await openRow("ready");

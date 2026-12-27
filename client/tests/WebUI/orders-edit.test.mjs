@@ -53,6 +53,14 @@ test("Escape drops the input, read-only columns carry the lock, done orders do n
   assert.deepEqual(await writes(), []);
 });
 
+test("the customer stops at the server's length limit", async () => {
+  await app.open({ rows: 60 });
+  await edit((await draftOnScreen()).id, "customer");
+  await retype("x".repeat(201));
+  assert.equal(await app.eval("document.activeElement.value.length"), 200);
+  await app.key("Escape");
+});
+
 test("409: both versions are shown; the server's stays unless the user keeps theirs", async () => {
   for (const choice of ["server", "mine", "back"]) {
     await app.open({ rows: 60 });
