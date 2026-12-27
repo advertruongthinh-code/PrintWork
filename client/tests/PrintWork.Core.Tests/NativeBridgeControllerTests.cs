@@ -167,21 +167,21 @@ namespace PrintWork.Core.Tests
             var catalog = new ConfiguredEndpointCatalog(TrustedEndpointCatalog.Parse(
                 "{\"catalog_version\":1,\"endpoints\":[" + Entry("fast") + "," + Entry("slow") + "," + Entry("other") + "]}"), store);
             var hosts = new List<string>();
-            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((r, _) =>
+            using var api = new ApiClient(store, "1.0.0", new UpdateRouteTests.RouteHandler(r =>
             {
-                string host = r.RequestUri.Host;
+                string host = r.RequestUri!.Host;
                 if (r.RequestUri.AbsolutePath == "/api/version")
                 {
                     hosts.Add(host);
-                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"latest_version\":\"1.1.0\",\"min_supported_version\":\"0.9.0\"}");
+                    return Task.FromResult(StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"latest_version\":\"1.1.0\",\"min_supported_version\":\"0.9.0\"}"));
                 }
-                if (host is "slow.example.test" or "other.example.test")
+                if (body.Length == 0 && host is ("slow.example.test" or "other.example.test"))
                 {
-                    Thread.Sleep(100);
+                    return new TaskCompletionSource<HttpResponseMessage>().Task; // no answer before the choice is made
                 }
-                return host is "fast.example.test" or "slow.example.test" ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + deployment + "\"}")
+                return Task.FromResult(host is "fast.example.test" or "slow.example.test" ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + deployment + "\"}")
                     : host is "other.example.test" or "192.168.1.10" ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"fb96629e-184d-49ab-ac56-52d26d921e54\"}")
-                    : new HttpResponseMessage(HttpStatusCode.NotFound);
+                    : new HttpResponseMessage(HttpStatusCode.NotFound));
             }), catalog);
             var backend = new CoreBridgeBackend(api, store, new UpdateService(api, store), () => null, () => { }, () => new string[0]);
             var bridge = new NativeBridgeController(backend, (_, _) => true, () => _now);
