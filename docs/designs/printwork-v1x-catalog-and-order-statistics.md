@@ -30,6 +30,7 @@ Chủ dự án duyệt ngày 2026-12-05. Phụ lục này cập nhật phần S7
 - Excel xuất theo ID được chọn giao với tập kết quả còn hợp lệ. Nếu chưa chọn dòng nào, xuất hết tập đã lọc kể cả ngoài trang đã tải. Nếu đã chọn nhưng không còn dòng hợp lệ, báo để người dùng chọn lại. Bảng và Excel dùng chung quyền truy cập, điều kiện lọc và quy tắc tìm kiếm trên toàn tập.
 - `GET /api/order-statistics?from=YYYY-MM-DD&through=YYYY-MM-DD` chỉ dành cho vai trò Văn phòng, dùng phân trang `limit`/`cursor` cùng cấu trúc trả về của danh sách lệnh, gồm cả `delivery_seq`, `last_dispatched_at` và `delivery_summary` của [giao lệnh ba mốc](printwork-v1x-delivery-milestones.md). Client tải đủ các trang trước khi cho xuất Excel. Các API danh sách lệnh và báo cáo tháng hiện có giữ hợp đồng riêng.
 - Mỗi dòng `live_items` của `GET /api/reports/monthly` có `file_version` và `expected_delivery_at` đọc từ lệnh hiện tại, cùng đơn vị giây Unix và quy ước `null` như danh sách lệnh. `items` của bản chốt không gửi hai trường này vì bản chốt không lưu chúng.
+- `POST /api/reports/monthly/{id}/xlsx` nhận thêm `columns` (cột và thứ tự cột) và `sort` tùy chọn; không gửi thì tệp như trước. Tệp luôn đủ dòng của bản chốt ([đặc tả xuất](printwork-v1-rebuild.md#3-schema-manifest-cập-nhật-chữ-ký-rsa-sha256-device_keys_file-sse--xlsx), #223).
 
 ## Loại bản chốt, số lệnh lệch và tự chốt (#210)
 

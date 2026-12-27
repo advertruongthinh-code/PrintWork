@@ -129,7 +129,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 - Mỗi dòng báo cáo đã chốt đóng băng thêm `post_process_names`: tên các gia công của lệnh tại thời điểm chốt, sắp theo tên và nối bằng `, ` (rỗng nếu không có). Migration `0007` điền ngược giá trị này cho các dòng cũ từ tên danh mục hiện có.
 - Kiểm tra lệch sau chốt so sánh theo định danh bất biến (máy in, vật liệu, tập gia công, kích thước, số lượng, diện tích), không so tên hiển thị, nên đổi tên danh mục không gây báo lệch giả.
 - Mẫu xuất Excel (tên, màn, bộ lọc, phạm vi thời gian, cách xếp, danh sách cột) lưu trên máy chủ theo tài khoản, tối đa 50 mẫu mỗi tài khoản. Quản lý sản xuất và Điều phối viên đọc, lưu và xóa mẫu của chính mình ở máy nào cũng được, không thấy mẫu của người khác; nhân viên in không có quyền. Máy chủ chỉ kiểm hình dạng và độ dài của mẫu, không kiểm cột hay phạm vi có tồn tại hay không.
-- Cột bắt buộc của tệp xuất theo mẫu: Lệnh sản xuất có Mã lệnh, Khách hàng, Trạng thái; Báo cáo tháng, gồm cả bản đã chốt, có Mã lệnh, Khách hàng, Nhân viên in, Diện tích, Thời điểm hoàn thành. Mẫu thiếu các cột này vẫn lưu được, máy chủ không từ chối lúc lưu.
+- Cột bắt buộc của tệp xuất theo mẫu: Lệnh sản xuất có Mã lệnh, Khách hàng, Trạng thái; Báo cáo tháng, gồm cả bản đã chốt, có Mã lệnh, Khách hàng, Nhân viên in, Diện tích, Thời điểm hoàn thành. Mẫu thiếu các cột này vẫn lưu được, máy chủ không từ chối lúc lưu. Khi xuất bản đã chốt theo cột đã chọn, máy chủ từ chối nếu thiếu cột bắt buộc; không gửi cột thì tệp có đủ cột.
 - Tệp Excel của tháng đã chốt luôn có đủ mọi lệnh của bản chốt, không lọc bớt dòng.
 - PrintWork xuất số liệu, không tính lương. Lương do quản lý tính dựa trên nhiều nguồn.
 

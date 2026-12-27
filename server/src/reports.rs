@@ -1,6 +1,7 @@
 //! XLSX 2-sheet report generation via temp disk file with RAII cleanup and formula protection.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -15,6 +16,8 @@ use rust_xlsxwriter::{Format, Workbook};
 use serde::Deserialize;
 use tokio_util::bytes::Bytes;
 use tokio_util::io::ReaderStream;
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 use crate::db::ExportRow;
 use crate::domain::{NetworkZone, VN_OFFSET_SECS};
@@ -82,6 +85,258 @@ impl Default for ExportLabels {
     }
 }
 
+/// What a client may choose for the details sheet; empty means every column, by completion time.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ExportLayout {
+    /// Keys of `COLUMNS`, in file order.
+    pub columns: Option<Vec<String>>,
+    pub sort: Option<Vec<SortLevel>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct SortLevel {
+    pub key: String,
+    pub dir: String,
+}
+
+enum Cell<'a> {
+    Text(Cow<'a, str>),
+    Number(i64),
+    AreaMm2(i64),
+}
+
+fn text(raw: &str) -> Cell<'_> {
+    Cell::Text(Cow::Borrowed(raw))
+}
+
+struct Column {
+    key: &'static str,
+    header: fn(&ExportLabels) -> &str,
+    cell: fn(&ExportRow) -> Cell<'_>,
+}
+
+const fn column(
+    key: &'static str,
+    header: fn(&ExportLabels) -> &str,
+    cell: fn(&ExportRow) -> Cell<'_>,
+) -> Column {
+    Column { key, header, cell }
+}
+
+/// Not for clients to choose: managers get it in the export of live orders.
+const ZONE: &str = "zone";
+const REQUIRED: [&str; 5] = ["code", "customer", "performer", "area", "doneAt"];
+
+/// Every column of the details sheet in the default order; `dims` is two columns.
+static COLUMNS: [Column; 17] = [
+    column("code", |l| &l.col_order_code, |r| text(&r.order_code)),
+    column("customer", |l| &l.col_customer, |r| text(&r.customer_name)),
+    column(
+        "assignee",
+        |l| &l.col_coordinator,
+        |r| text(&r.assignee_display_name),
+    ),
+    column(
+        "performer",
+        |l| &l.col_operator,
+        |r| text(&r.performer_display_name),
+    ),
+    column("printer", |l| &l.col_printer, |r| text(&r.printer_name)),
+    column("material", |l| &l.col_material, |r| text(&r.material_name)),
+    column(
+        "finishes",
+        |l| &l.col_post_processes,
+        |r| text(&r.post_process_names),
+    ),
+    column("dims", |l| &l.col_width_mm, |r| Cell::Number(r.width_mm)),
+    column("dims", |l| &l.col_height_mm, |r| Cell::Number(r.height_mm)),
+    column("qty", |l| &l.col_quantity, |r| Cell::Number(r.quantity)),
+    column("area", |l| &l.col_area_m2, |r| Cell::AreaMm2(r.area_mm2)),
+    column(
+        "version",
+        |l| &l.col_file_version,
+        |r| Cell::Text(format!("V{}", r.file_version).into()),
+    ),
+    column(
+        "received",
+        |l| &l.col_received_date,
+        |r| text(&r.received_date),
+    ),
+    column(
+        "due",
+        |l| &l.col_expected_delivery,
+        |r| {
+            let due = r
+                .expected_delivery_at
+                .map(|ts| format_vn_datetime(ts.saturating_mul(1000)));
+            Cell::Text(due.unwrap_or_default().into())
+        },
+    ),
+    column(
+        "doneAt",
+        |l| &l.col_completed_at,
+        |r| Cell::Text(format_vn_datetime(r.done_at).into()),
+    ),
+    column("note", |l| &l.col_notes, |r| text(&r.notes)),
+    column(
+        ZONE,
+        |l| &l.col_network_zone,
+        |r| text(r.last_network_zone.map_or("\u{2014}", |z| z.display_vi())),
+    ),
+];
+
+fn check_keys<'a>(keys: impl Iterator<Item = &'a str>) -> Result<(), AppError> {
+    let mut seen = Vec::new();
+    for key in keys {
+        // Stops at the first repeat, so no accepted list is longer than the table.
+        if key == ZONE || seen.contains(&key) || !COLUMNS.iter().any(|c| c.key == key) {
+            return Err(AppError::validation("unknown or repeated column key"));
+        }
+        seen.push(key);
+    }
+    Ok(())
+}
+
+fn chosen_columns(
+    keys: Option<&[String]>,
+    show_row_zone: bool,
+) -> Result<Vec<&'static Column>, AppError> {
+    let Some(keys) = keys else {
+        let shown = |c: &&Column| c.key != ZONE || show_row_zone;
+        return Ok(COLUMNS.iter().filter(shown).collect());
+    };
+    check_keys(keys.iter().map(String::as_str))?;
+    if REQUIRED.iter().any(|r| !keys.iter().any(|k| k == r)) {
+        return Err(AppError::validation("a required column is missing"));
+    }
+    let of_key = |key| COLUMNS.iter().filter(move |c| c.key == key);
+    Ok(keys.iter().flat_map(of_key).collect())
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum SortValue<'a> {
+    Number(i64),
+    /// The text itself keeps equal cells together where the collation sees no difference, then a username.
+    Text(CollationKey, &'a str, &'a str),
+}
+
+/// Letters and signs, then tone marks, then case: a later part only decides when the earlier ones are equal.
+type CollationKey = (Vec<u32>, Vec<usize>, Vec<bool>);
+
+/// Everything that `Intl.Collator("vi")` puts before the digits, in its order.
+const SIGNS: &str =
+    "\t\n\r _-\u{2013}\u{2014},;:!?.'\"()[]{}@*/\\&#%\u{2022}`^\u{b0}+\u{d7}<=>|~$\u{20ab}";
+/// Grave, hook above, tilde, acute, dot below.
+const TONES: &str = "\u{300}\u{309}\u{303}\u{301}\u{323}";
+
+/// Orders text as `Intl.Collator("vi")`, the collator of the client's tables.
+// shortcut: signs outside SIGNS go between it and the digits, letters outside a-z and U+0111 after z, both by code
+// point, and marks foreign to Vietnamese are all one rank; use a collation crate when such names must match the client.
+fn collation_key(raw: &str) -> CollationKey {
+    const SIGN: u32 = 0x100;
+    const DIGIT: u32 = 0x20_0000;
+    const LETTER: u32 = 0x20_0100;
+    const FOREIGN: u32 = 0x30_0000;
+    // Four places for each letter: a, a with breve, a with circumflex; d, d with stroke; and so on.
+    let letter = |c: char| LETTER + 4 * (c as u32 - 'a' as u32);
+    let (mut letters, mut tones, mut upper) = (Vec::new(), Vec::new(), Vec::new());
+    for c in raw.nfkd() {
+        if is_combining_mark(c) {
+            let place = match (c, letters.last()) {
+                ('\u{306}', Some(l)) if *l == letter('a') => 1,
+                ('\u{302}', Some(l)) if *l == letter('a') => 2,
+                ('\u{302}', Some(l)) if *l == letter('e') || *l == letter('o') => 1,
+                ('\u{31b}', Some(l)) if *l == letter('o') => 2,
+                ('\u{31b}', Some(l)) if *l == letter('u') => 1,
+                _ => 0,
+            };
+            match letters.last_mut() {
+                Some(l) if place > 0 => *l += place,
+                _ => tones.push(1 + TONES.chars().position(|t| t == c).unwrap_or(TONES.len())),
+            }
+            continue;
+        }
+        let low = c.to_lowercase().next().unwrap_or(c);
+        // Curly quotes are variants of the straight ones.
+        let (plain, variant) = match low {
+            '\u{2018}' => ('\'', 1),
+            '\u{2019}' => ('\'', 2),
+            '\u{201c}' => ('"', 1),
+            '\u{201d}' => ('"', 2),
+            _ => (low, 0),
+        };
+        letters.push(match plain {
+            '0'..='9' => DIGIT + low as u32,
+            'a'..='z' => letter(low),
+            '\u{111}' => letter('d') + 1,
+            _ if low.is_alphanumeric() => FOREIGN + low as u32,
+            _ => match SIGNS.chars().position(|s| s == plain) {
+                Some(at) => at as u32,
+                None => SIGN + low as u32,
+            },
+        });
+        tones.push(variant);
+        upper.push(low != c);
+    }
+    (letters, tones, upper)
+}
+
+/// `None` is an empty cell.
+fn sort_value<'a>(row: &'a ExportRow, key: &str) -> Option<SortValue<'a>> {
+    let (raw, username) = match key {
+        "code" => (&row.order_code, ""),
+        "customer" => (&row.customer_name, ""),
+        "assignee" => (&row.assignee_display_name, ""),
+        "performer" => (&row.performer_display_name, row.performer_username.as_str()),
+        "printer" => (&row.printer_name, ""),
+        "material" => (&row.material_name, ""),
+        "finishes" => (&row.post_process_names, ""),
+        "received" => (&row.received_date, ""), // YYYY-MM-DD
+        "note" => (&row.notes, ""),
+        // By surface, as the client's tables do.
+        "dims" => {
+            return Some(SortValue::Number(
+                row.width_mm.saturating_mul(row.height_mm),
+            ));
+        }
+        "qty" => return Some(SortValue::Number(row.quantity)),
+        "area" => return Some(SortValue::Number(row.area_mm2)),
+        "version" => return Some(SortValue::Number(row.file_version.into())),
+        "due" => return row.expected_delivery_at.map(SortValue::Number),
+        "doneAt" => return Some(SortValue::Number(row.done_at)),
+        _ => return None,
+    };
+    (!raw.is_empty()).then(|| SortValue::Text(collation_key(raw), raw, username))
+}
+
+/// Stable, so rows that compare equal keep the order they came in. Empty cells are last in both
+/// directions, as in the client's tables.
+fn sorted_rows<'a>(
+    rows: &'a [ExportRow],
+    levels: &[SortLevel],
+) -> Result<Vec<&'a ExportRow>, AppError> {
+    check_keys(levels.iter().map(|l| l.key.as_str()))?;
+    if levels.iter().any(|l| l.dir != "asc" && l.dir != "desc") {
+        return Err(AppError::validation("sort dir must be asc or desc"));
+    }
+    let values = |row| levels.iter().map(|l| sort_value(row, &l.key)).collect();
+    let mut keyed: Vec<(Vec<_>, &ExportRow)> = rows.iter().map(|r| (values(r), r)).collect();
+    keyed.sort_by(|(a, _), (b, _)| {
+        let by_level = levels
+            .iter()
+            .zip(a.iter().zip(b))
+            .map(|(level, pair)| match pair {
+                (Some(a), Some(b)) if level.dir == "desc" => b.cmp(a),
+                (Some(a), Some(b)) => a.cmp(b),
+                (a, b) => a.is_none().cmp(&b.is_none()),
+            });
+        by_level.fold(Ordering::Equal, Ordering::then)
+    });
+    Ok(keyed.into_iter().map(|(_, row)| row).collect())
+}
+
 pub fn sanitize_excel_text(raw: &str) -> Cow<'_, str> {
     let trimmed = raw.trim_start();
     if raw.starts_with(['=', '+', '-', '@', '\t', '\r', '\n'])
@@ -140,9 +395,14 @@ pub fn generate_xlsx_to_temp_file(
     tmp_dir: &Path,
     rows: &[ExportRow],
     labels: &ExportLabels,
+    layout: &ExportLayout,
     mode: ExportMode,
     include_network_zone: bool,
 ) -> Result<TempXlsxFile, AppError> {
+    let show_row_zone = include_network_zone && matches!(mode, ExportMode::FilteredOrders);
+    let columns = chosen_columns(layout.columns.as_deref(), show_row_zone)?;
+    let sorted = sorted_rows(rows, layout.sort.as_deref().unwrap_or_default())?;
+
     std::fs::create_dir_all(tmp_dir)
         .map_err(|e| AppError::internal(format!("failed to create tmp dir: {e}")))?;
     let file_path = tmp_dir.join(format!("export_{}.xlsx", uuid::Uuid::new_v4().simple()));
@@ -229,110 +489,28 @@ pub fn generate_xlsx_to_temp_file(
         .set_name(&details_name)
         .map_err(|e| AppError::internal(format!("xlsx details sheet name error: {e}")))?;
 
-    let show_row_zone = include_network_zone && matches!(mode, ExportMode::FilteredOrders);
-    let mut detail_headers = vec![
-        &labels.col_order_code,
-        &labels.col_customer,
-        &labels.col_coordinator,
-        &labels.col_operator,
-        &labels.col_printer,
-        &labels.col_material,
-        &labels.col_post_processes,
-        &labels.col_width_mm,
-        &labels.col_height_mm,
-        &labels.col_quantity,
-        &labels.col_area_m2,
-        &labels.col_file_version,
-        &labels.col_received_date,
-        &labels.col_expected_delivery,
-        &labels.col_completed_at,
-        &labels.col_notes,
-    ];
-    if show_row_zone {
-        detail_headers.push(&labels.col_network_zone);
-    }
-    for (col, title) in detail_headers.iter().enumerate() {
+    for (col, column) in columns.iter().enumerate() {
+        let title = sanitize_excel_text((column.header)(labels));
         ws_details
-            .write_string_with_format(
-                0,
-                col as u16,
-                sanitize_excel_text(title).as_ref(),
-                &header_fmt,
-            )
+            .write_string_with_format(0, col as u16, title.as_ref(), &header_fmt)
             .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
     }
 
-    for (idx, r) in rows.iter().enumerate() {
+    for (idx, r) in sorted.into_iter().enumerate() {
         let row_idx = (idx + 1) as u32;
-        ws_details
-            .write_string(row_idx, 0, sanitize_excel_text(&r.order_code).as_ref())
+        for (col, column) in columns.iter().enumerate() {
+            let col = col as u16;
+            match (column.cell)(r) {
+                Cell::Text(raw) => {
+                    ws_details.write_string(row_idx, col, sanitize_excel_text(&raw).as_ref())
+                }
+                Cell::Number(n) => ws_details.write_number(row_idx, col, n as f64),
+                Cell::AreaMm2(mm2) => {
+                    let m2 = mm2 as f64 / 1_000_000.0;
+                    ws_details.write_number_with_format(row_idx, col, m2, &area_fmt)
+                }
+            }
             .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        ws_details
-            .write_string(row_idx, 1, sanitize_excel_text(&r.customer_name).as_ref())
-            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        ws_details
-            .write_string(
-                row_idx,
-                2,
-                sanitize_excel_text(&r.assignee_display_name).as_ref(),
-            )
-            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        ws_details
-            .write_string(
-                row_idx,
-                3,
-                sanitize_excel_text(&r.performer_display_name).as_ref(),
-            )
-            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        ws_details
-            .write_string(row_idx, 4, sanitize_excel_text(&r.printer_name).as_ref())
-            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        ws_details
-            .write_string(row_idx, 5, sanitize_excel_text(&r.material_name).as_ref())
-            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        ws_details
-            .write_string(
-                row_idx,
-                6,
-                sanitize_excel_text(&r.post_process_names).as_ref(),
-            )
-            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        ws_details
-            .write_number(row_idx, 7, r.width_mm as f64)
-            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        ws_details
-            .write_number(row_idx, 8, r.height_mm as f64)
-            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        ws_details
-            .write_number(row_idx, 9, r.quantity as f64)
-            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        ws_details
-            .write_number_with_format(row_idx, 10, r.area_mm2 as f64 / 1_000_000.0, &area_fmt)
-            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        ws_details
-            .write_string(row_idx, 11, format!("V{}", r.file_version))
-            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        ws_details
-            .write_string(row_idx, 12, sanitize_excel_text(&r.received_date).as_ref())
-            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        let expected_str = r
-            .expected_delivery_at
-            .map(|ts| format_vn_datetime(ts.saturating_mul(1000)))
-            .unwrap_or_default();
-        ws_details
-            .write_string(row_idx, 13, expected_str)
-            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        ws_details
-            .write_string(row_idx, 14, format_vn_datetime(r.done_at))
-            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        ws_details
-            .write_string(row_idx, 15, sanitize_excel_text(&r.notes).as_ref())
-            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
-        if show_row_zone {
-            let zone_label = r.last_network_zone.map(|z| z.display_vi()).unwrap_or("—");
-            ws_details
-                .write_string(row_idx, 16, zone_label)
-                .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
         }
     }
 
@@ -473,6 +651,7 @@ mod tests {
                 dir.path(),
                 &rows,
                 &ExportLabels::default(),
+                &ExportLayout::default(),
                 ExportMode::FilteredOrders,
                 true,
             ) else {

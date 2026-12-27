@@ -82,6 +82,9 @@ namespace PrintWork.Core.Tests
         // Contracts whose body the client does not read, with the reason.
         private static readonly Dictionary<string, string> Unread = new(StringComparer.Ordinal)
         {
+            ["GET /api/export-templates"] = "the client does not use export templates yet (#223)",
+            ["PUT /api/export-templates/{id}"] = "the client does not use export templates yet (#223)",
+            ["DELETE /api/export-templates/{id}"] = "the client does not use export templates yet (#223)",
         };
 
         // Declared by the client but in no response, with the reason.
