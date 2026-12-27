@@ -8,13 +8,21 @@ use serde::Serialize;
 use crate::domain::{ActorScope, NetworkZone, now_ms};
 use crate::error::{AppError, ErrorCode};
 
+use super::catalogs::read_admin_settings;
 use super::orders::OrderListQuery;
 use super::sessions::{require_active_session_tx, touch_session_network_zone_tx};
 use super::{Db, escape_like};
 
+/// `:` is not allowed in a sAMAccountName, so no AD account can have this name.
+const SYSTEM_USERNAME: &str = "system:auto";
+/// "He thong" with its Vietnamese marks.
+const SYSTEM_DISPLAY_NAME: &str = "H\u{1ec7} th\u{1ed1}ng";
+
 #[derive(Debug, Clone, Serialize)]
 pub struct MonthlyReportRecord {
     pub id: i64,
+    /// `manual`: closed by a person; `auto`: closed by the server.
+    pub kind: String,
     pub year_month: String,
     pub revision_no: i64,
     pub created_by_username: String,
@@ -22,6 +30,9 @@ pub struct MonthlyReportRecord {
     pub total_orders: i64,
     pub total_area_mm2: i64,
     pub has_post_finalize_changes: bool,
+    /// Orders that changed after this closing; absent when they changed before schema 10 started counting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_orders: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network_zone: Option<NetworkZone>,
     pub created_at: i64,
@@ -99,7 +110,10 @@ impl Db {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT id, year_month, revision_no, created_by_username, created_by_display_name,
-                    total_orders, total_area_mm2, has_post_finalize_changes, network_zone, created_at
+                    total_orders, total_area_mm2, has_post_finalize_changes, network_zone, created_at, kind,
+                    CASE WHEN changes_tracked = 1 THEN
+                        (SELECT COUNT(*) FROM monthly_report_changes c WHERE c.report_id = monthly_reports.id)
+                    END
              FROM monthly_reports
              WHERE year_month = ?1
              ORDER BY revision_no DESC",
@@ -118,6 +132,8 @@ impl Db {
                     has_post_finalize_changes: row.get::<_, i64>(7)? != 0,
                     network_zone: zone_str.as_deref().and_then(|s| NetworkZone::parse(s).ok()),
                     created_at: row.get(9)?,
+                    kind: row.get(10)?,
+                    changed_orders: row.get(11)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -149,87 +165,75 @@ impl Db {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let now = now_ms();
         require_active_session_tx(&tx, actor_session_id, now)?;
-        let mut items = query_done_rows_in_range(&tx, start_ms, end_ms)?;
-        for item in &mut items {
-            item.file_version = None;
-            item.expected_delivery_at = None;
-        }
-
-        let prev_rev: Option<i64> = tx.query_row(
-            "SELECT MAX(revision_no) FROM monthly_reports WHERE year_month = ?1",
-            params![year_month],
-            |row| row.get(0),
-        )?;
-        let next_rev = prev_rev.unwrap_or(0) + 1;
-        let total_orders = items.len() as i64;
-        let mut total_area_mm2 = 0_i64;
-        for item in &items {
-            total_area_mm2 = total_area_mm2.saturating_add(item.area_mm2);
-        }
-        tx.execute(
-            "INSERT INTO monthly_reports (
-                year_month, revision_no, created_by_username, created_by_display_name,
-                total_orders, total_area_mm2, has_post_finalize_changes, network_zone, created_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8)",
-            params![
-                year_month,
-                next_rev,
-                actor_username,
-                actor_display_name,
-                total_orders,
-                total_area_mm2,
-                zone.as_str(),
-                now
-            ],
-        )?;
-        let report_id = tx.last_insert_rowid();
-        for item in &items {
-            tx.execute(
-                "INSERT INTO monthly_report_items (
-                    report_id, order_id, order_code, customer_name,
-                    assignee_username, assignee_display_name,
-                    performer_username, performer_display_name,
-                    printer_code, printer_name, material_name, post_process_names,
-                    width_mm, height_mm, quantity, area_mm2, done_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
-                params![
-                    report_id,
-                    item.order_id,
-                    item.order_code,
-                    item.customer_name,
-                    item.assignee_username,
-                    item.assignee_display_name,
-                    item.performer_username,
-                    item.performer_display_name,
-                    item.printer_code,
-                    item.printer_name,
-                    item.material_name,
-                    item.post_process_names,
-                    item.width_mm,
-                    item.height_mm,
-                    item.quantity,
-                    item.area_mm2,
-                    item.done_at
-                ],
-            )?;
-        }
+        let items = query_done_rows_in_range(&tx, start_ms, end_ms)?;
+        let closed_by = Some((actor_username, actor_display_name, zone));
+        let detail = insert_monthly_report_tx(&tx, year_month, closed_by, items, now)?;
         touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
         tx.commit()?;
-        Ok(MonthlyReportDetail {
-            report: MonthlyReportRecord {
-                id: report_id,
-                year_month: year_month.to_string(),
-                revision_no: next_rev,
-                created_by_username: actor_username.to_string(),
-                created_by_display_name: actor_display_name.to_string(),
-                total_orders,
-                total_area_mm2,
-                has_post_finalize_changes: false,
-                network_zone: Some(zone),
-                created_at: now,
-            },
-            items,
-        })
+        Ok(detail)
+    }
+
+    /// One pass of the automatic closing. The next pass tries a failure again;
+    /// `last_error` keeps a repeating one from being logged every time.
+    pub fn run_monthly_auto_close_pass(&self, now: i64, last_error: &mut Option<String>) {
+        // Nothing is due on day 1 before 23:59, so such a pass says nothing about an earlier failure.
+        let Ok(Some(year_month)) = crate::domain::vn_auto_close_month(now) else {
+            return;
+        };
+        let error = match self.auto_finalize_monthly_report(&year_month, now) {
+            Ok(Some(report)) => {
+                tracing::info!(
+                    %year_month,
+                    total_orders = report.total_orders,
+                    "monthly report closed automatically"
+                );
+                None
+            }
+            Ok(None) => None,
+            Err(err) => Some(format!("{year_month}: {err}")),
+        };
+        if error == *last_error {
+            return;
+        }
+        match &error {
+            Some(error) => {
+                tracing::warn!(%error, "automatic monthly closing failed, will retry")
+            }
+            None => tracing::info!(
+                %year_month,
+                "the last check of the automatic monthly closing had no error"
+            ),
+        }
+        *last_error = error;
+    }
+
+    fn auto_finalize_monthly_report(
+        &self,
+        year_month: &str,
+        now: i64,
+    ) -> Result<Option<MonthlyReportRecord>, AppError> {
+        let (start_ms, end_ms) = crate::domain::vn_month_bounds_ms(year_month)?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if !read_admin_settings(&tx)?.monthly_auto_close {
+            return Ok(None);
+        }
+        // A version made before the month ended may miss orders, so it does not count.
+        let closed: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM monthly_reports WHERE year_month = ?1 AND created_at >= ?2)",
+            params![year_month, end_ms],
+            |row| row.get(0),
+        )?;
+        if closed {
+            return Ok(None);
+        }
+        let items = query_done_rows_in_range(&tx, start_ms, end_ms)?;
+        if items.is_empty() {
+            return Ok(None);
+        }
+        let detail = insert_monthly_report_tx(&tx, year_month, None, items, now)?;
+        tx.commit()?;
+        Ok(Some(detail.report))
     }
 
     pub fn get_monthly_report_export_rows(
@@ -350,27 +354,132 @@ impl Db {
     }
 }
 
+/// `closed_by` is the person's `(username, display name, zone)`, or `None` when the server closes the month.
+fn insert_monthly_report_tx(
+    tx: &Transaction<'_>,
+    year_month: &str,
+    closed_by: Option<(&str, &str, NetworkZone)>,
+    mut items: Vec<ReportSnapshotItem>,
+    now: i64,
+) -> Result<MonthlyReportDetail, AppError> {
+    for item in &mut items {
+        item.file_version = None;
+        item.expected_delivery_at = None;
+    }
+    let (kind, username, display_name, zone) = match closed_by {
+        Some((username, display_name, zone)) => ("manual", username, display_name, Some(zone)),
+        None => ("auto", SYSTEM_USERNAME, SYSTEM_DISPLAY_NAME, None),
+    };
+    let prev_rev: Option<i64> = tx.query_row(
+        "SELECT MAX(revision_no) FROM monthly_reports WHERE year_month = ?1",
+        params![year_month],
+        |row| row.get(0),
+    )?;
+    let next_rev = prev_rev.unwrap_or(0) + 1;
+    let total_orders = items.len() as i64;
+    let mut total_area_mm2 = 0_i64;
+    for item in &items {
+        total_area_mm2 = total_area_mm2.saturating_add(item.area_mm2);
+    }
+    tx.execute(
+        "INSERT INTO monthly_reports (
+            year_month, revision_no, created_by_username, created_by_display_name,
+            total_orders, total_area_mm2, has_post_finalize_changes, network_zone, created_at, kind
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9)",
+        params![
+            year_month,
+            next_rev,
+            username,
+            display_name,
+            total_orders,
+            total_area_mm2,
+            zone.map(NetworkZone::as_str),
+            now,
+            kind
+        ],
+    )?;
+    let report_id = tx.last_insert_rowid();
+    for item in &items {
+        tx.execute(
+            "INSERT INTO monthly_report_items (
+                report_id, order_id, order_code, customer_name,
+                assignee_username, assignee_display_name,
+                performer_username, performer_display_name,
+                printer_code, printer_name, material_name, post_process_names,
+                width_mm, height_mm, quantity, area_mm2, done_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+            params![
+                report_id,
+                item.order_id,
+                item.order_code,
+                item.customer_name,
+                item.assignee_username,
+                item.assignee_display_name,
+                item.performer_username,
+                item.performer_display_name,
+                item.printer_code,
+                item.printer_name,
+                item.material_name,
+                item.post_process_names,
+                item.width_mm,
+                item.height_mm,
+                item.quantity,
+                item.area_mm2,
+                item.done_at
+            ],
+        )?;
+    }
+    Ok(MonthlyReportDetail {
+        report: MonthlyReportRecord {
+            id: report_id,
+            kind: kind.to_string(),
+            year_month: year_month.to_string(),
+            revision_no: next_rev,
+            created_by_username: username.to_string(),
+            created_by_display_name: display_name.to_string(),
+            total_orders,
+            total_area_mm2,
+            has_post_finalize_changes: false,
+            changed_orders: Some(0),
+            network_zone: zone,
+            created_at: now,
+        },
+        items,
+    })
+}
+
+/// Flags every closed version of the month, plus the versions that hold the order, and counts the order there once.
 pub(crate) fn flag_post_finalize_changes(
     tx: &Transaction<'_>,
     year_month: &str,
     order_id: i64,
 ) -> Result<(), AppError> {
-    tx.execute(
-        "UPDATE monthly_reports SET has_post_finalize_changes = 1
-         WHERE year_month = ?1
-            OR id IN (SELECT report_id FROM monthly_report_items WHERE order_id = ?2)",
-        params![year_month, order_id],
-    )?;
-    Ok(())
+    record_changed_order(tx, Some(year_month), order_id)
 }
 
 pub(crate) fn flag_post_finalize_changes_for_order(
     tx: &Transaction<'_>,
     order_id: i64,
 ) -> Result<(), AppError> {
+    record_changed_order(tx, None, order_id)
+}
+
+fn record_changed_order(
+    tx: &Transaction<'_>,
+    year_month: Option<&str>,
+    order_id: i64,
+) -> Result<(), AppError> {
+    tx.execute(
+        "INSERT OR IGNORE INTO monthly_report_changes (report_id, order_id)
+         SELECT id, ?2 FROM monthly_reports
+         WHERE year_month = ?1
+            OR id IN (SELECT report_id FROM monthly_report_items WHERE order_id = ?2)",
+        params![year_month, order_id],
+    )?;
     tx.execute(
         "UPDATE monthly_reports SET has_post_finalize_changes = 1
-         WHERE id IN (SELECT report_id FROM monthly_report_items WHERE order_id = ?1)",
+         WHERE EXISTS (SELECT 1 FROM monthly_report_changes c
+                       WHERE c.report_id = monthly_reports.id AND c.order_id = ?1)",
         params![order_id],
     )?;
     Ok(())

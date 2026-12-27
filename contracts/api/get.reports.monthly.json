@@ -28,11 +28,13 @@
     "live_total_orders": "integer",
     "reports": [
       {
+        "changed_orders?": "integer",
         "created_at": "integer",
         "created_by_display_name": "string",
         "created_by_username": "string",
         "has_post_finalize_changes": "boolean",
         "id": "integer",
+        "kind": "string",
         "network_zone?": "string",
         "revision_no": "integer",
         "total_area_mm2": "integer",

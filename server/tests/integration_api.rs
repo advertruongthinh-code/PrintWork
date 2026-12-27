@@ -38,6 +38,7 @@ use printwork_server::role_mapping::{
 use printwork_server::routes::{AppState, build_router};
 
 mod api_contract;
+mod monthly_closing;
 mod printer_material;
 mod selective_revoke;
 

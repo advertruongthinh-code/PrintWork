@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use crate::auth::sha256_hex;
 use crate::db::catalogs::{CatalogDeleteAction, CatalogUpdate};
 use crate::db::sessions::parse_stored_session_sids;
-use crate::db::{RoleMappingCommitInput, SessionRecord, recover_role_mapping_change};
+use crate::db::{
+    AdminSettings, RoleMappingCommitInput, SessionRecord, recover_role_mapping_change,
+};
 use crate::domain::{NasState, NetworkZone, RoleCode, now_ms};
 use crate::error::{AppError, ErrorCode};
 use crate::events::{ServerEvent, ServerEventType};
@@ -256,41 +258,34 @@ pub async fn put_printer_materials(
     Ok(Json(snapshot))
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct AdminSettingsPayload {
-    pub file_retention_days: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub network_zone: Option<NetworkZone>,
+/// Only the fields sent are changed; older clients send `file_retention_days` alone.
+#[derive(Debug, Deserialize)]
+pub struct AdminSettingsRequest {
+    pub file_retention_days: Option<i64>,
+    pub monthly_auto_close: Option<bool>,
 }
 
 pub async fn get_settings(
     State(state): State<AppState>,
     auth: AuthSession,
-) -> Result<Json<AdminSettingsPayload>, AppError> {
+) -> Result<Json<AdminSettings>, AppError> {
     auth.require_manager()?;
-    let (file_retention_days, network_zone) = state.db.get_file_retention_setting()?;
-    Ok(Json(AdminSettingsPayload {
-        file_retention_days,
-        network_zone,
-    }))
+    Ok(Json(state.db.get_admin_settings()?))
 }
 
 pub async fn put_settings(
     State(state): State<AppState>,
     auth: AuthSession,
-    Json(body): Json<AdminSettingsPayload>,
-) -> Result<Json<AdminSettingsPayload>, AppError> {
+    Json(body): Json<AdminSettingsRequest>,
+) -> Result<Json<AdminSettings>, AppError> {
     auth.require_manager()?;
-    let (file_retention_days, network_zone) = state.db.set_file_retention_days(
+    Ok(Json(state.db.set_admin_settings(
         body.file_retention_days,
+        body.monthly_auto_close,
         &auth.username,
         auth.id,
         auth.network_zone,
-    )?;
-    Ok(Json(AdminSettingsPayload {
-        file_retention_days,
-        network_zone,
-    }))
+    )?))
 }
 
 #[derive(Debug, Serialize)]

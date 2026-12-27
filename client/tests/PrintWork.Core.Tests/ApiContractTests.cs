@@ -89,10 +89,7 @@ namespace PrintWork.Core.Tests
         {
             ["PrinterMaterialsPayload.expected_token"] = "sent only in the request",
             ["OrderFileVersionRecord.last_network_zone"] = "client bug #216: the server sends network_zone",
-            ["MonthlyReportRecord.kind"] = "sent once the closing history of #210 is merged; then drop this line",
-            ["MonthlyReportRecord.changed_orders"] = "sent once the closing history of #210 is merged; then drop this line",
             ["PutRoleMappingResponse.revokes_changed_only"] = "only the GET says it",
-            ["AdminSettingsPayload.monthly_auto_close"] = "sent once the closing history of #210 is merged; then drop this line",
         };
 
         private static readonly Dictionary<string, JsonNode> Contracts = LoadContracts();
