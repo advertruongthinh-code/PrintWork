@@ -229,6 +229,11 @@ test("the file states of a draft read as in the mockup in the table, the filter 
   const rows = (await app.orders()).rows;
   const drafts = rows.filter((r) => r.status === "draft");
   assert.ok(drafts.length > 1 && drafts.length < rows.length);
+  for (const [token, words] of [["tep_ds923", IN_TRAY], ["dong_bo_ds918", NOT_RELEASED]]) {
+    await type(v, token + ":");
+    assert.ok((await rowsOf()).some((x) => x.includes(words)), token + " suggests its words");
+    await app.click("#ordersSearchClear");
+  }
   // The code and the words both find every draft and nothing else.
   for (const text of ["dong_bo_ds918:in_dropzone", 'dong_bo_ds918:"' + NOT_RELEASED + '"', "tep_ds923:in_dropzone", 'tep_ds923:"' + IN_TRAY + '"']) {
     await type(v, text);
