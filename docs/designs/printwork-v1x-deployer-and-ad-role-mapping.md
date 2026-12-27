@@ -414,11 +414,11 @@ Nâng cấp và khôi phục từ bản sao lưu giữ nguyên `DEPLOYMENT_ID` n
     *   Thư mục `PrintWork` và tệp do `Administrators` hoặc `SYSTEM` sở hữu, không tài khoản nào khác có quyền ghi. Thư mục mới tạo trong `%ProgramData%` cho `Users` thêm tệp theo thừa kế, nên phải tắt thừa kế và chỉ để `Users` đọc.
     *   Tệp có đủ mọi địa chỉ đang dùng, vì nó thay toàn bộ danh mục nhúng. Địa chỉ thiếu trong tệp sẽ bị coi là địa chỉ tự thêm và hỏi xác nhận.
 
-Kiểm tra: đăng nhập không còn hộp hỏi nào. Nếu vẫn bị chặn, mở "Chi tiết cho quản trị viên" và so "Mã đã tin cậy" với `DEPLOYMENT_ID` mới; còn mã cũ nghĩa là client chưa nhận tệp. Máy chủ LAN dùng chứng chỉ tự ký thì cách duy nhất là khai dấu trong `pins` của tệp này, vì địa chỉ có trong danh mục không còn hỏi xác nhận lần đầu và không dùng dấu người dùng từng tin cậy trên máy. Bản client phát hành sau có `catalog_version` lớn hơn sẽ thay tệp đã chép.
+Kiểm tra: đăng nhập không còn hộp hỏi nào. Nếu vẫn bị chặn, mở "Chi tiết cho quản trị viên" và so "Mã đã tin cậy" với `DEPLOYMENT_ID` mới; còn mã cũ nghĩa là client chưa nhận tệp. Máy chủ LAN dùng chứng chỉ tự ký thì cách nên dùng là khai dấu trong `pins` của tệp này, vì địa chỉ có trong danh mục không còn hỏi xác nhận lần đầu và không dùng dấu người dùng từng tin cậy trên máy. Bản client phát hành sau có `catalog_version` lớn hơn sẽ thay tệp đã chép.
 
 **Mức TLS của DSM cho reverse proxy PrintWork** *(#242, đo trên DS923+ ngày 2026-12-27)*
 
-Reverse proxy của PrintWork trên cả NAS văn phòng và NAS xưởng phải dùng mức "Intermediate compatibility", đặt ở `Control Panel > Security > Advanced > Custom Settings`. Client cố định TLS 1.2 để chạy được trên Windows 7, còn mức "Modern compatibility" chỉ nhận TLS 1.3. Để mức "Modern" thì kết nối hỏng trước khi client thấy chứng chỉ: địa chỉ báo "Không phản hồi trên tuyến đã chọn." và nhật ký client không có dòng chứng chỉ bị từ chối.
+Reverse proxy của PrintWork trên cả NAS văn phòng và NAS xưởng phải dùng mức "Intermediate compatibility", đặt ở `Control Panel > Security > Advanced > Custom Settings`. Client cố định TLS 1.2 để chạy được trên Windows 7, còn mức "Modern compatibility" chỉ nhận TLS 1.3. Để mức "Modern" thì kết nối hỏng trước khi client thấy chứng chỉ: cửa sổ đăng nhập Web báo "Không phản hồi trên tuyến đã chọn.", cửa sổ WPF cũ báo "Chưa xác minh được tuyến máy chủ. Kiểm tra mạng rồi dò lại.", và nhật ký client không có dòng chứng chỉ bị từ chối.
 
 **Khôi phục tối thiểu** *(do tài liệu này đề xuất; chủ dự án duyệt giữ ngày 2026-11-28)*
 

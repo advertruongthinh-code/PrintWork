@@ -64,7 +64,7 @@ Wave 6 nâng cấp khả năng kết nối từ xa, quản trị danh sách máy
 2. **Bảo toàn ràng buộc an toàn đăng nhập (`deployment_id`):**
    - Khác với suy diễn bỏ qua tiền kiểm, Wave 6 **giữ nguyên bắt buộc** kiểm tra `deployment_id` trả về từ `GET /api/health` trước khi gửi mật khẩu AD.
    - Địa chỉ có sẵn trong danh mục không hỏi xác nhận. Với endpoint do người dùng tự thêm không trùng `expected_deployment_id` mặc định, `LoginWindow` hiển thị hộp thoại xác nhận tường minh (nêu rõ `deployment_id` và địa chỉ đích) trước khi cho phép đăng nhập.
-   - Tuyến đang chọn không trả lời mà một địa chỉ có sẵn trả lời đúng mã thì `LoginWindow` tự chuyển sang địa chỉ có sẵn đó. Đang chọn địa chỉ có sẵn thì không bao giờ tự chuyển sang địa chỉ tự thêm, dù địa chỉ đó trả lời nhanh hơn. Người dùng chọn một tuyến chưa đo thì `LoginWindow` dò ngay và giữ nguyên lựa chọn, không cần bấm `Dò máy chủ` (#242).
+   - Tuyến đang chọn không trả lời mà một địa chỉ có sẵn trả lời đúng mã thì `LoginWindow` tự chuyển sang địa chỉ có sẵn đó. Đang chọn địa chỉ có sẵn thì không bao giờ tự chuyển sang địa chỉ tự thêm, dù địa chỉ đó trả lời nhanh hơn: `LoginWindow` dò riêng các địa chỉ có sẵn, không địa chỉ nào trả lời thì báo "Chưa xác minh được tuyến máy chủ. Kiểm tra mạng rồi dò lại." và tắt nút Đăng nhập. Người dùng chọn một tuyến chưa đo thì `LoginWindow` dò ngay và giữ nguyên lựa chọn, không cần bấm `Dò máy chủ` (#242).
 3. **Tách `tofu-pins.json` & mở khóa Split TLS cho domain Cloudflare:**
    - Pin chứng chỉ tự ký LAN được lưu riêng tại `%LOCALAPPDATA%\PrintWork\tofu-pins.json`, độc lập với `endpoints.json`.
    - Với `pw.truongthinhads.vn` (tuyến public), bỏ khóa cứng Let's Encrypt `ISRG Root X1/X2`, dùng xác thực chuỗi Root CA của hệ điều hành.
