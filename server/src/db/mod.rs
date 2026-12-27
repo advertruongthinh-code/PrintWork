@@ -4,6 +4,7 @@ pub mod audit;
 pub mod catalogs;
 pub mod deliveries;
 pub mod dropzone;
+pub mod export_templates;
 pub mod orders;
 pub mod reports;
 pub mod role_mapping_change;

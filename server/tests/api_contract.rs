@@ -530,6 +530,21 @@ async fn run_scenario() -> Contract {
     c.call(&boss, "GET", "/api/admin/settings", Value::Null)
         .await;
 
+    // Export templates: every answer has one with a scope and one without.
+    let templates = "/api/export-templates";
+    c.call(&boss, "GET", templates, Value::Null).await;
+    let mut spare = String::new();
+    for scope in [json!("open"), Value::Null, Value::Null] {
+        let body = json!({
+            "name": "Contract", "screen": "orders", "filter": "", "scope": scope,
+            "sort": [{ "key": "due", "dir": "asc" }], "columns": ["code"]
+        });
+        spare = format!("{templates}/{}", uuid::Uuid::new_v4());
+        c.call(&boss, "PUT", &spare, body).await;
+    }
+    c.call(&boss, "GET", templates, Value::Null).await;
+    c.call(&boss, "DELETE", &spare, Value::Null).await;
+
     // Drafts: `full` fills every input, `min` only what publishing needs, `bare` nothing.
     let min = json!({
         "customer_name": "Khach", "performer_username": "in01", "received_date": "2020-01-01",
