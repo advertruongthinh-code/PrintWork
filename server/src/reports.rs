@@ -344,15 +344,27 @@ fn sorted_rows<'a>(
     Ok(keyed.into_iter().map(|(_, row)| row).collect())
 }
 
+/// Makes text safe for a cell: never a formula, and cut at the cell limit, over which the whole export fails.
 pub fn sanitize_excel_text(raw: &str) -> Cow<'_, str> {
+    const MAX_CELL_UTF16: usize = 32_767;
     let trimmed = raw.trim_start();
     if raw.starts_with(['=', '+', '-', '@', '\t', '\r', '\n'])
         || trimmed.starts_with(['=', '+', '-', '@'])
     {
-        Cow::Owned(format!("'{raw}"))
+        Cow::Owned(format!("'{}", cut_utf16(raw, MAX_CELL_UTF16 - 1)))
     } else {
-        Cow::Borrowed(raw)
+        Cow::Borrowed(cut_utf16(raw, MAX_CELL_UTF16))
     }
+}
+
+/// The longest start of `raw` within `max` UTF-16 units, without splitting a character.
+fn cut_utf16(raw: &str, max: usize) -> &str {
+    let mut units = 0;
+    let end = raw.char_indices().find(|(_, c)| {
+        units += c.len_utf16();
+        units > max
+    });
+    end.map_or(raw, |(at, _)| &raw[..at])
 }
 
 fn sanitize_sheet_name(raw: &str, fallback: &str) -> String {
@@ -362,17 +374,7 @@ fn sanitize_sheet_name(raw: &str, fallback: &str) -> String {
         .filter(|c| !matches!(c, ':' | '\\' | '/' | '?' | '*' | '[' | ']') && !c.is_control())
         .collect();
     let trimmed = stripped.trim_matches('\'').trim();
-    let mut out = String::new();
-    let mut utf16_len = 0usize;
-    for ch in trimmed.chars() {
-        let len = ch.len_utf16();
-        if utf16_len + len > 31 {
-            break;
-        }
-        out.push(ch);
-        utf16_len += len;
-    }
-    let clean = out.trim_matches('\'').trim();
+    let clean = cut_utf16(trimmed, 31).trim_matches('\'').trim();
     if clean.is_empty() || clean.eq_ignore_ascii_case("History") {
         fallback.to_string()
     } else {
