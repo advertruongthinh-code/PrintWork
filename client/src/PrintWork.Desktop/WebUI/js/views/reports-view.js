@@ -43,7 +43,7 @@ const RECHECK_MS = 5000;
 const AUTO_CLOSE_MS = 45000; // the server looks for a month to close every 30 s
 const READ_ONLY = new Set(REPORT_COLS.map((c) => c[0]));
 // The last three are columns of a closed month only.
-const LABEL_KEY = Object.assign(Object.fromEntries(REPORT_COLS.map((c) => [c[0], c[1]])), { finishes: "Col_PostProcesses", received: "Col_ReceivedDate", note: "Detail_Notes" });
+const LABEL_KEY = { __proto__: null, ...Object.fromEntries(REPORT_COLS.map((c) => [c[0], c[1]])), finishes: "Col_PostProcesses", received: "Col_ReceivedDate", note: "Detail_Notes" };
 const colLabel = (key) => t(LABEL_KEY[key] || key);
 const headLabel = (c) => (c.key === "area" ? t("Office_AreaColUnit", colLabel("area"), areaUnitText()) : colLabel(c.key));
 
@@ -749,11 +749,13 @@ export function initReports(app) {
     shown: () => cols.filter((c) => c.visible && c.key !== "status").map((c) => c.key),
     label: (key) => (key === "area" ? t("Office_AreaColUnit", colLabel(key), "m\u00b2") : colLabel(key)),
     text: (r, key) => (key === "area" ? fmtArea(r.area_sort) : key === "dims" && dimsMm(r) ? dimsMm(r).join("\u00d7") + " mm" : cellText(r, key)),
+    area: (mm2) => fmtArea(mm2) + " m\u00b2",
     title: () => t("Export_TitleReport", fmtMonth(shownMonth)),
     when: () => t("Export_WhenMonth", fmtMonth(shownMonth)),
+    setPeriod: () => { if (loadError) reload(); },
     knows: () => true,
-    select: (ids) => table.select(ids, ids.length ? ids[0] : null, app.views.inspector.dirty()),
-    status: () => ({ loading, failed: "", locked: filter.notApplied ? t("Office_ExportFilterError") : loadId ? "" : t("Office_ExportUnsynced") }),
+    select: (ids) => table.select(ids, ids.length ? ids[0] : null),
+    status: () => ({ loading, failed: loadError && !loading ? t("Rep_LoadFailed", fmtMonth(yearMonth)) + " " + loadError : "", locked: filter.notApplied ? t("Office_ExportFilterError") : loadId ? "" : t("Office_ExportUnsynced") }),
     reload,
     send: ({ format, ids, columns }) => call("POST", EP.liveExport, { format, load_id: loadId, scope: ids.length ? "selection" : "filtered", order_ids: table.view.map((r) => r.id), selected_ids: ids, columns }),
     sendSnap: (snap, body) => call("POST", EP.snapshotXlsx(snap.id), body)

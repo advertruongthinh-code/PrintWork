@@ -1,6 +1,6 @@
 // Export dialog of Orders and Reports (#223): templates on the left, columns in the middle, the orders of the file on the right.
 // The table behind stays the one source of the rows: a template sets its filter, period and sort, and the file holds table.view.
-import { API, $, t, el, ico, call, errorText, fmtAreaUnit } from "../core/store.js";
+import { API, $, t, el, ico, call, errorText } from "../core/store.js";
 import { closePopover, popItem, requestConfirm, showToast } from "../core/confirm-modal.js";
 import { openMenu, glyph } from "../core/popover-menu.js";
 import { animateFlip } from "../core/flip.js";
@@ -14,6 +14,9 @@ const NO_FILTER_TEXT = { text: "", notApplied: false };
 
 let d = null; // the open dialog
 let ui = null; // its fixed nodes, built on first use
+let pick = null; // {view, ids}: rows to select once their load is there; it outlives a dialog closed before that
+
+export const exportOpen = () => Boolean(d);
 
 // attrs: null, undefined and false leave the attribute out.
 function mk(tag, className, attrs, ...kids) {
@@ -30,6 +33,12 @@ function put(host, key, build) {
   host.pwKey = k;
   host.replaceChildren(...build());
 }
+// A toast is outside the dialog, where a screen reader does not look while it is open.
+function tell(message) {
+  showToast(message);
+  if (d) ui.live.textContent = message;
+}
+const quoted = (name) => "\u2068" + name + "\u2069"; // a name that turns the reading direction does so only between these two marks
 
 // ---------- What is chosen ----------
 const isSnap = () => d.src === "snap";
@@ -50,7 +59,7 @@ const tableState = () => {
   const { table, filter, period } = d.view;
   const { tokens, text, notApplied } = filter.state;
   // A refused chip edit is dropped with its field; only a refused text comes back with its error.
-  return { sorts: table.sorts, group: table.groupBy, filter: { tokens, text, notApplied: notApplied && Boolean(text.trim()) }, period, picked: Array.from(table.selected) };
+  return { sorts: table.sorts, group: table.groupBy, filter: { tokens, text, notApplied: notApplied && Boolean(text.trim()) }, period, picked: pick && pick.view === d.view ? pick.ids : Array.from(table.selected) };
 };
 function setTable(state) {
   const { table, filter } = d.view;
@@ -58,18 +67,23 @@ function setTable(state) {
   table.setSorts(state.sorts); // first: it ends a row being edited, which would hold the new rows back
   table.setGroup(state.group);
   filter.restore(state.filter);
-  if (state.period) d.view.setPeriod(state.period);
+  d.view.setPeriod(state.period);
   d.now = state;
-  d.pick = state.picked;
+  pick = { view: d.view, ids: state.picked };
   d.quiet = false;
 }
-// The rows to pick may come with a load that is still running.
-function settle() {
-  if (!d.pick || d.view.status().loading) return;
-  const ids = d.pick;
-  d.pick = null;
+function settle(view) {
+  const status = view.status();
+  if (!pick || pick.view !== view || status.loading || status.failed) return;
+  const shown = new Set(view.table.view.map((r) => r.id));
+  const ids = pick.ids.filter((id) => shown.has(id));
+  pick = null;
+  if (!d || d.view !== view) {
+    if (ids.length && !view.table.selected.length) view.select(ids); // rows picked after the dialog closed win
+    return;
+  }
   d.quiet = true;
-  d.view.select(ids);
+  view.select(ids);
   d.quiet = false;
   d.rows = defaultRows();
 }
@@ -86,7 +100,7 @@ function apply(id) {
       sorts: tpl.sort.filter((s) => view.known.includes(s.key)), group: null, filter: { tokens: read.tokens, ...NO_FILTER_TEXT },
       period: view.period && { scope: tpl.scope || d.before.period.scope, custom: d.before.period.custom }, picked: []
     };
-    if (state !== d.now) setTable(state); else d.rows = defaultRows();
+    if (state !== d.now || view.status().failed) setTable(state); else d.rows = defaultRows();
   }
   const all = offered();
   const want = tpl ? tpl.columns : isSnap() ? all : view.shown();
@@ -193,38 +207,43 @@ const RIGHT = new Set(["area", "qty"]);
 // What the file will hold, and why it cannot be made now.
 function content(status) {
   if (isSnap()) return { rows: [], n: Number(d.snap.total_orders), area: Number(d.snap.total_area_mm2) || 0, why: "" };
-  const failed = d.tpl !== "table" && status.failed;
+  const { failed } = status;
   const off = d.block || failed || status.loading;
   const rows = off ? [] : d.rows === "picked" ? pickedRows() : d.view.table.view;
   return {
-    rows, n: rows.length, area: rows.reduce((sum, r) => sum + (r.area_sort || 0), 0), off, bad: d.block || failed || "",
-    why: d.block || failed ? t("Export_WhyBlocked") : status.loading ? t("Export_WhyLoading") : status.locked || (rows.length ? "" : t("Export_WhyNone"))
+    rows, n: rows.length, area: rows.reduce((sum, r) => sum + (r.area_sort || 0), 0), off, bad: d.block || failed,
+    why: d.block ? t("Export_WhyBlocked") : failed ? t("Export_WhyFailed") : status.loading ? t("Export_WhyLoading") : status.locked || (rows.length ? "" : t("Export_WhyNone"))
   };
 }
 function paintRows(status, c) {
   const { view } = d;
   const p = (className, text) => el("p", className, text);
   const lines = [];
+  const warnings = [];
   if (isSnap()) lines.push(p("xl-note", t("Export_SnapAll") + (snapSort().length ? " " + sortWords(snapSort()) + "." : "")), p(null, t("Export_SnapLive")));
-  else if (c.bad) lines.push(p("xl-warn", c.bad));
+  else if (c.bad) warnings.push(p("xl-warn", c.bad));
   else lines.push(p(null, sentence([view.when(), view.filter.words(), sortWords(view.table.sorts)])));
   const word = !isSnap() && !c.off && view.filter.state.tokens.filter((x) => x.kind === "plain").map((x) => x.value).join(" ");
   if (word) lines.push(p("xl-note", t("Export_FreeText", word)));
-  if (d.gone.length) lines.push(p("xl-warn", t("Export_LostGone", d.gone.map(view.label).join(", "))));
-  if (d.lacking.length) lines.push(p("xl-warn", t("Export_LostHere", d.lacking.map(view.label).join(", "))));
+  if (d.gone.length) warnings.push(p("xl-warn", t("Export_LostGone", d.gone.map(view.label).join(", "))));
+  if (d.lacking.length) warnings.push(p("xl-warn", t("Export_LostHere", d.lacking.map(view.label).join(", "))));
   const picked = isSnap() || c.off ? 0 : pickedRows().length;
   const headline = mk("div", "xl-count", null,
-    mk("div", "num", null, el("strong", null, c.bad ? t("Export_NotApplied") : c.off ? t("Office_Loading") : t("Export_Count", c.n)), c.off ? null : el("span", null, fmtAreaUnit(c.area))),
+    mk("div", "num", null, el("strong", null, d.block ? t("Export_NotApplied") : c.bad ? t("Rep_NotLoaded") : c.off ? t("Office_Loading") : t("Export_Count", c.n)), c.off ? null : el("span", null, view.area(c.area))),
     picked || (d.rows === "picked" && !c.off && !isSnap()) ? segment("rows", t("Export_RowsKind"), [["filtered", t("Export_RowsFiltered", view.table.view.length)], ["picked", t("Export_RowsPicked", picked)]], d.rows) : null);
   ui.info.setAttribute("aria-busy", String(!isSnap() && status.loading));
-  put(ui.info, [headline.outerHTML, lines.map((n) => n.outerHTML)], () => [headline, ...lines]); // the key is only compared, never parsed
+  put(ui.info, [headline, ...lines, ...warnings].map((n) => n.outerHTML), () => { // the key is only compared, never parsed
+    ui.said.replaceChildren(...lines);
+    return lines.length ? [headline, ui.said, ...warnings] : [headline, ...warnings];
+  });
+  ui.said.tabIndex = ui.said.scrollHeight > ui.said.clientHeight ? 0 : -1; // a stop for the keyboard only when there is something to scroll
 
   const on = ticked();
   const none = !isSnap() && !c.off && !c.n;
   ui.prevHead.textContent = isSnap() || none || c.off ? t("Export_PrevCols") : c.n > PREVIEW_ROWS ? t("Export_PrevFirst", PREVIEW_ROWS) : t("Export_Prev");
   const cell = (tag, key, text, attrs) => mk(tag, RIGHT.has(key) ? "align-right num" : null, attrs, text);
   const tpl = chosen();
-  const msg = isSnap() ? t("Export_SnapNoPreview", c.n) : d.block ? t("Export_BlockTip") : c.bad || (c.off ? t("Export_LoadingRows") : none ? (tpl ? t("Export_NoneTemplate", nameOf(tpl)) : t("Export_NoneTable")) : "");
+  const msg = isSnap() ? t("Export_SnapNoPreview", c.n) : d.block ? t("Export_BlockTip") : c.bad || (c.off ? t("Export_LoadingRows") : none ? (tpl ? t("Export_NoneTemplate", quoted(nameOf(tpl))) : t("Export_NoneTable")) : "");
   ui.prev.replaceChildren(mk("table", "xl-prev", null,
     mk("thead", null, null, mk("tr", null, null, ...on.map((k) => cell("th", k, view.label(k), { scope: "col", "data-k": k })))),
     mk("tbody", null, null, ...c.rows.slice(0, PREVIEW_ROWS).map((r) => mk("tr", null, null, ...on.map((k) => cell("td", k, view.text(r, k)))))))
@@ -233,7 +252,7 @@ function paintRows(status, c) {
 
 function paint() {
   if (!d || d.quiet) return;
-  settle();
+  settle(d.view);
   const active = document.activeElement;
   const fid = ui.card.contains(active) && active !== ui.card ? active.dataset.fid : d.lostFocus;
   const { view } = d;
@@ -251,6 +270,8 @@ function paint() {
     button("btn pw-btn-w92", { "data-fid": "cancel" }, t("Export_CloseEsc")),
     button("btn btn-primary pw-btn-w124", { id: "xlGoBtn", "data-fid": "go", disabled: Boolean(c.why) || d.sending, "aria-describedby": c.why && "xlWhy" }, t(csv && d.format === "csv" ? "Export_GoCsv" : "Btn_ExportExcelShort"))
   ].filter(Boolean));
+  const news = [c.bad || (c.off ? "" : t("Export_Count", c.n) + "."), c.why].filter(Boolean).join(" ");
+  if (news !== d.news) ui.live.textContent = d.news = news;
   // Only a control that was redrawn or locked under the focus gives it back; a menu or question over the dialog keeps its own.
   if (fid && (document.activeElement === document.body || document.activeElement === ui.card)) focusOn(fid);
 }
@@ -261,7 +282,14 @@ function focusOn(fid) {
   (ready ? n : ui.card).focus({ preventScroll: !fid.startsWith("col:") });
 }
 
+// Gives the keyboard back to the dialog; false when none is open.
+export function focusExport() {
+  if (d) focusOn("tpl:" + d.tpl);
+  return Boolean(d);
+}
+
 // ---------- Own templates ----------
+const hasList = (res) => res.ok && Array.isArray(res.data.templates);
 function take(data) {
   d.supported = data.supported !== false;
   d.all = data.templates;
@@ -274,7 +302,7 @@ async function loadOwn() {
   paint();
   const res = await call("GET", API.exportTemplates);
   if (d !== mine) return res;
-  if (res.ok) take(res.data); else d.listFailed = true;
+  if (hasList(res)) take(res.data); else d.listFailed = true;
   if (isFixed()) apply("table"); else paint();
   return res;
 }
@@ -287,17 +315,20 @@ async function send(id, body) {
   const res = await call(body ? "PUT" : "DELETE", API.exportTemplate(id), body);
   if (d !== mine) return false;
   d.busy = false;
-  if (res.ok) { take(res.data); return true; }
-  const why = body && (res.status === 0 || res.status >= 500) ? t("Export_SaveLost") : errorText(res);
-  if (body) d.err = why; else showToast(why);
+  if (hasList(res) && res.data.supported !== false) { take(res.data); return true; }
+  const why = res.ok && res.data.supported === false ? t("Export_SaveUnsupported") : body && [0, 502, 503, 504].includes(res.status) ? t("Export_SaveLost") : errorText(res);
+  if (body) d.err = why;
   paint();
+  if (!body) tell(why);
   if (d.form) d.form.input.focus();
   return false;
 }
 // old: the template this replaces with its own changes; columns this data lacks stay in it.
 function draft(old) {
   const { view } = d;
-  const from = isSnap() ? chosen() || { filter: "", scope: null, sort: [] } : { filter: serialize(view.filter.state.tokens), scope: view.period ? view.period.scope : null, sort: view.table.sorts };
+  // Side by side already means AND; the word would push a long filter over the 2,000 characters of the server.
+  const tokens = view.filter.state.tokens.filter((x) => x.kind !== "op" || x.op !== "AND");
+  const from = isSnap() ? chosen() || { filter: "", scope: null, sort: [] } : { filter: serialize(tokens), scope: view.period ? view.period.scope : null, sort: view.table.sorts };
   return { screen: view.screen, filter: from.filter, scope: from.scope, sort: from.sort, columns: ticked().concat(old ? d.lacking : []) };
 }
 const withoutId = ({ id, ...rest }) => rest;
@@ -305,7 +336,7 @@ function adopt(id, message) {
   Object.assign(d, { form: null, tpl: id, loaded: ticked().join(), gone: [] });
   paint();
   focusOn("tpl:" + id);
-  showToast(message);
+  tell(message);
 }
 async function update() {
   const old = ownOf(d.tpl);
@@ -314,8 +345,9 @@ async function update() {
 function openForm(mode, id) {
   const input = mk("input", "confirm-reason-input", { id: "xlName", "data-fid": "name", type: "text", maxlength: 60, autocomplete: "off", "aria-describedby": "xlSaveNote" });
   input.value = mode === "rename" ? ownOf(id).name : "";
-  // The id is made here, so a save whose answer was lost and is sent again makes no second template.
-  Object.assign(d, { err: "", form: { mode, id: id || crypto.randomUUID(), input, twin: false } });
+  // The id is made here and kept until the list has it, so a save whose answer was lost makes no second template when it is sent again.
+  if (!d.newId || d.all.some((x) => x.id === d.newId)) d.newId = crypto.randomUUID();
+  Object.assign(d, { err: "", form: { mode, id: id || d.newId, input, twin: false } });
   paint();
   input.focus();
   input.select();
@@ -326,6 +358,7 @@ function closeForm() {
   paint();
   focusOn(f.mode === "rename" ? "more:" + f.id : "save");
 }
+const NOTHING_TO_SEE = /^[\p{Z}\p{C}\p{Default_Ignorable_Code_Point}\u2800]*$/u; // U+2800: the Braille cell without dots
 async function submitForm(replace) {
   const f = d.form;
   if (d.busy) return;
@@ -334,7 +367,7 @@ async function submitForm(replace) {
   const twin = d.own.find((x) => same(x) && x.id !== f.id);
   const isNew = f.mode === "new";
   f.twin = Boolean(twin) && isNew;
-  const refusal = !name ? "Export_NameEmpty" : TEMPLATES[d.view.screen].some(same) ? "Export_NameReady" : twin && !replace ? (isNew ? "Export_NameTwin" : "Export_NameTwinRename")
+  const refusal = NOTHING_TO_SEE.test(name) ? "Export_NameEmpty" : TEMPLATES[d.view.screen].some(same) ? "Export_NameReady" : twin && !replace ? (isNew ? "Export_NameTwin" : "Export_NameTwinRename")
     : isNew && !twin && d.all.length >= MAX_OWN ? "Export_TooMany" : "";
   if (refusal) {
     d.err = t(refusal, MAX_OWN);
@@ -347,7 +380,7 @@ async function submitForm(replace) {
     d.form = null;
     paint();
     focusOn("more:" + f.id);
-    showToast(t("Export_Renamed"));
+    tell(t("Export_Renamed"));
     return;
   }
   const id = twin ? twin.id : f.id;
@@ -356,10 +389,10 @@ async function submitForm(replace) {
   if (!twin) ui.tpls.scrollTop = ui.tpls.scrollHeight;
 }
 async function remove(id) {
-  if (!await requestConfirm({ message: t("Export_DeleteAsk", ownOf(id).name), okLabel: t("Export_Delete"), danger: true }) || !d || !await send(id)) return;
+  if (!await requestConfirm({ message: t("Export_DeleteAsk", quoted(ownOf(id).name)), okLabel: t("Export_Delete"), danger: true }) || !d || !await send(id)) return;
   if (d.tpl === id) apply("table"); else paint();
   focusOn("tpl:" + d.tpl);
-  showToast(t("Export_Deleted"));
+  tell(t("Export_Deleted"));
 }
 function openMore(btn) {
   if (btn.classList.contains("is-open")) { closePopover(); return; }
@@ -467,15 +500,16 @@ async function go() {
   d.sending = true;
   paint();
   const stop = (res) => {
-    if (res) showToast(errorText(res));
-    if (d !== mine) return;
-    d.sending = false;
-    paint();
+    if (d === mine) {
+      d.sending = false;
+      paint();
+    }
+    if (res) tell(errorText(res));
   };
   // Whether the server knows the columns of a closed month is only told with the templates.
   if (closed && d.supported === undefined) {
     const res = await loadOwn();
-    if (d !== mine || !res.ok || d.supported === false) { stop(res.ok ? null : res); return; } // all columns after all: show them before anything is saved
+    if (d !== mine || !mine.supported) { stop(mine.supported === false ? null : res); return; } // all columns after all: show them before anything is saved
   }
   const ids = !closed && d.rows === "picked" ? pickedRows().map((r) => r.id) : [];
   const n = closed ? Number(snap.total_orders) : ids.length || view.table.view.length;
@@ -562,7 +596,7 @@ function build() {
     modal, card, title: mk("h2", "xl-title", { id: "xlTitle" }), src: el("span", "pw-contents"),
     tpls: mk("div", "xl-scroll", { id: "xlTpls" }), save: mk("div", "xl-save", { id: "xlSave" }),
     colsHead: mk("div", "xl-cols-head", { id: "xlColsHead" }), cols: mk("div", "xl-scroll", { id: "xlCols", role: "group", "aria-label": t("Export_Cols") }),
-    info: mk("div", "xl-info", { id: "xlInfo" }), prevHead: mk("h3", "xl-h xl-prev-h", { id: "xlPrevH" }),
+    info: mk("div", "xl-info", { id: "xlInfo" }), said: mk("div", "xl-said", { "data-fid": "said", role: "group", "aria-label": t("Export_Rows") }), prevHead: mk("h3", "xl-h xl-prev-h", { id: "xlPrevH" }),
     prev: mk("div", "xl-prev-wrap", { id: "xlPrev", tabindex: 0, role: "region", "aria-labelledby": "xlPrevH" }),
     foot: mk("div", "xl-foot", { id: "xlFoot" }), live: mk("div", "pw-sr-only", { id: "xlLive", "aria-live": "polite" }) // inside the modal: readers ignore what is outside
   };
@@ -589,7 +623,7 @@ function close() {
 }
 
 // view: {screen, table, filter, csv: CSV is offered, known: every column key this user may name, columns(): those of the file, shown(): those on screen,
-//   label(key), text(row, key), title(), when(): the period in words, period: {scope, custom} or absent, setPeriod(p), knows(scope), select(ids),
+//   label(key), text(row, key), area(mm2): the total with its unit, title(), when(): the period in words, period: {scope, custom} or absent, setPeriod(p): reads again after a failed load, knows(scope), select(ids),
 //   status(): {loading, failed: why the last load brought nothing, locked: why these rows cannot leave}, reload(),
 //   send({format, ids: picked rows or [], columns}) and sendSnap(snap, {columns, sort}) -> the answer of call()}
 // snap: the closed version offered next to the open table; onSnap: start on it.
@@ -599,6 +633,7 @@ export function openExport(view, opener, snap, onSnap) {
   if (view.filter.state.text.trim()) view.filter.commit(); // what is typed counts, and a refusal of it locks the export
   closePopover();
   d = { view, opener, snap: snap || null, src: onSnap ? "snap" : "live", tpl: "table", rows: "filtered", format: "xlsx", cols: [], gone: [], lacking: [], block: "", err: "", own: null, form: null, drag: null };
+  if (view.table.selected.length) pick = null; // picked since the last dialog: those count
   d.before = d.now = tableState();
   ui.modal.classList.remove("hidden");
   apply("table");
@@ -607,5 +642,5 @@ export function openExport(view, opener, snap, onSnap) {
 }
 // The table of this view changed: its rows, its load or its selection.
 export function refreshExport(view) {
-  if (d && d.view === view) paint();
+  if (d && d.view === view) paint(); else settle(view);
 }

@@ -1731,6 +1731,7 @@
   <data name="Export_FormSave" xml:space="preserve"><value>Lưu mẫu</value></data>
   <data name="Export_Saving" xml:space="preserve"><value>Đang lưu...</value></data>
   <data name="Export_SaveLost" xml:space="preserve"><value>Chưa lưu được vì mất kết nối máy chủ. Mọi thứ bạn chọn vẫn còn, hãy thử lại.</value></data>
+  <data name="Export_SaveUnsupported" xml:space="preserve"><value>Máy chủ bản này chưa có mẫu của tài khoản nên chưa ghi thay đổi nào.</value></data>
   <data name="Export_Saved" xml:space="preserve"><value>Đã lưu mẫu</value></data>
   <data name="Export_Replaced" xml:space="preserve"><value>Đã thay mẫu</value></data>
   <data name="Export_Updated" xml:space="preserve"><value>Đã cập nhật mẫu</value></data>
@@ -1785,6 +1786,7 @@
   <data name="Export_NoneTable" xml:space="preserve"><value>Không có lệnh nào khớp bộ lọc trên bảng. Chọn một mẫu, hoặc đóng hộp này và bỏ bớt điều kiện lọc.</value></data>
   <data name="Export_WhyNone" xml:space="preserve"><value>Chưa xuất được vì không có lệnh nào.</value></data>
   <data name="Export_WhyBlocked" xml:space="preserve"><value>Chưa xuất được vì mẫu chưa áp dụng.</value></data>
+  <data name="Export_WhyFailed" xml:space="preserve"><value>Chưa xuất được vì chưa tải được lệnh. Bấm lại mẫu đang chọn để thử lại.</value></data>
   <data name="Export_WhyLoading" xml:space="preserve"><value>Chờ tải xong rồi xuất.</value></data>
   <data name="Export_Format" xml:space="preserve"><value>Loại tệp</value></data>
   <data name="Export_GoCsv" xml:space="preserve"><value>Xuất CSV</value></data>

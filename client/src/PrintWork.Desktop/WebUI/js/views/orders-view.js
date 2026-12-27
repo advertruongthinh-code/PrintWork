@@ -11,7 +11,7 @@ import { createRowEditor } from "./orders-edit.js";
 import { createFilterBar } from "./filter-bar.js";
 import { DELIVERY_ORDER, summaryPills, summaryText } from "./delivery.js";
 import { openColumnMenu, openGroupMenu, openColumnPicker } from "./orders-menus.js";
-import { openExport, refreshExport } from "./export-dialog.js";
+import { openExport, refreshExport, exportOpen, focusExport } from "./export-dialog.js";
 
 // Mockup DEFAULT_ORDERS_COLS (order, widths, default visibility).
 const COLS = [
@@ -24,7 +24,7 @@ const COLS = [
   ["ds918", "Office_Col_Ds918", 128, false], ["note", "Detail_Notes", 180, false]
 ];
 const READ_ONLY = new Set(["code", "version", "area", "doneAt", "assignee", "ds923", "ds918", "seenAt", "delivery", "zone"]);
-const LABEL_KEY = Object.fromEntries(COLS.map((c) => [c[0], c[1]]));
+const LABEL_KEY = { __proto__: null, ...Object.fromEntries(COLS.map((c) => [c[0], c[1]])) }; // a template may name any key, also "constructor"
 const colLabel = (key) => t(LABEL_KEY[key] || key);
 // The header names the area unit; the filter bar and the menus use the plain column name.
 const headLabel = (c) => (c.key === "area" ? t("Office_AreaColUnit", colLabel("area"), areaUnitText()) : colLabel(c.key));
@@ -92,7 +92,8 @@ export function initOrders(app) {
   });
   const editor = createRowEditor({
     table, label: colLabel, isManager,
-    focusTable: () => wrap.focus({ preventScroll: true }),
+    held: exportOpen,
+    focusTable: () => { if (!focusExport()) wrap.focus({ preventScroll: true }); },
     onSaved: (id) => app.views.inspector.touched([id]), // the row itself came with the answer
     onStale: (id) => { reload(); app.views.inspector.touched([id]); }
   });
@@ -326,6 +327,7 @@ export function initOrders(app) {
     shown: () => cols.filter((c) => c.visible).map((c) => c.key),
     label: (key) => headLabel({ key }),
     text: (r, key) => (key === "delivery" ? r.delivery && summaryText(r.delivery_summary) : cellText(r, key)) || "",
+    area: fmtAreaUnit,
     title: () => t("Export_TitleOrders"),
     when: () => (scope === "open" ? t("Export_WhenOpen") : scope === "all_server" ? t("Export_WhenAll") : scope === "custom" ? t("Export_WhenDays", fmtShort(custom.from), fmtShort(custom.through)) : t(SCOPE_KEYS[scope])),
     get period() { return { scope, custom }; },
@@ -335,14 +337,17 @@ export function initOrders(app) {
       reload();
     },
     knows: (s) => SCOPES.includes(s),
-    select: (ids) => table.select(ids, ids.length ? ids[0] : null, app.views.inspector.dirty()), // as in a drag when there is unsaved input: no question over the dialog
-    status: () => ({ loading, failed: failedText, locked: exportLock() }),
+    select: (ids) => table.select(ids, ids.length ? ids[0] : null),
+    status: () => ({ loading, failed: loading ? "" : failedText, locked: exportLock() || (table.late ? t("Office_ExportUnsynced") : "") }),
     reload,
     send: ({ ids, columns }) => call("POST", API.exportXlsx, {
       load_id: store.loadId, scope: ids.length ? "selection" : "filtered", rows: table.view.map((r) => ({ id: r.id, revision: r.revision })), selected_ids: ids, columns
     })
   };
-  $("exportOrdersBtn").addEventListener("click", (e) => openExport(exportView, e.currentTarget));
+  $("exportOrdersBtn").addEventListener("click", (e) => {
+    editor.commit(); // before the dialog reads the table: an open row holds the new rows back
+    openExport(exportView, e.currentTarget);
+  });
 
   async function reload() {
     delete wrap.dataset.loadedScope;

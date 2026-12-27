@@ -1377,6 +1377,7 @@ namespace PrintWork.Core.Contracts
         public const string ExportFormSave = "Export_FormSave";
         public const string ExportSaving = "Export_Saving";
         public const string ExportSaveLost = "Export_SaveLost";
+        public const string ExportSaveUnsupported = "Export_SaveUnsupported";
         public const string ExportSaved = "Export_Saved";
         public const string ExportReplaced = "Export_Replaced";
         public const string ExportUpdated = "Export_Updated";
@@ -1431,6 +1432,7 @@ namespace PrintWork.Core.Contracts
         public const string ExportNoneTable = "Export_NoneTable";
         public const string ExportWhyNone = "Export_WhyNone";
         public const string ExportWhyBlocked = "Export_WhyBlocked";
+        public const string ExportWhyFailed = "Export_WhyFailed";
         public const string ExportWhyLoading = "Export_WhyLoading";
         public const string ExportFormat = "Export_Format";
         public const string ExportGoCsv = "Export_GoCsv";
