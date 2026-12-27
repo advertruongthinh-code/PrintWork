@@ -581,12 +581,10 @@ namespace PrintWork.Core.Tests
                 }
             };
 
-            Task? configureTask = null;
             try
             {
-                configureTask = Task.Run(() => observer.Configure(DeploymentA, 33, "in01", @"\\nas\SanXuat"));
-                await WaitForAsync(configureTask, timeoutMs: 400);
-                Assert.False(factoryExited.Task.IsCompleted);
+                observer.Configure(DeploymentA, 33, "in01", @"\\nas\SanXuat");
+                Assert.False(factoryExited.Task.IsCompleted); // the factory cannot end before the gate opens
 
                 factoryGate.Set();
                 await WaitForAsync(watchingTcs.Task);
@@ -594,8 +592,7 @@ namespace PrintWork.Core.Tests
             finally
             {
                 factoryGate.Set();
-                Task cleanup = configureTask is null ? factoryExited.Task : Task.WhenAll(configureTask, factoryExited.Task);
-                await Task.WhenAny(cleanup, Task.Delay(1000));
+                await Task.WhenAny(factoryExited.Task, Task.Delay(1000));
             }
         }
 

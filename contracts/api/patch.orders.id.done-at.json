@@ -1,6 +1,30 @@
 {
   "endpoint": "PATCH /api/orders/{id}/done-at",
   "response": {
+    "deliveries": [
+      {
+        "device_id": "string",
+        "last_network_zone?": "string",
+        "performer_username": "string",
+        "received_at|null": "integer",
+        "seen_at|null": "integer",
+        "seen_queued_offline": "boolean",
+        "sent_at": "integer",
+        "state": "string"
+      }
+    ],
+    "delivery_summary|null": {
+      "aggregate_state": "string",
+      "delivery_seq": "integer",
+      "first_received_at|null": "integer",
+      "first_seen_at|null": "integer",
+      "received_device_count": "integer",
+      "seen_device_count": "integer",
+      "seen_queued_offline": "boolean",
+      "sent_at": "integer",
+      "target_device_count": "integer",
+      "wave_reason|null": "string"
+    },
     "events": [
       {
         "actor_display_name": "string",
@@ -31,6 +55,7 @@
         "version_no": "integer"
       }
     ],
+    "my_delivery|null": "null",
     "nas_status": {
       "ds918": "string",
       "ds918_checked_at|null": "integer",
@@ -45,6 +70,7 @@
       "created_at": "integer",
       "customer_name": "string",
       "deleted_at|null": "null",
+      "delivery_seq": "integer",
       "dim_unit": "string",
       "done_at": "integer",
       "dropzone_rel_path|null": "null",
@@ -54,6 +80,7 @@
       "file_version": "integer",
       "height_mm": "integer",
       "id": "integer",
+      "last_dispatched_at": "integer",
       "last_network_zone?": "string",
       "material_id": "integer",
       "material_name": "string",

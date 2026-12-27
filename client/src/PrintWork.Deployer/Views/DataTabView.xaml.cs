@@ -23,6 +23,9 @@ namespace PrintWork.Deployer.Views
             }
         }
 
+        private async void ResolveRun(object sender, RoutedEventArgs args) =>
+            await Session.ResolveRunAsync();
+
         private async void Verify(object sender, RoutedEventArgs args) =>
             await Session.VerifyBackupAsync(Backups.SelectedItem as BackupEntry);
 

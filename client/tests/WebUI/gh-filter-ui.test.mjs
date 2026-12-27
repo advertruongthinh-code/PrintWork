@@ -3,12 +3,12 @@
 // Browser: PW_QA_CHROME (falls back to a standard Chrome install); a missing browser fails the suite, it is never skipped.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchChrome, typeText, press, clickSelector } from "./cdp-client.mjs";
+import { startHarness } from "./harness/start.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..");
@@ -29,22 +29,15 @@ const passed = new Set();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 before(async () => {
-  harness = spawn(process.execPath, [join(here, "harness", "serve.mjs"), "0"], { stdio: ["ignore", "pipe", "inherit"] });
-  base = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("harness did not start")), 10000);
-    harness.stdout.on("data", (b) => {
-      const m = /http:\/\/127\.0\.0\.1:(\d+)\//.exec(String(b));
-      if (m) { clearTimeout(timer); resolve("http://127.0.0.1:" + m[1]); }
-    });
-    harness.on("exit", (code) => reject(new Error("harness exited " + code)));
-  });
+  harness = await startHarness();
+  base = harness.base;
   chrome = await launchChrome(1440, 900);
   page = await chrome.newPage();
 });
 
 after(async () => {
   if (chrome) await chrome.close();
-  if (harness) harness.kill();
+  if (harness) harness.stop();
 });
 
 async function waitFor(expr, label, timeoutMs) {

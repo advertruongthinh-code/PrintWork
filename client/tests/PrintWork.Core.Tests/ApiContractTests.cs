@@ -2,12 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
+using PrintWork.Desktop.Services;
 using Xunit;
 
 namespace PrintWork.Core.Tests
@@ -72,6 +76,7 @@ namespace PrintWork.Core.Tests
             ["GET /api/admin/diagnostics"] = typeof(AdminDiagnosticsResponse),
             ["GET /api/admin/role-mapping"] = typeof(RoleMappingResponse),
             ["PUT /api/admin/role-mapping"] = typeof(PutRoleMappingResponse),
+            ["POST /api/deliveries/ack"] = typeof(DeliveryAckResponse),
         };
 
         // Contracts whose body the client does not read, with the reason.
@@ -84,22 +89,10 @@ namespace PrintWork.Core.Tests
         {
             ["PrinterMaterialsPayload.expected_token"] = "sent only in the request",
             ["OrderFileVersionRecord.last_network_zone"] = "client bug #216: the server sends network_zone",
-            ["ReportSnapshotItem.file_version"] = "sent once the server part of #210 is merged; then drop this line",
-            ["ReportSnapshotItem.expected_delivery_at"] = "sent once the server part of #210 is merged; then drop this line",
             ["MonthlyReportRecord.kind"] = "sent once the closing history of #210 is merged; then drop this line",
             ["MonthlyReportRecord.changed_orders"] = "sent once the closing history of #210 is merged; then drop this line",
-            ["RoleMappingResponse.revokes_changed_only"] = "sent once the selective sign-out of #210 is merged; then drop this line",
             ["PutRoleMappingResponse.revokes_changed_only"] = "only the GET says it",
             ["AdminSettingsPayload.monthly_auto_close"] = "sent once the closing history of #210 is merged; then drop this line",
-            ["OrderRecord.delivery_seq"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderRecord.last_dispatched_at"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderListItemResponse.delivery_seq"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderListItemResponse.last_dispatched_at"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderListItemResponse.delivery_summary"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderListItemResponse.my_delivery"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderDetailResponse.delivery_summary"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderDetailResponse.my_delivery"] = "sent once the delivery milestones of #211 are merged; then drop this line",
-            ["OrderDetailResponse.deliveries"] = "sent once the delivery milestones of #211 are merged; then drop this line",
         };
 
         private static readonly Dictionary<string, JsonNode> Contracts = LoadContracts();
@@ -147,6 +140,43 @@ namespace PrintWork.Core.Tests
             }
             Assert.Empty(declared.Except(sent).Except(NeverSent.Keys));
             Assert.Empty(NeverSent.Keys.Intersect(sent));
+        }
+
+        [Theory]
+        [InlineData("GET /api/orders", "orders?limit=500")]
+        [InlineData("GET /api/orders/{id}", "orders/1")]
+        [InlineData("GET /api/orders/{id}", "orders/3")]
+        [InlineData("GET /api/order-statistics", "order-statistics?limit=500&from=2026-12-01&through=2026-12-31")]
+        [InlineData("GET /api/reports/monthly", "reports/monthly?year_month=2026-12")]
+        [InlineData("GET /api/catalogs/printers", "catalogs/printers")]
+        [InlineData("GET /api/catalogs/materials", "catalogs/materials")]
+        [InlineData("GET /api/catalogs/printers/{id}/materials", "catalogs/printers/1/materials")]
+        [InlineData("GET /api/dropzone/files", "dropzone/files")]
+        [InlineData("GET /api/admin/settings", "admin/settings")]
+        [InlineData("GET /api/admin/sessions", "admin/sessions")]
+        [InlineData("GET /api/admin/diagnostics", "admin/diagnostics")]
+        [InlineData("GET /api/admin/role-mapping", "admin/role-mapping")]
+        public async Task The_mock_server_sends_no_null_where_the_server_sends_a_value(string name, string path)
+        {
+            QaOrdersFixture fixture = QaOrdersFixture.LoadEmbedded();
+            foreach (Func<OfficeQaDatasetResult>? data in new Func<OfficeQaDatasetResult>?[] { fixture.CreateDataset, null })
+            {
+                foreach (string role in name.Contains("/admin/") ? new[] { "manager" } : new[] { "manager", "operator" })
+                {
+                    var server = new QaOfficeServer(data, fixture);
+                    server.SignIn(role == "manager" ? "ha.lt" : "an.nv", "QA", role, 1);
+                    using var http = new HttpClient(server) { BaseAddress = new Uri("http://qa.test/api/") };
+                    using HttpResponseMessage response = await http.GetAsync(path);
+                    if (role == "operator" && response.StatusCode == HttpStatusCode.NotFound)
+                    {
+                        continue; // not an order of theirs
+                    }
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                    var problems = new HashSet<string>(StringComparer.Ordinal);
+                    CheckNulls(Contracts[name], JsonNode.Parse(await response.Content.ReadAsStringAsync()), role, problems);
+                    Assert.Empty(problems);
+                }
+            }
         }
 
         [Theory]
@@ -254,6 +284,33 @@ namespace PrintWork.Core.Tests
                     problems.Add(where + ": may be null or absent, but the property is not nullable");
                 }
                 CheckFields(Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType, field.Value!, problems, sent, declared);
+            }
+        }
+
+        private static void CheckNulls(JsonNode shape, JsonNode? sent, string where, HashSet<string> problems)
+        {
+            if (shape is JsonArray list && list.Count > 0 && sent is JsonArray items)
+            {
+                foreach (JsonNode? item in items)
+                {
+                    CheckNulls(list[0]!, item, where, problems);
+                }
+            }
+            if (shape is not JsonObject || sent is not JsonObject answer)
+            {
+                return;
+            }
+            foreach ((string name, KeyValuePair<string, JsonNode?> field) in Fields(shape).Select(f => (f.Key, f.Value)))
+            {
+                if (!answer.TryGetPropertyValue(name, out JsonNode? value))
+                {
+                    continue; // the client type does not read it
+                }
+                if (value is null && !MayBeNull(field.Key) && !MayBeAbsent(field.Key))
+                {
+                    problems.Add(where + "." + name);
+                }
+                CheckNulls(field.Value!, value, where + "." + name, problems);
             }
         }
 

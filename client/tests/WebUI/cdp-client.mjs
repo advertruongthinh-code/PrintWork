@@ -37,13 +37,13 @@ export async function launchChrome(width, height) {
   ], { stdio: "ignore" });
   const portFile = join(dir, "DevToolsActivePort");
   let lines = [];
-  for (let i = 0; i < 400 && !lines[1]; i++) {
+  for (const end = Date.now() + 60000; !lines[1] && proc.exitCode === null && Date.now() < end;) { // long: a busy PC takes its time
     await sleep(50);
     try { lines = readFileSync(portFile, "utf8").split(/\r?\n/); } catch (e) { /* not there yet, or busy: Chrome is writing it */ }
   }
   // A browser left running would keep the test file from ending, and its error from being told.
   const failed = (e) => { proc.kill(); throw e; };
-  if (!lines[1]) failed(new Error("Chrome did not write DevToolsActivePort"));
+  if (!lines[1]) failed(new Error("Chrome did not write DevToolsActivePort, exit code " + proc.exitCode));
   const port = Number(lines[0]);
   const browser = await connect(port, lines[1]).catch(failed);
   return {

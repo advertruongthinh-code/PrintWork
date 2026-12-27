@@ -369,6 +369,33 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task The_mock_opens_the_delivery_waves_of_the_server_and_counts_a_cancel_and_a_delete_as_two_revisions()
+        {
+            JsonElement row = await FirstRowAsync("draft");
+            long id = Id(row), revision = Revision(row);
+            const string Reason = ",\"reason_code\":\"data_entry_correction\"";
+            async Task<string> WaveAsync(string method, string suffix, string body)
+            {
+                await SendJsonAsync(method, "orders/" + id + suffix, "{\"expected_revision\":" + revision++ + body + "}", 200);
+                JsonElement order = (await SendAsync("GET", "orders/" + id, null, 200)).GetProperty("row");
+                JsonElement summary = order.GetProperty("delivery_summary");
+                return order.GetProperty("delivery_seq").GetInt32() + " " +
+                    (summary.ValueKind == JsonValueKind.Null ? "-" : summary.GetProperty("aggregate_state").GetString() + " " + summary.GetProperty("wave_reason").GetString());
+            }
+            Assert.Equal("1 waiting_device ", await WaveAsync("POST", "/publish", ""));
+            Assert.Equal("1 waiting_device ", await WaveAsync("PATCH", "", ",\"notes\":\"x\"" + Reason));
+            Assert.Equal("2 waiting_device spec_changed", await WaveAsync("PATCH", "", ",\"quantity\":77" + Reason));
+            Assert.Equal("3 waiting_device reassigned", await WaveAsync("PATCH", "", ",\"quantity\":78,\"performer_username\":\"other\"" + Reason));
+            Assert.Equal("4 waiting_device printer_changed", await WaveAsync("POST", "/change-printer", ",\"printer_id\":3" + Reason));
+            Assert.Equal("4 -", await WaveAsync("POST", "/complete", ",\"expected_file_version\":1" + Reason));
+            Assert.Equal("5 waiting_device reopened", await WaveAsync("POST", "/reopen", Reason));
+
+            string body = "{\"cancel_first\":true,\"items\":[{\"id\":" + id + ",\"expected_revision\":" + revision + "}]" + Reason + "}";
+            JsonElement deleted = Assert.Single((await SendJsonAsync("POST", "orders/batch/soft-delete", body, 200)).GetProperty("succeeded").EnumerateArray());
+            Assert.Equal((revision + 2, "cancelled"), (deleted.GetProperty("revision").GetInt64(), deleted.GetProperty("status").GetString()));
+        }
+
+        [Fact]
         public async Task Patch_forwards_only_known_fields_and_keeps_null_apart_from_missing()
         {
             JsonElement row = await FirstRowAsync("draft");
@@ -1425,7 +1452,9 @@ namespace PrintWork.Core.Tests
                         Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"),
                     };
                     using HttpResponseMessage response = await http.SendAsync(request);
-                    JsonElement reply = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+                    string text = await response.Content.ReadAsStringAsync();
+                    Assert.Equal(response.IsSuccessStatusCode && action is "delete" or "soft-delete", text.Length == 0); // StatusCode::OK of the server
+                    JsonElement reply = JsonDocument.Parse(text.Length == 0 ? "{}" : text).RootElement;
                     JsonElement error = batch && response.IsSuccessStatusCode ? reply.GetProperty("failed").EnumerateArray().FirstOrDefault() : reply;
                     int status = !batch || !response.IsSuccessStatusCode ? (int)response.StatusCode : error.ValueKind == JsonValueKind.Undefined ? 200 : error.GetProperty("status_code").GetInt32();
                     codes.Add(status == 200 ? "ok" : status.ToString());

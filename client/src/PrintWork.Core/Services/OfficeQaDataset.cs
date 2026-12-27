@@ -126,6 +126,9 @@ namespace PrintWork.Core.Services
                 {
                     order.SeenAt = order.PublishedAt + 1_800_000;
                 }
+                order.DeliverySeq = draft ? 0 : 1;
+                order.LastDispatchedAt = order.PublishedAt;
+                order.DeliverySummary = SummaryWithoutPc(order);
                 order.NasStatus = group switch
                 {
                     "draft" => new DualNasStatus { Ds923 = "in_dropzone", Ds918 = "probe_unavailable" },
@@ -139,6 +142,16 @@ namespace PrintWork.Core.Services
             result.Orders.Sort((a, b) => a.CreatedAt != b.CreatedAt ? b.CreatedAt.CompareTo(a.CreatedAt) : b.Id.CompareTo(a.Id));
             return result;
         }
+
+        /// <summary>delivery_summary as the server sends it to the office while no workshop PC has signed in; null when it sends none.</summary>
+        public static DeliverySummary? SummaryWithoutPc(OrderRecord order, string? waveReason = null) =>
+            order.DeliverySeq is not > 0 || order.Status == "cancelled" || (order.Status == "done" && order.SeenAt is null) ? null : new DeliverySummary
+            {
+                DeliverySeq = order.DeliverySeq.Value,
+                SentAt = order.LastDispatchedAt,
+                AggregateState = order.SeenAt is null ? "waiting_device" : "seen",
+                WaveReason = waveReason,
+            };
 
         // Platform-independent PRNG; System.Random's sequence is not a cross-runtime contract.
         private sealed class SplitMix64
