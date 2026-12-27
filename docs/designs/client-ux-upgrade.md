@@ -162,7 +162,7 @@ flowchart LR
 ### 3. Xuất Excel `.xlsx` 2 sheet phía client
 
 `ClientXlsxExporter.Export(FilteredExportDocument doc, string outputPath)` (`PrintWork.Core/Services/ClientXlsxExporter.cs`) dùng thuần `.NET Framework 4.8` BCL (`new ZipArchive(stream, ZipArchiveMode.Create)` trên `FileStream`/`MemoryStream` — không dùng `ZipFile`, kèm `System.Xml.XmlWriter`), tạo gói OOXML tương thích Excel và LibreOffice Calc gồm 2 sheet:
-1. **`DuLieuLoc`:** Tiêu đề in đậm ở hàng 1 theo đúng các cột hiển thị hiện tại của bảng nguồn (`OfficeOrdersGrid`, `LiveReportItems` hoặc `CrossStats`), từ hàng 2 ghi các dòng đang hiển thị theo đúng thứ tự sắp xếp hiện tại. Dùng `t="inlineStr"` cho chuỗi (không cần `sharedStrings.xml`), `xl/styles.xml` có đủ 2 `<fill>` bắt buộc (`none` và `gray125`) + `<numFmt>` cho `0.00` và số nguyên, bỏ qua ô `t="n"` khi giá trị số `null`, lọc ký tự điều khiển XML 1.0 (`0x00..0x08`, `0x0B`, `0x0C`, `0x0E..0x1F`) và chạy `SanitizeExcelText` chèn `'` trước `=`, `+`, `-`, `@`, `\t`, `\r`, `\n` (kể cả sau khoảng trắng đầu chuỗi) khớp [reports.rs](../../server/src/reports.rs#L71-L80).
+1. **`DuLieuLoc`:** Tiêu đề in đậm ở hàng 1 theo đúng các cột hiển thị hiện tại của bảng nguồn (`OfficeOrdersGrid`, `LiveReportItems` hoặc `CrossStats`), từ hàng 2 ghi các dòng đang hiển thị theo đúng thứ tự sắp xếp hiện tại. Dùng `t="inlineStr"` cho chuỗi (không cần `sharedStrings.xml`), `xl/styles.xml` có đủ 2 `<fill>` bắt buộc (`none` và `gray125`) + `<numFmt>` cho `0.00` và số nguyên, bỏ qua ô `t="n"` khi giá trị số `null`, lọc ký tự điều khiển XML 1.0 (`0x00..0x08`, `0x0B`, `0x0C`, `0x0E..0x1F`) và chạy `SanitizeExcelText` chèn `'` trước `=`, `+`, `-`, `@`, `\t`, `\r`, `\n` (kể cả sau khoảng trắng đầu chuỗi), rồi cắt ở mức tối đa của một ô Excel (32.767 đơn vị UTF-16, tính cả `'` vừa chèn, không tách đôi cặp surrogate), khớp `sanitize_excel_text` trong [reports.rs](../../server/src/reports.rs).
 2. **`ThongTinBoLoc`:** Người xuất, thời điểm (UTC+7), bảng nguồn, tóm tắt bộ lọc server và bộ lọc Access, phạm vi dòng (`X / Y dòng đã tải`, ghi chú nếu `HasMoreOrders == true` hoặc mẫu Thống kê chéo chưa đủ), và tổng `m²`.
 
 Trên `OfficeOrdersGrid`, tách rõ nút **Xuất Excel (`.xlsx` client)** và **Xuất báo cáo tổng hợp máy chủ (`POST /api/exports/xlsx`)**, kèm hộp xác nhận khi người dùng bấm Xuất báo cáo tổng hợp máy chủ trong lúc có bộ lọc Access bật.
@@ -253,7 +253,7 @@ Cột số dùng chung `NumericCellElementStyle` (`Right` + `Tabular`). `UiPrefe
 
 ### Bảo mật và phân quyền
 * Không gọi `GET /api/admin/settings` hoặc `GET /api/admin/sessions` khi `!IsManager`; ẩn nút ghi/sửa/xóa và mục 6 với Điều phối viên, kèm rào kiểm tra trong ViewModel để phát sinh `0` yêu cầu `HTTP 403`.
-* Mọi ô chuỗi xuất từ `ClientXlsxExporter` chạy `SanitizeExcelText` chèn `'` trước `=`, `+`, `-`, `@`, `\t`, `\r`, `\n` (kể cả sau khoảng trắng đầu chuỗi) đồng bộ với [reports.rs](../../server/src/reports.rs#L71-L80).
+* Mọi ô chuỗi xuất từ `ClientXlsxExporter` chạy `SanitizeExcelText` chèn `'` trước `=`, `+`, `-`, `@`, `\t`, `\r`, `\n` (kể cả sau khoảng trắng đầu chuỗi), rồi cắt ở mức tối đa của một ô Excel (32.767 đơn vị UTF-16, tính cả `'` vừa chèn, không tách đôi cặp surrogate), đồng bộ với `sanitize_excel_text` trong [reports.rs](../../server/src/reports.rs).
 * `post_process_index.json` chỉ lưu ID số nguyên (`OrderId`, `Revision`, `DoneAtMs`, `PostProcessIds[]`) tại `%LOCALAPPDATA%\PrintWork`, không lưu tên khách hàng, đường dẫn hay token.
 
 ### Hiệu năng và tài nguyên
