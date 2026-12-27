@@ -93,7 +93,7 @@ const ui = {
 };
 
 const state = {
-  view: "login", theme: "auto", routes: [], revision: null, selectedId: null, probing: false, busy: false,
+  view: "login", theme: "auto", routes: [], revision: null, selectedId: null, pickedId: null, probing: false, busy: false,
   authenticated: false, draft: [], draftRevision: null, editingIndex: -1, settings: null,
   update: null, updateRequired: false, userStartedUpdate: false, currentVersion: null, softVersion: null,
   checkShown: false, updateFound: false, viewBeforeUpdate: "login"
@@ -204,7 +204,7 @@ function renderRouteList() {
     if (hasLatency(r)) right.appendChild(el("span", "", r.latency_ms + " ms"));
     btn.append(left, right);
     btn.addEventListener("click", () => {
-      state.selectedId = r.endpoint_id;
+      state.selectedId = state.pickedId = r.endpoint_id;
       renderRouteList();
       syncSubmitState();
       const sel = ui.routeList.querySelector('[aria-selected="true"]');
@@ -466,8 +466,10 @@ async function onLoginError(res, say) {
 }
 
 async function runLogin(endpointId, username, password, remember) {
-  // The list stays usable meanwhile: an answer about this server is not written under another one.
-  const say = (kind, text) => { if (state.selectedId === endpointId) setMsg(kind, text); };
+  // The list stays usable meanwhile: an answer about this server is not written under another one the user picked.
+  // When its row left the list and the selection moved by itself, the sign-in still says how it ended.
+  state.pickedId = endpointId;
+  const say = (kind, text) => { if (state.pickedId === endpointId) setMsg(kind, text); };
   let res = await call("POST", API.login, { endpoint_id: endpointId, step: "probe" });
   let sentCredentials = false;
   for (let guard = 0; guard < 6; guard++) {
@@ -488,7 +490,7 @@ async function runLogin(endpointId, username, password, remember) {
       continue;
     }
     await loadRoutes();
-    say("error", WRONG_SERVER.includes(d.status) ? t("Login_WrongServer") : offlineText(selectedRoute()));
+    say("error", WRONG_SERVER.includes(d.status) ? t("Login_WrongServer") : offlineText(state.routes.find((r) => r.endpoint_id === endpointId)));
     return;
   }
   say("error", t("Err_internal_error"));

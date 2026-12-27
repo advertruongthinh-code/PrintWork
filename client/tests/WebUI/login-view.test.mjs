@@ -379,6 +379,16 @@ test("what comes back about one server is not written under another one picked m
   }
 });
 
+test("a server that leaves the list during its own sign-in does not end that sign-in in silence", async () => {
+  const page = await browser.open("workshop-lost");
+  await page.run(() => { document.getElementById("usernameInput").value = "qa"; document.getElementById("passwordInput").value = "qa"; });
+  await click(page, ".route-row:nth-child(5)");
+  await click(page, "#submitBtn");
+  await page.until("document.querySelectorAll('.route-row').length === 4 && !document.getElementById('submitBtn').disabled");
+  assert.equal((await verdict(page)).says, "Login_RouteUnreachable");
+  await page.close();
+});
+
 test("typing does not write the same sentence again for a screen reader to repeat", async () => {
   const page = await browser.open("deployment-mismatch");
   await page.until("document.getElementById('formMsg').textContent");

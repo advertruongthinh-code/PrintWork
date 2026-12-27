@@ -80,6 +80,7 @@ function resetScenario(name, theme) {
   if (name === "cert-mismatch") Object.assign(routes[0], { status: "lan_cert_mismatch", latency_ms: null, certificate: Object.assign({}, CERT, { previous_fingerprint: PINNED }) });
   if (name === "deployment-mismatch") Object.assign(routes[0], WRONG_ID);
   if (name === "public-root") Object.assign(routes[0], { status: "offline", latency_ms: null, reason: "public_root" });
+  if (name === "workshop-lost") Object.assign(routes[4], { status: "online", latency_ms: 9, hidden: false }); // gone at the sign-in, below
   revision = 1;
   settings = { workshop_unc_root: "\\\\192.168.1.10\\SanXuat", office_dropzone_unc_root: "\\\\10.0.0.10\\XuatFile", office_sanxuat_unc_root: "\\\\10.0.0.10\\SanXuat", theme_mode: theme };
   if (name === "bad-folder") settings.office_sanxuat_unc_root = "\\\\10.0.0.10";
@@ -547,6 +548,10 @@ async function api(req, res, path, url) {
     if (!route) return send(res, 404, { error_code: "not_found", message: "" });
     if (body.step === "probe") {
       if (route.status === "pending_lan_cert") return send(res, 200, { status: "pending_lan_cert", origin: route.origin, certificate: CERT, offer_id: "offer-cert", expires_in_ms: 30000 });
+      if (scenario === "workshop-lost") {
+        Object.assign(route, { status: "offline", latency_ms: null, hidden: true });
+        return send(res, 200, { status: "offline", origin: route.origin });
+      }
       if (scenario === "server-replaced") {
         Object.assign(route, WRONG_ID);
         return send(res, 200, { status: "deployment_mismatch", origin: route.origin });
