@@ -169,7 +169,7 @@ namespace PrintWork.Deployer.Remote.Tests
             var d = new DockerCommands(Caps());
             Assert.Equal(new[] { "load", "-i", "/volume1/Setup/PrintWork/tmp/image.tar" }, d.Load("/volume1/Setup/PrintWork/tmp/image.tar").Args);
             Assert.Equal(new[] { "stop", "printwork-server" }, d.StopContainer().Args);
-            Assert.Equal(new[] { "rm", "-f", "printwork-server" }, d.RemoveContainer().Args);
+            Assert.Equal(new[] { "rm", "-f", "printwork-server" }, d.RemoveContainer("printwork-server").Args);
             Assert.Equal(new[] { "rmi", "printwork-server:1.1.0" }, d.RemoveImage("printwork-server:1.1.0").Args);
         }
 
@@ -345,7 +345,7 @@ namespace PrintWork.Deployer.Remote.Tests
                 ad.TokenGroups("CN=An Nguyen,OU=BENTRE,DC=adver-tt,DC=local"),
                 d.Load("/volume1/x/image.tar"), d.ComposeConfigQuiet("/a/c.yml", "/a/.env"), d.ComposeUp(new[] { "/a/c.yml", "/a/p.yml" }, "/a/.env", "tunnel"), d.ImageExists("printwork-server:1.1.0"), d.ContainerRunning(),
                 d.SqliteQueryRunning("/data/printwork.db", "PRAGMA user_version;"),
-                d.SqliteQueryStopped("printwork-server:1.1.0", 1026, 100, new[] { new DockerMount("/volume1/x/data", "/data", false) }, "/data/printwork.db", "PRAGMA integrity_check;"), d.StopContainer(), d.RemoveContainer(),
+                d.SqliteQueryStopped("printwork-server:1.1.0", 1026, 100, new[] { new DockerMount("/volume1/x/data", "/data", false) }, "/data/printwork.db", "PRAGMA integrity_check;"), d.StopContainer(), d.RemoveContainer("printwork-server"),
                 d.RemoveImage("printwork-server:1.1.0"), d.BackupRunning("/data/p.db", "/backup/b.sqlite"),
                 d.BackupStopped("printwork-server:1.1.0", 1026, 100, Mounts, "/mnt/p.db", "/mnt/b.sqlite"), d.IntegrityCheck("printwork-server:1.1.0", 1026, 100, Mounts, "/mnt/b.sqlite"),
                 acl.GetAcl("/volume1/XuatFile"), acl.GetShare("SanXuat"),
