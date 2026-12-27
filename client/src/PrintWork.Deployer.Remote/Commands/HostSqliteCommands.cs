@@ -18,6 +18,10 @@ namespace PrintWork.Deployer.Remote.Commands
         public RemoteCommand Query(string dbPath, string sql) =>
             new RemoteCommand(_caps.SqlitePath, new[] { Arg.AbsolutePath(dbPath, "database"), Arg.Text(sql, "sql") }, null, _caps.ElevateFiles);
 
+        /// <summary>One statement against a finished backup file, read-only (see <see cref="DockerCommands.ReadOnlyDatabase"/>).</summary>
+        public RemoteCommand BackupQuery(string backupPath, string sql) =>
+            new RemoteCommand(_caps.SqlitePath, new[] { DockerCommands.ReadOnlyDatabase(backupPath), Arg.Text(sql, "sql") }, null, _caps.ElevateFiles);
+
         public RemoteCommand Backup(string dbPath, string destPath) =>
             new RemoteCommand(_caps.SqlitePath, new[] { Arg.AbsolutePath(dbPath, "database"), ".backup '" + Arg.AbsolutePath(destPath, "destination") + "'" }, null, _caps.ElevateFiles);
     }

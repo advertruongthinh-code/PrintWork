@@ -589,6 +589,8 @@
   <data name="Settings_CatalogOverrideRejected" xml:space="preserve"><value>Danh mục tuyến do quản trị cấp không hợp lệ. Kiểm tra lại tệp và quyền truy cập.</value></data>
   <data name="Settings_TransportAuto" xml:space="preserve"><value>Tự động (SSE / WebSocket)</value></data>
   <data name="Err_deployment_mismatch" xml:space="preserve"><value>Tuyến này kết nối nhầm cụm máy chủ. PrintWork sẽ kiểm tra lại trước khi tiếp tục.</value></data>
+  <data name="Err_delivery_not_found" xml:space="preserve"><value>Không tìm thấy bản giao lệnh.</value></data>
+  <data name="Err_delivery_device_mismatch" xml:space="preserve"><value>Bản giao lệnh không thuộc máy trạm hiện tại.</value></data>
   <data name="Err_batch_payload_mismatch" xml:space="preserve"><value>Nội dung gửi lại không khớp với yêu cầu lô ban đầu.</value></data>
   <data name="Offline_LegacyOutbox" xml:space="preserve"><value>Còn lệnh chờ của bản cũ. Đối soát với quản trị trước khi xác nhận lại trên bản mới.</value></data>
   <data name="Offline_DeploymentRequired" xml:space="preserve"><value>Cần xác minh cụm máy chủ trước khi đưa lệnh vào hàng đợi.</value></data>
