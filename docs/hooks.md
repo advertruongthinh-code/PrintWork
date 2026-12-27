@@ -247,9 +247,11 @@ Các sự kiện khác của hook này chỉ ghi nhận phiên. Không còn hook
 
 Dùng lại `.dev/runs/latest/verify-stamp.json` nếu còn mới (`-ReuseFreshStamp`); nếu thiếu hoặc cũ thì chạy `verify.ps1 -Scope Repo` trước mỗi lần push. Sau đó `test-push-scope.ps1` chỉ đọc dấu verify: nhánh đổi tệp mà CI sẽ chạy job server hoặc client (mẫu đường dẫn đọc từ `ci.yml`) thì dấu phải còn mới và có phạm vi `Server`, `Client` tương ứng.
 
+Owner chốt 2026-12-27 (ADR #234): `verify.ps1` đủ phạm vi chạy trên GitHub CI, không chạy trên máy của owner. Trên máy chỉ biên dịch, chạy bài kiểm đúng chỗ sửa, UI smoke và phạm vi `Repo` lúc push. Nhánh chạm server hoặc client đi theo dòng `Test chưa chạy:` ở bảng dưới và mở PR dạng nháp; chỉ `gh pr ready` khi CI xanh và review độc lập xong (tự giữ, không có hook kiểm).
+
 | Đoạn chặn | Chặn gì | Làm đúng |
 | --- | --- | --- |
-| `Blocked pre-push: this branch changes` | Nhánh đổi tệp server hoặc client mà chưa có `verify.ps1` đạt cho khu vực đó trên đúng các tệp đang push, hoặc còn tệp khu vực đó chưa commit | Commit, chạy `verify.ps1 -Scope` như lời chặn ghi, rồi push. Máy không chạy được: thêm dòng `Test chưa chạy: <lý do>` vào message của commit cuối, chỉ có hiệu lực khi đó còn là commit cuối; CI vẫn chạy |
+| `Blocked pre-push: this branch changes` | Nhánh đổi tệp server hoặc client mà chưa có `verify.ps1` đạt cho khu vực đó trên đúng các tệp đang push, hoặc còn tệp khu vực đó chưa commit | Commit, thêm dòng `Test chưa chạy: chạy đầy đủ trên GitHub CI` vào message của commit cuối (chỉ có hiệu lực khi đó còn là commit cuối), push rồi mở PR dạng nháp: CI chạy đủ, `pr-auto-merge.yml` bỏ qua PR nháp (ADR #234). Không chạy `verify.ps1` đủ phạm vi trên máy của owner |
 
 Giới hạn: dấu verify không theo dõi tệp ngoài danh sách thư mục và đuôi trong `compute-fingerprints.ps1`; `verify.ps1` trên Windows không bắt được lỗi chỉ có trên Linux; docker smoke chỉ chạy ở CI.
 
