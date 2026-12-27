@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using PrintWork.Core.Contracts;
@@ -98,8 +101,7 @@ namespace PrintWork.Desktop.Services
                 int at = saved.Select(t => (string?)t!["id"]).ToList().IndexOf(key.ToString("D"));
                 if (method == "PUT")
                 {
-                    JsonNode template = Checked(body);
-                    template["id"] = key.ToString("D");
+                    JsonNode template = Checked(body, key.ToString("D"));
                     Require(at >= 0 || saved.Count < 50);
                     if (at < 0)
                     {
@@ -119,7 +121,7 @@ namespace PrintWork.Desktop.Services
         }
 
         /// <summary>The limits of the server; lengths count characters, not UTF-16 units. Fields it does not know are kept.</summary>
-        private static JsonNode Checked(JsonObject body)
+        private static JsonNode Checked(JsonObject body, string id)
         {
             JsonNode template = body.DeepClone();
             string name = Text(body["name"]).Trim();
@@ -128,8 +130,21 @@ namespace PrintWork.Desktop.Services
             Require(SortLevels(body["sort"]).Count <= 32 && Keys(body["columns"]).Count is >= 1 and <= 32);
             template["name"] = name;
             template["scope"] ??= null;
+            template["id"] = id;
+            // The encoder still writes a character outside the BMP as twelve bytes; the server stores four.
+            string stored = Regex.Replace(template.ToJsonString(Unescaped), @"\\uD[89AB]..\\uD[C-F]..", "1234");
+            Require(Depth(template) <= 16 && Encoding.UTF8.GetByteCount(stored) <= 16 * 1024);
             return template;
         }
+
+        private static readonly JsonSerializerOptions Unescaped = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+        private static int Depth(JsonNode? node) => node switch
+        {
+            JsonArray items => 1 + items.Select(Depth).DefaultIfEmpty().Max(),
+            JsonObject fields => 1 + fields.Select(f => Depth(f.Value)).DefaultIfEmpty().Max(),
+            _ => 0,
+        };
 
         private static int Length(string text)
         {

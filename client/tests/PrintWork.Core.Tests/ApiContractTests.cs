@@ -58,6 +58,9 @@ namespace PrintWork.Core.Tests
             ["POST /api/orders/batch/patch-fields"] = typeof(BatchOrderResponse),
             ["GET /api/reports/monthly"] = typeof(MonthlyReportsView),
             ["POST /api/reports/monthly/{year_month}/finalize"] = typeof(MonthlyReportDetail),
+            ["GET /api/export-templates"] = typeof(PageExportTemplates),
+            ["PUT /api/export-templates/{id}"] = typeof(PageExportTemplates),
+            ["DELETE /api/export-templates/{id}"] = typeof(PageExportTemplates),
             ["GET /api/catalogs/printers"] = typeof(CatalogListResponse<PrinterRecord>),
             ["GET /api/catalogs/materials"] = typeof(CatalogListResponse<SimpleCatalogRecord>),
             ["POST /api/catalogs/printers"] = typeof(PrinterRecord),
@@ -79,14 +82,6 @@ namespace PrintWork.Core.Tests
             ["POST /api/deliveries/ack"] = typeof(DeliveryAckResponse),
         };
 
-        // Contracts whose body the client does not read, with the reason.
-        private static readonly Dictionary<string, string> Unread = new(StringComparer.Ordinal)
-        {
-            ["GET /api/export-templates"] = "the client does not use export templates yet (#223)",
-            ["PUT /api/export-templates/{id}"] = "the client does not use export templates yet (#223)",
-            ["DELETE /api/export-templates/{id}"] = "the client does not use export templates yet (#223)",
-        };
-
         // Declared by the client but in no response, with the reason.
         private static readonly Dictionary<string, string> NeverSent = new(StringComparer.Ordinal)
         {
@@ -100,12 +95,11 @@ namespace PrintWork.Core.Tests
         public static IEnumerable<object[]> Names() => Contracts.Keys.OrderBy(k => k, StringComparer.Ordinal).Select(k => new object[] { k });
 
         [Fact]
-        public void Every_contract_has_a_client_type_or_a_reason()
+        public void Every_contract_has_a_client_type()
         {
-            IEnumerable<string> known = ClientTypes.Keys.Concat(Unread.Keys);
             string[] endpoints = Contracts.Keys.Where(k => !IsEvent(k)).ToArray();
-            Assert.Empty(endpoints.Except(known));
-            Assert.Empty(known.Except(endpoints));
+            Assert.Empty(endpoints.Except(ClientTypes.Keys));
+            Assert.Empty(ClientTypes.Keys.Except(endpoints));
             Assert.Contains(Contracts.Keys, IsEvent);
         }
 
@@ -113,10 +107,6 @@ namespace PrintWork.Core.Tests
         [MemberData(nameof(Names))]
         public void Client_reads_every_shape_the_server_sends(string name)
         {
-            if (Unread.ContainsKey(name))
-            {
-                return;
-            }
             Type type = TypeOf(name);
             JsonNode shape = Contracts[name];
             var problems = new List<string>();
@@ -134,7 +124,7 @@ namespace PrintWork.Core.Tests
             // One type serves several endpoints, so a nullable field may be missing from some of them, not from all.
             var sent = new HashSet<string>(StringComparer.Ordinal);
             var declared = new HashSet<string>(StringComparer.Ordinal);
-            foreach (KeyValuePair<string, JsonNode> contract in Contracts.Where(c => !Unread.ContainsKey(c.Key)))
+            foreach (KeyValuePair<string, JsonNode> contract in Contracts)
             {
                 CheckFields(TypeOf(contract.Key), contract.Value, new List<string>(), sent, declared);
             }
@@ -358,5 +348,36 @@ namespace PrintWork.Core.Tests
                 _ => throw new InvalidDataException("Unknown contract type " + shape),
             };
         }
+    }
+
+    // Core passes export templates on as raw JSON; these are the fields WebUI/js/views/export-dialog.js reads.
+    internal sealed class PageExportTemplates
+    {
+        [JsonPropertyName("templates")]
+        public List<PageExportTemplate> Templates { get; set; } = new();
+    }
+
+    internal sealed class PageExportTemplate
+    {
+        [JsonPropertyName("id")]
+        public string Id { get; set; } = string.Empty;
+
+        [JsonPropertyName("name")]
+        public string Name { get; set; } = string.Empty;
+
+        [JsonPropertyName("screen")]
+        public string Screen { get; set; } = string.Empty;
+
+        [JsonPropertyName("filter")]
+        public string Filter { get; set; } = string.Empty;
+
+        [JsonPropertyName("scope")]
+        public string? Scope { get; set; }
+
+        [JsonPropertyName("sort")]
+        public List<ExportSortLevel> Sort { get; set; } = new();
+
+        [JsonPropertyName("columns")]
+        public List<string> Columns { get; set; } = new();
     }
 }

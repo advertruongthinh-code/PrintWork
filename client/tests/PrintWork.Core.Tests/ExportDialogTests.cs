@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Xml.Linq;
@@ -371,6 +372,17 @@ namespace PrintWork.Core.Tests
                 Dictionary<string, object?> body = Template("T");
                 body.Remove(field);
                 Assert.Equal("validation_failed", await f.ErrorAsync("PUT", "export-templates/" + Id1, body, 400));
+            }
+
+            // Fields the server does not know: 16 KiB of UTF-8 as it stores them, 16 levels with the template itself.
+            static object Nested(int levels) => levels == 0 ? 1 : new[] { Nested(levels - 1) };
+            int free = 16 * 1024 - Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(new Dictionary<string, object?>(Template("T")) { ["id"] = Id1, ["future"] = "" }));
+            string wide = Wide(100) + new string('\u1ebf', 100);
+            free -= Encoding.UTF8.GetByteCount(wide);
+            foreach ((object good, object bad) in new (object, object)[] { (Nested(15), Nested(16)), (wide + new string('x', free), wide + new string('x', free + 1)) })
+            {
+                await f.SendAsync("PUT", "export-templates/" + Id1, With("future", good), 200);
+                Assert.Equal("validation_failed", await f.ErrorAsync("PUT", "export-templates/" + Id1, With("future", bad), 400));
             }
 
             var largest = new Dictionary<string, object?>

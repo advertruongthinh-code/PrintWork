@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using PrintWork.Core.Contracts;
@@ -537,6 +538,50 @@ namespace PrintWork.Core.Tests
                 string label = System.Text.RegularExpressions.Regex.Match(js, "\\[\"" + key + "\", \"([A-Za-z0-9_]+)\"").Groups[1].Value;
                 Assert.Equal("loc:" + label, all[WebOrderProjector.ColumnKeys.ToList().IndexOf(key)].Header);
             }
+        }
+
+        [Fact]
+        public void TheExportDialogTheCoreAndTheServerNameTheSameColumns()
+        {
+            // The quoted words of the part of a source file that starts at from.
+            static string[] Words(string source, string from, string to)
+            {
+                int start = source.IndexOf(from, StringComparison.Ordinal);
+                Assert.True(start >= 0, from);
+                start += from.Length;
+                return Regex.Matches(source.Substring(start, source.IndexOf(to, start, StringComparison.Ordinal) - start), "[\"']([A-Za-z0-9_]+)[\"']")
+                    .Cast<Match>().Select(m => m.Groups[1].Value).ToArray();
+            }
+            string views = Path.Combine(FindDesktopDir(), "WebUI", "js", "views");
+            string dialog = File.ReadAllText(Path.Combine(views, "export-templates.js"));
+            string server = File.ReadAllText(Path.Combine(FindDesktopDir(), "..", "..", "..", "server", "src", "reports.rs"));
+            string required = dialog.Substring(dialog.IndexOf("REQUIRED_COLUMNS = ", StringComparison.Ordinal));
+            string ready = dialog.Substring(dialog.IndexOf("TEMPLATES = ", StringComparison.Ordinal));
+
+            Assert.Equal(ClientXlsxExporter.RequiredOrderColumns, Words(required, "orders: [", "]"));
+            Assert.Equal(LiveReportExportService.RequiredColumns, Words(required, "reports: [", "]"));
+            Assert.Equal(LiveReportExportService.RequiredColumns, Words(server, "const REQUIRED: [&str; 5] = [", "]"));
+
+            string[] live = Words(dialog, "live: [", "]");
+            string[] closed = Words(dialog, "snap: [", "]");
+            LiveReportExportService.BuildDocument(Array.Empty<ReportSnapshotItem>(), 0, "2026-12", includeZone: true, new TestLocalizationProvider(), "Ha",
+                DateTimeOffset.FromUnixTimeSeconds(0), columns: live); // throws on a key Core does not know
+            // The zone stands there as a constant: clients may not ask for it.
+            Assert.Equal(Regex.Matches(server, "\\bcolumn\\(\\s*\"(\\w+)\"").Cast<Match>()
+                .Select(m => m.Groups[1].Value).Distinct().OrderBy(k => k), closed.OrderBy(k => k));
+
+            string table = File.ReadAllText(Path.Combine(views, "orders-view.js"));
+            table = table.Substring(table.IndexOf("const COLS = [", StringComparison.Ordinal));
+            Assert.Equal(WebOrderProjector.ColumnKeys, Regex.Matches(table.Substring(0, table.IndexOf("];", StringComparison.Ordinal)), "\\[\"(\\w+)\"")
+                .Cast<Match>().Select(m => m.Groups[1].Value));
+
+            // The keys the ready-made templates name.
+            int reports = ready.IndexOf("reports: [", StringComparison.Ordinal);
+            string[] Named(string part) => part.Split(new[] { "sort: asc(" }, StringSplitOptions.None).Skip(1)
+                .SelectMany(t => Words("(" + t, "(", ")").Concat(Words(t, "columns: [", "]"))).ToArray();
+            Assert.Empty(Named(ready.Substring(0, reports)).Except(WebOrderProjector.ColumnKeys));
+            Assert.Empty(Named(ready.Substring(reports)).Except(live.Intersect(closed)));
+            Assert.Equal(7, ready.Split(new[] { "sort: asc(" }, StringSplitOptions.None).Length - 1);
         }
 
         private static OrderRowItem BuildRow(TestLocalizationProvider loc, long id, string code, long? expectedDeliveryAt)
