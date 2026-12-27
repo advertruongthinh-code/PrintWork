@@ -192,12 +192,13 @@ namespace PrintWork.Core.Tests
             using var tmp = new TempDirScope();
             using var handler = new ParallelHealthHandler();
             using var api = new ApiClient(new LocalConfigStore(tmp.Path), "1.0.0", handler, CreateParallelCatalog());
+            api.Routes.ProbeTimeLimit = Timeout.InfiniteTimeSpan; // whoever waits for the silent server never ends
 
             Task<ActiveEndpointState> refresh = api.RefreshRoutesAsync();
             Assert.True(handler.BothStarted.Task.IsCompleted);
             handler.Lan.SetResult(Health(Deployment));
 
-            Assert.Same(refresh, await Task.WhenAny(refresh, Task.Delay(800)));
+            Assert.Same(refresh, await Task.WhenAny(refresh, Task.Delay(10000)));
             Assert.Equal("lan", (await refresh).ActiveDataEndpoint?.Id);
         }
 
@@ -219,10 +220,11 @@ namespace PrintWork.Core.Tests
             using var tmp = new TempDirScope();
             using var handler = new ParallelHealthHandler();
             using var api = new ApiClient(new LocalConfigStore(tmp.Path), "1.0.0", handler, CreateParallelCatalog());
+            api.Routes.ProbeTimeLimit = Timeout.InfiniteTimeSpan; // whoever waits for the silent server never ends
 
             Task<ActiveEndpointState> refresh = api.RefreshRoutesAsync();
             handler.Tunnel.SetResult(Health(Deployment));
-            Assert.Same(refresh, await Task.WhenAny(refresh, Task.Delay(800)));
+            Assert.Same(refresh, await Task.WhenAny(refresh, Task.Delay(10000)));
             Assert.Equal(ActiveTransportKind.Tunnel, (await refresh).TransportKind);
         }
 
