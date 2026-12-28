@@ -451,8 +451,12 @@ test("at 200 % zoom the login view scrolls to a full-height server list and the 
 });
 
 const savedRoutes = async (page) => {
+  await qa(page, "/qa/hold"); // Settings closes on the old list, which the sign-in screen shows until the new one arrives
   await click(page, "#saveSettingsBtn");
   await page.until("document.getElementById('settingsView').classList.contains('hidden')");
+  await page.run(() => { document.querySelector(".route-row").id = "oldRow"; });
+  await qa(page, "/qa/release");
+  await page.until("!document.getElementById('oldRow')");
   await page.until("!document.getElementById('submitBtn').disabled");
   return page.run(() => Array.from(document.querySelectorAll(".route-row"), (r) => r.querySelector(".route-name").textContent + " " + r.querySelector(".route-host").textContent));
 };
