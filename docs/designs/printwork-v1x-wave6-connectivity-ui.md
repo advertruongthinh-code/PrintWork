@@ -59,7 +59,7 @@ Wave 6 nâng cấp khả năng kết nối từ xa, quản trị danh sách máy
 ## 5. Điều chỉnh hợp đồng tài liệu sống (so với `printwork-v1x-ux-overhaul.md`)
 
 1. **Từ `trusted-endpoints.json` chỉ đọc sang `endpoints.json` có CRUD trong `SettingsDialog`:**
-   - `client/src/PrintWork.Desktop/trusted-endpoints.json` (và GPO `%ProgramData%\PrintWork\trusted-endpoints.json` nếu có) giữ vai trò **nguồn hạt giống mặc định** của công ty (gồm `10.0.0.10:8443` và `pw.truongthinhads.vn` kèm `expected_deployment_id`; `192.168.1.10:8443` nằm trong danh sách mặc định nhưng chưa có trong danh mục, xem #242).
+   - `client/src/PrintWork.Desktop/trusted-endpoints.json` (và GPO `%ProgramData%\PrintWork\trusted-endpoints.json` nếu có) giữ vai trò **nguồn hạt giống mặc định** của công ty (gồm `10.0.0.10:8443`, `192.168.1.10:8443` và `pw.truongthinhads.vn` kèm `expected_deployment_id`; tuyến xưởng kèm dấu khóa công khai, xem #244).
    - Khi khởi chạy lần đầu, `LocalConfigStore` sao chép danh sách mặc định sang `%LOCALAPPDATA%\PrintWork\endpoints.json`. Nút `Khôi phục mặc định` thay danh sách đang sửa và chỉ ghi khi bấm `Lưu`. Người dùng chỉ thực hiện CRUD danh sách máy chủ trong `SettingsDialog` (hoặc sửa trực tiếp `endpoints.json`), không sửa trên `LoginWindow`.
 2. **Bảo toàn ràng buộc an toàn đăng nhập (`deployment_id`):**
    - Khác với suy diễn bỏ qua tiền kiểm, Wave 6 **giữ nguyên bắt buộc** kiểm tra `deployment_id` trả về từ `GET /api/health` trước khi gửi mật khẩu AD.
@@ -261,7 +261,7 @@ Giá trị `null` trong ví dụ biểu thị chưa có UUID triển khai do qu�
 - **Kiểm chứng:** `docker compose config`, `GET https://pw.truongthinhads.vn/api/health` (`200 OK`), kiểm chứng luồng SSE/WebSocket giữ kết nối qua Tunnel `> 120s`, và xác nhận `https://www.truongthinhads.vn` trả `200 OK`.
 
 ### Slice 6D — `endpoints.json`, `tofu-pins.json`, CRUD Cài đặt, Auto-HTTPS, Split TLS & `CF-Connecting-IP`
-- `client/src/PrintWork.Desktop/trusted-endpoints.json`: Điền endpoint mặc định công ty kèm `expected_deployment_id` (hai tuyến DS923+ ở #242, tuyến xưởng còn chờ tên chứng chỉ).
+- `client/src/PrintWork.Desktop/trusted-endpoints.json`: Điền endpoint mặc định công ty kèm `expected_deployment_id` (hai tuyến DS923+ ở #242, tuyến xưởng ở #244).
 - `client/src/PrintWork.Core/Services/LocalConfigStore.cs`: Mở rộng `TryNormalizeBaseUrl` (quy tắc gắn `:8443` vs `:443`), thêm đọc/ghi nguyên tử `endpoints.json` và phục hồi mặc định.
 - `client/src/PrintWork.Core/Services/CertificatePinValidator.cs`: Tách `tofu-pins.json`, rẽ nhánh Split TLS (LAN TOFU vs public OS Root CA), bỏ khóa cứng Let's Encrypt.
 - `client/src/PrintWork.Core/Services/RouteSelector.cs`, `ApiClient.cs`, `App.xaml.cs`, `LoginViewModel.cs`: Nạp danh mục từ `endpoints.json` kết hợp bắt buộc tiền kiểm `deployment_id`.

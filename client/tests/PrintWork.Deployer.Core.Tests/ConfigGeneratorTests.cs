@@ -184,14 +184,16 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Fact]
-        public void A_numeric_address_takes_its_certificate_name_from_the_catalog_the_client_ships()
+        public void A_numeric_address_takes_its_certificate_name_and_pins_from_the_catalog_the_client_ships()
         {
             string json = ConfigGenerator.GenerateTrustedEndpoints(Id, new[]
             {
                 new EndpointSpec("office-lan", "Van phong", "https://10.0.0.10:8443/"),
+                new EndpointSpec("workshop-lan", "Xuong", "https://192.168.1.10:8443/"),
                 new EndpointSpec("external-internet", "Ben ngoai", "https://pw.example.com/"),
             }, 20261228);
-            Assert.Equal(new[] { "nas-adver-tt-hq.synology.me", "pw.example.com" }, TrustedEndpointCatalog.Parse(json).Endpoints.Select(e => e.ExpectedDnsName));
+            Assert.Equal(new[] { "nas-adver-tt-hq.synology.me 0", "synology 1", "pw.example.com 0" },
+                TrustedEndpointCatalog.Parse(json).Endpoints.Select(e => e.ExpectedDnsName + " " + e.Pins.Count));
 
             DeployerException unknown = Assert.Throws<DeployerException>(() =>
                 ConfigGenerator.GenerateTrustedEndpoints(Id, new[] { new EndpointSpec("workshop-lan", "Xuong", "https://10.9.9.9:8443/") }, 20261228));

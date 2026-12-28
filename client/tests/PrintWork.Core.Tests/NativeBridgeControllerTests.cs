@@ -171,6 +171,7 @@ namespace PrintWork.Core.Tests
 
         [Theory]
         [InlineData("lan-office")]
+        [InlineData("lan-workshop")]
         [InlineData("public-tunnel")]
         public Task A_built_in_server_signs_in_without_any_question(string id) =>
             WithShippedCatalogAsync(_ => ShippedDeployment, async (_, bridge) =>
@@ -202,7 +203,7 @@ namespace PrintWork.Core.Tests
             WithShippedCatalogAsync(host => host == "10.0.0.10" ? null : ShippedDeployment, async (_, bridge) =>
             {
                 JsonElement workshop = await RouteAsync(bridge, "lan-workshop");
-                Assert.Equal("pending_deployment_confirm", workshop.GetProperty("status").GetString()); // not in the shipped catalog yet
+                Assert.Equal("online", workshop.GetProperty("status").GetString());
                 Assert.False(workshop.GetProperty("hidden").GetBoolean());
             }, lastOnTunnel: true);
 

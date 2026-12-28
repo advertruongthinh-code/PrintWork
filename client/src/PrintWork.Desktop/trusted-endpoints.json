@@ -1,5 +1,5 @@
 {
-  "catalog_version": 20261227,
+  "catalog_version": 20261228,
   "endpoints": [
     {
       "id": "lan-office",
@@ -8,6 +8,19 @@
       "expected_dns_name": "nas-adver-tt-hq.synology.me",
       "expected_deployment_id": "0ce294a0-70ba-401f-848d-87b55d711189",
       "pins": []
+    },
+    {
+      "id": "lan-workshop",
+      "label": "NAS Xuong (192.168.1.10)",
+      "origin": "https://192.168.1.10:8443/",
+      "expected_dns_name": "synology",
+      "expected_deployment_id": "0ce294a0-70ba-401f-848d-87b55d711189",
+      "pins": [
+        {
+          "type": "spki_sha256",
+          "value": "dc5e98bc2de67b8be6a663beae7f3a4839dcdfa1a54ecdb48c7a5e8946b5d529"
+        }
+      ]
     },
     {
       "id": "public-tunnel",

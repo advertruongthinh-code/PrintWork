@@ -177,8 +177,8 @@ namespace PrintWork.Deployer.Core.Services
                     Check(Uri.TryCreate(e.Url, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttps, "endpoint " + e.Id + " needs an https URL");
                     Uri origin = new Uri(e.Url);
                     // A numeric address says nothing about the name on the certificate; the catalog the client ships does.
-                    string? name = origin.HostNameType == UriHostNameType.Dns ? origin.DnsSafeHost
-                        : ShippedEndpoints().FirstOrDefault(known => known.Origin.GetLeftPart(UriPartial.Authority) == origin.GetLeftPart(UriPartial.Authority))?.ExpectedDnsName;
+                    TrustedEndpoint? shipped = ShippedEndpoints().FirstOrDefault(known => known.Origin.GetLeftPart(UriPartial.Authority) == origin.GetLeftPart(UriPartial.Authority));
+                    string? name = origin.HostNameType == UriHostNameType.Dns ? origin.DnsSafeHost : shipped?.ExpectedDnsName;
                     Check(name is not null, "endpoint " + e.Id + " (" + origin.Host + ") needs the name on its certificate: use that name as the address");
                     w.WriteStartObject();
                     w.WriteString("id", e.Id);
@@ -187,6 +187,13 @@ namespace PrintWork.Deployer.Core.Services
                     w.WriteString("expected_dns_name", name);
                     w.WriteString("expected_deployment_id", deploymentId);
                     w.WriteStartArray("pins");
+                    foreach (TrustedCertificatePin pin in shipped?.Pins ?? Array.Empty<TrustedCertificatePin>())
+                    {
+                        w.WriteStartObject();
+                        w.WriteString("type", pin.Type);
+                        w.WriteString("value", pin.Value);
+                        w.WriteEndObject();
+                    }
                     w.WriteEndArray();
                     w.WriteEndObject();
                 }
