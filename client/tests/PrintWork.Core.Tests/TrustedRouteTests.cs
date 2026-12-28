@@ -548,17 +548,17 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public void The_shipped_catalog_names_the_office_and_remote_servers_and_keeps_every_default_row()
+        public void The_shipped_catalog_names_every_server_and_keeps_every_default_row()
         {
             TrustedEndpointCatalog shipped = ShippedCatalog();
-            Assert.InRange(shipped.CatalogVersion, 20261227, 20991231);
+            Assert.InRange(shipped.CatalogVersion, 20261228, 20991231);
             Assert.Equal(new[]
             {
-                "lan-office https://10.0.0.10:8443/ nas-adver-tt-hq.synology.me",
-                "public-tunnel https://pw.truongthinhads.vn/ pw.truongthinhads.vn",
-            }, shipped.Endpoints.Select(e => e.Id + " " + e.Origin + " " + e.ExpectedDnsName));
+                "lan-office https://10.0.0.10:8443/ nas-adver-tt-hq.synology.me ",
+                "lan-workshop https://192.168.1.10:8443/ synology spki_sha256:dc5e98bc2de67b8be6a663beae7f3a4839dcdfa1a54ecdb48c7a5e8946b5d529", // its own certificate has no public issuer
+                "public-tunnel https://pw.truongthinhads.vn/ pw.truongthinhads.vn ",
+            }, shipped.Endpoints.Select(e => e.Id + " " + e.Origin + " " + e.ExpectedDnsName + " " + string.Join(",", e.Pins.Select(p => p.Type + ":" + p.Value))));
             Assert.All(shipped.Endpoints, e => Assert.Equal(Guid.Parse("0ce294a0-70ba-401f-848d-87b55d711189"), e.ExpectedDeploymentId));
-            Assert.All(shipped.Endpoints, e => Assert.Empty(e.Pins));
 
             // A new PC lists the same servers, under the same names, as before the catalog had entries.
             using var tmp = new TempDirScope();
@@ -568,7 +568,6 @@ namespace PrintWork.Core.Tests
             var catalog = new ConfiguredEndpointCatalog(shipped, store);
             Assert.Equal(before, Rows());
             Assert.Equal(new[] { "lan-office", "lan-workshop", "public-tunnel" }, catalog.Endpoints.Select(e => e.Id));
-            Assert.Equal(Guid.Empty, Assert.Single(catalog.Endpoints, e => e.Id == "lan-workshop").ExpectedDeploymentId);
 
             // A list the user reordered and renamed keeps its trust by address; another address has none.
             store.SaveUserEndpoints(new[]
@@ -639,7 +638,8 @@ namespace PrintWork.Core.Tests
 
                     Assert.Equal("public-tunnel", vm.SelectedEndpointId); // never "echo", which only repeats the id
                     Assert.Contains(vm.EndpointChoices, choice => choice.Id == "lan-workshop"); // on or off, a person can go back to it
-                    Assert.Equal("public-tunnel", store.LoadConfig().SelectedEndpointId);
+                    // Signing in saves the server; only a row without a known deployment has to be left before the built-in one can be used.
+                    Assert.Equal(selected == "lan-workshop" ? selected : "public-tunnel", store.LoadConfig().SelectedEndpointId);
                     Assert.True(vm.CanSubmit);
                     Assert.Equal(string.Empty, vm.ConnectionStatus);
                 });

@@ -59,7 +59,7 @@ Wave 6 nâng cấp khả năng kết nối từ xa, quản trị danh sách máy
 ## 5. Điều chỉnh hợp đồng tài liệu sống (so với `printwork-v1x-ux-overhaul.md`)
 
 1. **Từ `trusted-endpoints.json` chỉ đọc sang `endpoints.json` có CRUD trong `SettingsDialog`:**
-   - `client/src/PrintWork.Desktop/trusted-endpoints.json` (và GPO `%ProgramData%\PrintWork\trusted-endpoints.json` nếu có) giữ vai trò **nguồn hạt giống mặc định** của công ty (gồm `10.0.0.10:8443` và `pw.truongthinhads.vn` kèm `expected_deployment_id`; `192.168.1.10:8443` nằm trong danh sách mặc định nhưng chưa có trong danh mục, xem #242).
+   - `client/src/PrintWork.Desktop/trusted-endpoints.json` (và GPO `%ProgramData%\PrintWork\trusted-endpoints.json` nếu có) giữ vai trò **nguồn hạt giống mặc định** của công ty (gồm `10.0.0.10:8443`, `192.168.1.10:8443` và `pw.truongthinhads.vn` kèm `expected_deployment_id`; tuyến xưởng kèm dấu khóa công khai, xem #244).
    - Khi khởi chạy lần đầu, `LocalConfigStore` sao chép danh sách mặc định sang `%LOCALAPPDATA%\PrintWork\endpoints.json`. Nút `Khôi phục mặc định` thay danh sách đang sửa và chỉ ghi khi bấm `Lưu`. Người dùng chỉ thực hiện CRUD danh sách máy chủ trong `SettingsDialog` (hoặc sửa trực tiếp `endpoints.json`), không sửa trên `LoginWindow`.
 2. **Bảo toàn ràng buộc an toàn đăng nhập (`deployment_id`):**
    - Khác với suy diễn bỏ qua tiền kiểm, Wave 6 **giữ nguyên bắt buộc** kiểm tra `deployment_id` trả về từ `GET /api/health` trước khi gửi mật khẩu AD.
