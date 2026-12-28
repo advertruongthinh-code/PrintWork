@@ -261,7 +261,7 @@ Giá trị `null` trong ví dụ biểu thị chưa có UUID triển khai do qu�
 - **Kiểm chứng:** `docker compose config`, `GET https://pw.truongthinhads.vn/api/health` (`200 OK`), kiểm chứng luồng SSE/WebSocket giữ kết nối qua Tunnel `> 120s`, và xác nhận `https://www.truongthinhads.vn` trả `200 OK`.
 
 ### Slice 6D — `endpoints.json`, `tofu-pins.json`, CRUD Cài đặt, Auto-HTTPS, Split TLS & `CF-Connecting-IP`
-- `client/src/PrintWork.Desktop/trusted-endpoints.json`: Điền endpoint mặc định công ty kèm `expected_deployment_id` (hai tuyến DS923+ ở #242, tuyến xưởng còn chờ tên chứng chỉ).
+- `client/src/PrintWork.Desktop/trusted-endpoints.json`: Điền endpoint mặc định công ty kèm `expected_deployment_id` (hai tuyến DS923+ ở #242, tuyến xưởng ở #244).
 - `client/src/PrintWork.Core/Services/LocalConfigStore.cs`: Mở rộng `TryNormalizeBaseUrl` (quy tắc gắn `:8443` vs `:443`), thêm đọc/ghi nguyên tử `endpoints.json` và phục hồi mặc định.
 - `client/src/PrintWork.Core/Services/CertificatePinValidator.cs`: Tách `tofu-pins.json`, rẽ nhánh Split TLS (LAN TOFU vs public OS Root CA), bỏ khóa cứng Let's Encrypt.
 - `client/src/PrintWork.Core/Services/RouteSelector.cs`, `ApiClient.cs`, `App.xaml.cs`, `LoginViewModel.cs`: Nạp danh mục từ `endpoints.json` kết hợp bắt buộc tiền kiểm `deployment_id`.
