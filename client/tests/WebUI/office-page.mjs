@@ -13,6 +13,19 @@ export async function openOffice() {
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   const errors = [];
   page.on("Runtime.exceptionThrown", (p) => errors.push(p.exceptionDetails.exception ? p.exceptionDetails.exception.description : p.exceptionDetails.text));
+  const requests = new Map(); // id -> text, of the last page opened: those without an end yet and those that failed
+  const note = (p, end) => { if (requests.has(p.requestId)) requests.set(p.requestId, requests.get(p.requestId) + ": " + end); }; // unknown: cancelled with the page before
+  page.on("Network.requestWillBeSent", (p) => {
+    if (p.type === "Document") requests.clear();
+    if (!p.request.url.endsWith("/favicon.ico")) requests.set(p.requestId, p.request.method + " " + p.request.url.replace(base, "")); // the harness has none
+  });
+  page.on("Network.responseReceived", (p) => { if (p.response.status >= 400) note(p, p.response.status); });
+  page.on("Network.loadingFinished", (p) => { if (!/: \d+$/.test(requests.get(p.requestId))) requests.delete(p.requestId); });
+  page.on("Network.loadingFailed", (p) => note(p, p.canceled ? "cancelled by the page" : p.errorText));
+  await page.send("Network.enable");
+  // A module file without an answer holds back the load event, so the wait for that has to name its cause too.
+  const navigate = page.navigate;
+  page.navigate = (url) => navigate(url).catch(async (e) => { throw new Error([e.message, await app.state()].concat(errors).join("\n")); });
   const bits = (m) => (m && m.alt ? 1 : 0) + (m && m.ctrl ? 2 : 0) + (m && m.shift ? 8 : 0);
   let held = false;
 
@@ -23,9 +36,20 @@ export async function openOffice() {
       for (const end = Date.now() + 20000; ;) { // long: at low priority on a busy PC one step can stand still for seconds
         const v = await fn();
         if (v) return v;
-        if (Date.now() > end) throw new Error("Timed out: " + label + (errors.length ? "\n" + errors.join("\n") : ""));
+        if (Date.now() > end) throw new Error(["Timed out: " + label, await app.state()].concat(errors).join("\n"));
         await sleep(25);
       }
+    },
+    // What the page got to, for the error of a wait that ran out. visible: the settings were answered, or load-guard.js took over; the lifecycle stream is always a request without an end.
+    async state() {
+      const seen = await Promise.race([sleep(2000), app.eval(`(() => {
+        const root = document.documentElement;
+        const wrap = document.getElementById("ordersTableWrap");
+        const notices = Array.from(document.querySelectorAll(".pw-notice, .pw-empty-state, #pwToast.show"));
+        return { url: location.pathname + location.search, ready: document.readyState, visible: root.classList.contains("pw-ready"), booted: root.dataset.pwBooted === "1",
+          loadedScope: wrap ? wrap.dataset.loadedScope || null : "no table", notices: notices.filter((n) => n.offsetParent || n.id).map((n) => n.textContent) };
+      })()`)]).catch((e) => e.message);
+      return "Page: " + JSON.stringify(seen || "does not answer") + "\nRequests unfinished or failed: " + JSON.stringify(Array.from(requests.values()));
     },
     // q: {actor, rows, ...query}; ends on the scope "all" with every row loaded.
     async open(q) {

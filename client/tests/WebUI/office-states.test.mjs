@@ -67,6 +67,20 @@ for (const [name, path, ready] of [
   });
 }
 
+test("the page says so when it cannot read who is signed in, its button loads it again, and app.state() names the lost request", async () => {
+  drop = true;
+  await app.page.send("Fetch.enable", { patterns: [{ urlPattern: "*/local/api/auth/me" }] });
+  try {
+    await app.page.navigate(app.base + "/office/office2000-coord-1/?rows=20");
+    await shows("identity");
+    const state = await app.state();
+    assert.match(state, /"visible":true,"booted":false,"loadedScope":null,"notices":\["[^"]+/);
+    assert.match(state, /"GET \/local\/api\/auth\/me: net::ERR_CONNECTION_FAILED"/);
+    await app.click('[data-notice="identity"] .btn');
+    await app.until(() => app.eval("Boolean(document.documentElement && document.documentElement.dataset.pwBooted === '1')"), "the page after its reload");
+  } finally { drop = false; await app.page.send("Fetch.disable"); }
+});
+
 test("a failed period change keeps the old label over the old rows, locks the export and can be retried", async () => {
   await app.open({ rows: 200 });
   const label = await text("#ordersScopeLabel");
